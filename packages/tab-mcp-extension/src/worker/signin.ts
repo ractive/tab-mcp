@@ -135,6 +135,16 @@ const GROUP_WAIT_MS = 2_000;
 
 const ACCOUNT = "signInAccount";
 const KNOWN = "signInKnown";
+/** A notice of browsers that joined, kept until it is dismissed. */
+const NOTICE = "signInNotice";
+
+/**
+ * What a session says that names no member of this browser while a sign-in
+ * is kept: the relay knows none (removed while this browser was off, or 90
+ * days passed), so the sign-in is forgotten (review of PR 259).
+ */
+export const NO_LONGER_SIGNED_IN =
+	"This browser is no longer signed in: another of your browsers removed it, or 90 days passed. Sign in again to keep it with your others.";
 
 const NAMES: Readonly<Record<string, string>> = {
 	google: "Google",
@@ -156,7 +166,7 @@ const text = (v: string, max: number) =>
 /** `session.signIn`, checked: the providers and this browser's member id. */
 export function parseSessionSignIn(
 	v: unknown,
-): { providers: Provider[]; member?: string } | undefined {
+): { providers: Provider[]; member?: string; unknown?: true } | undefined {
 	if (!isObject(v) || !Array.isArray(v["providers"])) return undefined;
 	const providers = v["providers"]
 		.filter(
@@ -165,7 +175,9 @@ export function parseSessionSignIn(
 		)
 		.slice(0, 8)
 		.map((p) => ({ id: p.id, name: text(p.name, 32) || p.id }));
-	return isId(v["member"]) ? { providers, member: v["member"] } : { providers };
+	if (isId(v["member"])) return { providers, member: v["member"] };
+	// The relay could not read this browser's sign-in (a store failure).
+	return v["unknown"] === true ? { providers, unknown: true } : { providers };
 }
 
 function parseGrant(v: unknown): GrantView | undefined {
@@ -328,6 +340,8 @@ const quoted = (label: string) => `“${label}”`;
 export interface StoredSignIn {
 	account?: Account;
 	known?: { self: string; members: string[] };
+	/** A notice of browsers that joined, not dismissed yet. */
+	notice?: string;
 }
 
 export class SignIn {
@@ -360,15 +374,18 @@ export class SignIn {
 		this.#host = host;
 		this.#account = stored.account;
 		this.#known = stored.known;
+		this.#notice = stored.notice;
 	}
 
 	/** What the worker kept of the sign-in, read from `kv`. */
 	static async stored(kv: Kv): Promise<StoredSignIn> {
-		const [account, known] = await Promise.all([
+		const [account, known, notice] = await Promise.all([
 			kv.get(ACCOUNT),
 			kv.get(KNOWN),
+			kv.get(NOTICE),
 		]);
 		const stored: StoredSignIn = {};
+		if (str(notice) && notice !== "") stored.notice = text(notice, 1000);
 		const parsed = parseAccount(account);
 		if (parsed !== undefined) stored.account = parsed;
 		if (
@@ -482,11 +499,19 @@ export class SignIn {
 				resolve = r;
 			});
 			this.#groupWait = { promise, resolve };
-		} else if (signIn === undefined && this.#account !== undefined) {
-			// A relay that offers no sign-in: what was kept goes. Without a
-			// member (the relay could not read the binding, say) it is kept,
-			// unused and not shown, until `signin.ended` says it is over.
-			this.#run(() => this.#forget());
+		} else if (this.#account !== undefined && signIn?.unknown !== true) {
+			// A relay that offers no sign-in: what was kept goes. One that
+			// offers it and names no member of this browser knows none: it was
+			// removed while this browser was off, or its 90 days passed, and
+			// no `signin.ended` comes for that (review of PR 259); said so,
+			// unless "Disconnect all apps" ended it. `unknown` (the relay
+			// could not read it): kept, unused and not shown.
+			const said = signIn !== undefined && !this.#replacing;
+			this.#run(async () => {
+				await this.#forget();
+				if (said) this.#notice = NO_LONGER_SIGNED_IN;
+				this.#host.changed();
+			});
 		}
 		// Signed in: a setting loaded before this session (after a worker
 		// restart, the default) is not used; the next call waits for `group`.
@@ -503,6 +528,7 @@ export class SignIn {
 		if (offered === undefined || this.#member !== undefined) return;
 		this.#problem = undefined;
 		this.#notice = undefined;
+		void this.#kv.remove(NOTICE).catch(() => {});
 		this.#pending = offered;
 		this.#urlTaken = false;
 		this.#flow++;
@@ -648,6 +674,42 @@ export class SignIn {
 		this.#group = undefined;
 		await this.#kv.remove(ACCOUNT);
 		await this.#kv.remove(KNOWN);
+		await this.#kv.remove(NOTICE);
+	}
+
+	/** "Disconnect all apps" runs: its new secret's session names no member. */
+	#replacing = false;
+
+	/**
+	 * "Disconnect all apps" (`run`): the page's secret is replaced, a new
+	 * browser to the relay, which ends the old address's sign-in itself (at
+	 * the `hello` that takes it back). The sign-in kept here goes with it,
+	 * without a notice; also when only connecting with the new secret failed
+	 * (`secretChanged`). Kept when the old secret could not be taken back:
+	 * then nothing changed at the relay (review of PR 259).
+	 */
+	async secretReplaced(run: () => Promise<void>): Promise<void> {
+		this.#replacing = true;
+		try {
+			await run();
+			await this.#forgetHere();
+		} catch (error) {
+			if ((error as { secretChanged?: unknown }).secretChanged === true)
+				await this.#forgetHere();
+			throw error;
+		} finally {
+			this.#replacing = false;
+		}
+	}
+
+	async #forgetHere(): Promise<void> {
+		if (this.#account === undefined && this.#member === undefined) return;
+		const was = this.active;
+		this.#member = undefined;
+		this.#problem = undefined;
+		await this.#forget();
+		if (this.active !== was) this.#host.targetsChanged();
+		this.#host.changed();
 	}
 
 	/** "Sign out": the relay ends the binding and answers `signin.ended`. */
@@ -692,6 +754,7 @@ export class SignIn {
 	/** The panel's OK under a notice. */
 	dismissNotice(): void {
 		this.#notice = undefined;
+		void this.#kv.remove(NOTICE).catch(() => {});
 		this.#host.changed();
 	}
 
@@ -726,6 +789,9 @@ export class SignIn {
 				: record.members.filter(
 						(x) => x.id !== record.self && !known.members.includes(x.id),
 					);
+		// The notice is kept before the members it names: a worker that stops
+		// in between still shows it at its next start (review of PR 259).
+		if (joined.length > 0) await this.#announce(joined.map((x) => x.label));
 		if (
 			known === undefined ||
 			known.self !== record.self ||
@@ -735,7 +801,6 @@ export class SignIn {
 			this.#known = { self: record.self, members: ids };
 			await this.#kv.set({ [KNOWN]: this.#known });
 		}
-		if (joined.length > 0) this.#announce(joined.map((x) => x.label));
 		if (!moved && named(before) !== named(record)) this.#host.targetShown();
 		// The relay learns which browser is in use only while nothing is
 		// pinned: once as the group comes after a connect, and as the pin goes.
@@ -752,11 +817,15 @@ export class SignIn {
 		this.#host.changed();
 	}
 
-	/** A notice, and a notification, for browsers that joined the group. */
-	#announce(labels: string[]): void {
+	/**
+	 * A notice, kept until it is dismissed, and a notification, for browsers
+	 * that joined the group.
+	 */
+	async #announce(labels: string[]): Promise<void> {
 		const names = labels.map(quoted).join(", ");
 		const one = labels.length === 1;
 		this.#notice = `${names} signed in with your account and joined your browsers. If you did not sign ${one ? "it" : "them"} in, remove ${one ? "it" : "them"} below.`;
+		await this.#kv.set({ [NOTICE]: this.#notice });
 		this.#host.notify(
 			`${JOINED_PREFIX}${crypto.randomUUID()}`,
 			one ? "A browser joined your browsers" : "Browsers joined your browsers",

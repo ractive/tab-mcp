@@ -17,12 +17,12 @@ import type { ExtensionState, PageTool, PageTools } from "../src/messages.ts";
 import type { PanelState } from "../src/protocol.ts";
 import { APP_ID } from "../src/protocol.ts";
 import type { AllowedTools } from "../src/worker/allowed.ts";
-import { Connection } from "../src/worker/connection.ts";
+import { Connection, clearNotifications } from "../src/worker/connection.ts";
 import { FillSetting } from "../src/worker/fill.ts";
 import { memoryKv } from "../src/worker/kv.ts";
 import { ARGS_CUT_NOTE } from "../src/worker/questions.ts";
 import { CachedSecretStorage } from "../src/worker/secret.ts";
-import { SignIn } from "../src/worker/signin.ts";
+import { NO_LONGER_SIGNED_IN, SignIn } from "../src/worker/signin.ts";
 import { PINNED_ELSEWHERE } from "../src/worker/targets.ts";
 
 const ID = "abcdefghijklmnopabcdefghijklmnop";
@@ -71,6 +71,12 @@ interface Fake {
 	authFlow?: (url: string) => Promise<string | undefined>;
 	/** The URLs `launchWebAuthFlow` was opened at. */
 	authUrls?: string[];
+	/** What `sidePanel.open` was asked to open. */
+	panelOpens?: unknown[];
+	/** The notifications cleared, by id. */
+	cleared?: string[];
+	/** The notifications there at the start (`getAll`). */
+	shown?: string[];
 }
 
 /**
@@ -210,7 +216,8 @@ function fakeChrome(fake: Fake) {
 			},
 		},
 		sidePanel: {
-			open: async () => {
+			open: async (options: unknown) => {
+				fake.panelOpens = [...(fake.panelOpens ?? []), options];
 				throw new Error(
 					"sidePanel.open() may only be called in response to a user gesture.",
 				);
@@ -222,8 +229,12 @@ function fakeChrome(fake: Fake) {
 				fake.notificationOptions.push(options);
 				return id;
 			},
-			clear: async () => true,
-			getAll: async () => ({}),
+			clear: async (id: string) => {
+				fake.cleared = [...(fake.cleared ?? []), id];
+				return true;
+			},
+			getAll: async () =>
+				Object.fromEntries((fake.shown ?? []).map((id) => [id, true])),
 		},
 	};
 	const namespaces = new Map<string, object>(
@@ -439,6 +450,8 @@ async function connection(
 		alwaysHosts?: string[];
 		/** More entries of the worker's IndexedDB (the sign-in's, DEC-233). */
 		stored?: Record<string, unknown>;
+		/** Notifications there when the worker starts. */
+		shown?: string[];
 	} = {},
 ) {
 	const fake: Fake = {
@@ -449,6 +462,7 @@ async function connection(
 		notificationOptions: [],
 		pageCalls: [],
 		session: new Map(),
+		...(options.shown ? { shown: options.shown } : {}),
 	};
 	g.chrome = fakeChrome(fake);
 	// Stored, as start() loads them.
@@ -1388,9 +1402,9 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
-	test("review 4: a session without this browser's member keeps the sign-in, unused and not shown; a relay without sign-in forgets it; a refusal of a group message is the sign-in's line", async () => {
+	test("review 4: a session that could not read this browser's sign-in (unknown) keeps it, unused and not shown; one without a member forgets it and says so; a relay without sign-in forgets it; a refusal of a group message is the sign-in's line", async () => {
 		const first = await signedIn(
-			{ providers: PROVIDERS },
+			{ providers: PROVIDERS, unknown: true },
 			{ stored: { signInAccount: ACCOUNT } },
 		);
 		await until(
@@ -1412,6 +1426,25 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		);
 		expect(first.panel.state()?.problem).toBeUndefined();
 		await first.stop();
+		// Removed by another browser while this one was off (or 90 days
+		// passed): no signin.ended comes, the session names no member.
+		const gone = await signedIn(
+			{ providers: PROVIDERS },
+			{
+				stored: {
+					signInAccount: ACCOUNT,
+					signInKnown: { self: SELF, members: [SELF] },
+				},
+			},
+		);
+		await until(() => !gone.kv.data.has("signInAccount"), "forgotten");
+		expect(gone.kv.data.has("signInKnown")).toBe(false);
+		await until(
+			() => gone.panel.state()?.signIn?.notice === NO_LONGER_SIGNED_IN,
+			"said so",
+		);
+		expect(gone.panel.state()?.signIn?.account).toBeUndefined();
+		await gone.stop();
 		// The same browser at a relay that offers no sign-in.
 		const second = await signedIn(undefined, {
 			stored: { signInAccount: ACCOUNT },
@@ -1517,6 +1550,85 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		expect(panel.state()?.tab?.canAllow).toBe(false);
 		expect(panel.state()?.target?.front?.canPin).toBe(true);
 		await stop();
+	});
+
+	test("review 2 of PR 259: Disconnect all apps forgets the sign-in here, quietly, and sends no signin.out (the relay ends it as the address is taken back)", async () => {
+		const { panel, receive, socket, kv, stop } = await signedIn(
+			{ providers: PROVIDERS, member: SELF },
+			{ stored: { signInAccount: ACCOUNT } },
+		);
+		socket.deliver(group());
+		await until(() => panel.state()?.signIn?.members !== undefined, "group");
+		// The relay ends the old address's sign-in; the new secret has none.
+		FakeSocket.relay = { signIn: { providers: PROVIDERS } };
+		receive({ type: "disconnect-all" });
+		await until(() => !kv.data.has("signInAccount"), "forgotten");
+		await until(
+			() => (panel.state()?.signIn?.providers.length ?? 0) === 2,
+			"the buttons",
+		);
+		expect(panel.state()?.signIn?.account).toBeUndefined();
+		expect(panel.state()?.signIn?.notice).toBeUndefined();
+		expect(socket.of("signin.out")).toEqual([]);
+		await stop();
+	});
+
+	test("review 2 of PR 259: a joined browser's notice outlives the worker until dismissed; its notification stays at a start, and a click opens the panel", async () => {
+		const first = await signedIn(
+			{ providers: PROVIDERS, member: SELF },
+			{
+				stored: {
+					signInAccount: ACCOUNT,
+					signInKnown: { self: SELF, members: [SELF] },
+				},
+			},
+		);
+		first.socket.deliver(
+			group({
+				members: [
+					{ id: SELF, label: "Chrome on macOS", online: true },
+					{ id: OTHER_MEMBER, label: "work Chrome", online: true },
+				],
+			}),
+		);
+		await until(
+			() => first.panel.state()?.signIn?.notice !== undefined,
+			"notice",
+		);
+		const notice = first.panel.state()?.signIn?.notice;
+		expect(first.kv.data.get("signInNotice")).toBe(notice);
+		const joined = first.fake.notifications.find((id) =>
+			id.startsWith("joined:"),
+		);
+		expect(joined).toBeDefined();
+		// A click on it: the panel of the window used last.
+		first.c.windowFocused(3);
+		first.c.notificationClicked(joined ?? "");
+		expect(first.fake.panelOpens).toEqual([{ windowId: 3 }]);
+		expect(first.fake.cleared).toContain(joined);
+		await first.stop();
+		// A new worker: the notice is still there, the notification too.
+		const second = await signedIn(
+			{ providers: PROVIDERS, member: SELF },
+			{
+				stored: {
+					signInAccount: ACCOUNT,
+					signInKnown: { self: SELF, members: [SELF, OTHER_MEMBER] },
+					signInNotice: notice,
+				},
+				shown: ["joined:x", "q:old"],
+			},
+		);
+		// What a start does first.
+		await clearNotifications();
+		expect(second.fake.cleared).toEqual(["q:old"]);
+		await until(
+			() => second.panel.state()?.signIn?.notice === notice,
+			"the notice kept",
+		);
+		second.receive({ type: "dismiss-sign-in-notice" });
+		await until(() => !second.kv.data.has("signInNotice"), "dismissed");
+		await second.stop();
 	});
 
 	test("review 6: no focus when calls go to this browser already", async () => {

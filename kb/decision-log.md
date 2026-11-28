@@ -6144,9 +6144,12 @@ had not decided, marked (open) where the owner may want otherwise.
   notification, against the member ids the extension saw last, which it keeps in
   IndexedDB so that one that joined while this browser was off is announced at the next
   connect. The members there at this browser's own sign-in are not news; one that left
-  and signs in again is announced again. A click on the notification does nothing but
-  close it (opening the panel would need the window at once, which the event does not
-  give).
+  and signs in again is announced again. The notice is kept in IndexedDB before the
+  member ids it names, until OK, so that a worker that stops in between still shows it;
+  a worker's start clears the notifications of questions, not this one. A click on it
+  opens the panel in the window that had the focus last (the worker keeps that window's
+  id from the focus events, so the call needs no `await` and keeps the click's gesture;
+  second review of PR 259; the first version only closed it).
 - **Microsoft's administrator's approval**: the relay sends
   `signin_error=admin_approval` for it (PR 258, commit 54bbb8c; before, only
   `provider_error`). The extension says "Your organisation's administrator has to approve
@@ -6178,9 +6181,17 @@ had not decided, marked (open) where the owner may want otherwise.
 - **What is kept**: the provider, the name and the kind in IndexedDB, forgotten at
   sign-out, at `signin.ended`, at a session of a relay that offers no sign-in, and when
   the relay changes. A session that offers sign-in but names no member for this browser
-  (the relay could not read its binding, say) leaves them kept, unused and not shown,
-  until `signin.ended` or the next session says otherwise (review of PR 259). "Disconnect all apps" signs out first: its new secret is a new
-  browser to the relay, and the old one would stay a member that never comes back.
+  forgets them and says "This browser is no longer signed in: another of your browsers
+  removed it, or 90 days passed. …": the relay sends no `signin.ended` to a browser that
+  was off when it was removed or expired (second review of PR 259). Only with
+  `signIn.unknown` (the relay could not read the binding, a store failure) are they
+  kept, unused and not shown, until the next session says otherwise. "Disconnect all
+  apps" forgets them here, without a notice (also when only connecting with the new
+  secret failed; kept when the old secret could not be taken back), and the relay ends
+  the old address's binding at the `hello` that takes it back (DEC-232): its new secret
+  is a new browser, and the old one would stay a member that never comes back. The
+  first version sent `signin.out` first, which did nothing while not connected and was
+  cut off by the take-back's close while connected.
 - **The group's AI apps count as connected**: for the state line and the icon ("on"),
   the names pages with the tab-mcp library are told (they reach those pages too) and the
   names in "Recent calls".

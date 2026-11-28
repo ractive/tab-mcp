@@ -108,6 +108,7 @@ import {
 } from "./settings.ts";
 import {
 	browserName,
+	JOINED_PREFIX,
 	osName,
 	SIGN_IN_CAPABILITY,
 	SignIn,
@@ -166,12 +167,19 @@ async function iconsFor(): Promise<Icon[]> {
 	}
 }
 
-/** Clear every notification of the extension. */
-async function clearNotifications(): Promise<void> {
+/**
+ * Clear the notifications of a worker before this one (a start): its
+ * questions died with it; a joined browser's stays.
+ */
+export async function clearNotifications(): Promise<void> {
 	try {
 		const all = await notificationApi().getAll();
+		// A browser that joined the group is news whatever worker shows it
+		// (review of PR 259); a click on it opens the panel.
 		await Promise.all(
-			Object.keys(all).map((id) => notificationApi().clear(id)),
+			Object.keys(all)
+				.filter((id) => !id.startsWith(JOINED_PREFIX))
+				.map((id) => notificationApi().clear(id)),
 		);
 	} catch {
 		// None to clear, or notifications not available.
@@ -414,6 +422,15 @@ export class Connection {
 			signedIn,
 		);
 		connection.#showBadge();
+		// Where a click on a joined browser's notification opens the panel
+		// until a window gains the focus.
+		void chrome.windows
+			.getLastFocused()
+			.then((w) => {
+				if (connection.#lastWindow === undefined && w.id !== undefined)
+					connection.#lastWindow = w.id;
+			})
+			.catch(() => {});
 		connection.syncFill();
 		// The alarm too, not only once connected: after an update (which
 		// clears alarms) with the relay out of reach, the first connect fails
@@ -782,8 +799,9 @@ export class Connection {
 	 * pinned, the relay hears it (DEC-233).
 	 */
 	windowFocused(windowId: number): void {
-		if (windowId !== chrome.windows.WINDOW_ID_NONE)
-			this.#signIn.windowFocused();
+		if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+		this.#lastWindow = windowId;
+		this.#signIn.windowFocused();
 	}
 
 	/**
@@ -832,8 +850,25 @@ export class Connection {
 	 * so that `sidePanel.open` still has its user gesture.
 	 */
 	notificationClicked(id: string): void {
+		if (id.startsWith(JOINED_PREFIX)) {
+			// "A browser joined your browsers": the panel, where it can be
+			// removed, in the window used last (review of PR 259). No await
+			// before it: the gesture would be gone.
+			void notificationApi()
+				.clear(id)
+				.catch(() => {});
+			const windowId = this.#lastWindow;
+			if (windowId !== undefined)
+				openPanel({ windowId }).catch((error: unknown) =>
+					console.warn("tab-mcp: side panel for a joined browser", error),
+				);
+			return;
+		}
 		this.#questions.notificationClicked(id);
 	}
+
+	/** The window of this browser that had the focus last, if one did since the start. */
+	#lastWindow: number | undefined;
 
 	/**
 	 * The side panel of the tab's window, opened now, while Chrome's event
@@ -1123,13 +1158,12 @@ export class Connection {
 		const takeBack = this.#replaced !== undefined && !this.#replacedHere;
 		this.#problem = undefined;
 		this.#changed();
-		// A new secret is a new browser to the relay: signed out first, so
-		// that the group does not keep this one as a member that never
-		// comes back (DEC-233).
-		this.#signIn.signOut();
+		// A new secret is a new browser to the relay: the relay ends the old
+		// address's sign-in as the library takes it back, and the sign-in
+		// kept here goes with it (DEC-233, review of PR 259).
 		try {
 			if (takeBack) await this.#mcp.connect({ resume: true });
-			await this.#mcp.disconnectAll();
+			await this.#signIn.secretReplaced(() => this.#mcp.disconnectAll());
 			await this.#setReplaced(undefined);
 		} catch (error) {
 			this.#problem = message(error);

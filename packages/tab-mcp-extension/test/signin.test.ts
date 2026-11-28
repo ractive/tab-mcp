@@ -39,6 +39,13 @@ describe("what it reads of the relay's messages", () => {
 		).toEqual({ providers: [{ id: "google", name: "Google" }], member: SELF });
 		expect(parseSessionSignIn({ providers: [] })).toEqual({ providers: [] });
 		expect(parseSessionSignIn(undefined)).toBeUndefined();
+		expect(parseSessionSignIn({ providers: [], unknown: true })).toEqual({
+			providers: [],
+			unknown: true,
+		});
+		expect(parseSessionSignIn({ providers: [], unknown: "yes" })).toEqual({
+			providers: [],
+		});
 		expect(parseSessionSignIn({ member: SELF })).toBeUndefined();
 	});
 

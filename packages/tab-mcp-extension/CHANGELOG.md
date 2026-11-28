@@ -55,7 +55,9 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   "(personal account)" or "(work or school account)"), the browsers of the group (online
   or not, "this browser"), each with Rename and, but this one, Remove (a second click
   does it), the AI apps connected to all of them with Disconnect, and Sign out. A browser
-  that joins is announced with a notice and a notification. A Microsoft work account
+  that joins is announced with a notice (kept until OK) and a notification (a click opens
+  the panel). A browser removed or expired while it was off forgets its sign-in at its
+  next connect and says so; "Disconnect all apps" ends the sign-in too. A Microsoft work account
   whose company has to approve the app first says so ("Your organisation's administrator
   has to approve tab-mcp relay first"). A new member's name is "<browser> on <system>"
   ("Chrome on macOS"). The sign-in buttons wait 750 ms after they came or moved, as the

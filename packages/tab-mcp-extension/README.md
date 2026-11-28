@@ -439,15 +439,20 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   groups). The relay sends the name and the kind once and keeps neither; the extension
   keeps them in its IndexedDB to show them later, and sends them nowhere. "Sign out" ends
   the binding at the relay; so does "Disconnect all apps" (its new secret is a new browser
-  to the relay), and another relay under Settings starts signed out.
+  to the relay, which ends the old address's sign-in as the library takes it back; the
+  extension forgets its own), and another relay under Settings starts signed out. A
+  browser removed by another one, or whose 90 days passed, while it was off finds no
+  sign-in at its next connect: it forgets its own and says "This browser is no longer
+  signed in: …". Only when the relay could not read it (`signIn.unknown`) is it kept.
 - **The group**: every browser signed in with the same account, up to 16, each with a dot
   (online), its name, "this browser" for this one, Rename and, for the others, Remove
   (which asks first: "Remove? Click again", no double click). A new browser is named
   "<browser> on <system>" ("Chrome on macOS", "Edge on Windows", "Firefox on Linux"); the
   extension cannot read the profile's name, so rename it ("work Chrome"). A browser that
-  joins is announced in every panel of the group (a notice with OK) and with a
-  notification, also when it joined while this browser was off: the extension keeps the
-  member ids it saw. If you did not sign it in, remove it, and look after your account
+  joins is announced in every panel of the group (a notice with OK, kept until OK, also
+  across a worker restart) and with a notification, also when it joined while this
+  browser was off: the extension keeps the member ids it saw. A click on the
+  notification opens the panel in the window used last; a worker's start leaves it. If you did not sign it in, remove it, and look after your account
   at the provider.
 - **AI apps connected to all your browsers**: an AI app that signs in on the relay's
   sign-in page with the same account gets one grant for the group, listed here, each with

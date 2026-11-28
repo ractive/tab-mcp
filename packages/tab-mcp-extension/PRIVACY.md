@@ -118,8 +118,10 @@ pinned tab's id alone in the browser's session storage, as said below):
   Microsoft's user name, GitHub's login), for Microsoft whether the account is a
   personal or a work or school one, and the relay's random ids of the browsers of the
   account's group it has seen (so that a browser that joined while this one was off is
-  announced); forgotten at sign-out, when the relay says the browser is no longer
-  signed in, and when the relay changes. None of it is sent anywhere.
+  announced), and the notice that names browsers that joined, until it is dismissed;
+  forgotten at sign-out, at "Disconnect all apps", when the relay says the browser is no
+  longer signed in (also by a session that names no sign-in of it), and when the relay
+  changes. None of it is sent anywhere.
 
 None of this is synced to a Google account or kept outside the browser, and removing the
 extension deletes it. The grants the relay holds for connected AI apps end when the user
