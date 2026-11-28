@@ -1431,14 +1431,15 @@ export class Connection {
 						},
 					}
 				: {};
+		const browser = this.#browserShown(pin, elsewhere === true);
 		let view: TabView;
 		let target: TargetView = {};
 		if (elsewhere) {
-			// The relay names the pinned tab by its id only: no title or
-			// address of another browser's tab reaches this one.
+			// The relay names the pinned tab by its id only (DEC-232: it
+			// carries no titles): the card names the browser instead.
 			target = { elsewhere: true, ...frontOther() };
 			view = {
-				title: "A tab in another of your browsers",
+				title: `A tab in ${browser?.label ?? "another of your browsers"}`,
 				host: "",
 				access: "",
 				tools: [],
@@ -1483,7 +1484,6 @@ export class Connection {
 						}
 					: await this.#tabView(pinned);
 		}
-		const browser = this.#browserShown(pin, elsewhere === true);
 		if (browser !== undefined) target.browser = browser;
 		if (read !== this.#tabRead) return;
 		this.#allSites = allSites;

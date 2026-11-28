@@ -15,7 +15,7 @@ import type { TabView, TargetView } from "../protocol.ts";
 export interface TargetShown {
 	/** The card's tab, by its title: "(closed)" after a pinned tab that was closed. */
 	title: string;
-	/** Signed in: the browser calls go to, under the title; else `undefined`. */
+	/** Signed in: the browser calls go to, under the title (not when the title names it); else `undefined`. */
 	browserLine?: string;
 	/** The group's pin is in another browser: no tab of this one, no tools. */
 	elsewhere: boolean;
@@ -77,10 +77,10 @@ export function targetShown(
 		instead: front?.canPin === true,
 	};
 	if (pinned === undefined)
-		// The group's pin, in another browser: named, its tab not shown here.
+		// The group's pin, in another browser: the title names it ("A tab in
+		// Chrome · work"), its tab is not shown here.
 		return {
 			title,
-			browserLine: browser?.label ?? "Another of your browsers",
 			elsewhere: true,
 			pinned: true,
 			canPin: false,

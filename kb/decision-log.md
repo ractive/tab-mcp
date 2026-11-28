@@ -6122,10 +6122,12 @@ had not decided, marked (open) where the owner may want otherwise.
   run. Calls with `tab` run as before. `list_tabs` here says calls go to a tab pinned in
   another browser.
 - **The card while the pin is in another browser** (owner-approved, 2026-11-28): headed
-  "AI apps work in" with "Pinned" pressed; "A tab in another of your browsers" in place
-  of a title (the relay names the pinned tab by its id only: no title or address of
-  another browser's tab reaches this one, so the owner's "the pinned tab's title" is not
-  there) and a line with that browser's label ("Chrome · work"); no tools, switches,
+  "AI apps work in" with "Pinned" pressed; "A tab in <label>" ("A tab in Chrome · work")
+  in place of the pinned tab's title. There is no title (coordinator, 2026-11-28, no
+  protocol change): the relay names the pinned tab by its id only, and by DEC-232 it
+  carries no titles or addresses of tabs in its group messages, so none of another
+  browser's tab reaches this one; carrying them would make the relay learn and keep the
+  titles of pinned tabs. No tools, switches,
   badges or access buttons (only the browser that holds the tab shows them); then "You
   are on <host>." with "Pin this tab instead" where the tab may be pinned, which moves
   the group's pin here. Otherwise, signed in, a line under the card's title names the

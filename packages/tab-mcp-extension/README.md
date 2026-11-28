@@ -460,10 +460,10 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   panel follows the relay's `group`; `use_tab` pins for the group too. The pin can be in
   another browser of the group: then a call without `tab` that reaches this browser runs
   nothing ("The pinned tab is in another of the user's browsers; …"), and the card "AI
-  apps work in" shows no tab of this browser: "A tab in another of your browsers" (the
-  relay names the tab by its id only, no title reaches this browser), a line with that
-  browser's name ("Chrome · work"), no tools or switches (only the browser that holds the
-  tab shows them), "Pinned" (a click unpins for the whole group), and "You are on
+  apps work in" shows no tab of this browser: "A tab in <browser>" ("A tab in Chrome ·
+  work"; the relay names the tab by its id only and carries no titles, so no title
+  reaches this browser), no tools or switches (only the browser that holds the tab shows
+  them), "Pinned" (a click unpins for the whole group), and "You are on
   <host>." with "Pin this tab instead", which moves the group's pin here. Signed in, a
   line under the card's title names the browser otherwise too ("This browser"; with
   nothing pinned and another browser used last, "Calls go to the tab in front of …").

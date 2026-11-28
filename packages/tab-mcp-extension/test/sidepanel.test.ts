@@ -1409,7 +1409,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			address: "https://relay.example/s/tab-mcp-extension/mcp",
 			code: "BCDF-GHJK",
 			tab: {
-				title: "A tab in another of your browsers",
+				title: "A tab in Chrome · work",
 				host: "",
 				access: "",
 				tools: [],
@@ -1426,11 +1426,9 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Or, on the sign-in page, sign in with your Microsoft account instead of typing the code: the AI app then works with all your browsers.",
 		);
 		expect(panel.$("#tab-heading")?.textContent).toBe("AI apps work in");
-		expect(panel.$("#tab-title")?.textContent).toBe(
-			"A tab in another of your browsers",
-		);
-		expect(panel.$("#tab-browser")?.hidden).toBe(false);
-		expect(panel.$("#tab-browser")?.textContent).toBe("Chrome · work");
+		expect(panel.$("#tab-title")?.textContent).toBe("A tab in Chrome · work");
+		// The title names the browser: no second line for it.
+		expect(panel.$("#tab-browser")?.hidden).toBe(true);
 		expect(panel.$("#pin")?.getAttribute("aria-pressed")).toBe("true");
 		expect(panel.$("#pin-text")?.textContent).toBe("Pinned");
 		// No tools, switches, badges or access of this browser's tabs.

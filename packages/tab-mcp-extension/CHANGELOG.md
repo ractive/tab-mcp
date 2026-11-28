@@ -61,8 +61,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   it (owner, 2026-11-28): "Pin", "Pin this tab instead" and `use_tab` pin for the group,
   "Pinned" unpins in all its browsers. A tab pinned in another browser of the group runs
   nothing here (a call without `tab` fails with that reason); the card then shows no tab
-  of this browser, only "A tab in another of your browsers" and that browser's name, no
-  tools or switches, and "You are on <host>." with "Pin this tab instead". Signed in, a
+  of this browser, only "A tab in <browser>" ("A tab in Chrome · work": the relay carries
+  no titles), no tools or switches, and "You are on <host>." with "Pin this tab instead". Signed in, a
   line under the card's title names the browser ("This browser"). While nothing is
   pinned the relay hears when a window of this browser gains the focus (no address, no
   title), so that calls go to the browser in use; while a tab is pinned it hears nothing

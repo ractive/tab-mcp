@@ -1223,7 +1223,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		});
 		// No tab of this browser: no tools, no switches.
 		expect(panel.state()?.tab).toEqual({
-			title: "A tab in another of your browsers",
+			title: "A tab in work Chrome",
 			host: "",
 			access: "",
 			tools: [],
