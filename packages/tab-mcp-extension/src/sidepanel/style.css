@@ -1006,21 +1006,28 @@ button.copy {
 }
 
 /*
- * Where AI apps work (DEC-230). The card's heading names it, with the pin
- * toggle beside it on one line (it does not wrap, so a change of its words
- * moves nothing below). The card's last part, under a rule, so that its
- * changes move nothing that allows something: what the toggle does, and
- * with a tab pinned the tab the user is on, with "Pin this tab instead".
+ * Where AI apps work (DEC-230). The card's title with the pin button before
+ * it, on one line; the button is an icon of fixed size, so pinning moves
+ * nothing below. The card's last part, under a rule, so that its changes
+ * move nothing that allows something: what the button does, and with a tab
+ * pinned the tab the user is on, with "Pin this tab instead".
  */
-.target-head {
+.tab-line {
 	display: flex;
-	align-items: center;
-	justify-content: space-between;
+	align-items: flex-start;
 	gap: var(--s2);
 }
 
-.target-head h2 {
+.tab-line .tab-title {
 	min-width: 0;
+	padding-top: 3px;
+	overflow-wrap: anywhere;
+}
+
+/* The pinned tab's title, while another tab is in front: it goes there. */
+button.tab-title-link {
+	min-height: 0;
+	font-weight: 600;
 }
 
 .target {
@@ -1045,16 +1052,18 @@ button.copy {
 }
 
 /*
- * The pin toggle: its icon in the text's colour, outlined for "Pin" and
- * filled for "Pinned", with the words beside it, so the state is never a
- * colour alone.
+ * The pin toggle: an icon in the text's colour, outlined while nothing is
+ * pinned and filled while the tab is, so the state is never a colour alone;
+ * the line under the title says it in words.
  */
 button.pin {
 	display: inline-flex;
 	flex: none;
 	align-items: center;
-	gap: var(--s1);
-	white-space: nowrap;
+	justify-content: center;
+	width: 26px;
+	min-height: 26px;
+	padding: 0;
 }
 
 .pin-icon {

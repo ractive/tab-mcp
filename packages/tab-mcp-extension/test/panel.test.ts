@@ -470,7 +470,12 @@ describe("the tab card's texts", () => {
 				),
 			).toEqual(["Turn on AI access", "Done", "Save"]);
 			expect(doc.querySelector(".primary")).toBeNull();
-			expect(doc.querySelectorAll("[title]").length).toBe(0);
+			// One tooltip: the pin button's name ("Pin this tab" / "Unpin"),
+			// whose state the line under the title says in words (DEC-230).
+			expect([...doc.querySelectorAll("[title]")].map((e) => e.id)).toEqual([
+				"pin",
+			]);
+			expect(doc.getElementById("pin-state")).not.toBeNull();
 			expect(doc.getElementById("always-allow-note")?.hidden).toBe(true);
 			expect(
 				[...doc.querySelectorAll("h2, h3")].map((h) => h.textContent),

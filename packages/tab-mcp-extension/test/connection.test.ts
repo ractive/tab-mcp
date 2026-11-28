@@ -651,6 +651,32 @@ describe("the panel's commands", () => {
 });
 
 describe("where AI apps work, in the worker (DEC-230)", () => {
+	test("show-pinned brings the tab pinned now to the front and focuses its window; with nothing pinned, or the pinned tab closed, nothing", async () => {
+		const { c, fake } = await connection({ tools: [pageTool("look", true)] });
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
+		const moves = () =>
+			fake.calls.filter(
+				(x) => x.startsWith("tabs.update") || x.startsWith("windows.update"),
+			);
+		receive({ type: "show-pinned" });
+		await Bun.sleep(20);
+		expect(moves()).toEqual([]);
+		receive({ type: "pin", tabId: 1 });
+		await until(() => panel.state()?.target?.pinned !== undefined, "pinned");
+		receive({ type: "show-pinned" });
+		await until(() => moves().length === 2, "moved");
+		expect(moves()).toEqual([
+			`tabs.update ${JSON.stringify([1, { active: true }])}`,
+			`windows.update ${JSON.stringify([1, { focused: true }])}`,
+		]);
+		fake.closed = new Set([1]);
+		receive({ type: "show-pinned" });
+		await Bun.sleep(20);
+		expect(moves()).toHaveLength(2);
+	});
+
 	test("the panel's state says it; Pin pins the tab the panel shows, only that one; Pinned unpins; a closed pinned tab keeps its title", async () => {
 		const { c, fake } = await connection({
 			tools: [pageTool("look", true)],

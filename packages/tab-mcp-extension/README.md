@@ -70,16 +70,22 @@ The panel's second card shows the tab AI apps work in, under the heading "AI app
 the tab in front while nothing is pinned, the pinned tab while one is, with its title,
 host, badges, notices (the extension may not read it, no WebMCP, no tools), tools and
 "Always allow" switches. So the tools and switches the card shows are always those of the
-tab AI apps' calls go to, never of a tab they do not work in. Beside the heading, a toggle
-with a pin icon and its words: "Pin" while nothing is pinned (it pins the tab shown;
-unavailable where the extension may not read that tab, whose reason the card already
-gives) and "Pinned", pressed, while a tab is pinned (a click unpins). The icon is outlined
-or filled and the words say the state, so it is never a colour alone. A pinned tab that
-was closed shows "<title> (closed)" and no tools; "Pinned" unpins it. With a tab pinned
-and another tab in front, the card ends with that tab ("You are on shop.example.", its
+tab AI apps' calls go to, never of a tab they do not work in. Before the title, an icon
+button with a pin, named for what a click does (its name and tooltip): "Pin this tab"
+while nothing is pinned (the pin outlined; unavailable where the extension may not read
+that tab, whose reason the card already gives) and "Unpin", pressed, while a tab is
+pinned (the pin filled). Under the title a line says what the state means, "Follows the
+tab in front." or "Stays when you switch tabs.", so the state is said in words, never in
+the tooltip or a colour alone. A pinned tab that was closed shows "<title> (closed)" and
+no tools; "Unpin" unpins it. With a tab pinned and another tab in front, the title is a
+link-styled button, "Go to the pinned tab", that brings the pinned tab to the front and
+focuses its window (`tabs.update`, `windows.update`, no permission); the card's notices
+then say "The pinned tab …" instead of "This page …" ("The pinned tab offers no WebMCP
+tools.", and where the extension may not read it, to go to the pinned tab and click the
+icon there); and the card ends with the tab in front ("You are on shop.example.", its
 host, else its title) and, if the extension may read it, "Pin this tab instead", which
-pins it in one click. Like the switches that allow something, "Pin" and "Pin this tab
-instead" take no click for 750 ms after they came, the tab they would pin changed or they
+pins it in one click. Like the switches that allow something, "Pin this tab" and "Pin
+this tab instead" take no click for 750 ms after they came, the tab they would pin changed or they
 moved; not after your own click turned the toggle on the same tab. The tool switches wait
 as before (DEC-228), keyed on the tab the card shows: unseen after it changed (a pin, an
 unpin, a tab switch with nothing pinned), in the unavailable look after its own list

@@ -1324,7 +1324,8 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						onArmed: "rgb(17, 20, 26)",
 					});
 					// Nothing is said in a tooltip alone: the address is shown whole,
-					// and what "Always allow" does is a line over the list.
+					// what "Always allow" does is a line over the list, and the pin
+					// button's state is the line under the title.
 					expect(
 						await panel.eval(`(() => {
 						const address = document.getElementById("address");
@@ -1345,7 +1346,8 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						"",
 						"always-allow-note",
 						`Always allow, on: the tool runs without asking on ${SITE}, for every connected AI app. Off: it asks you before each call.`,
-						[],
+						// The pin button's name, its state said under the title (DEC-230).
+						["pin"],
 					]);
 				} finally {
 					await panel.send("Emulation.setEmulatedMedia", { features: [] });
@@ -1441,7 +1443,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		const plain = listed.tabs.find((t) => t.url === `${OTHER}/plain.html`);
 		expect(plain?.inFront).toBe(true);
 		if (shop === undefined) throw new Error("the shop's tab is not listed");
-		// use_tab pins it; the panel's toggle says Pinned, the card is the
+		// use_tab pins it; the panel's toggle says Unpin, the card is the
 		// pinned tab's (its host and its tools, not the tab in front's), and
 		// it names the tab in front with "Pin this tab instead".
 		const used = await call(stack, "use_tab", { tab: shop.tab });
@@ -1451,7 +1453,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			url: `${SITE}/webmcp.html`,
 		});
 		await stack.panel.waitFor(
-			`document.getElementById("pin").getAttribute("aria-pressed") === "true" && document.getElementById("pin-text").textContent === "Pinned" && !document.getElementById("pin-instead").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(SITE).host)} && [...document.querySelectorAll("#tools li")].some((li) => li.textContent.includes("get_greeting")) && document.getElementById("front-line").textContent === ${JSON.stringify(`You are on ${new URL(OTHER).host}.`)}`,
+			`document.getElementById("pin").getAttribute("aria-pressed") === "true" && document.getElementById("pin").getAttribute("aria-label") === "Unpin" && document.getElementById("pin-state").textContent === "Stays when you switch tabs." && !document.getElementById("go-pinned").hidden && !document.getElementById("pin-instead").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(SITE).host)} && [...document.querySelectorAll("#tools li")].some((li) => li.textContent.includes("get_greeting")) && document.getElementById("front-line").textContent === ${JSON.stringify(`You are on ${new URL(OTHER).host}.`)}`,
 		);
 		// The other tab is still in front: calls go to the pinned one, its
 		// page tools are offered.
@@ -1472,14 +1474,14 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		expect((await call(stack, "webmcp_tools")).structuredContent).toMatchObject(
 			{ tab: shop.tab },
 		);
-		// "Pinned" clicked, once it takes clicks: the pin goes, calls go to
+		// "Unpin" clicked, once it takes clicks: the pin goes, calls go to
 		// the tab in front.
 		await stack.panel.waitFor(
 			`document.getElementById("pin").getAttribute("aria-disabled") !== "true"`,
 		);
 		await stack.panel.eval(`document.getElementById("pin").click()`);
 		await stack.panel.waitFor(
-			`document.getElementById("pin-text").textContent === "Pin" && document.getElementById("pin-instead").hidden && document.getElementById("front-other").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(OTHER).host)}`,
+			`document.getElementById("pin").getAttribute("aria-label") === "Pin this tab" && document.getElementById("go-pinned").hidden && document.getElementById("pin-instead").hidden && document.getElementById("front-other").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(OTHER).host)}`,
 		);
 		expect((await pageInfo(stack)).structuredContent).toMatchObject({
 			url: `${OTHER}/plain.html`,
