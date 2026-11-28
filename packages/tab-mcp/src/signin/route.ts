@@ -282,36 +282,75 @@ function eventData(lines: string[]): string | undefined {
  * which may begin with the LF of the same line end.
  */
 class EventSplitter {
+	/** The incomplete event. */
 	#buffer = "";
+	/** Where its current line starts in `#buffer`. */
+	#pos = 0;
+	/** No line end in `#buffer` from `#pos` to here (a "\r" here waits for its "\n"). */
+	#scan = 0;
+	/** Its complete lines. */
+	#lines: string[] = [];
+	/** `#buffer` ends with a "\r" not yet taken as a line end. */
+	#cr = false;
 
-	/** The complete events in `text` and what came before it. */
+	/**
+	 * The complete events in `text` and what came before it. Each push scans
+	 * only what is new, so a large event that comes in small chunks costs
+	 * its length once (review of PR 258), not once per chunk.
+	 */
 	push(text: string, final = false): { raw: string; lines: string[] }[] {
+		// No line end in it: nothing ends, and the buffer is not read.
+		if (!final && !this.#cr && !/[\r\n]/.test(text)) {
+			this.#buffer += text;
+			this.#scan += text.length;
+			return [];
+		}
 		this.#buffer += text;
+		const b = this.#buffer;
 		const out: { raw: string; lines: string[] }[] = [];
-		const re = /([^\r\n]*)(\r\n|\n|\r)/y;
+		const re = /[\r\n]/g;
 		let start = 0;
-		let lines: string[] = [];
-		let pos = 0;
+		let pos = this.#pos;
+		let scan = this.#scan;
+		let lines = this.#lines;
+		this.#cr = false;
 		for (;;) {
-			re.lastIndex = pos;
-			const m = re.exec(this.#buffer);
-			if (m === null) break;
-			if (m[2] === "\r" && re.lastIndex === this.#buffer.length && !final) {
+			re.lastIndex = scan;
+			const m = re.exec(b);
+			if (m === null) {
+				scan = b.length;
 				break;
 			}
-			pos = re.lastIndex;
-			if (m[1] === "") {
-				out.push({ raw: this.#buffer.slice(start, pos), lines });
-				lines = [];
-				start = pos;
-			} else {
-				lines.push(m[1] ?? "");
+			const end = m.index;
+			let next = end + 1;
+			if (b[end] === "\r") {
+				if (next === b.length && !final) {
+					scan = end;
+					this.#cr = true;
+					break;
+				}
+				if (b[next] === "\n") next++;
 			}
+			if (end === pos) {
+				out.push({ raw: b.slice(start, next), lines });
+				lines = [];
+				start = next;
+			} else {
+				lines.push(b.slice(pos, end));
+			}
+			pos = next;
+			scan = next;
 		}
-		this.#buffer = this.#buffer.slice(start);
+		this.#buffer = b.slice(start);
+		this.#pos = pos - start;
+		this.#scan = scan - start;
+		this.#lines = lines;
 		if (final && this.#buffer !== "") {
 			out.push({ raw: this.#buffer, lines: [] });
 			this.#buffer = "";
+			this.#pos = 0;
+			this.#scan = 0;
+			this.#lines = [];
 		}
 		return out;
 	}

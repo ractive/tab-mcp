@@ -43,7 +43,10 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
   `_meta["ch.ractive.tab-mcp/answeredBy"]`). New in the protocol, for `signin.v1`
   sessions only: `group` gains `pin`, `focus` and `grants`; the tab sends
   `group.pin`, `group.unpin`, `focus` (window focus, no URL, only while nothing is
-  pinned) and `group.grant.revoke`. Page grants pass byte for byte as before.
+  pinned) and `group.grant.revoke`. `session.signIn` gains `unknown` (the relay could
+  not read the browser's sign-in), and a `hello` with `revokeAll` ("Disconnect all
+  apps") ends the address's sign-in. A revoked group grant ends its requests also on a
+  browser that left the group. Page grants pass byte for byte as before.
 - The token store has optional binding methods (`putBinding`, `getBinding`,
   `listBindings`, `renameBinding`, `deleteBinding`), with conformance tests; a relay with sign-in refuses
   to start with a store that lacks them. A token record may carry `group` (a group

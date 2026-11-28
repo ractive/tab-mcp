@@ -207,6 +207,11 @@ export class TabSession {
 	 */
 	signInOffered = false;
 	/**
+	 * The relay could not read this browser's sign-in at its `hello` (a store
+	 * failure): `session.signIn.unknown`, so that the extension keeps it.
+	 */
+	signInUnknown = false;
+	/**
 	 * The browser's place in its account's group, while it is signed in. A
 	 * signed-in browser is of use to its group: it is not closed early as
 	 * unpaired (DEC-097).
@@ -688,7 +693,9 @@ export class TabSession {
 						signIn: {
 							providers: signIn.providerList(),
 							...(this.member === undefined
-								? {}
+								? this.signInUnknown
+									? { unknown: true }
+									: {}
 								: { member: this.member.memberId }),
 						},
 					}

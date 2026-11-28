@@ -548,7 +548,12 @@ function startRelay(
 
 	/**
 	 * A group grant ended (DEC-232): its requests in flight end on every
-	 * member's session, and the members get `group` without it.
+	 * session that has one, and the members get `group` without it. Every
+	 * session, not only the group's members online now: one that left the
+	 * group (removed, signed out, expired, signed in with another account)
+	 * keeps the requests it got as a member, a listen stream without end
+	 * among them (review of PR 258). Grant ids are unique, so another
+	 * session has none of its requests.
 	 */
 	function groupGrantEnded(
 		group: string,
@@ -558,7 +563,7 @@ function startRelay(
 		const app = groupGrantApps.get(grantId);
 		groupGrantApps.delete(grantId);
 		let ended = 0;
-		for (const session of signIn?.onlineMembers(group) ?? []) {
+		for (const session of allSessions) {
 			ended += session.failGrant(
 				grantId,
 				401,
@@ -710,6 +715,11 @@ function startRelay(
 				});
 				for (const g of grants) grantRemoved(addressId, g.grantId, "revoked");
 				allRemoved(addressId);
+				// A `hello` that takes the address back is "Disconnect all
+				// apps": the page then replaces its secret, and the address is
+				// never used again. Its sign-in goes too, or its group would keep
+				// a member that never comes back (review of PR 259).
+				if (fromHello) await signIn?.addressTakenBack(addressId);
 			})();
 			revokingAll.set(addressId, work);
 			try {
@@ -1997,6 +2007,10 @@ function startRelay(
 	): Promise<{ result?: Record<string, unknown>; error?: string }> {
 		if (session.pending.size >= session.limits.maxConcurrentRequests) {
 			return { error: "It is busy: too many requests at once." };
+		}
+		// The member's own limit, as for a call routed to it (review of PR 258).
+		if (Buffer.byteLength(g.body.text) > session.limits.maxMessageBytes) {
+			return { error: "The request is too large for it." };
 		}
 		const exchange = session.forward({
 			headers: g.headers,

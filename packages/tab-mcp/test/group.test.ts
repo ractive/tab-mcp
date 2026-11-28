@@ -27,7 +27,7 @@ import {
 	type RelayTestHooks,
 } from "../src/relay.ts";
 import { accountKey } from "../src/signin/providers.ts";
-import { ANSWERED_BY_META } from "../src/signin/route.ts";
+import { ANSWERED_BY_META, editResponse } from "../src/signin/route.ts";
 import { MemoryTokenStore } from "../src/store/memory.ts";
 import { issueAccessToken } from "../src/test-token.ts";
 import {
@@ -86,14 +86,27 @@ afterEach(async () => {
 /** A memory store whose group grants can fail to list, as a store that is down. */
 class FlakyStore extends MemoryTokenStore {
 	failGroupGrants = false;
+	/** One address whose grants cannot be listed. */
+	failGrantsOf: string | undefined;
+	failGetBinding = false;
 	override async listGrants(
 		addressId: string,
 		now: number,
 	): ReturnType<MemoryTokenStore["listGrants"]> {
-		if (this.failGroupGrants && addressId.startsWith("group:")) {
+		if (
+			(this.failGroupGrants && addressId.startsWith("group:")) ||
+			addressId === this.failGrantsOf
+		) {
 			throw new Error("the store is down");
 		}
 		return super.listGrants(addressId, now);
+	}
+	override async getBinding(
+		addressId: string,
+		now: number,
+	): ReturnType<MemoryTokenStore["getBinding"]> {
+		if (this.failGetBinding) throw new Error("the store is down");
+		return super.getBinding(addressId, now);
 	}
 }
 
@@ -936,6 +949,196 @@ describe("review of PR 258", () => {
 			ctx.logs.events("store.error").filter((e) => e["op"] === "listGrants")
 				.length,
 		).toBeGreaterThanOrEqual(2);
+	});
+});
+
+describe("review 2 of PR 258 and PR 259", () => {
+	test("a group grant revoked ends its requests also on a browser that left the group meanwhile", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		const b = await member(ctx, "Firefox");
+		const token = await groupToken(ctx, await groupOf(ctx, a), "g_left");
+		a.hold = "page_info";
+		a.tab.send({ type: "focus" });
+		await b.group((g) => g.focus === a.memberId);
+		const inFlight = mcpPost(
+			ctx.address,
+			rpc(9, "tools/call", { name: "page_info", arguments: {} }),
+			{ token },
+		);
+		await waitFor(() => a.requests.length === 1, "the call to reach a");
+		// a signs out: its session stays, out of the group, with the call.
+		a.tab.send({ type: "signin.out" });
+		await a.tab.next("signin.ended");
+		await b.group((g) => g.members.every((m) => m.id !== a.memberId));
+		b.tab.send({ type: "group.grant.revoke", grantId: "g_left" });
+		const ended = await inFlight;
+		expect(ended.status).toBe(401);
+		expect(((await answer(ended))["error"] as { code: number }).code).toBe(
+			-31009,
+		);
+	});
+
+	test("list_tabs reaches no member whose limit its body exceeds; that member is listed with the reason", async () => {
+		const ctx = start({
+			allowedOrigins: [ORIGIN],
+			sites: [{ origin: CHROME, limits: { maxMessageBytes: 16_384 } }],
+		});
+		const a = await member(ctx, "work Chrome", [
+			{ tab: "1", title: "Mail", url: "https://mail.example/" },
+		]);
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		const res = await mcpPost(
+			ctx.address,
+			rpc(4, "tools/call", {
+				name: "list_tabs",
+				arguments: { pad: "x".repeat(20_000) },
+			}),
+			{ token },
+		);
+		const result = (await answer(res))["result"] as {
+			structuredContent: {
+				tabs: unknown[];
+				browsers: { browser: string; error?: string }[];
+			};
+		};
+		expect(a.requests).toEqual([]);
+		expect(result.structuredContent.tabs).toEqual([]);
+		expect(result.structuredContent.browsers).toEqual([
+			expect.objectContaining({
+				browser: "work Chrome",
+				error: "The request is too large for it.",
+			}),
+		]);
+	});
+
+	test("an event stream cut anywhere, a large event in small pieces and a line end split between pieces among them, is edited as a whole", async () => {
+		const big = "y".repeat(200_000);
+		const answerEvent = JSON.stringify({
+			jsonrpc: "2.0",
+			id: 3,
+			result: { content: [{ type: "text", text: big }] },
+		});
+		const stream = `: keep-alive\r\n\r\nevent: message\r\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/progress" })}\r\n\r\nevent: message\r\ndata: ${answerEvent}\r\n\r\n`;
+		const encoder = new TextEncoder();
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (let i = 0; i < stream.length; i += 7)
+					controller.enqueue(encoder.encode(stream.slice(i, i + 7)));
+				controller.close();
+			},
+		});
+		const edited = await editResponse(
+			new Response(body, { headers: { "content-type": "text/event-stream" } }),
+			3,
+			(text) => text.replace(big, "edited"),
+		);
+		const text = await edited.text();
+		// The other events as they came; the edited one written anew.
+		const head = stream.slice(
+			0,
+			stream.indexOf('event: message\r\ndata: {"jsonrpc":"2.0","id":3'),
+		);
+		expect(text).toBe(
+			`${head}event: message\ndata: ${answerEvent.replace(big, "edited")}\n\n`,
+		);
+	});
+
+	test("the expiry sweep goes on past a group whose grants cannot be listed, and reports an expired grant once", async () => {
+		const ctx = start({ sweepIntervalMs: 50 });
+		const a = await member(ctx, "work Chrome");
+		const groupA = await groupOf(ctx, a);
+		// A grant in the first group, so that the sweep lists its grants.
+		await groupToken(ctx, groupA, "g_long");
+		a.tab.send({ type: "group.unpin" });
+		await a.group((g) => g.grants.length === 1);
+		fakes.google = { sub: "g-bob", email: "bob@gmail.example" };
+		const b = await member(ctx, "Firefox");
+		const groupB = await groupOf(ctx, b);
+		expect(groupB).not.toBe(groupA);
+		await issueAccessToken(
+			ctx.store,
+			{
+				grantId: "g_short",
+				addressId: groupAddress(groupB),
+				app: APP,
+				clientId: "https://client.example/cimd.json",
+				clientName: "Test client",
+				group: groupB,
+			},
+			{ ttlMs: 400 },
+		);
+		b.tab.send({ type: "group.unpin" });
+		await b.group((g) => g.grants.length === 1);
+		// The first group's listing fails at every sweep.
+		ctx.store.failGrantsOf = groupAddress(groupA);
+		await b.group((g) => g.grants.length === 0);
+		await Bun.sleep(300);
+		expect(
+			ctx.logs.events("grant.expired").filter((e) => e["address"] !== undefined)
+				.length,
+		).toBe(1);
+	});
+
+	test("a browser removed from the group is no longer the one used last: the fallback does not name it", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		const b = await member(ctx, "Firefox");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		b.tab.send({ type: "focus" });
+		await a.group((g) => g.focus === b.memberId);
+		a.tab.send({ type: "member.remove", member: b.memberId });
+		await a.group((g) => g.members.every((m) => m.id !== b.memberId));
+		const result = await call(ctx, token, "page_info");
+		expect(a.calls.map((c) => c.name)).toEqual(["page_info"]);
+		expect(lastText(result)).not.toContain("is not online");
+		expect(lastText(result)).not.toContain("“Browser”");
+	});
+
+	test("Disconnect all apps (a hello that takes the address back) ends the address's sign-in; its group no longer lists it", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		const b = await member(ctx, "Firefox");
+		const back = new ScriptedTab(ctx.wsUrl, {
+			origin: CHROME,
+			appId: APP,
+			capabilities: ["signin.v1"],
+			secret: a.tab.secret,
+			revokeAll: true,
+		});
+		open.push(back);
+		const session = await back.connect();
+		expect(session.signIn).toEqual({
+			providers: expect.any(Array),
+		});
+		expect(await ctx.store.getBinding?.(a.tab.addressId, Date.now())).toBe(
+			undefined,
+		);
+		const g = await b.group((x) => x.members.every((m) => m.id !== a.memberId));
+		expect(g.members.map((m) => m.id)).toEqual([b.memberId]);
+		expect(ctx.logs.events("signin.ended").at(-1)?.["reason"]).toBe(
+			"disconnect_all",
+		);
+	});
+
+	test("a sign-in the relay could not read at the hello says so (unknown), so the extension keeps it", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		a.tab.close();
+		await waitFor(() => ctx.relay.sessionCount === 0, "the session to end");
+		ctx.store.failGetBinding = true;
+		const again = new Member(ctx, "work Chrome", [], { secret: a.tab.secret });
+		const session = await again.tab.connect();
+		expect(session.signIn).toEqual({
+			providers: expect.any(Array),
+			unknown: true,
+		});
+		ctx.store.failGetBinding = false;
+		// Not signed in at all: neither member nor unknown.
+		const fresh = new Member(ctx, "new", []);
+		expect((await fresh.tab.connect()).signIn).toEqual({
+			providers: expect.any(Array),
+		});
 	});
 });
 

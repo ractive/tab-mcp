@@ -335,7 +335,10 @@ export class BrowserSignIn {
 
 	/**
 	 * Before `session` is sent: the address's binding, if it has one. A store
-	 * failure leaves the session signed out until it connects again.
+	 * failure leaves the session signed out until it connects again, and
+	 * `session.signIn.unknown` says so: the extension then keeps its sign-in
+	 * (without `member` and `unknown`, the browser is not signed in, and the
+	 * extension forgets it, review of PR 259).
 	 */
 	async attach(session: TabSession): Promise<void> {
 		const addressId = session.addressId;
@@ -343,12 +346,40 @@ export class BrowserSignIn {
 		try {
 			const b = await this.#host.store.getBinding(addressId, Date.now());
 			session.member = b === undefined ? undefined : membership(b);
+			session.signInUnknown = false;
 		} catch (error) {
+			session.signInUnknown = true;
 			this.#host.logger.error("store.error", {
 				op: "getBinding",
 				...errorFields(error),
 			});
 		}
+	}
+
+	/**
+	 * The page took its address back (`hello.revokeAll`, "Disconnect all
+	 * apps", after which it replaces its secret): the address's binding goes
+	 * too, and its group hears of it, so that the group does not keep a
+	 * member that never comes back (review of PR 259). A store failure is
+	 * logged; the binding then lasts until it expires.
+	 */
+	async addressTakenBack(addressId: string): Promise<void> {
+		let removed: BindingRecord | undefined;
+		try {
+			removed = await this.#host.store.deleteBinding({ addressId });
+		} catch (error) {
+			this.#host.logger.error("store.error", {
+				op: "deleteBinding",
+				...errorFields(error),
+			});
+			return;
+		}
+		if (removed === undefined) return;
+		this.#host.logger.info("signin.ended", {
+			address: shortAddress(addressId),
+			reason: "disconnect_all",
+		});
+		void this.#announce(removed.group);
 	}
 
 	/**
@@ -585,6 +616,13 @@ export class BrowserSignIn {
 		let focused: string | undefined;
 		let at = Number.NEGATIVE_INFINITY;
 		for (const [member, t] of state.focusAt) {
+			// A member that left the group (removed, signed out, expired) is
+			// no longer the one used last (review of PR 258).
+			if (state.labels.size > 0 && !state.labels.has(member)) {
+				state.focusAt.delete(member);
+				state.onlineAt.delete(member);
+				continue;
+			}
 			if (t > at) {
 				at = t;
 				focused = member;
@@ -791,17 +829,34 @@ export class BrowserSignIn {
 	 */
 	async sweepGroupGrants(now: number): Promise<void> {
 		for (const group of [...this.#online.keys()]) {
-			const known = this.#groups.get(group)?.grantIds;
-			if (known === undefined || known.length === 0) continue;
-			const live = new Set(
-				(await this.#host.store.listGrants(groupAddress(group), now)).map(
-					(g) => g.grantId,
-				),
-			);
+			const state = this.#groups.get(group);
+			// Only grants the members knew before the read, as for pages.
+			const known = [...(state?.grantIds ?? [])];
+			if (state === undefined || known.length === 0) continue;
+			let live: Set<string>;
+			try {
+				live = new Set(
+					(await this.#host.store.listGrants(groupAddress(group), now)).map(
+						(g) => g.grantId,
+					),
+				);
+			} catch (error) {
+				// This group's turn comes again at the next sweep; the others
+				// go on (review of PR 258).
+				this.#host.logger.error("store.error", {
+					op: "listGrants",
+					...errorFields(error),
+				});
+				continue;
+			}
+			if (this.#groups.get(group) !== state) continue;
 			for (const grantId of known) {
-				if (!live.has(grantId)) {
-					this.#host.groupGrantRemoved(group, grantId, "expired");
-				}
+				// Revoked meanwhile (no longer the group's): not an expiry.
+				if (live.has(grantId) || state.grantIds?.includes(grantId) !== true)
+					continue;
+				// Reported once, also if the announcement after it fails.
+				state.grantIds = state.grantIds.filter((id) => id !== grantId);
+				this.#host.groupGrantRemoved(group, grantId, "expired");
 			}
 		}
 	}

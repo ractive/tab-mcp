@@ -6187,6 +6187,19 @@ say, decided here; the conservative choice where the owner had not decided, mark
 - **Protocol gating.** No new capability name: every new field and message is for
   `signin.v1` sessions only, and the extension of this iteration may require this relay
   (owner, 2026-11-26). Page grants, also of signed-in browsers, pass byte for byte.
+- **Second review of PR 258 and PR 259** (2026-11-28). A revoked group grant ends its
+  requests on every session that has one, also on a browser that left the group since
+  (signed out, removed, expired), whose listen stream would otherwise run on. `list_tabs`
+  skips a member whose message limit its body exceeds, listed with "The request is too
+  large for it.". The event stream splitter scans only what is new in each piece. The
+  expiry sweep of group grants goes on past a group whose grants cannot be listed,
+  skips grants no longer the group's after its read, and reports each once. A member
+  that left the group is no longer the browser used last. A `hello` with `revokeAll`
+  ("Disconnect all apps", after which the page replaces its secret) deletes the
+  address's binding, and its group hears of it: else the group kept a member that never
+  came back, for up to 90 days, one of its 16 places. `session.signIn.unknown` says the
+  relay could not read the binding (a store failure): without `member` and `unknown`,
+  the browser is not signed in, and the extension forgets a kept sign-in (DEC-233).
 - **Known limits** (open). A listen stream stays on the member it was opened on; when
   the target moves to another member the AI app's tool list is stale until it lists
   again (no `notifications/tools/list_changed` from the relay). Labels come from the

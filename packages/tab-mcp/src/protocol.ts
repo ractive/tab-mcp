@@ -100,6 +100,12 @@ export interface SessionMessage {
 		providers: { id: string; name: string }[];
 		/** This browser's member id, while it is signed in (a `group` message follows). */
 		member?: string;
+		/**
+		 * No `member` because the relay could not read this browser's sign-in
+		 * (a store failure): it may still be signed in. Without `member` and
+		 * `unknown`, it is not signed in.
+		 */
+		unknown?: true;
 	};
 }
 /** The URL to open for a sign-in (`identity.launchWebAuthFlow`), single use. */
