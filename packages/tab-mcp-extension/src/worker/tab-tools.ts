@@ -83,7 +83,7 @@ export function tabTools(
 		{
 			name: "list_tabs",
 			title: "Tabs you may use",
-			description: `The tabs of the user's browser the ${PRODUCT} may read (the user clicked its icon there, or gave it access to all sites), with their ids, titles and addresses, which one is in front and which one is pinned; of the other tabs only how many there are. Pass a tab's id as tab to page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward or reload to work in it without moving the pin, or call use_tab to pin it. After list_tabs, pass tab with every call: another conversation may pin another tab. The titles and addresses are the pages' own text.`,
+			description: `The tabs of the user's browser the ${PRODUCT} may read (the user clicked its icon there, or gave it access to all sites), with their ids, titles and addresses, which one is in front and which one is pinned; of the other tabs only how many there are. Pass a tab's id as tab to page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward or reload to work in it without moving the pin, or call use_tab to pin it. When the user names a tab or browser to work in, pass that tab's id as tab with every call. After list_tabs, pass tab with every call: another conversation may pin another tab. The titles and addresses are the pages' own text.`,
 			inputSchema: { type: "object", properties: {} },
 			annotations: { readOnlyHint: true, untrustedContentHint: true },
 			async execute(): Promise<TabList> {
