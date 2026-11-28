@@ -61,8 +61,9 @@ build differs from the plan, with screenshots.
    2 px offset).
 8. **Messages**: a notice (warning fill, warning edge, text in `--ink`, one button)
    where something stands in the way and there is a way out; red (danger fill and
-   edge) where something failed. The text is always `--ink`; the colour is in the
-   fill, the edge and a sign.
+   edge) where something failed; a neutral note (`--wash` fill, `--edge`) for a state
+   that is not a fault but must not be missed (DEC-234). The text is always `--ink`;
+   the colour is in the fill, the edge and a sign.
 9. **Motion**: two short transitions (0.12 s on a button's fill and border, 0.15 s on
    the switch), all off under `prefers-reduced-motion: reduce`. The one animation, the
    AI access switch's halo breathing while an AI app calls (DEC-225), stops there too;
@@ -136,7 +137,8 @@ icon are three more hex values in `worker/connection.ts`.
   `--wash`. No coloured glow; it is on top and the only sheet with an edge.
 - **Notices**: "This address is in use elsewhere" (`#replaced`) is the warning
   notice; a problem (`#problem`, `#relay-problem`) is the red one, with its text in
-  `--ink`.
+  `--ink`. A page without tools (`#no-tools`) is a plain note: `--wash` fill, `--edge`,
+  first sentence bold (DEC-234).
 
 ### Adapted
 
