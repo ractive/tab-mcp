@@ -185,7 +185,7 @@ as by a relay without sign-in.
 | `signin.failed` | R→T | `provider?`, `reason`, `message` | The sign-in did not happen. `reason`: `not_offered` (no such provider here), `bad_redirect` (the redirect URL is not the extension's, or the page is no extension), `rate_limited`, `busy` (too many sign-ins open on the relay), `provider_unavailable` (its metadata cannot be fetched), `code_refused` (a `signin.complete` whose code is unknown, used, expired or another session's), `group_full` (the account has 16 browsers), `store_unavailable`. `message` is a fixed text per reason. A binding the browser had stays. What goes wrong between the relay's URL and the redirect back is not sent here: it comes back in the redirect URL (below). |
 | `signin.out` | T→R | none | Sign out: the binding ends. Answered with `signin.ended` `signed_out` (also when the browser was not signed in), or `error` `store_unavailable` with `for: "signin.out"`, the binding then kept. |
 | `signin.ended` | R→T | `reason` | The browser is no longer signed in: `signed_out` (its own `signin.out`), `removed` (another member removed it), `expired` (90 days after its sign-in). It may sign in again. |
-| `group` | R→T | `provider`, `self`, `expiresAt`, `maxMembers`, `members`, `mode`, `pin?`, `focus?`, `grants` | The group's state: to every online member when a member joins, leaves, is renamed, connects or goes offline, when the mode, the pin, the member calls go to or the group's grants change, and to a member when it connects. `self` is this browser's member id, `expiresAt` when its sign-in ends unless it signs in again, `maxMembers` 16. `members`, oldest sign-in first, this browser included: `{id, label, online, signedInAt}`. A member id is random (`m_…`, `m_` and 16 characters of `A-Z`, `a-z`, `0-9`, `-`, `_`) and tells nothing about the address id. `mode`, `pin`, `focus` and `grants` (relay 0.14 on, DEC-232): see [Group grants](#group-grants). A tab ignores fields it does not know: later relays add some. |
+| `group` | R→T | `provider`, `self`, `expiresAt`, `maxMembers`, `members`, `pin?`, `focus?`, `grants` | The group's state: to every online member when a member joins, leaves, is renamed, connects or goes offline, when the pin, the member calls go to or the group's grants change, and to a member when it connects. `self` is this browser's member id, `expiresAt` when its sign-in ends unless it signs in again, `maxMembers` 16. `members`, oldest sign-in first, this browser included: `{id, label, online, signedInAt}`. A member id is random (`m_…`, `m_` and 16 characters of `A-Z`, `a-z`, `0-9`, `-`, `_`) and tells nothing about the address id. `pin`, `focus` and `grants` (relay 0.14 on, DEC-232): see [Group grants](#group-grants). A tab ignores fields it does not know: later relays add some. |
 | `member.rename` | T→R | `member`, `label` | Rename a member of this browser's group, itself or another (1-64 characters, cleaned; nothing visible left is `bad_message`). Every member then gets `group`. |
 | `member.remove` | T→R | `member` | Remove a member of this browser's group: its binding ends and, if it is online, it gets `signin.ended` `removed`; every member left gets `group`. Removing itself is `signin.out`. |
 
@@ -307,16 +307,15 @@ goes by rules 2 and 3.
    group, is answered by the relay: a tool result with `isError` that ends with "Call
    list_tabs for the tabs you may use, then pass tab with the call, or use_tab to pin
    one."
-2. Otherwise, in mode `pinned` with a pin: the pin's member. The relay does not add a
+2. Otherwise, while a tab is pinned: the pin's member. The relay does not add a
    `tab` argument: the pinned member holds the pin itself (it has it from `group`) and
    sends a call without `tab` to the pinned tab, the `page_<name>` tools included, which
    cannot take one. A pinned tab that was closed is the member's to answer, as without
    a group.
-3. Otherwise (mode `front`, or mode `pinned` without a pin): the member whose window had
-   the focus last, by the relay's clock of the `focus` messages; without one online,
-   the member that came online last, and the result says so. In mode `pinned` that
-   member pins the tab in front of its window at the call, as without a group, and sends
-   `group.pin` for it.
+3. Otherwise (nothing is pinned): the member whose window had the focus last, by the
+   relay's clock of the `focus` messages; without one online, the member that came
+   online last, and the result says so. It sends the call to the tab in front of its
+   window; nothing pins by itself.
 
 `tools/list`, `server/discover`, `subscriptions/listen`, notifications and every other
 method go by rules 2 and 3. A listen stream stays on the member it was opened on until
@@ -326,21 +325,24 @@ it ends. Two exceptions:
   request (tunnelled requests it makes itself, with the AI app's grant) and joins the
   answers. Each member lists its own tabs only and gets nothing of another's. The joined
   result is a tool result whose `structuredContent` (and first text, the same JSON) is
-  `{mode, tabs, browsers, more?, note}`: `mode` "the tab in front" or "a pinned tab";
-  `tabs`, member by member in the order of `members`, each `{tab, browser, title, url,
+  `{tabs, browsers, more?, note}`: `tabs`, member by member in the order of `members`, each `{tab, browser, title, url,
   inFront?, pinned?}` with `tab` the group's id, `browser` the member's label, `inFront`
   the tab in front of that browser's window as it said, `pinned` the group's pin; at
   most 256 KiB of tabs, the rest counted in `more`; `browsers`, every member, offline
   ones too, `{browser, member, online, tabs?, more?, notReadable?, error?}`, where
   `error` says why it lists none (not online, busy, it did not answer within 15
-  seconds, its answer was no list); `note` where calls without `tab` go. A member's
+  seconds, its answer was no list); `note` where calls without `tab` go ("Calls without a
+  tab argument go to the pinned tab <id> in the browser “<label>” (pinned), wherever the
+  user is." or "Nothing is pinned: calls without a tab argument go to the tab in front
+  (inFront) of the browser “<label>”, the browser whose window had the focus last."),
+  and that when the user names a tab or browser to work in, the AI app passes that
+  tab's id as `tab` with every call. A member's
   answer is checked like any answer (tab ids of the browser's form, titles cut at 200
   characters, addresses at 2048, at most 100 tabs).
 - `use_tab` with `<member>:<tab>` goes to that member as in rule 1. When the member's
   result is not an error (it pins only a tab it may read), the relay sets the group's
-  pin to that member and tab, switches the group to mode `pinned` (also from `front`:
-  an explicit request does not fail on a setting the AI app cannot see) and sends
-  `group` to every member.
+  pin to that member and tab (replacing a pin in another member) and sends `group` to
+  every member.
 
 The relay waits for the member as for a page that is not open (`TAB_MCP_PAGE_WAIT_S`,
 at most 64 requests per group, the relay's session cap in all), then answers:
@@ -373,24 +375,26 @@ number JavaScript cannot hold, such as an integer above 2^53, stays as it was wr
 A body of a shape it does not expect passes unchanged. In an event stream only the event with the request's response is
 rewritten; the other events, comments and keep-alives pass as they came.
 
-**The mode, the pin and the focus.** One setting per group, the same in every panel:
+**The pin and the focus.** One pin per group, the same in every panel (owner,
+2026-11-28): a tab is pinned, in one of the browsers, or nothing is and calls without
+`tab` go to the tab in front. Working in a particular browser is the AI app's, per
+conversation: it passes a `tab` id from `list_tabs` with every call.
+
 
 | Type | Dir | Fields | Meaning |
 |---|---|---|---|
-| `group.mode` | T→R | `mode` | `front` or `pinned` (anything else is `bad_message`). Any member sets it; `front` drops the pin; `pinned` keeps none until a call or `group.pin` pins. The relay keeps the mode in its token store (it survives a restart); a store failure is `error` `store_unavailable` with `for: "group.mode"`, the mode unchanged. Every member gets `group`. |
-| `group.pin` | T→R | `tab` | Pin a tab of this browser for the group: its own tab id, 1 to 15 digits (else `bad_message`). Sent by "Work here" in a panel and by the member that pins the tab in front at a call in mode `pinned`. Switches the group to `pinned`; every member gets `group`. |
-| `focus` | T→R | none | A window of this browser gained the focus: no URL, no title, no tab. A member sends it in mode `front` only (and once after it connects, if one of its windows has the focus); in mode `pinned` the relay ignores it and learns nothing of the user's switching. The relay stamps it with its own clock. It does not count against the control budget: 20, then two a second per session, past that it is dropped (logged once as `group.focus_limited`), never an error or a close. |
+| `group.pin` | T→R | `tab` | Pin a tab of this browser for the group: its own tab id, 1 to 15 digits (else `bad_message`). Sent by the panel's "Pin" and "Pin this tab instead". Replaces the group's pin, in whichever member it was; every member gets `group`. |
+| `group.unpin` | T→R | none | Unpin the group's tab, in whichever member it is (the panel's "Pinned"): calls without `tab` go to the tab in front again. Any member sends it; with nothing pinned it changes nothing. Every member gets `group`. |
+| `focus` | T→R | none | A window of this browser gained the focus: no URL, no title, no tab. A member sends it only while nothing is pinned (and once after it connects or the pin goes, if one of its windows has the focus); while a tab is pinned the relay ignores it and learns nothing of the user's switching. The relay stamps it with its own clock. It does not count against the control budget: 20, then two a second per session, past that it is dropped (logged once as `group.focus_limited`), never an error or a close. |
 | `group.grant.revoke` | T→R | `grantId` | Disconnect an AI app from the whole group: any member revokes any of the group's grants. Its tokens stop working at once, its requests in flight on every member end (`-31009`, as for a page grant), and every member gets `group` without it. A grant that is not the group's: `error` `unknown_id` with `for` and `grantId`; a store failure: `store_unavailable` the same way. |
 
 The `group` message carries the state:
 
-- `mode`: `front` or `pinned`, from the store when the group's first member connects
-  (`front` if none was ever set).
-- `pin`: in mode `pinned`, once there is one, `{member, tab}` with the browser's own tab
-  id. The relay keeps it in memory: a relay that restarts forgets it, and the next call
-  pins again. The pinned member sends calls without `tab` to that tab; every other
+- `pin`: while a tab is pinned, `{member, tab}` with the browser's own tab id. The relay
+  keeps it in memory, nothing of it in the token store: a relay that restarts forgets
+  it, and calls go to the tab in front until a tab is pinned again. The pinned member sends calls without `tab` to that tab; every other
   member gets none of them while the pin is there.
-- `focus`: in mode `front`, the member calls without `tab` go to now (rule 3, the
+- `focus`: while nothing is pinned, the member calls without `tab` go to now (rule 3, the
   fallback included); sent again when it changes.
 - `grants`: the AI apps connected to the whole group, as `session.grants` lists a page's:
   `{grantId, client: {id, name, host}, createdAt}`, oldest first. A group grant that
@@ -615,7 +619,7 @@ read.
 An `unknown_id` or `store_unavailable` that answers a `grant.revoke`, `grants.revokeAll`
 or `identity.logout` names that message in `for` (relays from the third 0.10 release on), and the
 grant of a `grant.revoke` in `grantId`. One that answers a `signin.out`, `member.rename`
-or `member.remove` ([Browser sign-in](#browser-sign-in)), or a `group.mode`, `group.pin`
+or `member.remove` ([Browser sign-in](#browser-sign-in)), or a `group.pin`, `group.unpin`
 or `group.grant.revoke` ([Group grants](#group-grants)), names it in `for` too, the
 member of `member.rename` and `member.remove` in `member`, and the grant of
 `group.grant.revoke` in `grantId`:
@@ -639,7 +643,7 @@ first 0.16 release and older, which ignore them).
 | `too_large` | relay | A message exceeded `maxMessageBytes`; the relay answers the AI app with 502. The relay refuses it by its length, without parsing it; the error's `id` is taken from the start of the message (send `type` and `id` first). A frame over four times the largest `maxMessageBytes` of any site closes the socket with 1009 instead. |
 | `rate_limited` | relay | The tab sent more control messages than its budget: every message except `pong` and `http.response*` counts, 30 at once, then 2 a second per session. Followed by close 4008. A page sends a handful of these when its dialog opens or its user signs in. |
 | `identity_refused` | relay | An `identity` assertion was refused (bad signature, type, issuer, audience, expiry, a reused `jti`), or `identity`/`identity.logout` came on a site without identity binding. |
-| `store_unavailable` | relay | A `grant.revoke`, `grants.revokeAll`, `identity.logout`, `signin.out`, `member.rename`, `member.remove`, `group.mode` or `group.grant.revoke` failed because the relay's token store failed (for `identity.logout` the binding and the requests in flight end anyway). Nothing was wrong with the message; the session stays, and the tab may send it again later. Relays up to 0.9 answered `bad_message`. |
+| `store_unavailable` | relay | A `grant.revoke`, `grants.revokeAll`, `identity.logout`, `signin.out`, `member.rename`, `member.remove` or `group.grant.revoke` failed because the relay's token store failed (for `identity.logout` the binding and the requests in flight end anyway). Nothing was wrong with the message; the session stays, and the tab may send it again later. Relays up to 0.9 answered `bad_message`. |
 | `app_not_allowed` | relay | The relay's configuration does not let the page's origin serve the app named in `hello.app.id`: the app is reserved for other origins, or the origin's site lists other apps ([`sites[].apps`](configuration.md#sites)). Followed by close 1008, before a session exists. The library reports it as `policy` and does not reconnect by itself. |
 
 Failures of an MCP request inside the tab are not protocol errors: the tab answers with

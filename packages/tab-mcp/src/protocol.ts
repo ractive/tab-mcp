@@ -162,11 +162,11 @@ export interface GroupMember {
 	signedInAt: string;
 }
 /**
- * Where a group's calls go without a `tab` argument (DEC-232): the tab in
- * front of the browser whose window had the focus last, or a pinned tab.
+ * The group's pinned tab (DEC-232): a member and the id of a tab in it, as
+ * its `list_tabs` gives it. Calls without a `tab` argument go to it; with
+ * nothing pinned, to the tab in front of the browser whose window had the
+ * focus last.
  */
-export type GroupMode = "front" | "pinned";
-/** The group's pinned tab: a member and the id of a tab in it, as its `list_tabs` gives it. */
 export interface GroupPin {
 	member: string;
 	tab: string;
@@ -182,12 +182,10 @@ export interface GroupMessage {
 	maxMembers: number;
 	/** Every member, oldest first, this browser included. */
 	members: GroupMember[];
-	/** Where calls without a `tab` argument go (DEC-232). */
-	mode: GroupMode;
-	/** Mode `pinned`: the pinned tab, once there is one. */
+	/** The pinned tab, while one is: calls without a `tab` argument go to it (DEC-232). */
 	pin?: GroupPin;
 	/**
-	 * Mode `front`: the member calls without `tab` go to now (its window had
+	 * Nothing pinned: the member calls without `tab` go to now (its window had
 	 * the focus last, or it is the one online longest ago … see protocol.md).
 	 */
 	focus?: string;
@@ -280,7 +278,7 @@ export type ErrorAnswers =
 	| "signin.out"
 	| "member.rename"
 	| "member.remove"
-	| "group.mode"
+	| "group.unpin"
 	| "group.pin"
 	| "group.grant.revoke";
 export type RelayMessage =
@@ -358,23 +356,22 @@ export interface MemberRemoveMessage {
 	type: "member.remove";
 	member: string;
 }
-/** Set the group's mode (DEC-232); every member then gets `group`. */
-export interface GroupModeMessage {
-	type: "group.mode";
-	mode: GroupMode;
-}
-/** Pin a tab of this browser for the group ("Work here", or the first call in mode `pinned`). */
+/** Pin a tab of this browser for the group (the user's "Pin"); every member then gets `group`. */
 export interface GroupPinMessage {
 	type: "group.pin";
 	/** The tab's id as this browser's `list_tabs` gives it (decimal). */
 	tab: string;
+}
+/** Unpin the group's tab, in whichever browser it is (DEC-232); every member then gets `group`. */
+export interface GroupUnpinMessage {
+	type: "group.unpin";
 }
 /** Disconnect one AI app from the whole group. */
 export interface GroupGrantRevokeMessage {
 	type: "group.grant.revoke";
 	grantId: string;
 }
-/** A window of this browser gained the focus (mode `front` only); no URL, no title. */
+/** A window of this browser gained the focus (while nothing is pinned); no URL, no title. */
 export interface FocusMessage {
 	type: "focus";
 }
@@ -447,7 +444,7 @@ export type TabMessage =
 	| SignInOutMessage
 	| MemberRenameMessage
 	| MemberRemoveMessage
-	| GroupModeMessage
+	| GroupUnpinMessage
 	| GroupPinMessage
 	| GroupGrantRevokeMessage
 	| FocusMessage
@@ -528,7 +525,7 @@ const SIGN_IN_TYPES: ReadonlySet<string> = new Set([
 	"signin.out",
 	"member.rename",
 	"member.remove",
-	"group.mode",
+	"group.unpin",
 	"group.pin",
 	"group.grant.revoke",
 	"focus",
@@ -664,13 +661,8 @@ export function parseTabMessage(
 			if (!isId(member)) return bad("member.remove.member missing");
 			return { ok: true, message: { type, member } };
 		}
-		case "group.mode": {
-			const mode = v["mode"];
-			if (mode !== "front" && mode !== "pinned") {
-				return bad('group.mode.mode must be "front" or "pinned"');
-			}
-			return { ok: true, message: { type, mode } };
-		}
+		case "group.unpin":
+			return { ok: true, message: { type } };
 		case "group.pin": {
 			const tab = v["tab"];
 			if (typeof tab !== "string" || !TAB_ID.test(tab)) {

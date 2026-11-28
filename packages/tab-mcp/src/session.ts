@@ -513,15 +513,15 @@ export class TabSession {
 				);
 				return;
 			}
-			case "group.mode":
 			case "group.pin":
+			case "group.unpin":
 			case "group.grant.revoke": {
 				// Parsed as such only while `signInOffered` (DEC-232).
 				const signIn = this.#host.signIn;
 				if (signIn === undefined) return;
 				await this.#serialSignIn(() =>
-					msg.type === "group.mode"
-						? signIn.setMode(this, msg.mode)
+					msg.type === "group.unpin"
+						? signIn.unpin(this)
 						: msg.type === "group.pin"
 							? signIn.pinHere(this, msg.tab)
 							: signIn.revokeGroupGrant(this, msg.grantId),

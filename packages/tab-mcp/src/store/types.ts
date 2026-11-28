@@ -72,9 +72,6 @@ export interface TokenRecord {
 	group?: string;
 }
 
-/** Where a group's calls go without a `tab` argument (DEC-232). */
-export type GroupMode = "front" | "pinned";
-
 /** One connected AI app of an address. */
 export interface GrantSummary {
 	grantId: string;
@@ -171,8 +168,8 @@ export interface TokenStore {
 	 */
 	claimNonce?(key: string, expiresAt: number, now: number): Promise<boolean>;
 	/**
-	 * Optional, all seven or none (DEC-231, DEC-232): the bindings of
-	 * signed-in browsers, and their groups' modes (below). A relay that lets browsers sign in (`signIn`) refuses to start
+	 * Optional, all five or none (DEC-231): the bindings of signed-in
+	 * browsers. A relay that lets browsers sign in (`signIn`) refuses to start
 	 * with a store that lacks them. Bindings with `expiresAt <= now` count as
 	 * absent everywhere; `deleteExpired` should drop them.
 	 *
@@ -204,16 +201,6 @@ export interface TokenStore {
 	): Promise<boolean>;
 	/** Delete one binding; returns it (live or not), or `undefined` if there was none. */
 	deleteBinding?(selector: BindingSelector): Promise<BindingRecord | undefined>;
-	/**
-	 * A group's mode (DEC-232): where its calls go without a `tab`
-	 * argument, as a member last set it; `undefined` if none set one (the
-	 * relay then takes `front`). Part of the binding methods: all seven or
-	 * none. `deleteExpired` should drop the mode of a group without a live
-	 * binding.
-	 */
-	getGroupMode?(group: string): Promise<GroupMode | undefined>;
-	/** Set a group's mode, replacing the one before. */
-	setGroupMode?(group: string, mode: GroupMode): Promise<void>;
 	/** Release resources (database handles). Optional. */
 	close?(): Promise<void>;
 }

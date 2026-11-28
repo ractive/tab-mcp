@@ -4,7 +4,6 @@ import type {
 	BindingRecord,
 	BindingSelector,
 	GrantSummary,
-	GroupMode,
 	RevokeOptions,
 	RevokeSelector,
 	TokenKind,
@@ -22,7 +21,7 @@ const SCHEMA_VERSION = 8;
  * Version 6 added `app` (DEC-196): an older relay would drop it, and it
  * serves addresses that no longer exist. Version 7 added the `bindings`
  * table (DEC-231), which an older relay leaves alone. Version 8 added the
- * tokens' `group_key` and the `groups` table (DEC-232); it stays 6 (coordinator for the owner,
+ * tokens' `group_key` (DEC-232); it stays 6 (coordinator for the owner,
  * 2026-11-26): an older relay fails closed on a group grant (its address id
  * `group:<key>` is no page's, so "not open"), and one it refreshes loses
  * its group and then reaches no browser, so after a rollback group grants
@@ -208,15 +207,11 @@ export class SqliteTokenStore implements TokenStore {
 			this.#db.run(
 				"CREATE INDEX IF NOT EXISTS bindings_group ON bindings (group_key)",
 			);
-			// Version 8: group grants and groups' modes (DEC-232). Rows
-			// without a group stay page grants, as before.
+			// Version 8: group grants (DEC-232). Rows without a group stay
+			// page grants, as before.
 			if (!columns.some((c) => c.name === "group_key")) {
 				this.#db.run("ALTER TABLE tokens ADD COLUMN group_key TEXT");
 			}
-			this.#db.run(`CREATE TABLE IF NOT EXISTS groups (
-				group_key TEXT PRIMARY KEY,
-				mode TEXT NOT NULL CHECK (mode IN ('front', 'pinned'))
-			) STRICT`);
 			this.#db.run(`CREATE TABLE IF NOT EXISTS nonces (
 				key TEXT PRIMARY KEY,
 				expires_at INTEGER NOT NULL
@@ -364,9 +359,6 @@ export class SqliteTokenStore implements TokenStore {
 		this.#db
 			.query("DELETE FROM bindings WHERE expires_at <= $now")
 			.run({ now });
-		this.#db.run(
-			"DELETE FROM groups WHERE group_key NOT IN (SELECT group_key FROM bindings)",
-		);
 		return this.#db
 			.query("DELETE FROM tokens WHERE expires_at <= $now")
 			.run({ now }).changes;
@@ -480,22 +472,6 @@ export class SqliteTokenStore implements TokenStore {
 						.get({ group: selector.group, member_id: selector.memberId })
 		) as BindingRow | null;
 		return row === null ? undefined : toBinding(row);
-	}
-
-	async getGroupMode(group: string): Promise<GroupMode | undefined> {
-		const row = this.#db
-			.query("SELECT mode FROM groups WHERE group_key = $group")
-			.get({ group }) as { mode: GroupMode } | null;
-		return row?.mode;
-	}
-
-	async setGroupMode(group: string, mode: GroupMode): Promise<void> {
-		this.#db
-			.query(
-				`INSERT INTO groups (group_key, mode) VALUES ($group, $mode)
-				ON CONFLICT (group_key) DO UPDATE SET mode = excluded.mode`,
-			)
-			.run({ group, mode });
 	}
 
 	async close(): Promise<void> {

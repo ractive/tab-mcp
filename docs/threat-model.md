@@ -1213,13 +1213,14 @@ one, or the one whose window had the focus last, and `list_tabs` to every member
   panel, and any member can revoke it.
 - **A member is a man in the middle of the group's calls, never a caller.** A member's
   extension gets in clear text every call the relay sends it, with its arguments, and
-  answers it as it likes: a false answer, or none. It can steer calls to itself: set the
-  mode, pin a tab of its own (`group.pin`), or claim the focus in mode `front` (`focus`
-  is the member's own word; the relay only stamps it). It cannot make a call, read the
+  answers it as it likes: a false answer, or none. It can steer calls to itself: pin a
+  tab of its own (`group.pin`), unpin the group's tab (`group.unpin`), or claim the
+  focus while nothing is pinned (`focus` is the member's own word; the relay only
+  stamps it). It cannot make a call, read the
   tokens, see another member's tabs, its address id or the calls sent to it, or learn
   the AI app's arguments of a call that goes elsewhere. Every result names the member
-  that answered ("Answered by the browser “…”"), and every panel shows the mode, the pin
-  and the member calls go to, so the user and the model see a change. A member signed
+  that answered ("Answered by the browser “…”"), and every panel shows the pin and the
+  member calls go to, so the user and the model see a change. A member signed
   in with a taken-over account, or a Firefox extension that is not the tab-mcp browser
   extension (A16), is such a member.
 - **What the relay reads.** For a group grant the relay reads the JSON-RPC method, the
@@ -1228,16 +1229,17 @@ one, or the one whose window had the focus last, and `list_tabs` to every member
   response; it rewrites that `tab` value in the text and inserts a line naming the
   member, every other byte as it came. A page grant's
   requests and responses pass unchanged, byte for byte, as before.
-- **What the relay learns.** In mode "the tab in front" the relay learns when one of a
+- **What the relay learns.** While nothing is pinned the relay learns when one of a
   member's windows gains the focus (no address, no title, no tab) and stamps it with its
-  own clock; in mode "a pinned tab" members do not send it, and the relay ignores it.
-  The pin (a member and a tab id) is in memory only; the mode is in the token store.
+  own clock; while a tab is pinned members do not send it, and the relay ignores it.
+  The pin (a member and a tab id) is in memory only; nothing of it is in the token
+  store.
   `list_tabs` brings the titles and addresses of the tabs the extensions may read
   through the relay, as any tool result does (the relay operator sees every result,
   "Who sees what").
 - **No silent fallback.** A call whose `tab` or pin names a member that is offline, or
   no longer in the group, fails with that reason and asks the AI app to call `list_tabs`;
-  it never lands in another browser. Only mode "the tab in front" falls back to the
+  it never lands in another browser. Only a call with nothing pinned falls back to the
   member that came online last when the one used last is offline, and the result says
   so.
 - **Revocation.** Any member revokes any of the group's grants; it ends for the whole

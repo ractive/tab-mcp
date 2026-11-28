@@ -605,16 +605,16 @@ a binding, online or not (DEC-232).
 
 - A member is a man in the middle of the calls the relay sends it: it sees their
   arguments, answers as it likes, and can steer calls to itself (`group.pin`,
-  `group.mode`, `focus`, which is its own word stamped with the relay's clock); never a
+  `group.unpin`, `focus`, which is its own word stamped with the relay's clock); never a
   caller, never another member's tabs or calls. Every result names the member that
-  answered; every panel shows mode, pin and focus.
+  answered; every panel shows the pin and focus.
 - Whoever can sign in to the account (A16) connects an AI app without asking any browser;
   members see the grant and any member revokes it for the whole group.
 - The relay reads method, tool name, `tab` argument and the result of a group grant's
   requests (rewrites `tab`, adds the answered-by line); page grants pass byte for byte.
-  It learns focus changes only in mode "the tab in front".
+  It learns focus changes only while nothing is pinned.
 - A `tab` or pin naming an offline or removed member fails with the reason and the
-  `list_tabs` hint; only front mode falls back to the member online last, and says so.
+  `list_tabs` hint; only a call with nothing pinned falls back to the member online last, and says so.
 - Limits: fan-out to at most 16 members, 15 s each; 256 KiB of joined tabs; 64 waiting
   requests per group; `focus` 20, then 2/s per session, dropped past it.
 

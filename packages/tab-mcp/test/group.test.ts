@@ -223,7 +223,7 @@ class Member {
 				await new Promise<void>((resolve) => this.held.push(resolve));
 			}
 			if (name === "list_tabs") {
-				const value = { mode: "the tab in front", tabs: this.tabs, note: "x" };
+				const value = { tabs: this.tabs, note: "x" };
 				result = {
 					content: [{ type: "text", text: JSON.stringify(value) }],
 					structuredContent: value,
@@ -460,7 +460,7 @@ describe("routing a group grant's calls", () => {
 		expect(a.calls).toEqual([]);
 	});
 
-	test("mode 'the tab in front': the member whose window had the focus last; the members see which", async () => {
+	test("nothing pinned: the member whose window had the focus last; the members see which", async () => {
 		const ctx = start();
 		const a = await member(ctx, "work Chrome");
 		const b = await member(ctx, "Firefox");
@@ -471,7 +471,7 @@ describe("routing a group grant's calls", () => {
 		expect(b.calls.map((c) => c.name)).toEqual(["page_info"]);
 		a.tab.send({ type: "focus" });
 		const shown = await b.group((g) => g.focus === a.memberId);
-		expect(shown.mode).toBe("front");
+		expect(shown.pin).toBeUndefined();
 		const result = await call(ctx, token, "page_info");
 		expect(a.calls.map((c) => c.name)).toEqual(["page_info"]);
 		expect(lastText(result)).toBe(
@@ -575,10 +575,15 @@ describe("list_tabs and use_tab", () => {
 				inFront?: true;
 			}[];
 			browsers: { member: string; browser: string; online: boolean }[];
-			mode: string;
 			note: string;
 		};
-		expect(list.mode).toBe("the tab in front");
+		expect("mode" in list).toBe(false);
+		expect(list.note).toContain(
+			"Nothing is pinned: calls without a tab argument go to the tab in front (inFront) of the browser “Firefox”, the browser whose window had the focus last.",
+		);
+		expect(list.note).toContain(
+			"When the user names a tab or browser to work in, pass that tab's id as tab with every call.",
+		);
 		expect(list.tabs).toEqual([
 			{
 				tab: `${a.memberId}:1`,
@@ -656,7 +661,7 @@ describe("list_tabs and use_tab", () => {
 		);
 	});
 
-	test("use_tab pins the member's tab for the group and switches it to pinned; every member sees it; later calls go there", async () => {
+	test("use_tab pins the member's tab for the group; every member sees it; later calls go there; list_tabs marks it", async () => {
 		const ctx = start();
 		const a = await member(ctx, "work Chrome");
 		const b = await member(ctx, "Firefox");
@@ -668,18 +673,29 @@ describe("list_tabs and use_tab", () => {
 		expect(b.calls).toEqual([{ name: "use_tab", args: { tab: "5" } }]);
 		expect(lastText(result)).toContain("Firefox");
 		for (const m of [a, b]) {
-			const g = await m.group((x) => x.mode === "pinned");
+			const g = await m.group((x) => x.pin !== undefined);
 			expect(g.pin).toEqual({ member: b.memberId, tab: "5" });
 			expect(g.focus).toBeUndefined();
 		}
-		expect(await ctx.store.getGroupMode?.(group)).toBe("pinned");
-		// Focus is ignored in pinned mode; calls without tab go to the pin's member.
+		// Focus is ignored while a tab is pinned; calls without tab go to the pin's member.
 		a.tab.send({ type: "focus" });
 		await call(ctx, token, "page_info");
 		expect(b.calls.map((c) => c.name)).toEqual(["use_tab", "page_info"]);
 		// The member holds the pin: the relay does not add a tab argument.
 		expect(b.calls[1]?.args).toEqual({});
 		expect(a.calls).toEqual([]);
+		b.tabs.push({ tab: "5", title: "Shop", url: "https://shop.example/" });
+		const listed = await call(ctx, token, "list_tabs");
+		const list = listed.structuredContent as {
+			tabs: { tab: string; pinned?: true }[];
+			note: string;
+		};
+		expect(list.tabs).toEqual([
+			expect.objectContaining({ tab: `${b.memberId}:5`, pinned: true }),
+		]);
+		expect(list.note).toContain(
+			`Calls without a tab argument go to the pinned tab ${b.memberId}:5 in the browser “Firefox” (pinned), wherever the user is.`,
+		);
 	});
 
 	test("a use_tab the member refuses pins nothing", async () => {
@@ -691,7 +707,7 @@ describe("list_tabs and use_tab", () => {
 		});
 		expect(result.isError).toBe(true);
 		const quiet = await Promise.race([
-			a.group((g) => g.mode === "pinned").then(() => "pinned"),
+			a.group((g) => g.pin !== undefined).then(() => "pinned"),
 			Bun.sleep(150).then(() => "quiet"),
 		]);
 		expect(quiet).toBe("quiet");
@@ -703,7 +719,7 @@ describe("list_tabs and use_tab", () => {
 		const b = await member(ctx, "Firefox");
 		const token = await groupToken(ctx, await groupOf(ctx, a));
 		await call(ctx, token, "use_tab", { tab: `${b.memberId}:5` });
-		await a.group((g) => g.mode === "pinned");
+		await a.group((g) => g.pin !== undefined);
 		b.tab.close();
 		await a.group((g) =>
 			g.members.some((m) => m.id === b.memberId && !m.online),
@@ -720,42 +736,47 @@ describe("list_tabs and use_tab", () => {
 	});
 });
 
-describe("the group's mode and pin from the members", () => {
-	test("group.mode and group.pin from any member reach every member; front drops the pin; the mode is kept in the store", async () => {
+describe("the group's pin from the members", () => {
+	test("group.pin and group.unpin from any member reach every member; with nothing pinned calls follow the focus again", async () => {
 		const ctx = start();
 		const a = await member(ctx, "work Chrome");
 		const b = await member(ctx, "Firefox");
 		const group = await groupOf(ctx, a);
 		const token = await groupToken(ctx, group);
-		a.tab.send({ type: "group.mode", mode: "pinned" });
-		let g = await b.group((x) => x.mode === "pinned");
+		a.tab.send({ type: "focus" });
+		let g = await b.group((x) => x.focus === a.memberId);
 		expect(g.pin).toBeUndefined();
-		// Pinned without a pin: the call goes as in front mode, and the
-		// member pins its tab ("Work here", or its own first call).
+		// The user pins a tab of b ("Pin" in b's panel): calls go there.
 		b.tab.send({ type: "group.pin", tab: "8" });
 		g = await a.group((x) => x.pin !== undefined);
 		expect(g.pin).toEqual({ member: b.memberId, tab: "8" });
+		expect(g.focus).toBeUndefined();
 		await call(ctx, token, "page_info");
 		expect(b.calls).toHaveLength(1);
-		b.tab.send({ type: "group.mode", mode: "front" });
-		g = await a.group((x) => x.mode === "front");
+		expect(a.calls).toEqual([]);
+		// a unpins it for the whole group ("Pinned" in a's panel).
+		a.tab.send({ type: "group.unpin" });
+		g = await b.group((x) => x.pin === undefined);
+		expect(g.focus).toBe(a.memberId);
+		await call(ctx, token, "page_info");
+		expect(a.calls.map((c) => c.name)).toEqual(["page_info"]);
+		// Unpinning with nothing pinned changes nothing and is no error.
+		a.tab.send({ type: "group.unpin" });
+		g = await b.group();
 		expect(g.pin).toBeUndefined();
-		expect(await ctx.store.getGroupMode?.(group)).toBe("front");
 	});
 
-	test("the mode is read from the store when the group's first member comes (a relay that restarted); the pin is not kept", async () => {
+	test("a relay that restarted has no pin: calls go to the tab in front", async () => {
 		const ctx = start();
 		const key = accountKey("google", [
 			fakes.endpoints.googleIssuer ?? "",
 			"g-alice",
 		]);
-		await ctx.store.setGroupMode?.(key, "pinned");
 		const a = await member(ctx, "work Chrome");
 		expect(await groupOf(ctx, a)).toBe(key);
 		const g = await a.group();
-		expect(g.mode).toBe("pinned");
 		expect(g.pin).toBeUndefined();
-		expect(g.focus).toBeUndefined();
+		expect("mode" in g).toBe(false);
 		expect(g.grants).toEqual([]);
 	});
 
@@ -763,18 +784,25 @@ describe("the group's mode and pin from the members", () => {
 		const ctx = start();
 		const m = new Member(ctx, "x", []);
 		await m.tab.connect();
-		m.tab.send({ type: "group.mode", mode: "sideways" });
-		expect(((await m.tab.next("error")) as { code: string }).code).toBe(
-			"bad_message",
-		);
 		m.tab.send({ type: "group.pin", tab: "m_x:1" });
 		expect(((await m.tab.next("error")) as { code: string }).code).toBe(
 			"bad_message",
 		);
-		m.tab.send({ type: "group.mode", mode: "pinned" });
+		// The removed group.mode is an unknown type.
+		m.tab.send({ type: "group.mode", mode: "pinned", id: "m1" });
+		expect(await m.tab.next("error")).toMatchObject({
+			code: "unknown_type",
+			id: "m1",
+		});
+		m.tab.send({ type: "group.unpin" });
 		expect(await m.tab.next("error")).toMatchObject({
 			code: "unknown_id",
-			for: "group.mode",
+			for: "group.unpin",
+		});
+		m.tab.send({ type: "group.pin", tab: "1" });
+		expect(await m.tab.next("error")).toMatchObject({
+			code: "unknown_id",
+			for: "group.pin",
 		});
 		m.tab.send({ type: "group.grant.revoke", grantId: "g_x" });
 		expect(await m.tab.next("error")).toMatchObject({
@@ -801,7 +829,7 @@ describe("the group's grants", () => {
 		const b = await member(ctx, "Firefox");
 		const group = await groupOf(ctx, a);
 		const token = await groupToken(ctx, group, "g_group");
-		a.tab.send({ type: "group.mode", mode: "front" });
+		a.tab.send({ type: "group.unpin" });
 		for (const m of [a, b]) {
 			const g = await m.group((x) => x.grants.length === 1);
 			expect(g.grants[0]?.grantId).toBe("g_group");
@@ -898,7 +926,7 @@ describe("review of PR 258", () => {
 		expect((await a.group()).grants).toEqual([]);
 		ctx.store.failGroupGrants = false;
 		await groupToken(ctx, await groupOf(ctx, a), "g_kept");
-		a.tab.send({ type: "group.mode", mode: "front" });
+		a.tab.send({ type: "group.unpin" });
 		await a.group((g) => g.grants.length === 1);
 		ctx.store.failGroupGrants = true;
 		a.tab.send({ type: "member.rename", member: a.memberId, label: "Work" });
@@ -964,7 +992,7 @@ describe("backwards compatibility", () => {
 		const session = await old.tab.connect();
 		expect("signIn" in session).toBe(false);
 		old.tab.send({ type: "focus", id: "f1" });
-		old.tab.send({ type: "group.mode", mode: "pinned", id: "f2" });
+		old.tab.send({ type: "group.unpin", id: "f2" });
 		expect(await old.tab.next("error")).toMatchObject({
 			code: "unknown_type",
 			id: "f1",

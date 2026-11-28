@@ -330,11 +330,11 @@ TAB_MCP_SIGN_IN_GITHUB_CLIENT_SECRET=…
   user signs in there is connected to every browser signed in with that account (a group
   grant), and the relay sends each of its calls to one of them: the tab the AI app
   names, the pinned tab, or the tab in front of the browser used last
-  ([protocol](protocol.md#group-grants)). It needs nothing more to configure. The
-  group's mode (the tab in front, or a pinned tab) is kept in the token store (the SQLite
-  store's `groups` table and the tokens' `group_key`, schema 8; an older relay still
-  opens the file, and the group grants then stop until their AI apps sign in again);
-  the pin is kept in memory and is lost when the relay restarts.
+  ([protocol](protocol.md#group-grants)). It needs nothing more to configure. A group
+  grant is kept in the token store (the SQLite store's tokens' `group_key`, schema 8; an
+  older relay still opens the file, and the group grants then stop until their AI apps
+  sign in again); the group's pin is kept in memory and is lost when the relay restarts
+  (calls then go to the tab in front until a tab is pinned again).
 
 ## Open relay
 

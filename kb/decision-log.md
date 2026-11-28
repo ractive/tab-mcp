@@ -6106,8 +6106,8 @@ say, decided here; the conservative choice where the owner had not decided, mark
 - **The grant.** The token record gets `group` (the binding's group key) and the address
   id `group:<key>`, which no page can have (base32 has no colon). So `listGrants`,
   `revoke`, tombstones, reuse detection and `/revoke` need nothing new, and a store that
-  drops `group` fails closed (no page at that address). SQLite schema 8: `tokens.group_key`
-  and a `groups` table. `min_reader_version` stays 6 (coordinator for the owner,
+  drops `group` fails closed (no page at that address). SQLite schema 8: `tokens.group_key`.
+  `min_reader_version` stays 6 (coordinator for the owner,
   2026-11-26, review of PR 258; the first version raised it to 8): an older relay reading
   a group token sees the address id `group:<key>`, which no page has, and answers "not
   open"; a group grant it refreshes loses its group and then reaches no browser, also
@@ -6135,25 +6135,34 @@ say, decided here; the conservative choice where the owner had not decided, mark
   (403). Only the codes are read; the provider's text is never sent on or logged.
 - **Where a call goes.** `tab` `<member>:<tab>` first (the member taken off, also in an
   `mcp-param-tab` header); else the pin's member; else the member whose window had the
-  focus last, else the one that came online last, and the result says so. Mode pinned
-  without a pin routes like front; that member pins its own front tab and reports it
-  with `group.pin`. Tool name, `tab` and the result are all the relay reads.
+  focus last, else the one that came online last, and the result says so. Nothing pins
+  by itself. Tool name, `tab` and the result are all the relay reads.
 - **Who holds the pin** (the brief's preference). The relay tells the members the pin in
   `group` (`pin: {member, tab}`) and does not add `tab` to calls: the pinned member sends
   calls without `tab`, `page_<name>` tools included, to its pinned tab, and answers a
   closed pinned tab itself.
 - **`use_tab`** with `<member>:<tab>` pins for the group only once the member's result is
-  no error (the extension pins only a tab it may read), and switches the group to
-  pinned, also from front, as the plan says.
-- **Mode in the store, pin in memory.** The brief: "in memory is fine for the pin". The
-  mode is a member's deliberate setting, and a restart must not change where calls go,
-  so it is kept: two more optional store methods, `getGroupMode`/`setGroupMode`, part of
-  the binding set (all seven or none), conformance-tested. After a restart a pinned
-  group has no pin, and the next call pins the front tab of the browser used last.
+  no error (the extension pins only a tab it may read), replacing a pin in another
+  member.
+- **Pinned or not, no mode** (owner, 2026-11-28, after trying PR 255: the mode "the
+  tab in front" / "a pinned tab" next to "Work here" was confusing). The first version
+  had a group mode `front`/`pinned` kept in the store (`getGroupMode`/`setGroupMode`, a
+  `groups` table) and a `group.mode` message; they are gone, unreleased. A tab is
+  pinned, in one browser of the group, or nothing is and calls go to the tab in front of
+  the browser used last. `group.pin {tab}` pins a tab of the sending member (the panel's
+  "Pin" and "Pin this tab instead"), `group.unpin` (a message of its own rather than a
+  `group.pin` without a tab, so each message has one meaning) unpins for the whole
+  group, from any member. One pin per group stays (owner, 2026-11-28): one default for
+  calls without `tab`; working in a particular browser is per conversation, the AI app
+  passing a `tab` id from `list_tabs` with every call, which the joined list's note
+  says. The pin is in memory only (the brief: "in memory is fine for the pin"): after
+  a restart nothing is pinned and calls go to the tab in front; nothing of it is in the
+  token store, so the store's binding methods stay DEC-231's five.
 - **No silent fallback.** A `tab` or pin naming an offline member fails with the reason
   and the `list_tabs` hint after the usual wait for that member (`TAB_MCP_PAGE_WAIT_S`);
   a pin to a member removed from the group fails too (the pin is kept, not dropped:
-  dropping it would move calls without anyone choosing it). Only front mode falls back.
+  dropping it would move calls without anyone choosing it). Only a call with nothing
+  pinned falls back.
 - **Who answered.** A last text in a tool result's `content`, "Answered by the browser
   “<label>” (its tabs are <member>:<id> in list_tabs).", plus `_meta
   ["ch.ractive.tab-mcp/answeredBy"]` on every result (`tools/list` and `server/discover`
@@ -6161,11 +6170,11 @@ say, decided here; the conservative choice where the owner had not decided, mark
   member's, so an output schema holds. JSON-RPC errors pass unchanged. In a stream only
   the response's event is rewritten.
 - **`list_tabs`.** Fanned out to every online member with the AI app's grant, 15 s each
-  (below the keep-alive interval), joined as `{mode, tabs, browsers, more?, note}` with
+  (below the keep-alive interval), joined as `{tabs, browsers, more?, note}` with
   every member listed (offline, busy, no answer: `error`); the members' own `pinned`
   flags are replaced by the relay's pin, their `inFront` kept per browser; 100 tabs per
   member, 256 KiB of tabs in all. Fan-out is bounded by the group's 16 members.
-- **`focus`.** No fields, only from a signed-in member, ignored in pinned mode; stamped
+- **`focus`.** No fields, only from a signed-in member, ignored while a tab is pinned; stamped
   with a strictly increasing relay clock. Not counted against the control budget (a
   user switching windows fast must not get 4008): a budget of its own, 20, then two a
   second, dropped past it. `group.focus` names the member calls go to now, the fallback

@@ -1799,10 +1799,8 @@ function startRelay(
 		resent: boolean,
 	): Promise<GroupRoute | Response> {
 		let labels: Map<string, string>;
-		let routing: Awaited<ReturnType<BrowserSignIn["routing"]>>;
 		try {
 			labels = await sign.labels(g.group);
-			routing = await sign.routing(g.group);
 		} catch (error) {
 			logger.error("store.error", {
 				op: "listBindings",
@@ -1810,6 +1808,7 @@ function startRelay(
 			});
 			return g.refused("unavailable");
 		}
+		const routing = sign.routing(g.group);
 		const labelOf = (member: string) => labels.get(member) ?? "Browser";
 		let wanted: string | undefined;
 		let tab: string | undefined;
@@ -1830,7 +1829,7 @@ function startRelay(
 			wanted = parts.member;
 			tab = parts.tab;
 			offline = `The tab ${shown} is in ${browserName(labelOf(wanted))}, which is not online; nothing was done in another tab. ${LIST_TABS_HINT}`;
-		} else if (routing.mode === "pinned" && routing.pin !== undefined) {
+		} else if (routing.pin !== undefined) {
 			wanted = routing.pin.member;
 			if (!labels.has(wanted)) {
 				return groupAnswer(
@@ -1928,10 +1927,8 @@ function startRelay(
 			if (sessions.length === 0) return groupNotOpen(g);
 		}
 		let labels: Map<string, string>;
-		let routing: Awaited<ReturnType<BrowserSignIn["routing"]>>;
 		try {
 			labels = await sign.labels(g.group);
-			routing = await sign.routing(g.group);
 		} catch (error) {
 			logger.error("store.error", {
 				op: "listBindings",
@@ -1939,6 +1936,7 @@ function startRelay(
 			});
 			return g.refused("unavailable");
 		}
+		const routing = sign.routing(g.group);
 		if (revokedLately(g.auth)) return g.refused("invalid", "revoked");
 		const asked = await Promise.all(sessions.map((s) => askMember(g, s)));
 		const answers: MemberAnswer[] = [];
@@ -1953,10 +1951,7 @@ function startRelay(
 					: { member, label, online: true, ...asked[i] },
 			);
 		}
-		const target =
-			routing.mode === "pinned" && routing.pin !== undefined
-				? undefined
-				: sign.target(g.group);
+		const target = routing.pin !== undefined ? undefined : sign.target(g.group);
 		const joined = joinTabLists(
 			answers,
 			routing,

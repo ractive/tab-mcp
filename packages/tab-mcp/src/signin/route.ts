@@ -10,7 +10,7 @@
  */
 
 import type { RpcId } from "../exchange.ts";
-import type { GroupMode, GroupPin } from "../protocol.ts";
+import type { GroupPin } from "../protocol.ts";
 
 /** The `_meta` key of a group grant's results that names the member that answered. */
 export const ANSWERED_BY_META = "ch.ractive.tab-mcp/answeredBy";
@@ -602,7 +602,7 @@ export function memberTabs(
  */
 export function joinTabLists(
 	answers: MemberAnswer[],
-	routing: { mode: GroupMode; pin?: GroupPin },
+	routing: { pin?: GroupPin },
 	target: { member: string; label: string } | undefined,
 	budget: number,
 ): Json {
@@ -633,8 +633,7 @@ export function joinTabLists(
 				title: cut(String(t["title"]), MAX_TAB_TITLE),
 				url: cut(String(t["url"]), MAX_TAB_URL),
 				...(t["inFront"] === true ? { inFront: true as const } : {}),
-				...(routing.mode === "pinned" &&
-				routing.pin?.member === answer.member &&
+				...(routing.pin?.member === answer.member &&
 				routing.pin.tab === String(t["tab"])
 					? { pinned: true as const }
 					: {}),
@@ -658,21 +657,18 @@ export function joinTabLists(
 			? undefined
 			: answers.find((a) => a.member === routing.pin?.member)?.label;
 	const where =
-		routing.mode === "front"
-			? target === undefined
-				? "Calls without a tab argument go to the tab in front of the browser whose window had the focus last; none is online."
-				: `Calls without a tab argument go to the tab in front of ${browserName(target.label)} (inFront there), the browser whose window had the focus last.`
-			: routing.pin === undefined
-				? `Calls without a tab argument go to a pinned tab; none is pinned yet, so the next one pins the tab in front of ${target === undefined ? "the browser whose window had the focus last" : browserName(target.label)}.`
-				: `Calls without a tab argument go to the pinned tab ${groupTab(routing.pin.member, routing.pin.tab)} in ${browserName(pinLabel ?? "that was removed")} (pinned), wherever the user is.`;
+		routing.pin !== undefined
+			? `Calls without a tab argument go to the pinned tab ${groupTab(routing.pin.member, routing.pin.tab)} in ${browserName(pinLabel ?? "that was removed")} (pinned), wherever the user is.`
+			: target === undefined
+				? "Nothing is pinned: calls without a tab argument go to the tab in front of the browser whose window had the focus last; none is online."
+				: `Nothing is pinned: calls without a tab argument go to the tab in front (inFront) of ${browserName(target.label)}, the browser whose window had the focus last.`;
 	return {
-		mode: routing.mode === "front" ? "the tab in front" : "a pinned tab",
 		tabs,
 		browsers,
 		...(left > 0 ? { more: left } : {}),
 		note: [
 			where,
-			"These are the tabs of every browser signed in with the user's account in the tab-mcp browser extension: a tab id names the browser and the tab (<member>:<id>). Pass it as tab to page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward or reload to work in that tab without moving the pin, or call use_tab to pin it. After list_tabs, pass tab with every call: another conversation may pin another tab.",
+			"These are the tabs of every browser signed in with the user's account in the tab-mcp browser extension: a tab id names the browser and the tab (<member>:<id>). Pass it as tab to page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward or reload to work in that tab without moving the pin, or call use_tab to pin it. When the user names a tab or browser to work in, pass that tab's id as tab with every call. After list_tabs, pass tab with every call: another conversation may pin another tab.",
 			left > 0
 				? `${left} more tab${left === 1 ? " is" : "s are"} not listed: the list is full.`
 				: "",

@@ -298,7 +298,7 @@ test("DEC-231: a schema 6 file opens with a bindings table; its tokens stay as t
 	await again.close();
 });
 
-test("DEC-232: a schema 7 file gains the tokens' group and the groups' modes; its tokens stay page grants, and older relays may still open it", async () => {
+test("DEC-232: a schema 7 file gains the tokens' group; its tokens stay page grants, and older relays may still open it", async () => {
 	const path = join(dir, "v7.db");
 	const page = {
 		hash: "h7",
@@ -337,9 +337,6 @@ test("DEC-232: a schema 7 file gains the tokens' group and the groups' modes; it
 	};
 	expect(await store.put(grant)).toBe(true);
 	expect(await store.get("hg")).toEqual(grant);
-	expect(await store.getGroupMode("grp")).toBeUndefined();
-	await store.setGroupMode("grp", "pinned");
-	expect(await store.getGroupMode("grp")).toBe("pinned");
 	await store.close();
 	const db = new Database(path, { strict: true });
 	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });

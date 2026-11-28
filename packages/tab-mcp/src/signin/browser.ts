@@ -35,7 +35,6 @@ import { needsAdminApproval, OidcError } from "../oauth/oidc.ts";
 import {
 	type GrantInfo,
 	type GroupMessage,
-	type GroupMode,
 	type GroupPin,
 	SIGN_IN_CAPABILITY,
 	type SignInFailure,
@@ -112,8 +111,6 @@ type BindingMethods = Pick<
 	| "listBindings"
 	| "renameBinding"
 	| "deleteBinding"
-	| "getGroupMode"
-	| "setGroupMode"
 >;
 
 /** Test-only settings (`createTestRelay`). */
@@ -159,17 +156,14 @@ interface Flow {
 }
 
 /**
- * Where a group's calls go (DEC-232): its mode (kept in the store), its pin
- * (in memory: a relay that restarts forgets it, and the next call in mode
- * `pinned` pins again), and when each member last had the focus or came
- * online (the relay's own clock).
+ * Where a group's calls go (DEC-232): its pin, if a tab is pinned (in
+ * memory: a relay that restarts forgets it, and calls go to the tab in
+ * front until a tab is pinned again), and when each member last had the
+ * focus or came online (the relay's own clock).
  */
 interface GroupState {
-	mode: GroupMode;
-	/** The mode was read from the store (a failed read is tried again). */
-	loaded: boolean;
 	pin?: GroupPin;
-	/** Member id → when one of its windows last gained the focus (mode `front`). */
+	/** Member id → when one of its windows last gained the focus (while nothing is pinned). */
 	readonly focusAt: Map<string, number>;
 	/** Member id → when it last came online. */
 	readonly onlineAt: Map<string, number>;
@@ -382,8 +376,6 @@ export class BrowserSignIn {
 			this.#end(session, "removed");
 			return;
 		}
-		await this.#loadMode(member.group);
-		if (!session.ready || session.member !== member) return;
 		this.#join(session, member.group);
 		void this.#announce(member.group);
 	}
@@ -505,7 +497,7 @@ export class BrowserSignIn {
 			state.grantIds = grants.map((g) => g.grantId);
 		}
 		const focus =
-			state.mode === "front" ? this.target(group)?.member : undefined;
+			state.pin === undefined ? this.target(group)?.member : undefined;
 		state.shownFocus = focus;
 		for (const s of sessions) {
 			const member = s.member;
@@ -517,10 +509,7 @@ export class BrowserSignIn {
 				expiresAt: new Date(member.expiresAt).toISOString(),
 				maxMembers: MAX_MEMBERS,
 				members,
-				mode: state.mode,
-				...(state.mode === "pinned" && state.pin !== undefined
-					? { pin: { ...state.pin } }
-					: {}),
+				...(state.pin === undefined ? {} : { pin: { ...state.pin } }),
 				...(focus === undefined ? {} : { focus }),
 				grants,
 			};
@@ -535,8 +524,6 @@ export class BrowserSignIn {
 		let state = this.#groups.get(group);
 		if (state === undefined) {
 			state = {
-				mode: "front",
-				loaded: false,
 				focusAt: new Map(),
 				onlineAt: new Map(),
 				labels: new Map(),
@@ -553,23 +540,6 @@ export class BrowserSignIn {
 		}
 		this.#groups.set(group, state);
 		return state;
-	}
-
-	/** Read the group's mode from the store once; a failure leaves `front` and is tried again. */
-	async #loadMode(group: string): Promise<void> {
-		const state = this.#state(group);
-		if (state.loaded) return;
-		try {
-			const mode = await this.#host.store.getGroupMode(group);
-			if (state.loaded) return; // set meanwhile
-			state.loaded = true;
-			if (mode !== undefined) state.mode = mode;
-		} catch (error) {
-			this.#host.logger.error("store.error", {
-				op: "getGroupMode",
-				...errorFields(error),
-			});
-		}
 	}
 
 	/** The members of a group online now, oldest session first. */
@@ -596,13 +566,10 @@ export class BrowserSignIn {
 		return state.labels;
 	}
 
-	/** The group's mode and pin now (the mode read from the store first). */
-	async routing(group: string): Promise<{ mode: GroupMode; pin?: GroupPin }> {
-		await this.#loadMode(group);
-		const state = this.#state(group);
-		return state.mode === "pinned" && state.pin !== undefined
-			? { mode: state.mode, pin: { ...state.pin } }
-			: { mode: state.mode };
+	/** The group's pin now, if a tab is pinned. */
+	routing(group: string): { pin?: GroupPin } {
+		const pin = this.#state(group).pin;
+		return pin === undefined ? {} : { pin: { ...pin } };
 	}
 
 	/**
@@ -706,61 +673,41 @@ export class BrowserSignIn {
 	}
 
 	/**
-	 * Pin a member's tab for the group and switch it to mode `pinned`: an
-	 * AI app's `use_tab` that the member answered without an error, or the
-	 * member's own `group.pin`. Every member hears of it. The mode is saved;
-	 * if that fails, it holds in memory until the relay restarts.
+	 * Pin a member's tab for the group: an AI app's `use_tab` that the
+	 * member answered without an error, or the member's own `group.pin`.
+	 * Every member hears of it. The pin is held in memory only.
 	 */
 	async pin(group: string, member: string, tab: string): Promise<void> {
 		const state = this.#state(group);
-		const changed = state.mode !== "pinned";
-		state.mode = "pinned";
+		const wasPinned = state.pin !== undefined;
 		state.pin = { member, tab };
-		state.loaded = true;
-		if (changed) {
-			try {
-				await this.#host.store.setGroupMode(group, "pinned");
-			} catch (error) {
-				this.#host.logger.error("store.error", {
-					op: "setGroupMode",
-					...errorFields(error),
-				});
-			}
-		}
-		this.#host.logger.info("group.pinned", { modeChanged: changed });
+		this.#host.logger.info("group.pinned", { wasPinned });
 		await this.#announce(group);
 	}
 
-	/** `group.mode`: any member sets the mode; `front` drops the pin. */
-	async setMode(session: TabSession, mode: GroupMode): Promise<void> {
+	/**
+	 * `group.unpin`: any member unpins the group's tab, in whichever browser
+	 * it is; calls without `tab` then go to the tab in front again.
+	 */
+	async unpin(session: TabSession): Promise<void> {
 		const member = session.member;
-		const about = { type: "group.mode" as const, mode };
 		if (member === undefined) {
-			session.refused("unknown_id", "this browser is not signed in", about);
-			return;
-		}
-		try {
-			await this.#host.store.setGroupMode(member.group, mode);
-		} catch (error) {
-			this.#host.logger.error("store.error", {
-				op: "setGroupMode",
-				...errorFields(error),
+			session.refused("unknown_id", "this browser is not signed in", {
+				type: "group.unpin",
 			});
-			session.refused("store_unavailable", STORE_TEXT, about);
 			return;
 		}
 		const state = this.#state(member.group);
-		state.loaded = true;
-		state.mode = mode;
-		if (mode === "front") delete state.pin;
-		this.#host.logger.info("group.mode", {
+		const was = state.pin !== undefined;
+		delete state.pin;
+		this.#host.logger.info("group.unpinned", {
 			address: shortAddress(session.addressId ?? ""),
-			mode,
+			wasPinned: was,
 		});
 		await this.#announce(member.group);
 	}
 
-	/** `group.pin`: a member pins one of its own tabs ("Work here"). */
+	/** `group.pin`: a member pins one of its own tabs (the user's "Pin"). */
 	async pinHere(session: TabSession, tab: string): Promise<void> {
 		const member = session.member;
 		if (member === undefined) {
@@ -774,16 +721,16 @@ export class BrowserSignIn {
 	}
 
 	/**
-	 * `focus`: one of the member's windows gained the focus. Only in mode
-	 * `front` (members send it only then; in mode `pinned` the relay does
-	 * not want to know), stamped with the relay's clock. A change of the
-	 * member that calls go to is announced.
+	 * `focus`: one of the member's windows gained the focus. Only while
+	 * nothing is pinned (members send it only then; with a pin the relay
+	 * does not want to know), stamped with the relay's clock. A change of
+	 * the member that calls go to is announced.
 	 */
 	focus(session: TabSession): void {
 		const member = session.member;
 		if (member === undefined) return;
 		const state = this.#state(member.group);
-		if (state.mode !== "front") return;
+		if (state.pin !== undefined) return;
 		if (!this.#focusPerSession.take(session.sessionId)) return;
 		// The relay's clock, strictly increasing: two in one millisecond
 		// keep their order.
@@ -1441,8 +1388,6 @@ export class BrowserSignIn {
 			return true;
 		}
 		session.member = membership(record);
-		await this.#loadMode(record.group);
-		if (!session.ready || session.member?.group !== record.group) return true;
 		this.#join(session, record.group);
 		this.#host.logger.info("signin.bound", {
 			address: shortAddress(addressId),
