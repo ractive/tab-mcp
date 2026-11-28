@@ -438,8 +438,11 @@ async function navigation(
 	// The new page's page_<name> tools are offered before the answer.
 	await refresh().catch(() => {});
 	// The answer and those tools describe the same tab: the one AI apps
-	// work in.
-	if (!(await stillTarget(chrome, named, tab.id)))
+	// work in. A tab argument's tab is the call's whatever the navigation
+	// did: it need only be open (readAfter), and if the new page cost the
+	// extension its access (Firefox: a click counts for one page), the
+	// answer says that, not that AI apps work elsewhere.
+	if (named === undefined && !(await stillTarget(chrome, named, tab.id)))
 		return {
 			readable: false,
 			reason:

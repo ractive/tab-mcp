@@ -69,7 +69,7 @@ export type Listing = Omit<BridgeState, "tabId" | "documentId"> & {
  * The bridge's state as `webmcp_tools` answers it: the schemas in order
  * while they fit `MAX_LISTED_SCHEMAS`; a tool past that says where its
  * schema is instead (its `page_<name>` tool, or the arguments' check in
- * `webmcp_call`).
+ * `webmcp_call`; for another tab's tools only the latter).
  */
 export function listing(state: BridgeState): Listing {
 	let room = MAX_LISTED_SCHEMAS;
@@ -103,7 +103,11 @@ export function listing(state: BridgeState): Listing {
 			const { inputSchema: _, outputSchema: __, ...rest } = tool;
 			return {
 				...rest,
-				schemaLeftOut: `The schemas of this page's tools are too large to list together: see the inputSchema of ${tool.tool} in your tool list, or call webmcp_call (its error names what does not match).`,
+				// Another tab's tool has no page_<name> tool in the list.
+				schemaLeftOut:
+					tool.tool === undefined
+						? "The schemas of this page's tools are too large to list together: call webmcp_call with this tab (its error names what does not match)."
+						: `The schemas of this page's tools are too large to list together: see the inputSchema of ${tool.tool} in your tool list, or call webmcp_call (its error names what does not match).`,
 			};
 		}),
 	};

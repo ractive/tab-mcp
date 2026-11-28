@@ -67,6 +67,8 @@ function world(
 		shopTools?: PageTool[];
 		/** The user's answer to a question, after anything the test does then. */
 		confirm?: () => Promise<void>;
+		/** After a navigation step, before the tab is read again. */
+		afterGo?: (tabId: number) => void;
 	} = {},
 ) {
 	const tabs: FakeTab[] = [
@@ -132,6 +134,8 @@ function world(
 		};
 	};
 	const calls: { tabId: number; name: string }[] = [];
+	/** The tabs whose tools were read, in order. */
+	const reads: number[] = [];
 	const registered = new Map<string, ModelContextTool>();
 	const bridge = new PageToolBridge(
 		{
@@ -143,6 +147,7 @@ function world(
 		{
 			current: () => targets.forCall(),
 			list: async (tab) => {
+				reads.push(tab.id);
 				const t = open(tab.id);
 				if (t === undefined || !t.readable) throw noAccess(tab.url);
 				return {
@@ -196,6 +201,7 @@ function world(
 				history: async () => ({ length: 1 }),
 				go: async (tabId, step) => {
 					steps.push({ tabId, step });
+					more.afterGo?.(tabId);
 					return "complete";
 				},
 			},
@@ -215,6 +221,7 @@ function world(
 		bridge,
 		registered,
 		calls,
+		reads,
 		steps,
 		call,
 		changes: () => changes,
@@ -404,10 +411,11 @@ describe("the tab argument", () => {
 		expect(w.calls).toHaveLength(1);
 	});
 
-	test("webmcp_tools and webmcp_call reach another tab's tools; the page tools offered stay the target's", async () => {
+	test("webmcp_tools and webmcp_call reach another tab's tools, without its page_<name> tool and without reading the target's tools again; the page tools offered stay the target's", async () => {
 		const w = world({ pin: 1 });
 		await w.bridge.refresh();
 		expect([...w.registered.keys()]).toEqual(["page_search"]);
+		w.reads.length = 0;
 		const listed = (await w.call("webmcp_tools", { tab: "2" })) as {
 			tab: string;
 			tools: { name: string; tool?: string }[];
@@ -415,13 +423,24 @@ describe("the tab argument", () => {
 		// The tab as list_tabs names it and tab takes it: a string.
 		expect(listed.tab).toBe("2");
 		expect(listed).not.toHaveProperty("tabId");
+		// page_lookup would be the target's tool (it is not even offered):
+		// another tab's tools are named for webmcp_call alone.
 		expect(listed.tools.map((t) => [t.name, t.tool])).toEqual([
-			["lookup", "page_lookup"],
+			["lookup", undefined],
 		]);
-		expect(await w.call("webmcp_tools")).toMatchObject({ tab: "1" });
 		expect(await w.call("webmcp_call", { name: "lookup", tab: "2" })).toBe(
 			"done in 2",
 		);
+		// Only tab 2 was read: the target's tools not again (DEC-177).
+		expect(w.reads).toEqual([2, 2]);
+		expect(await w.call("webmcp_tools")).toMatchObject({ tab: "1" });
+		expect(w.reads).toEqual([2, 2, 1]);
+		// The target named by its id: its tools as offered, read again.
+		const own = (await w.call("webmcp_tools", { tab: "1" })) as {
+			tools: { tool?: string }[];
+		};
+		expect(own.tools.map((t) => t.tool)).toEqual(["page_search"]);
+		expect(w.reads).toEqual([2, 2, 1, 1]);
 		expect(w.calls).toEqual([{ tabId: 2, name: "lookup" }]);
 		// Not offered, and the target's own still are.
 		expect([...w.registered.keys()]).toEqual(["page_search"]);
@@ -491,6 +510,28 @@ describe("the tab argument", () => {
 		]);
 		expect(result.title).toBe("Docs");
 		expect(await w.stored()).toEqual({ pin: 1 });
+	});
+
+	test("a navigation of the tab named that costs the extension its access says why, not that AI apps work elsewhere", async () => {
+		let w: ReturnType<typeof world>;
+		w = world(
+			{ pin: 1 },
+			{
+				// Firefox: a click counts for one page; the new one is not readable.
+				afterGo: (id) => {
+					const t = w.tabs.find((x) => x.id === id);
+					if (t) t.readable = false;
+				},
+			},
+		);
+		const result = (await w.call("reload", { tab: "2" })) as {
+			readable: boolean;
+			reason?: string;
+		};
+		expect(w.steps).toEqual([{ tabId: 2, step: "reload" }]);
+		expect(result.readable).toBe(false);
+		expect(result.reason).not.toContain("another tab");
+		expect(result.reason).toBe(noAccess("").message);
 	});
 });
 

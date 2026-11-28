@@ -40,7 +40,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   tab and the pin stays. An id of a tab `list_tabs` would not list answers as an id of
   no tab, so a guessed id says nothing of a tab the AI app may not see. The
   `page_<name>` tools follow the tab AI apps work in. `webmcp_tools` names its tab as
-  `tab` (a string, as `list_tabs` gives it), no longer as `tabId` (a number).
+  `tab` (a string, as `list_tabs` gives it), no longer as `tabId` (a number); for another
+  tab than the one AI apps work in it names no `page_<name>` tool (those are the other
+  tab's) and reads that tab alone, not the offered tools again. A navigation of a tab
+  named by `tab` that costs the extension its access says so.
 - **Sign-in at the relay, and your browsers as one group** (DEC-233, with relay 0.14:
   DEC-231, DEC-232). Where the relay offers it, the panel has a card "Your browsers"
   with "Sign in with Google / Microsoft / GitHub" (only the providers the relay offers).
