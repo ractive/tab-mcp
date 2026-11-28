@@ -98,15 +98,20 @@ export type PanelCommand =
 	/** OK under the sign-in's notice. */
 	| { type: "dismiss-sign-in-notice" }
 	/**
-	 * "Pin" or "Pin this tab instead": pin tab `tabId`, the tab in front the
-	 * panel shows (DEC-230).
+	 * "Pin this tab" or "Pin this tab instead": pin tab `tabId`, the tab the
+	 * panel shows or the tab in front (DEC-230).
 	 */
 	| { type: "pin"; tabId: number }
 	/**
-	 * "Pinned", clicked: nothing pinned, calls go to the tab in front
+	 * "Unpin", clicked: nothing pinned, calls go to the tab in front
 	 * (DEC-230); signed in, also a pin in another browser of the group.
 	 */
-	| { type: "unpin" };
+	| { type: "unpin" }
+	/**
+	 * The pinned tab's title, clicked while another tab is in front: bring
+	 * the pinned tab, the one pinned then, to the front (DEC-230).
+	 */
+	| { type: "show-pinned" };
 
 /**
  * Where AI apps' calls go, as the panel shows it (DEC-230). The card shows
@@ -538,6 +543,8 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 				: undefined;
 		case "unpin":
 			return { type: "unpin" };
+		case "show-pinned":
+			return { type: "show-pinned" };
 		default:
 			return undefined;
 	}

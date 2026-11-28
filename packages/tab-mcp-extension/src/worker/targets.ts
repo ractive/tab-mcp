@@ -188,7 +188,7 @@ export class Targets {
 	}
 
 	/**
-	 * The panel's "Pinned", clicked: nothing pinned, calls go to the tab in
+	 * The panel's "Unpin", clicked: nothing pinned, calls go to the tab in
 	 * front; signed in, also a pin in another browser of the group.
 	 */
 	unpin(): Promise<void> {

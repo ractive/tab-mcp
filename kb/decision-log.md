@@ -5981,8 +5981,8 @@ next call); the panel speaks of pinning only, with one toggle.
 - **No mode, a pin or none:** either a tab is pinned, and calls without `tab` go there
   wherever the user is, or nothing is pinned, and they go to the tab in front (exactly
   the behaviour before). Nothing pins by itself: no call and no `page_<name>` call pins
-  a tab. The user pins with "Pin" or "Pin this tab instead" in the panel and unpins with
-  "Pinned"; an AI app pins with `use_tab` (DEC-229) and cannot unpin. A `page_<name>`
+  a tab. The user pins with "Pin this tab" or "Pin this tab instead" in the panel and
+  unpins with "Unpin"; an AI app pins with `use_tab` (DEC-229) and cannot unpin. A `page_<name>`
   tool offered from a tab that is not the pinned one does not run (another tab was
   pinned after it was offered).
 - **A pinned tab that was closed** (or moved out of a normal window) fails every call
@@ -6057,7 +6057,8 @@ next call); the panel speaks of pinning only, with one toggle.
   pinned, the pinned tab while one is (the tab `Targets.forCall()` gives, whose tools the
   bridge already offers as `page_<name>`), with its title, host, badges, the notices
   (cannot read the tab, no WebMCP, no tools) and its tools and switches. Its heading is
-  "AI apps work in", the pin toggle beside it on one line. A pinned tab that was closed:
+  "AI apps work in" (the owner kept it over "connected", which the panel uses for an AI
+  app's pairing), the pin toggle before the title. A pinned tab that was closed:
   "<title> (closed)" (the title the worker last showed; "The pinned tab (closed)" after
   the worker stopped), no tools, no badge. With a tab pinned and another in front, the
   card ends with "You are on <host, else title>." and, where `list_tabs` would list that
@@ -6065,19 +6066,37 @@ next call); the panel speaks of pinning only, with one toggle.
   unseen after it changed (a pin, an unpin, a tab switch with nothing pinned), the
   unavailable look after the same tab's list changed; a tab switch while a tab is
   pinned changes nothing in them.
-- **The toggle:** a button (`aria-pressed`) with a pin icon (inline SVG in the text's
-  colour, outlined or filled) and its words beside it, never in a tooltip alone: "Pin"
-  pins the tab shown, "Pinned" unpins; the words and the icon's shape say the state,
-  not a colour alone. "Pin" is unavailable (`aria-disabled`, the panel's unavailable
+- **The toggle** (owner, 2026-11-28 night, after trying it: "Pin" / "Pinned" beside the
+  heading read as a state and sat apart from the tab it pins): an icon button before the
+  card's title (`aria-pressed`, a pin as inline SVG in the text's colour, outlined while
+  nothing is pinned, filled while the tab is), named for the action, not the state, as
+  VS Code's and Chrome's extensions menu's pins are: "Pin this tab" or "Unpin", as its
+  accessible name and its tooltip (`title`, the panel's one tooltip). No words on it;
+  the line under the title says what the state means, "Follows the tab in front." or
+  "Stays when you switch tabs.", so nothing is said in the tooltip alone and the state
+  is never a colour alone. "Pin this tab" is unavailable (`aria-disabled`, the panel's unavailable
   look, no opacity, DEC-160) while the extension may not read the tab shown, whose
   reason the card already gives. What the toggle does is a line at the card's end
-  (`role="status"`, so a screen reader hears a pin or an unpin). "Pin" and "Pin this tab
-  instead" pin only the tab the panel offers (the worker checks the id against its own
+  (`role="status"`, so a screen reader hears a pin or an unpin). "Pin this tab" and "Pin
+  this tab instead" pin only the tab the panel offers (the worker checks the id against its own
   view), and like the switches they take no click for 750 ms after they came, the tab
   they would pin changed or they moved (ES 5); not after the user's own click turned
   the toggle on the same tab, which would flicker. The panel's commands are
-  `pin {tabId}` and `unpin`, checked as the others are. Settings has no such setting
-  any more.
+  `pin {tabId}`, `unpin` and `show-pinned`, checked as the others are. Settings has no
+  such setting any more.
+- **Which tab the notices mean** (owner, 2026-11-28 night): while the card shows a
+  pinned tab that is not in front, its notices say "The pinned tab …" ("The pinned tab
+  offers no WebMCP tools.", no WebMCP, WebMCP given late, built-in library), and where
+  the extension may not read it: "Go to the pinned tab and click the tab-mcp icon there,
+  …", since a click on the icon in the tab in front would not help; otherwise "This
+  page …" as before. One function (`cardSubject`) decides it.
+- **The title goes to the pinned tab** (owner, 2026-11-28 night): while a tab is pinned
+  and another is in front, the card's title is a button styled as a link (accessible
+  name "Go to the pinned tab", the title as its text). The panel sends `show-pinned`;
+  the worker brings the tab pinned then to the front and focuses its window
+  (`tabs.update`, `windows.update`, no permission, also in Firefox). Not a link while
+  nothing is pinned, while the pinned tab is closed, or with the pin in another
+  browser (DEC-233). No wait: it grants nothing.
 - **Pages with the client library** are told `whileInFront: false`: an AI app can reach
   a tab that is not in front whether or not one is pinned (a `tab` argument), so "while
   this tab is in front" would no longer be true. The client library is unchanged (it
@@ -6111,8 +6130,8 @@ had not decided, marked (open) where the owner may want otherwise.
   or unpin: …": the pin is the same in every browser of the group, and only the relay can
   change it. A call waits up to 2 s for the session's first `group` before it reads the
   pin.
-- **Saved at once, confirmed by the relay**: "Pin", "Pin this tab instead" and `use_tab`
-  send `group.pin`, "Pinned" sends `group.unpin` (also for a pin in another browser: it
+- **Saved at once, confirmed by the relay**: "Pin this tab", "Pin this tab instead" and
+  `use_tab` send `group.pin`, "Unpin" sends `group.unpin` (also for a pin in another browser: it
   unpins for the whole group), and the local record changes with them, so the next call
   goes where this one pinned; the relay's `group` that follows confirms it, or puts what
   it holds in its place.
@@ -6122,8 +6141,10 @@ had not decided, marked (open) where the owner may want otherwise.
   run. Calls with `tab` run as before. `list_tabs` here says calls go to a tab pinned in
   another browser.
 - **The card while the pin is in another browser** (owner-approved, 2026-11-28): headed
-  "AI apps work in" with "Pinned" pressed; "A tab in <label>" ("A tab in Chrome · work")
-  in place of the pinned tab's title. There is no title (coordinator, 2026-11-28, no
+  "AI apps work in"; "A tab in <label>" ("A tab in Chrome · work") in place of the
+  pinned tab's title, the pin button before it filled and pressed ("Unpin" unpins for
+  the whole group), no link to the tab (DEC-230's title link is for a tab of this
+  browser), and no notices about the tab (no tools are shown). There is no title (coordinator, 2026-11-28, no
   protocol change): the relay names the pinned tab by its id only, and by DEC-232 it
   carries no titles or addresses of tabs in its group messages, so none of another
   browser's tab reaches this one; carrying them would make the relay learn and keep the
@@ -6137,7 +6158,7 @@ had not decided, marked (open) where the owner may want otherwise.
   same in all your browsers."
 - **Focus**: only while nothing is pinned: on `windows.onFocusChanged` with a window
   (not `WINDOW_ID_NONE`), once per session after the first `group` if a window of this
-  browser has the focus, and when the pin goes (from this panel's "Pinned" or another
+  browser has the focus, and when the pin goes (from this panel's "Unpin" or another
   browser's) if one has it then (the brief named only the first two). Never while a tab
   is pinned.
 - **A browser that joined**: announced with a notice in the panel (OK dismisses it) and a
@@ -6209,3 +6230,19 @@ had not decided, marked (open) where the owner may want otherwise.
   pin-or-not change, which the unit tests cover), a rename, a
   removal, a sign-out. The unit tests cover the rest; a browser test follows once the
   relay is on main.
+
+## DEC-234: "This page offers no WebMCP tools" is a framed note (owner)
+
+2026-11-26. The owner asked for the hint to be more prominent. It was one muted 12 px
+line under the tab's badges, the same as the lines around it, and was easy to miss on a
+page that can be read but offers nothing.
+
+- `#no-tools` is now a note (`.tab-note`): a `--wash` fill with a 1 px `--edge` and the
+  notice's radius, its first sentence in bold `--ink`, then "page_info and the
+  navigation tools still work." muted and small. Every pair is in the contrast tables
+  already (`--ink`, `--ink-2` and `--edge` on `--wash`).
+- Not the warning notice of `#tab-access`: that one says the tab cannot be read and
+  gives the way out. A page without tools is not a fault, and the warning colours stay
+  for what needs doing.
+- `#no-webmcp` and `#late-webmcp` stay muted lines: they are longer explanations and
+  come with their own conditions.

@@ -21,9 +21,12 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   (and does not read the pinned tab's tools again). A pinned tab that was closed makes
   calls fail with that reason, never go elsewhere. The panel's "Tab in front" card is
   now "AI apps work in": it shows the tab calls go to, the pinned one while a tab is
-  pinned, with its tools and "Always allow" switches, and beside the heading a toggle
-  with a pin icon: "Pin" pins the tab shown, "Pinned" unpins. With a tab pinned and
-  another in front, the card ends with "You are on <host>" and "Pin this tab instead",
+  pinned, with its tools and "Always allow" switches, and before the title an icon
+  button with a pin, outlined or filled, named for what it does: "Pin this tab" pins the
+  tab shown, "Unpin" unpins; the line under the title says "Follows the tab in front." or
+  "Stays when you switch tabs.". With a tab pinned and another in front, the title goes
+  to the pinned tab ("Go to the pinned tab"), the card's notices say "The pinned tab …",
+  and the card ends with "You are on <host>" and "Pin this tab instead",
   which pins the tab in front in one click (both buttons wait 750 ms after they came,
   the tab changed or they moved, as the switches that allow something do). A question for a tab
   that is not in front says "In another tab" with its title. The pin lasts one browser
@@ -63,8 +66,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   ("Chrome on macOS"). The sign-in buttons wait 750 ms after they came or moved, as the
   other controls that grant something do.
 - **Where AI apps work, signed in**: one pin for the group, the same in every panel of
-  it (owner, 2026-11-28): "Pin", "Pin this tab instead" and `use_tab` pin for the group,
-  "Pinned" unpins in all its browsers. A tab pinned in another browser of the group runs
+  it (owner, 2026-11-28): "Pin this tab", "Pin this tab instead" and `use_tab` pin for
+  the group, "Unpin" unpins in all its browsers. A tab pinned in another browser of the group runs
   nothing here (a call without `tab` fails with that reason); the card then shows no tab
   of this browser, only "A tab in <browser>" ("A tab in Chrome · work": the relay carries
   no titles), no tools or switches, and "You are on <host>." with "Pin this tab instead". Signed in, a

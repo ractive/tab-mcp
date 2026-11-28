@@ -73,16 +73,22 @@ The panel's second card shows the tab AI apps work in, under the heading "AI app
 the tab in front while nothing is pinned, the pinned tab while one is, with its title,
 host, badges, notices (the extension may not read it, no WebMCP, no tools), tools and
 "Always allow" switches. So the tools and switches the card shows are always those of the
-tab AI apps' calls go to, never of a tab they do not work in. Beside the heading, a toggle
-with a pin icon and its words: "Pin" while nothing is pinned (it pins the tab shown;
-unavailable where the extension may not read that tab, whose reason the card already
-gives) and "Pinned", pressed, while a tab is pinned (a click unpins). The icon is outlined
-or filled and the words say the state, so it is never a colour alone. A pinned tab that
-was closed shows "<title> (closed)" and no tools; "Pinned" unpins it. With a tab pinned
-and another tab in front, the card ends with that tab ("You are on shop.example.", its
+tab AI apps' calls go to, never of a tab they do not work in. Before the title, an icon
+button with a pin, named for what a click does (its name and tooltip): "Pin this tab"
+while nothing is pinned (the pin outlined; unavailable where the extension may not read
+that tab, whose reason the card already gives) and "Unpin", pressed, while a tab is
+pinned (the pin filled). Under the title a line says what the state means, "Follows the
+tab in front." or "Stays when you switch tabs.", so the state is said in words, never in
+the tooltip or a colour alone. A pinned tab that was closed shows "<title> (closed)" and
+no tools; "Unpin" unpins it. With a tab pinned and another tab in front, the title is a
+link-styled button, "Go to the pinned tab", that brings the pinned tab to the front and
+focuses its window (`tabs.update`, `windows.update`, no permission); the card's notices
+then say "The pinned tab …" instead of "This page …" ("The pinned tab offers no WebMCP
+tools.", and where the extension may not read it, to go to the pinned tab and click the
+icon there); and the card ends with the tab in front ("You are on shop.example.", its
 host, else its title) and, if the extension may read it, "Pin this tab instead", which
-pins it in one click. Like the switches that allow something, "Pin" and "Pin this tab
-instead" take no click for 750 ms after they came, the tab they would pin changed or they
+pins it in one click. Like the switches that allow something, "Pin this tab" and "Pin
+this tab instead" take no click for 750 ms after they came, the tab they would pin changed or they
 moved; not after your own click turned the toggle on the same tab. The tool switches wait
 as before (DEC-228), keyed on the tab the card shows: unseen after it changed (a pin, an
 unpin, a tab switch with nothing pinned), in the unavailable look after its own list
@@ -460,15 +466,16 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   while this browser is signed in. They count as connected AI apps (the state line, the
   icon, and the pages with the tab-mcp library are told their names).
 - **Where calls go**, signed in: one pin for the group, the same in every panel (owner,
-  2026-11-28): a default for calls without `tab`. "Pin" and "Pin this tab instead" send
-  `group.pin`, "Pinned" sends `group.unpin` (in whichever browser the tab is), and every
+  2026-11-28): a default for calls without `tab`. "Pin this tab" and "Pin this tab instead"
+  send `group.pin`, "Unpin" sends `group.unpin` (in whichever browser the tab is), and every
   panel follows the relay's `group`; `use_tab` pins for the group too. The pin can be in
   another browser of the group: then a call without `tab` that reaches this browser runs
   nothing ("The pinned tab is in another of the user's browsers; …"), and the card "AI
   apps work in" shows no tab of this browser: "A tab in <browser>" ("A tab in Chrome ·
   work"; the relay names the tab by its id only and carries no titles, so no title
   reaches this browser), no tools or switches (only the browser that holds the tab shows
-  them), "Pinned" (a click unpins for the whole group), and "You are on
+  them), the pin button filled ("Unpin" unpins for the whole group), no link to the tab,
+  and "You are on
   <host>." with "Pin this tab instead", which moves the group's pin here. Signed in, a
   line under the card's title names the browser otherwise too ("This browser"; with
   nothing pinned and another browser used last, "Calls go to the tab in front of …").

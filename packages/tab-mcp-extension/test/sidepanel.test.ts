@@ -949,12 +949,16 @@ describe("where AI apps work (DEC-230)", () => {
 	};
 	const shop = { tabId: 5, name: "shop.example", canPin: true };
 
-	test("the card's heading is where AI apps work, the toggle beside it; the card shows that tab", async () => {
+	test("the card's heading is where AI apps work, the toggle before the title; the card shows that tab", async () => {
 		const panel = await openPanel();
 		panel.show(at({}));
 		expect(panel.$("#tab-heading")?.textContent).toBe("AI apps work in");
-		expect(panel.$(".target-head #pin")).not.toBeNull();
+		// The button first, then the title, on one line.
+		const line = panel.$(".tab-line");
+		expect(line?.firstElementChild?.id).toBe("pin");
+		expect(line?.lastElementChild?.id).toBe("tab-title");
 		expect(panel.$("#tab-title")?.textContent).toBe("Shop");
+		expect(panel.$("#go-pinned")?.hidden).toBe(true);
 		// Pinned elsewhere: the pinned tab, its host and tools, not the tab in front.
 		panel.show(pinnedDocs(shop));
 		expect(panel.$("#tab-title")?.textContent).toBe("Docs");
@@ -990,9 +994,11 @@ describe("where AI apps work (DEC-230)", () => {
 			}),
 		);
 		expect(panel.$("#tab-title")?.textContent).toBe("Docs (closed)");
+		// Closed: nothing to go to.
+		expect(panel.$("#go-pinned")?.hidden).toBe(true);
 		expect(panel.$("#tab-badges")?.textContent).toBe("");
 		expect(panel.$("#tools")?.children.length).toBe(0);
-		expect(panel.$("#pin-text")?.textContent).toBe("Pinned");
+		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Unpin");
 		expect(panel.$("#pin-note")?.textContent).toContain("was closed");
 		panel.later(WAIT_MS);
 		panel.take();
@@ -1000,22 +1006,97 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(panel.take()).toEqual([{ type: "unpin" }]);
 	});
 
-	test("the toggle: Pin, pressed it says Pinned, the icon filled; the words are there, not in a tooltip", async () => {
+	test("the toggle: an icon named for what it does (Pin this tab, Unpin), pressed while pinned; the line under the title says the state in words", async () => {
 		const panel = await openPanel();
 		const pin = () => panel.$<HTMLButtonElement>("#pin");
 		panel.show(at());
 		expect(pin()?.getAttribute("aria-pressed")).toBe("false");
-		expect(pin()?.textContent).toBe("Pin");
-		expect(pin()?.hasAttribute("title")).toBe(false);
+		expect(pin()?.textContent).toBe("");
+		expect(pin()?.getAttribute("aria-label")).toBe("Pin this tab");
+		expect(pin()?.title).toBe("Pin this tab");
 		expect(pin()?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
 			"true",
 		);
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Follows the tab in front.",
+		);
+		expect(pin()?.getAttribute("aria-describedby")).toBe("pin-state");
 		expect(panel.$("#pin-note")?.textContent).toContain("Nothing is pinned");
 		expect(panel.$("#pin-note")?.getAttribute("role")).toBe("status");
 		panel.show(at({ pinned: { tabId: 5 } }));
 		expect(pin()?.getAttribute("aria-pressed")).toBe("true");
-		expect(pin()?.textContent).toBe("Pinned");
+		expect(pin()?.getAttribute("aria-label")).toBe("Unpin");
+		expect(pin()?.title).toBe("Unpin");
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Stays when you switch tabs.",
+		);
 		expect(panel.$("#pin-note")?.textContent).toContain("until you unpin it");
+	});
+
+	test("the pinned tab's title, with another tab in front, goes to it; the notices then name the pinned tab, not this page", async () => {
+		const panel = await openPanel();
+		const go = () => panel.$<HTMLButtonElement>("#go-pinned");
+		const strong = () => panel.$("#no-tools strong")?.textContent;
+		// The tab in front: its notices say "This page".
+		const none = at({});
+		panel.show({
+			...none,
+			...(none.tab
+				? { tab: { ...none.tab, webmcp: { available: true, tools: 0 } } }
+				: {}),
+		} as PanelState);
+		expect(strong()).toBe("This page offers no WebMCP tools.");
+		// The pinned tab, with another in front: "The pinned tab".
+		panel.show(
+			pinnedDocs(shop, { tools: [], webmcp: { available: true, tools: 0 } }),
+		);
+		expect(go()?.hidden).toBe(false);
+		expect(go()?.textContent).toBe("Docs");
+		expect(go()?.getAttribute("aria-label")).toBe("Go to the pinned tab");
+		expect(panel.$("#tab-title")?.textContent).toBe("Docs");
+		expect(strong()).toBe("The pinned tab offers no WebMCP tools.");
+		panel.show(
+			pinnedDocs(shop, { tools: [], webmcp: { available: false, tools: 0 } }),
+		);
+		expect(panel.$("#no-webmcp")?.textContent).toStartWith(
+			"The pinned tab has no WebMCP.",
+		);
+		panel.show(
+			pinnedDocs(shop, {
+				tools: [],
+				webmcp: { available: true, tools: 0, late: true },
+			}),
+		);
+		expect(panel.$("#late-webmcp")?.textContent).toContain(
+			"tab-mcp gave the pinned tab WebMCP",
+		);
+		expect(panel.$("#late-webmcp")?.textContent).toContain(
+			"then reload the pinned tab.",
+		);
+		// It may not read the pinned tab: the click is there.
+		panel.show(
+			pinnedDocs(shop, {
+				tools: [],
+				webmcp: undefined,
+				noAccess: "no-grant",
+			}),
+		);
+		expect(panel.$("#tab-access")?.textContent).toBe(
+			"Go to the pinned tab and click the tab-mcp icon there, in Chrome's toolbar or puzzle-piece menu, to let it read it.",
+		);
+		expect(panel.$("#tab-access img")).not.toBeNull();
+		panel.take();
+		go()?.click();
+		expect(panel.take()).toEqual([{ type: "show-pinned" }]);
+		// The pinned tab in front: "This page" again, and nothing to go to.
+		panel.show(
+			pinnedDocs(undefined, {
+				tools: [],
+				webmcp: { available: true, tools: 0 },
+			}),
+		);
+		expect(go()?.hidden).toBe(true);
+		expect(strong()).toBe("This page offers no WebMCP tools.");
 	});
 
 	test("Pin waits after it came or the tab changed, then pins the tab shown; Pinned unpins at once, on the same tab Pin does not wait again", async () => {
@@ -1055,7 +1136,7 @@ describe("where AI apps work (DEC-230)", () => {
 		panel.show(unreadable({}));
 		panel.later(WAIT_MS);
 		expect(disabled(pin())).toBe("true");
-		expect(pin()?.textContent).toBe("Pin");
+		expect(pin()?.getAttribute("aria-label")).toBe("Pin this tab");
 		panel.take();
 		pin()?.click();
 		expect(panel.take()).toEqual([]);
@@ -1093,7 +1174,7 @@ describe("where AI apps work (DEC-230)", () => {
 			),
 		);
 		expect(instead()?.hidden).toBe(false);
-		expect(panel.$("#pin-text")?.textContent).toBe("Pinned");
+		expect(panel.$("#pin")?.getAttribute("aria-pressed")).toBe("true");
 	});
 
 	test("a tab pinned elsewhere: the tools' switches are the pinned tab's, and wait as after a tab switch when the shown tab changes", async () => {
@@ -1429,8 +1510,16 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#tab-title")?.textContent).toBe("A tab in Chrome · work");
 		// The title names the browser: no second line for it.
 		expect(panel.$("#tab-browser")?.hidden).toBe(true);
+		// The button before it, filled: Unpin unpins for the group.
+		expect(panel.$(".tab-line")?.firstElementChild?.id).toBe("pin");
 		expect(panel.$("#pin")?.getAttribute("aria-pressed")).toBe("true");
-		expect(panel.$("#pin-text")?.textContent).toBe("Pinned");
+		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Unpin");
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Stays when you switch tabs.",
+		);
+		// No link: the tab is in another browser.
+		expect(panel.$("#go-pinned")?.hidden).toBe(true);
+		expect(panel.$("#tab-title")?.textContent).toBe("A tab in Chrome · work");
 		// No tools, switches, badges or access of this browser's tabs.
 		expect(panel.$("#tab-badges")?.children.length).toBe(0);
 		expect(panel.$("#tools-head")?.hidden).toBe(true);
@@ -1442,7 +1531,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		);
 		expect(panel.$("#pin-instead")?.hidden).toBe(false);
 		expect(panel.$("#pin-note")?.textContent).toContain(
-			"Pinned unpins it in all your browsers.",
+			"Unpin unpins it in all your browsers.",
 		);
 		panel.show({
 			...signedIn(),
@@ -1458,7 +1547,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			target: { browser: { label: "Chrome on macOS", self: true } },
 		});
 		expect(panel.$("#tab-browser")?.textContent).toBe("This browser");
-		expect(panel.$("#pin-text")?.textContent).toBe("Pin");
+		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Pin this tab");
 		expect(panel.$("#pin-note")?.textContent).toContain(
 			"The pin is the same in all your browsers.",
 		);

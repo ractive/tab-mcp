@@ -1087,6 +1087,9 @@ export class Connection {
 			case "dismiss-sign-in-notice":
 				this.#signIn.dismissNotice();
 				return;
+			case "show-pinned":
+				await this.#showPinned();
+				return;
 			case "pin": {
 				// Only the tab the panels offer to pin now ("Pin": the tab
 				// shown, nothing pinned; "Pin this tab instead": the tab in
@@ -1109,6 +1112,22 @@ export class Connection {
 				return;
 			}
 		}
+	}
+
+	/**
+	 * The card's title, clicked while a tab is pinned and another is in
+	 * front: the pinned tab comes to the front and its window gets the
+	 * focus (`tabs.update` and `windows.update` need no permission). Only the
+	 * tab pinned now, and only while it is open; nothing else is named by the
+	 * panel, so an old click cannot bring another tab.
+	 */
+	async #showPinned(): Promise<void> {
+		const { pin } = await this.#targets.setting();
+		if (pin === undefined) return;
+		const tab = await chrome.tabs.get(pin).catch(() => undefined);
+		if (tab?.id === undefined) return;
+		await chrome.tabs.update(tab.id, { active: true });
+		await chrome.windows.update(tab.windowId, { focused: true });
 	}
 
 	/**

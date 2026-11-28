@@ -17,7 +17,7 @@
 	/* Text; meta and placeholders */
 	--ink: #1b2130;
 	--ink-2: #535c6e;
-	/* Lines: separators (decoration only); boundaries of buttons, fields, switches */
+	/* Lines: separators (decoration only); boundaries of buttons, fields, switches, and the tab's note (DEC-234) */
 	--rule: #dedad0;
 	--edge: #7b8291;
 	/* Action */
@@ -511,6 +511,22 @@ input:is([type="text"], [type="url"]) {
 	color: var(--ink);
 }
 
+/*
+ * The tab can be read and offers no tools: a note on a wash, framed so it is not
+ * missed, but in ink, not the warning's colours: nothing is wrong (DEC-234).
+ */
+.tab-note {
+	padding: 10px var(--s3);
+	border: 1px solid var(--edge);
+	border-radius: var(--r-card);
+	background: var(--wash);
+	color: var(--ink);
+}
+
+.tab-note p + p {
+	margin-top: var(--s1);
+}
+
 /* The extension's own icon in the line that asks for a click on it. */
 .inline-icon {
 	width: 16px;
@@ -990,21 +1006,28 @@ button.copy {
 }
 
 /*
- * Where AI apps work (DEC-230). The card's heading names it, with the pin
- * toggle beside it on one line (it does not wrap, so a change of its words
- * moves nothing below). The card's last part, under a rule, so that its
- * changes move nothing that allows something: what the toggle does, and
- * with a tab pinned the tab the user is on, with "Pin this tab instead".
+ * Where AI apps work (DEC-230). The card's title with the pin button before
+ * it, on one line; the button is an icon of fixed size, so pinning moves
+ * nothing below. The card's last part, under a rule, so that its changes
+ * move nothing that allows something: what the button does, and with a tab
+ * pinned the tab the user is on, with "Pin this tab instead".
  */
-.target-head {
+.tab-line {
 	display: flex;
-	align-items: center;
-	justify-content: space-between;
+	align-items: flex-start;
 	gap: var(--s2);
 }
 
-.target-head h2 {
+.tab-line .tab-title {
 	min-width: 0;
+	padding-top: 3px;
+	overflow-wrap: anywhere;
+}
+
+/* The pinned tab's title, while another tab is in front: it goes there. */
+button.tab-title-link {
+	min-height: 0;
+	font-weight: 600;
 }
 
 .target {
@@ -1029,16 +1052,18 @@ button.copy {
 }
 
 /*
- * The pin toggle: its icon in the text's colour, outlined for "Pin" and
- * filled for "Pinned", with the words beside it, so the state is never a
- * colour alone.
+ * The pin toggle: an icon in the text's colour, outlined while nothing is
+ * pinned and filled while the tab is, so the state is never a colour alone;
+ * the line under the title says it in words.
  */
 button.pin {
 	display: inline-flex;
 	flex: none;
 	align-items: center;
-	gap: var(--s1);
-	white-space: nowrap;
+	justify-content: center;
+	width: 26px;
+	min-height: 26px;
+	padding: 0;
 }
 
 .pin-icon {
