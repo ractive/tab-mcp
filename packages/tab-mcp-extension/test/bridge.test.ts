@@ -1166,6 +1166,12 @@ describe("PageToolBridge", () => {
 		expect(listed.tools[1]?.inputSchema).toBeDefined();
 		expect(listed.tools[1]).not.toHaveProperty("outputSchema");
 		expect(listed.tools[1]).not.toHaveProperty("schemaLeftOut");
+		// Another tab's tools (no page_<name> tool): left out, webmcp_call says.
+		const { tool: _, ...other } = tool("c", MAX_LISTED_SCHEMAS + 1, 10);
+		const otherListed = listing({ available: true, tools: [other] });
+		expect(otherListed.tools[0]?.schemaLeftOut).toBe(
+			"The schemas of this page's tools are too large to list together: call webmcp_call with this tab (its error names what does not match).",
+		);
 	});
 
 	test("a read that caught the tab between two pages reads once more by itself (back/forward cache)", async () => {

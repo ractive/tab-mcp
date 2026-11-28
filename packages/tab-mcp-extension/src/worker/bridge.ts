@@ -709,12 +709,16 @@ export class PageToolBridge {
 
 	/**
 	 * The state of `tab` as `webmcp_tools` lists it, read again now. For the
-	 * tab whose tools are offered, the bridge's own state; for another tab
-	 * (a `tab` argument's), a read of its own that offers nothing.
+	 * tab AI apps work in, the bridge's own state, read again; for another
+	 * tab (a `tab` argument's), a read of its own that offers nothing (its
+	 * tools have no `page_<name>` tool), without reading the target's tools
+	 * again: every read is a moment for Chromium issue 585631961 (DEC-177).
 	 */
 	async stateOf(tab: TargetTab): Promise<BridgeState> {
-		await this.refresh();
-		if (this.#state.tabId === tab.id) return this.#state;
+		if (await this.#isTarget(tab)) {
+			await this.refresh();
+			if (this.#state.tabId === tab.id) return this.#state;
+		}
 		try {
 			return (await this.#readOther(tab)).state;
 		} catch (error) {
@@ -744,8 +748,10 @@ export class PageToolBridge {
 		named = false,
 	): Promise<unknown> {
 		// A page that does not answer is given up by the read itself; the AI
-		// app's cancel ends the wait too.
-		await Promise.race([this.refresh(), abortedWith(options.signal)]);
+		// app's cancel ends the wait too. Only the target's tools are read
+		// again (DEC-177); another tab's are read for this call below.
+		if (tab === undefined || (await this.#isTarget(tab)))
+			await Promise.race([this.refresh(), abortedWith(options.signal)]);
 		let callable: Callable | undefined;
 		let state: BridgeState;
 		let now: () => Promise<Callable | undefined>;
@@ -931,9 +937,25 @@ export class PageToolBridge {
 		return tools;
 	}
 
-	/** The tools of `tab`, a tab whose tools are not offered, for one call. */
+	/**
+	 * Whether `tab` is the tab AI apps work in now, or the bridge has read
+	 * no tab yet: then its tools are read again before a listing or a call.
+	 */
+	async #isTarget(tab: TargetTab): Promise<boolean> {
+		if (this.#state.tabId === undefined) return true;
+		try {
+			return (await this.#chrome.current()).id === tab.id;
+		} catch {
+			return false;
+		}
+	}
+
+	/**
+	 * The tools of `tab`, a tab whose tools are not offered, for one call:
+	 * listed without a `page_<name>` tool, which would be another tab's.
+	 */
 	async #readOther(tab: TargetTab): Promise<Made> {
-		const made = this.#make(tab, await this.#list(tab));
+		const made = this.#make(tab, await this.#list(tab), false);
 		this.#otherCompiled = made.compiled;
 		return made;
 	}
@@ -983,9 +1005,11 @@ export class PageToolBridge {
 	/**
 	 * What the bridge offers of the tools `tools` of the page in `tab`: the
 	 * listing, the tools to register, the callables; the schemas compiled
-	 * once per tool as offered (`#compiled` is only read here).
+	 * once per tool as offered (`#compiled` is only read here). `asOffered`:
+	 * the tab's tools become `page_<name>` tools; for another tab's (read
+	 * for one call) the listing names none.
 	 */
-	#make(tab: TargetTab, tools: PageTools): Made {
+	#make(tab: TargetTab, tools: PageTools, asOffered = true): Made {
 		const offered: Offered[] = [];
 		const wanted: { name: string; key: string; tool: ModelContextTool }[] = [];
 		const callable = new Map<string, Callable>();
@@ -1051,7 +1075,7 @@ export class PageToolBridge {
 				continue;
 			}
 			const { schema, validator } = made;
-			entry.tool = name;
+			if (asOffered) entry.tool = name;
 			entry.inputSchema = schema;
 			const output = outputSchemaOf(pageTool.outputSchema);
 			if (output !== undefined) entry.outputSchema = output;
