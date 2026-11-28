@@ -17,7 +17,7 @@
 	/* Text; meta and placeholders */
 	--ink: #1b2130;
 	--ink-2: #535c6e;
-	/* Lines: separators (decoration only); boundaries of buttons, fields, switches */
+	/* Lines: separators (decoration only); boundaries of buttons, fields, switches, and the tab's note (DEC-234) */
 	--rule: #dedad0;
 	--edge: #7b8291;
 	/* Action */
