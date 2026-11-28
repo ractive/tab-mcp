@@ -110,13 +110,13 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 			},
 		);
 		await step(
-			"list_tabs names the page's tab, in front, not the panel's; page_info reaches it by its id (DEC-230)",
+			"list_tabs names the page's tab, in front, not the panel's; page_info and webmcp_tools reach it by its id (DEC-230)",
 			async () => {
 				const listed = (await call(stack, "list_tabs")).structuredContent as {
-					mode: string;
 					tabs: { tab: string; url: string; inFront?: true }[];
+					note: string;
 				};
-				expect(listed.mode).toBe("the tab in front");
+				expect(listed.note).toStartWith("Nothing is pinned");
 				const page = listed.tabs.find(
 					(t) => t.url === `${stack.site}/webmcp.html`,
 				);
@@ -128,6 +128,9 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 				expect(result.structuredContent).toMatchObject({
 					url: `${stack.site}/webmcp.html`,
 				});
+				// webmcp_tools names the tab as list_tabs does: a string.
+				const tools = await call(stack, "webmcp_tools", { tab: page?.tab });
+				expect(tools.structuredContent).toMatchObject({ tab: page?.tab });
 			},
 		);
 		await step(

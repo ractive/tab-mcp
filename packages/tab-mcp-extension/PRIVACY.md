@@ -103,10 +103,9 @@ pinned tab's id alone in the browser's session storage, as said below):
   changes;
 - the tools the user allowed to run without asking, per site: the site's origin and the
   tool names;
-- where AI apps' calls go ("the tab in front" or "a pinned tab") and, in the second
-  case, the browser's id of the pinned tab (a number, nothing of its page), kept in the
-  browser's session storage (`storage.session`), which the browser empties when it
-  starts again;
+- while a tab is pinned (where AI apps' calls go), the browser's id of that tab (a
+  number, nothing of its page), kept in the browser's session storage
+  (`storage.session`), which the browser empties when it starts again;
 - with "Fill in the code for me" on, the relay it is on for; when it went off because the
   user took the relay's site away in the browser's settings, that relay instead, for the
   panel's note;

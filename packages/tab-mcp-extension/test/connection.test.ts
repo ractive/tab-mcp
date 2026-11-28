@@ -43,10 +43,18 @@ interface Fake {
 	pageCalls: string[];
 	/** `chrome.storage.session`: the pinned tab (DEC-230). */
 	session: Map<string, unknown>;
+	/** Tabs closed: `tabs.get` finds no tab of these ids. */
+	closed?: Set<number>;
 	/** How often the page's tools were read (`webmcp-list`). */
 	lists?: number;
 	/** More tabs than the one of `SITE` (`tabs.query` lists them after it). */
-	moreTabs?: { id: number; url?: string; active: boolean; windowId: number }[];
+	moreTabs?: {
+		id: number;
+		url?: string;
+		title?: string;
+		active: boolean;
+		windowId: number;
+	}[];
 	/** The `extension-state` messages sent, by tab id. */
 	states?: [number, unknown][];
 	/** Each page call's vouch and the state that came with it. */
@@ -100,7 +108,11 @@ function fakeChrome(fake: Fake) {
 		},
 		tabs: {
 			query: async () => [tab, ...(fake.moreTabs ?? [])],
-			get: async () => ({ ...tab, status: "complete" }),
+			get: async (id: number) => {
+				if (fake.closed?.has(id)) throw new Error(`No tab with id: ${id}.`);
+				const more = fake.moreTabs?.find((t) => t.id === id);
+				return { ...(more ?? tab), status: "complete" };
+			},
 			sendMessage: async (
 				tabId: number,
 				request: {
@@ -633,38 +645,45 @@ describe("the panel's commands", () => {
 });
 
 describe("where AI apps work, in the worker (DEC-230)", () => {
-	test("the panel's state says it; Work here pins the tab the panel shows, only that one; the setting back to the tab in front drops the pin", async () => {
-		const { c, kv, fake } = await connection({
+	test("the panel's state says it; Pin pins the tab the panel shows, only that one; Pinned unpins; a closed pinned tab keeps its title", async () => {
+		const { c, fake } = await connection({
 			tools: [pageTool("look", true)],
 		});
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
 		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
-		expect(panel.state()?.target).toEqual({ mode: "front" });
+		expect(panel.state()?.target).toEqual({});
 		// A tab the panel no longer shows: nothing is pinned.
-		receive({ type: "work-here", tabId: 7 });
+		receive({ type: "pin", tabId: 7 });
 		await Bun.sleep(20);
-		expect(kv.data.get("aiTarget")).toBeUndefined();
-		receive({ type: "work-here", tabId: 1 });
+		expect(fake.session.has("pinnedTab")).toBe(false);
+		receive({ type: "pin", tabId: 1 });
 		await until(
 			() => panel.state()?.target?.pinned !== undefined,
 			"the pin shown",
 		);
-		expect(kv.data.get("aiTarget")).toEqual({ mode: "pinned" });
 		expect(fake.session.get("pinnedTab")).toBe(1);
 		expect(panel.state()?.target).toEqual({
-			mode: "pinned",
 			pinned: { tabId: 1, title: "Shop" },
 		});
-		receive({ type: "set-target-mode", mode: "front" });
+		receive({ type: "unpin" });
 		await until(
-			() => panel.state()?.target?.mode === "front",
-			"the tab in front shown",
+			() => panel.state()?.target?.pinned === undefined,
+			"nothing pinned shown",
 		);
-		expect(kv.data.get("aiTarget")).toEqual({ mode: "front" });
-		receive({ type: "set-target-mode", mode: "pinned" });
-		await until(() => panel.state()?.target?.mode === "pinned", "pinned");
-		expect(panel.state()?.target).toEqual({ mode: "pinned" });
+		expect(fake.session.has("pinnedTab")).toBe(false);
+		// Pinned again, then closed: its title stays, with closed.
+		receive({ type: "pin", tabId: 1 });
+		await until(() => panel.state()?.target?.pinned !== undefined, "pinned");
+		fake.closed = new Set([1]);
+		c.tabClosed(1);
+		await until(
+			() => panel.state()?.target?.pinned?.closed === true,
+			"closed shown",
+		);
+		expect(panel.state()?.target).toEqual({
+			pinned: { tabId: 1, title: "Shop", closed: true },
+		});
 	});
 
 	test("with a tab pinned, a tab switch or a window's focus does not read the pinned tab's tools again; its own load does (DEC-177)", async () => {
@@ -693,7 +712,9 @@ describe("where AI apps work, in the worker (DEC-230)", () => {
 		const { c, fake } = await connection({
 			tools: [pageTool("place_order", false)],
 		});
-		fake.moreTabs = [{ id: 2, url: `${SITE}/`, active: false, windowId: 1 }];
+		fake.moreTabs = [
+			{ id: 2, url: `${SITE}/`, title: "Shop", active: false, windowId: 1 },
+		];
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
 		const running = callTool("webmcp_call", {
@@ -727,8 +748,9 @@ describe("where AI apps work, in the worker (DEC-230)", () => {
 				windowId: 1,
 			},
 		];
-		expect(await callTool("list_tabs")).toMatchObject({
-			mode: "the tab in front",
+		const listed = await callTool("list_tabs");
+		expect(listed).not.toHaveProperty("mode");
+		expect(listed).toMatchObject({
 			tabs: [{ tab: "1", title: "Shop", url: `${SITE}/`, inFront: true }],
 			notReadable: 1,
 		});
@@ -737,8 +759,18 @@ describe("where AI apps work, in the worker (DEC-230)", () => {
 			pinned: true,
 			title: "Shop",
 		});
-		expect(kv.data.get("aiTarget")).toEqual({ mode: "pinned" });
 		expect(fake.session.get("pinnedTab")).toBe(1);
+		// The tab it may not read, by a guessed id: as an id of no tab, its
+		// browser's reason not said (DEC-230).
+		await expect(callTool("page_info", { tab: "2" })).rejects.toThrow(
+			"No tab 2 is open: it was closed, or the id is not one list_tabs gave.",
+		);
+		await expect(callTool("use_tab", { tab: "2" })).rejects.toThrow(
+			"No tab 2 is open",
+		);
+		expect(fake.session.get("pinnedTab")).toBe(1);
+		// Nothing was kept in IndexedDB of it.
+		expect(JSON.stringify([...kv.data])).not.toContain("pinned");
 	});
 });
 

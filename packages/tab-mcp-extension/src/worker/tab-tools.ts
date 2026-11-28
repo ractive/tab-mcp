@@ -15,7 +15,7 @@ import type { ModelContextTool } from "@ractive-ch/tab-mcp-client";
 import { PANEL, PRODUCT } from "../browser.ts";
 import type { PageInfo } from "../messages.ts";
 import { mayList, type TargetTab } from "../tabs.ts";
-import { type TargetSetting, type Targets, tabArgument } from "./targets.ts";
+import { type Targets, tabArgument } from "./targets.ts";
 import { TAB_ARGUMENT } from "./tools.ts";
 
 /** `list_tabs` names at most this many tabs; past that it counts them. */
@@ -43,14 +43,12 @@ export interface ListedTab {
 	url: string;
 	/** The tab in front of the user's browser window. */
 	inFront?: true;
-	/** The pinned tab (mode "a pinned tab"). */
+	/** The pinned tab. */
 	pinned?: true;
 }
 
 /** What `list_tabs` answers. */
 export interface TabList {
-	/** Where calls without a `tab` argument go. */
-	mode: "the tab in front" | "a pinned tab";
 	tabs: ListedTab[];
 	/** Tabs the extension may read beyond `MAX_LISTED_TABS`. */
 	more?: number;
@@ -64,13 +62,10 @@ const cut = (text: string, max: number) =>
 
 /** Where a call without `tab` goes, as `list_tabs` says it. */
 function whereCallsGo(
-	setting: TargetSetting,
 	pin: "none" | "listed" | "closed" | "not-readable",
 ): string {
-	if (setting.mode === "front")
-		return "Calls without a tab argument go to the tab in front of the user's browser window (inFront).";
 	if (pin === "none")
-		return "Calls without a tab argument go to a pinned tab; none is pinned yet, so the next one pins the tab in front.";
+		return "Nothing is pinned: calls without a tab argument go to the tab in front (inFront).";
 	if (pin === "closed")
 		return "Calls without a tab argument go to the pinned tab, which was closed: they fail until use_tab pins another tab.";
 	if (pin === "not-readable")
@@ -98,7 +93,7 @@ export function tabTools(
 					chrome.front().catch(() => undefined),
 				]);
 				const readable = all.filter((tab) => mayList(tab.url));
-				const pin = setting.mode === "pinned" ? setting.pin : undefined;
+				const { pin } = setting;
 				const pinState =
 					pin === undefined
 						? "none"
@@ -119,12 +114,11 @@ export function tabTools(
 				const more = readable.length - listed.length;
 				const notReadable = all.length - readable.length;
 				return {
-					mode: setting.mode === "front" ? "the tab in front" : "a pinned tab",
 					tabs: listed,
 					...(more > 0 ? { more } : {}),
 					...(notReadable > 0 ? { notReadable } : {}),
 					note: [
-						whereCallsGo(setting, pinState),
+						whereCallsGo(pinState),
 						notReadable > 0
 							? `${notReadable} more tab${notReadable === 1 ? " is" : "s are"} open that the ${PRODUCT} may not read (no click on its icon there and no access to all sites, or a browser page); they are not listed, and you cannot use them.`
 							: "",
@@ -141,7 +135,7 @@ export function tabTools(
 		{
 			name: "use_tab",
 			title: "Work in a tab",
-			description: `Pins a tab from list_tabs: calls without a tab argument go to it from now on, wherever the user is, until another tab is pinned (use_tab, or the user in the ${PANEL}). If the user had AI apps work in the tab in front, this changes that setting to a pinned tab; the ${PANEL} shows it. The page_<name> tools become that tab's. Only a tab the ${PRODUCT} may read can be pinned. Returns the tab's page_info. The pin is shared by every conversation: keep passing tab with your calls.`,
+			description: `Pins a tab from list_tabs: calls without a tab argument go to it from now on, wherever the user is, until another tab is pinned (use_tab, or the user in the ${PANEL}) or the user unpins it there; the ${PANEL} shows the pin. The page_<name> tools become that tab's. Only a tab the ${PRODUCT} may read can be pinned. Returns the tab's page_info. The pin is shared by every conversation: keep passing tab with your calls.`,
 			inputSchema: {
 				type: "object",
 				properties: {
@@ -161,7 +155,8 @@ export function tabTools(
 				untrustedContentHint: true,
 			},
 			async execute(args) {
-				const tab = await targets.peek(String(args["tab"]));
+				// A tab list_tabs would not list fails as an id that names none.
+				const tab = await targets.forCall(String(args["tab"]));
 				// Only a tab the extension may read now: this throws
 				// page_info's message.
 				const page = await chrome.page(tab);
@@ -172,7 +167,7 @@ export function tabTools(
 					tab: tabArgument(tab.id),
 					pinned: true,
 					...page,
-					note: "Calls without a tab argument now go to this tab, wherever the user is, until another one is pinned.",
+					note: "Calls without a tab argument now go to this tab, wherever the user is, until another one is pinned or the user unpins it.",
 				};
 			},
 		},

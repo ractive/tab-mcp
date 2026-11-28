@@ -40,6 +40,7 @@ import {
 } from "../src/worker/bridge.ts";
 import {
 	createTools,
+	type Listing,
 	listing,
 	MAX_LISTED_SCHEMAS,
 	OWN_TOOL_NAMES,
@@ -986,7 +987,7 @@ describe("PageToolBridge", () => {
 			},
 			() => bridge,
 		).find((t) => t.name === "webmcp_tools");
-		const state = (await listed?.execute({}, options())) as typeof bridge.state;
+		const state = (await listed?.execute({}, options())) as Listing;
 		const offered = {
 			type: "object",
 			properties: {
@@ -1006,7 +1007,9 @@ describe("PageToolBridge", () => {
 		expect(state.tools.find((t) => t.name === "odd")).not.toHaveProperty(
 			"inputSchema",
 		);
-		expect(state.tabId).toBe(1);
+		// The tab as list_tabs names it and tab takes it (DEC-230).
+		expect(state.tab).toBe("1");
+		expect(state).not.toHaveProperty("tabId");
 	});
 
 	test("a page's outputSchema is shown in webmcp_tools, not declared on page_<name> (WM 3, DEC-144)", async () => {

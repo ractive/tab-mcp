@@ -539,9 +539,8 @@ export interface BridgeOptions {
 	timeoutMs?: number;
 	/**
 	 * Before a `page_<name>` tool's call: whether tab `tabId`, which the
-	 * tool was offered from, is still the tab calls go to (in mode "a pinned
-	 * tab" without a pin, it pins it: the first call pins). Without it,
-	 * always.
+	 * tool was offered from, is still the tab calls go to (with a tab
+	 * pinned, only that one). Without it, always.
 	 */
 	callIn?: (tabId: number) => Promise<boolean>;
 	/** How long after a read that caught the tab between two pages it reads once more. */

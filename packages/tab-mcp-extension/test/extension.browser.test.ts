@@ -1433,15 +1433,16 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		const other = await stack.browser.newPage(`${OTHER}/plain.html`);
 		await other.activate();
 		const listed = (await call(stack, "list_tabs")).structuredContent as {
-			mode: string;
 			tabs: { tab: string; url: string; inFront?: true }[];
+			note: string;
 		};
-		expect(listed.mode).toBe("the tab in front");
+		expect(listed.note).toStartWith("Nothing is pinned");
 		const shop = listed.tabs.find((t) => t.url === `${SITE}/webmcp.html`);
 		const plain = listed.tabs.find((t) => t.url === `${OTHER}/plain.html`);
 		expect(plain?.inFront).toBe(true);
 		if (shop === undefined) throw new Error("the shop's tab is not listed");
-		// use_tab pins it and switches the setting; the panel says so.
+		// use_tab pins it; the panel's toggle says Pinned, and offers to pin
+		// the tab in front instead.
 		const used = await call(stack, "use_tab", { tab: shop.tab });
 		expect(used.structuredContent).toMatchObject({
 			tab: shop.tab,
@@ -1449,7 +1450,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			url: `${SITE}/webmcp.html`,
 		});
 		await stack.panel.waitFor(
-			`document.getElementById("target-line").textContent.endsWith("(pinned)") && document.getElementById("target-mode").value === "pinned"`,
+			`document.getElementById("pin").getAttribute("aria-pressed") === "true" && document.getElementById("pin-text").textContent === "Pinned" && !document.getElementById("pin-instead").hidden`,
 		);
 		// The other tab is still in front: calls go to the pinned one, its
 		// page tools are offered.
@@ -1466,12 +1467,18 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		expect((await pageInfo(stack)).structuredContent).toMatchObject({
 			url: `${SITE}/webmcp.html`,
 		});
-		// Back to the tab in front: the pin goes.
-		await stack.panel.eval(
-			`(() => { const s = document.getElementById("target-mode"); s.value = "front"; s.dispatchEvent(new Event("change")); })()`,
+		// webmcp_tools names the tab as list_tabs does: a string.
+		expect((await call(stack, "webmcp_tools")).structuredContent).toMatchObject(
+			{ tab: shop.tab },
 		);
+		// "Pinned" clicked, once it takes clicks: the pin goes, calls go to
+		// the tab in front.
 		await stack.panel.waitFor(
-			`document.getElementById("target-line").textContent === "AI apps work in: the tab in front"`,
+			`document.getElementById("pin").getAttribute("aria-disabled") !== "true"`,
+		);
+		await stack.panel.eval(`document.getElementById("pin").click()`);
+		await stack.panel.waitFor(
+			`document.getElementById("pin-text").textContent === "Pin" && document.getElementById("pin-instead").hidden`,
 		);
 		expect((await pageInfo(stack)).structuredContent).toMatchObject({
 			url: `${OTHER}/plain.html`,

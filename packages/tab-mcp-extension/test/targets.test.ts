@@ -1,6 +1,6 @@
 /**
- * Where a call goes (iteration 53, DEC-230) without a browser: the mode
- * "the tab in front" (as before) and "a pinned tab", the `tab` argument,
+ * Where a call goes (iteration 53, DEC-230) without a browser: the tab in
+ * front with nothing pinned (as before), a pinned tab, the `tab` argument,
  * `list_tabs` and `use_tab`, and the page's tools following the target,
  * through the extension's own tools, the bridge and the navigation tools
  * as the worker wires them.
@@ -14,14 +14,13 @@ import type {
 import type { PageInfo, PageTool } from "../src/messages.ts";
 import { noAccess, type TargetTab } from "../src/tabs.ts";
 import { PageToolBridge } from "../src/worker/bridge.ts";
-import { memoryKv } from "../src/worker/kv.ts";
 import { navigationTools, type Step } from "../src/worker/navigation.ts";
 import { type TabList, tabTools } from "../src/worker/tab-tools.ts";
 import {
-	kvTargetStore,
 	LIST_TABS_HINT,
 	memorySession,
 	parseTargetSetting,
+	sessionTargetStore,
 	type TargetSetting,
 	Targets,
 	tabIdOf,
@@ -101,10 +100,7 @@ function world(
 		url: t.readable ? t.url : "",
 		title: t.readable ? t.title : "",
 	});
-	// The mode in IndexedDB, the pin in the session's storage.
-	const kv = memoryKv(
-		setting === undefined ? {} : { aiTarget: { mode: setting.mode } },
-	);
+	// The pin in the session's storage.
 	const session = memorySession();
 	if (setting?.pin !== undefined) session.data.set("pinnedTab", setting.pin);
 	const frontTab = async () => {
@@ -114,7 +110,7 @@ function world(
 	};
 	let changes = 0;
 	const targets = new Targets(
-		kvTargetStore(kv, session),
+		sessionTargetStore(session),
 		{
 			front: frontTab,
 			tab: async (id) => {
@@ -123,7 +119,6 @@ function world(
 					? view(t)
 					: undefined;
 			},
-			mayPin: async (tab) => open(tab.id)?.readable === true,
 		},
 		() => changes++,
 	);
@@ -146,7 +141,7 @@ function world(
 			},
 		},
 		{
-			current: () => targets.peek(),
+			current: () => targets.forCall(),
 			list: async (tab) => {
 				const t = open(tab.id);
 				if (t === undefined || !t.readable) throw noAccess(tab.url);
@@ -192,7 +187,7 @@ function world(
 		...navigationTools(
 			{
 				target: (tab) => targets.forCall(tab),
-				current: (tab) => targets.peek(tab),
+				current: (tab) => targets.forCall(tab),
 				tab: async (id) => {
 					const t = open(id);
 					return t === undefined ? undefined : view(t);
@@ -216,7 +211,6 @@ function world(
 	};
 	return {
 		tabs,
-		kv,
 		targets,
 		bridge,
 		registered,
@@ -232,33 +226,26 @@ function world(
 			if (t) t.closed = true;
 		},
 		session,
-		/** The setting as the two stores hold it. */
-		stored: async () => {
-			const { mode } = parseTargetSetting(await kv.get("aiTarget"));
-			const pin = session.data.get("pinnedTab");
-			return parseTargetSetting({ mode, pin });
-		},
+		/** The setting as the session's storage holds it. */
+		stored: async () =>
+			parseTargetSetting({ pin: session.data.get("pinnedTab") }),
 	};
 }
 
 const pageInfo = async (w: ReturnType<typeof world>, args = {}) =>
 	(await w.call("page_info", args)) as PageInfo;
 
+/** What a tab argument that names no tab list_tabs gives answers, for tab `id`. */
+const unknownTab = (id: string) =>
+	`No tab ${id} is open: it was closed, or the id is not one list_tabs gave. ${LIST_TABS_HINT}`;
+
 describe("the setting", () => {
-	test("anything stored that is not a pinned mode is the tab in front; a pin only as a tab id", () => {
-		expect(parseTargetSetting(undefined)).toEqual({ mode: "front" });
-		expect(parseTargetSetting({ mode: "front", pin: 3 })).toEqual({
-			mode: "front",
-		});
-		expect(parseTargetSetting({ mode: "pinned" })).toEqual({ mode: "pinned" });
-		expect(parseTargetSetting({ mode: "pinned", pin: 3 })).toEqual({
-			mode: "pinned",
-			pin: 3,
-		});
-		expect(parseTargetSetting({ mode: "pinned", pin: "3" })).toEqual({
-			mode: "pinned",
-		});
-		expect(parseTargetSetting("pinned")).toEqual({ mode: "front" });
+	test("a pin only as a tab id; anything else is nothing pinned", () => {
+		expect(parseTargetSetting(undefined)).toEqual({});
+		expect(parseTargetSetting({ pin: 3 })).toEqual({ pin: 3 });
+		expect(parseTargetSetting({ pin: "3" })).toEqual({});
+		expect(parseTargetSetting({ pin: -1 })).toEqual({});
+		expect(parseTargetSetting("pinned")).toEqual({});
 	});
 
 	test("a tab argument is a decimal tab id; anything else says to call list_tabs", () => {
@@ -268,50 +255,44 @@ describe("the setting", () => {
 	});
 });
 
-describe("mode: the tab in front (the default)", () => {
-	test("as before: calls follow the tab in front, nothing is pinned, nothing stored", async () => {
+describe("nothing pinned (the default)", () => {
+	test("as before: calls follow the tab in front, nothing is stored", async () => {
 		const w = world();
 		expect((await pageInfo(w)).title).toBe("Shop");
 		w.front(2);
 		expect((await pageInfo(w)).title).toBe("Docs");
-		expect(await w.kv.get("aiTarget")).toBeUndefined();
+		expect(w.session.data.size).toBe(0);
 		// The page tools are those of the tab in front, and follow it.
 		await w.bridge.refresh();
 		expect([...w.registered.keys()]).toEqual(["page_lookup"]);
 		w.front(1);
 		await w.bridge.refresh();
 		expect([...w.registered.keys()]).toEqual(["page_search"]);
+		// A page tool's call runs in the tab in front and pins nothing.
+		expect(await w.call("page_search")).toBe("done in 1");
+		expect(await w.stored()).toEqual({});
+		expect(w.changes()).toBe(0);
 	});
 
-	test("use_tab pins all the same, and switches the setting to a pinned tab", async () => {
+	test("use_tab pins the tab", async () => {
 		const w = world();
 		const used = (await w.call("use_tab", { tab: "2" })) as Record<
 			string,
 			unknown
 		>;
 		expect(used).toMatchObject({ tab: "2", pinned: true, title: "Docs" });
-		expect(await w.stored()).toEqual({ mode: "pinned", pin: 2 });
+		expect(await w.stored()).toEqual({ pin: 2 });
 		expect(w.changes()).toBe(1);
 		// Its page tools are offered by the answer.
 		expect([...w.registered.keys()]).toEqual(["page_lookup"]);
 		expect((await pageInfo(w)).title).toBe("Docs");
 	});
-
-	test("switching the setting to a pinned tab pins at the next call, the tab in front then", async () => {
-		const w = world();
-		await w.targets.setMode("pinned");
-		expect(await w.stored()).toEqual({ mode: "pinned" });
-		w.front(2);
-		expect((await pageInfo(w)).title).toBe("Docs");
-		expect(await w.stored()).toEqual({ mode: "pinned", pin: 2 });
-	});
 });
 
-describe("mode: a pinned tab", () => {
-	test("the first call pins the tab in front; a tab switch moves nothing", async () => {
-		const w = world({ mode: "pinned" });
+describe("a pinned tab", () => {
+	test("calls go to it; a tab switch moves nothing", async () => {
+		const w = world({ pin: 1 });
 		expect((await pageInfo(w)).title).toBe("Shop");
-		expect(await w.stored()).toEqual({ mode: "pinned", pin: 1 });
 		w.front(2);
 		expect((await pageInfo(w)).title).toBe("Shop");
 		await w.bridge.refresh();
@@ -320,24 +301,8 @@ describe("mode: a pinned tab", () => {
 		expect(w.calls).toEqual([{ tabId: 1, name: "search" }]);
 	});
 
-	test("two first calls at once pin one tab", async () => {
-		const w = world({ mode: "pinned" });
-		const both = Promise.all([pageInfo(w), pageInfo(w)]);
-		w.front(2);
-		const [a, b] = await both;
-		expect(a.title).toBe(b.title);
-		expect((await w.stored()).pin).toBe(a.title === "Shop" ? 1 : 2);
-	});
-
-	test("a page tool's call pins the tab it was offered from", async () => {
-		const w = world({ mode: "pinned" });
-		await w.bridge.refresh();
-		expect(await w.call("page_search")).toBe("done in 1");
-		expect(await w.stored()).toEqual({ mode: "pinned", pin: 1 });
-	});
-
 	test("the pinned tab closed: every call fails and says to call list_tabs; nothing goes to another tab", async () => {
-		const w = world({ mode: "pinned", pin: 2 });
+		const w = world({ pin: 2 });
 		w.close(2);
 		await expect(pageInfo(w)).rejects.toThrow(
 			`The pinned tab was closed; nothing was done in another tab. ${LIST_TABS_HINT}`,
@@ -356,51 +321,37 @@ describe("mode: a pinned tab", () => {
 		expect(w.calls).toEqual([]);
 		expect(w.steps).toEqual([]);
 		// The pin stays: the next call fails the same way.
-		expect(await w.stored()).toEqual({ mode: "pinned", pin: 2 });
+		expect(await w.stored()).toEqual({ pin: 2 });
 		// A tab in another window than a normal one counts as gone too.
-		const v = world({ mode: "pinned", pin: 2 });
+		const v = world({ pin: 2 });
 		(v.tabs[1] as FakeTab).window = "popup";
 		await expect(pageInfo(v)).rejects.toThrow("The pinned tab was closed");
 	});
 
-	test("the setting back to the tab in front drops the pin", async () => {
-		const w = world({ mode: "pinned", pin: 2 });
-		await w.targets.setMode("front");
-		expect(await w.stored()).toEqual({ mode: "front" });
+	test("unpinned, calls go to the tab in front again; unpinning nothing changes nothing", async () => {
+		const w = world({ pin: 2 });
+		await w.targets.unpin();
+		expect(await w.stored()).toEqual({});
+		expect(w.changes()).toBe(1);
 		expect((await pageInfo(w)).title).toBe("Shop");
-		await w.targets.setMode("pinned");
-		expect(await w.stored()).toEqual({ mode: "pinned" });
+		await w.targets.unpin();
+		expect(w.changes()).toBe(1);
 	});
 
-	test("the pin lives in the session's storage, the mode in IndexedDB: a new browser session has the mode and no pin", async () => {
-		const w = world({ mode: "pinned" });
-		await pageInfo(w);
-		expect(w.kv.data.get("aiTarget")).toEqual({ mode: "pinned" });
+	test("the pin lives in the session's storage: a new browser session has nothing pinned", async () => {
+		const w = world();
+		await w.targets.use(1);
 		expect(w.session.data.get("pinnedTab")).toBe(1);
 		// The next browser session: the browser emptied the session's storage
-		// (also when the extension was off at its start). A new Targets reads
-		// the stores afresh.
-		const store = kvTargetStore(w.kv, memorySession());
-		expect(await store.load()).toEqual({ mode: "pinned" });
-		// Back to the tab in front: the pin goes from the session's storage too.
-		await w.targets.setMode("front");
+		// (also when the extension was off at its start). A new store reads
+		// it afresh.
+		expect(await sessionTargetStore(memorySession()).load()).toEqual({});
+		await w.targets.unpin();
 		expect(w.session.data.has("pinnedTab")).toBe(false);
-		expect(w.kv.data.get("aiTarget")).toEqual({ mode: "front" });
-	});
-
-	test("the first call does not pin a tab in front the extension may not read; the next one in front that it may read is pinned", async () => {
-		const w = world({ mode: "pinned" });
-		w.front(3);
-		// Answered as in mode "the tab in front": why it cannot be read.
-		await expect(pageInfo(w)).rejects.toThrow("may not read this tab yet");
-		expect(await w.stored()).toEqual({ mode: "pinned" });
-		w.front(2);
-		expect((await pageInfo(w)).title).toBe("Docs");
-		expect(await w.stored()).toEqual({ mode: "pinned", pin: 2 });
 	});
 
 	test("a page tool offered from a tab that is no longer the pinned one does not run", async () => {
-		const w = world({ mode: "pinned", pin: 1 });
+		const w = world({ pin: 1 });
 		await w.bridge.refresh();
 		const search = w.registered.get("page_search");
 		await w.targets.use(2);
@@ -412,13 +363,13 @@ describe("mode: a pinned tab", () => {
 });
 
 describe("the tab argument", () => {
-	test("wins over the mode and leaves the pin as it is", async () => {
-		const w = world({ mode: "pinned", pin: 1 });
+	test("wins over the pin and leaves it as it is", async () => {
+		const w = world({ pin: 1 });
 		expect((await pageInfo(w, { tab: "2" })).title).toBe("Docs");
-		expect(await w.stored()).toEqual({ mode: "pinned", pin: 1 });
+		expect(await w.stored()).toEqual({ pin: 1 });
 		const f = world();
 		expect((await pageInfo(f, { tab: "2" })).title).toBe("Docs");
-		expect(await f.kv.get("aiTarget")).toBeUndefined();
+		expect(await f.stored()).toEqual({});
 	});
 
 	test("a tab named that is the offered one stays the call's tab: another tab in front during the question does not stop it", async () => {
@@ -454,17 +405,20 @@ describe("the tab argument", () => {
 	});
 
 	test("webmcp_tools and webmcp_call reach another tab's tools; the page tools offered stay the target's", async () => {
-		const w = world({ mode: "pinned", pin: 1 });
+		const w = world({ pin: 1 });
 		await w.bridge.refresh();
 		expect([...w.registered.keys()]).toEqual(["page_search"]);
 		const listed = (await w.call("webmcp_tools", { tab: "2" })) as {
-			tabId: number;
+			tab: string;
 			tools: { name: string; tool?: string }[];
 		};
-		expect(listed.tabId).toBe(2);
+		// The tab as list_tabs names it and tab takes it: a string.
+		expect(listed.tab).toBe("2");
+		expect(listed).not.toHaveProperty("tabId");
 		expect(listed.tools.map((t) => [t.name, t.tool])).toEqual([
 			["lookup", "page_lookup"],
 		]);
+		expect(await w.call("webmcp_tools")).toMatchObject({ tab: "1" });
 		expect(await w.call("webmcp_call", { name: "lookup", tab: "2" })).toBe(
 			"done in 2",
 		);
@@ -480,36 +434,54 @@ describe("the tab argument", () => {
 		).rejects.toThrow("offers no tool search");
 	});
 
-	test("a tab the extension may not read: the access message, as page_info gives it", async () => {
+	test("a tab list_tabs does not list (one the extension may not read, a browser page) answers as an id that names no tab; without tab, the tab in front says why", async () => {
 		const w = world();
-		await expect(pageInfo(w, { tab: "3" })).rejects.toThrow(
-			"may not read this tab yet",
-		);
-		const listed = (await w.call("webmcp_tools", { tab: "3" })) as {
-			tools: unknown[];
-			error?: string;
-		};
-		expect(listed.tools).toEqual([]);
-		expect(listed.error).toContain("may not read this tab yet");
-		await expect(
-			w.call("webmcp_call", { name: "balance", tab: "3" }) as Promise<unknown>,
-		).rejects.toThrow("may not read this tab yet");
+		// A browser page whose address the browser shows: still not listed.
+		w.tabs.push({
+			id: 4,
+			url: "about:preferences",
+			title: "Settings",
+			readable: true,
+			tools: [],
+		});
+		for (const id of ["3", "4"]) {
+			await expect(pageInfo(w, { tab: id })).rejects.toThrow(unknownTab(id));
+			for (const [name, args] of [
+				["webmcp_tools", {}],
+				["webmcp_call", { name: "balance" }],
+				["navigate", { url: "/x" }],
+				["reload", {}],
+				["use_tab", {}],
+			] as const)
+				await expect(
+					w.call(name, { ...args, tab: id }) as Promise<unknown>,
+				).rejects.toThrow(unknownTab(id));
+		}
+		// Word for word what an id of no tab at all gets.
+		await expect(pageInfo(w, { tab: "9" })).rejects.toThrow(unknownTab("9"));
 		expect(w.calls).toEqual([]);
+		expect(w.steps).toEqual([]);
+		expect(await w.stored()).toEqual({});
+		// The user's own tab in front: the specific message, as before.
+		w.front(3);
+		await expect(pageInfo(w)).rejects.toThrow("may not read this tab yet");
+		expect(await w.call("webmcp_tools")).toMatchObject({
+			tools: [],
+			error: expect.stringContaining("may not read this tab yet"),
+		});
 	});
 
 	test("a closed tab or no id from list_tabs: the call fails and says to call list_tabs", async () => {
 		const w = world();
 		w.close(2);
-		await expect(pageInfo(w, { tab: "2" })).rejects.toThrow(
-			`No tab 2 is open: it was closed, or the id is not one list_tabs gave. ${LIST_TABS_HINT}`,
-		);
+		await expect(pageInfo(w, { tab: "2" })).rejects.toThrow(unknownTab("2"));
 		await expect(pageInfo(w, { tab: "two" })).rejects.toThrow(
 			"Not a tab id from list_tabs",
 		);
 	});
 
 	test("navigate goes to the tab named, and the pin stays", async () => {
-		const w = world({ mode: "pinned", pin: 1 });
+		const w = world({ pin: 1 });
 		const result = (await w.call("navigate", {
 			url: "/b",
 			tab: "2",
@@ -518,15 +490,15 @@ describe("the tab argument", () => {
 			{ tabId: 2, step: { url: "https://docs.example/b" } },
 		]);
 		expect(result.title).toBe("Docs");
-		expect(await w.stored()).toEqual({ mode: "pinned", pin: 1 });
+		expect(await w.stored()).toEqual({ pin: 1 });
 	});
 });
 
 describe("list_tabs and use_tab", () => {
 	test("only tabs the extension may read, with ids, in front and pinned; the others only counted, nothing of them said", async () => {
-		const w = world({ mode: "pinned", pin: 2 });
+		const w = world({ pin: 2 });
 		const list = (await w.call("list_tabs")) as TabList;
-		expect(list.mode).toBe("a pinned tab");
+		expect(list).not.toHaveProperty("mode");
 		expect(list.tabs).toEqual([
 			{ tab: "1", title: "Shop", url: "https://shop.example/", inFront: true },
 			{ tab: "2", title: "Docs", url: "https://docs.example/a", pinned: true },
@@ -540,38 +512,40 @@ describe("list_tabs and use_tab", () => {
 		expect(text).not.toContain('"3"');
 	});
 
-	test("says where calls go: the tab in front, none pinned yet, a pinned tab that was closed", async () => {
-		const front = (await world().call("list_tabs")) as TabList;
-		expect(front.mode).toBe("the tab in front");
-		expect(front.note).toContain("go to the tab in front");
-		expect(front.tabs.some((t) => t.pinned)).toBe(false);
-		const none = (await world({ mode: "pinned" }).call("list_tabs")) as TabList;
-		expect(none.note).toContain("the next one pins the tab in front");
-		const gone = world({ mode: "pinned", pin: 2 });
+	test("says where calls go: nothing pinned, the pinned tab, a pinned tab that was closed", async () => {
+		const none = (await world().call("list_tabs")) as TabList;
+		expect(none.note).toStartWith(
+			"Nothing is pinned: calls without a tab argument go to the tab in front (inFront).",
+		);
+		expect(none.tabs.some((t) => t.pinned)).toBe(false);
+		const pinned = (await world({ pin: 2 }).call("list_tabs")) as TabList;
+		expect(pinned.note).toStartWith(
+			"Calls without a tab argument go to the pinned tab (pinned), wherever the user is.",
+		);
+		const gone = world({ pin: 2 });
 		gone.close(2);
 		const closed = (await gone.call("list_tabs")) as TabList;
 		expect(closed.note).toContain("which was closed");
 		// Listing pins nothing.
-		const w = world({ mode: "pinned" });
+		const w = world();
 		await w.call("list_tabs");
-		expect(await w.stored()).toEqual({ mode: "pinned" });
+		expect(await w.stored()).toEqual({});
 	});
 
-	test("use_tab on a tab the extension may not read fails as page_info does, and pins nothing", async () => {
-		const w = world();
+	test("use_tab on a tab list_tabs does not list fails as an unknown id, and pins nothing", async () => {
+		const w = world({ pin: 1 });
 		await expect(
 			w.call("use_tab", { tab: "3" }) as Promise<unknown>,
-		).rejects.toThrow("may not read this tab yet");
-		expect(await w.kv.get("aiTarget")).toBeUndefined();
-		const p = world({ mode: "pinned", pin: 1 });
+		).rejects.toThrow(unknownTab("3"));
 		await expect(
-			p.call("use_tab", { tab: "9" }) as Promise<unknown>,
-		).rejects.toThrow("No tab 9 is open");
-		expect(await p.stored()).toEqual({ mode: "pinned", pin: 1 });
+			w.call("use_tab", { tab: "9" }) as Promise<unknown>,
+		).rejects.toThrow(unknownTab("9"));
+		expect(await w.stored()).toEqual({ pin: 1 });
+		expect(w.changes()).toBe(0);
 	});
 
 	test("use_tab moves the page tools to the tab it pins", async () => {
-		const w = world({ mode: "pinned", pin: 1 });
+		const w = world({ pin: 1 });
 		await w.bridge.refresh();
 		expect([...w.registered.keys()]).toEqual(["page_search"]);
 		await w.call("use_tab", { tab: "2" });

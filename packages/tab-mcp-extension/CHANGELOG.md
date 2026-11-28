@@ -16,25 +16,29 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Added
 
-- **Where AI apps work** (DEC-230). A setting under Settings, "AI apps work in": the
-  tab in front (the default, as before) or a pinned tab. Pinned, the first call pins the
-  tab in front if the extension may read it, and later calls go there wherever you are;
-  switching tabs moves nothing (and reads the pinned tab's tools no more). A pinned tab
-  that was closed makes calls fail with that reason, never go elsewhere. The card of the
-  tab in front ends with a line that says where calls go ("AI apps work in: Shop
-  (pinned)") and "Work here", which pins that tab (it waits 750 ms after it came or
-  moved, as the switches that allow something do). A question for a tab that is not in
-  front says "In another tab" with its title. The pin lasts one browser session.
+- **Pin a tab** (DEC-230). With nothing pinned, calls go to the tab in front, as before;
+  with a tab pinned, they go there wherever you are, and switching tabs moves nothing
+  (and reads the pinned tab's tools no more). A pinned tab that was closed makes calls
+  fail with that reason, never go elsewhere. The card of the tab in front ends with a
+  line that says where calls go ("AI apps work in: Shop") and a toggle with a pin icon:
+  "Pin" pins the tab in front, "Pinned" unpins; with another tab pinned, "Pin this tab
+  instead" pins the tab in front in one click (both wait 750 ms after they came, the tab
+  changed or they moved, as the switches that allow something do). A question for a tab
+  that is not in front says "In another tab" with its title. The pin lasts one browser
+  session.
 - **The `storage` permission**, for `storage.session` alone: the pinned tab's id, which
   the browser empties with every browser session. Nothing is kept in `storage.local` or
   `sync`; the settings stay in IndexedDB.
 - **`list_tabs` and `use_tab`.** `list_tabs` names the tabs the extension may read, with
   their ids, titles and addresses, which one is in front and which one is pinned, and
-  only counts the others. `use_tab` pins one of them (and, in mode "the tab in front",
-  switches the setting to a pinned tab); a tab the extension may not read is refused.
+  only counts the others. `use_tab` pins one of them; a tab `list_tabs` would not list
+  is refused as an id that names no tab.
 - **The `tab` argument** on `page_info`, `webmcp_tools`, `webmcp_call`, `navigate`,
   `go_back`, `go_forward` and `reload`: an id from `list_tabs`; the call goes to that
-  tab and the pin stays. The `page_<name>` tools follow the tab AI apps work in.
+  tab and the pin stays. An id of a tab `list_tabs` would not list answers as an id of
+  no tab, so a guessed id says nothing of a tab the AI app may not see. The
+  `page_<name>` tools follow the tab AI apps work in. `webmcp_tools` names its tab as
+  `tab` (a string, as `list_tabs` gives it), no longer as `tabId` (a number).
 
 ### Changed
 

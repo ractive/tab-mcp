@@ -106,7 +106,7 @@ import {
 	saveReplaced,
 } from "./settings.ts";
 import { tabTools } from "./tab-tools.ts";
-import { chromeSession, kvTargetStore, Targets } from "./targets.ts";
+import { chromeSession, sessionTargetStore, Targets } from "./targets.ts";
 import { createTools, INSTRUCTIONS, tabOf } from "./tools.ts";
 
 /** What a Disconnect while not connected says (it did nothing). */
@@ -203,7 +203,7 @@ function withSite(
 		...tool,
 		execute: (input, options) => {
 			void targets
-				.peek(tabOf(input))
+				.forCall(tabOf(input))
 				.then((tab) => {
 					const { origin } = new URL(tab.url);
 					if (origin !== "null") recent.note(options.signal, { site: origin });
@@ -275,8 +275,10 @@ export class Connection {
 	 */
 	#tabTools: BridgeState | undefined;
 	#target: TargetView | undefined;
+	/** The pinned tab's title as last shown, for the panels once it is closed. */
+	#pinnedTitle: { tabId: number; title: string } | undefined;
 	#tabRead = 0;
-	/** Where calls go: the tab in front or a pinned tab (DEC-230). */
+	/** Where calls go: the pinned tab, else the tab in front (DEC-230). */
 	readonly #targets: Targets;
 	/** WebMCP given late, where a page read has none (DEC-223). */
 	readonly #late = new LateWebMCP(
@@ -316,20 +318,11 @@ export class Connection {
 		this.#relay = relay;
 		this.#replaced = replaced;
 		this.#questions = new Questions(this.#questionsHost());
-		// A change of the mode or the pin: the bridge offers the tools of the
-		// tab calls go to now, and the panels show it.
+		// A pin or an unpin: the bridge offers the tools of the tab calls go
+		// to now, and the panels show it.
 		this.#targets = new Targets(
-			kvTargetStore(kv, chromeSession()),
-			{
-				front: tabInFront,
-				tab: tabInNormalWindow,
-				// The rule of use_tab: page_info would answer.
-				mayPin: (tab) =>
-					askPage(tab).then(
-						() => true,
-						() => false,
-					),
-			},
+			sessionTargetStore(chromeSession()),
+			{ front: tabInFront, tab: tabInNormalWindow },
 			() => {
 				this.tabChanged();
 				void this.#readTab();
@@ -419,7 +412,7 @@ export class Connection {
 			},
 			{
 				// The tab calls go to: the tab in front, or the pinned tab.
-				current: () => targets.peek(),
+				current: () => targets.forCall(),
 				// A page without WebMCP gets the extension's own now, where it
 				// may (DEC-223); its toolchange then has it read again.
 				list: async (tab) => {
@@ -464,7 +457,7 @@ export class Connection {
 		for (const tool of navigationTools(
 			{
 				target: (tab) => targets.forCall(tab),
-				current: (tab) => targets.peek(tab),
+				current: (tab) => targets.forCall(tab),
 				tab: getTab,
 				page: askPage,
 				history: askHistory,
@@ -514,7 +507,7 @@ export class Connection {
 		]);
 		return {
 			title: tab?.title ?? "",
-			pinned: setting.mode === "pinned" && setting.pin === tabId,
+			pinned: setting.pin === tabId,
 		};
 	}
 
@@ -706,8 +699,7 @@ export class Connection {
 	 */
 	frontChanged(): void {
 		void this.#targets.setting().then((setting) => {
-			if (setting.mode === "pinned" && setting.pin !== undefined)
-				void this.#readTab();
+			if (setting.pin !== undefined) void this.#readTab();
 			else this.tabChanged();
 		});
 	}
@@ -719,8 +711,7 @@ export class Connection {
 	 * the tab in front of their own.
 	 */
 	pageChanged(tabId: number, active: boolean): void {
-		void this.#targets.setting().then((setting) => {
-			const pin = setting.mode === "pinned" ? setting.pin : undefined;
+		void this.#targets.setting().then(({ pin }) => {
 			if (pin === undefined ? active : pin === tabId) this.tabChanged();
 			else if (active) void this.#readTab();
 		});
@@ -956,10 +947,10 @@ export class Connection {
 				await this.#fill.forget(this.#relay, command.host);
 				this.#changed();
 				return;
-			case "set-target-mode":
-				await this.#targets.setMode(command.mode);
+			case "unpin":
+				await this.#targets.unpin();
 				return;
-			case "work-here": {
+			case "pin": {
 				// Only the tab the panels show now: a click on a tab shown
 				// before (the user switched since) pins nothing.
 				if (this.#tab?.tabId !== command.tabId) return;
@@ -1372,18 +1363,26 @@ export class Connection {
 		this.#changed();
 	}
 
-	/** Where calls go, for the panels: the mode, and the pinned tab's title. */
+	/**
+	 * Where calls go, for the panels: the pinned tab and its title, if one
+	 * is. A closed one keeps the title it was last shown with, while the
+	 * worker knows it (not after it stopped).
+	 */
 	async #targetView(): Promise<TargetView> {
-		const { mode, pin } = await this.#targets.setting();
-		if (mode === "front" || pin === undefined) return { mode };
+		const { pin } = await this.#targets.setting();
+		if (pin === undefined) return {};
 		const tab = await tabInNormalWindow(pin);
-		return {
-			mode,
-			pinned:
-				tab === undefined
-					? { tabId: pin, title: "", closed: true }
-					: { tabId: pin, title: tab.title },
-		};
+		if (tab === undefined)
+			return {
+				pinned: {
+					tabId: pin,
+					title:
+						this.#pinnedTitle?.tabId === pin ? this.#pinnedTitle.title : "",
+					closed: true,
+				},
+			};
+		if (tab.title !== "") this.#pinnedTitle = { tabId: pin, title: tab.title };
+		return { pinned: { tabId: pin, title: tab.title } };
 	}
 
 	// --- State ---

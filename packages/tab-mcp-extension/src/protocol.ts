@@ -83,18 +83,21 @@ export type PanelCommand =
 	| { type: "set-fill"; on: boolean; id: string }
 	/** Remove an AI app's host from "Filled in without asking for:" (DEC-213). */
 	| { type: "forget-fill-host"; host: string }
-	/** "AI apps work in": the tab in front, or a pinned tab (DEC-230). */
-	| { type: "set-target-mode"; mode: "front" | "pinned" }
-	/** "Work here": pin tab `tabId`, the tab the panel shows (DEC-230). */
-	| { type: "work-here"; tabId: number };
+	/**
+	 * "Pin" or "Pin this tab instead": pin tab `tabId`, the tab in front the
+	 * panel shows (DEC-230).
+	 */
+	| { type: "pin"; tabId: number }
+	/** "Pinned", clicked: nothing pinned, calls go to the tab in front (DEC-230). */
+	| { type: "unpin" };
 
 /** Where AI apps' calls go, as the panel shows it (DEC-230). */
 export interface TargetView {
-	mode: "front" | "pinned";
 	/**
-	 * Mode "pinned" once a tab is pinned: its id, and its title ("" where
-	 * the extension may not read it now); `closed`: it was closed, and calls
-	 * fail until another is pinned.
+	 * The pinned tab, if one is (else calls go to the tab in front): its id,
+	 * and its title ("" where the extension may not read it now and none is
+	 * known); `closed`: it was closed, and calls fail until it is unpinned or
+	 * another is pinned.
 	 */
 	pinned?: { tabId: number; title: string; closed?: true };
 }
@@ -462,14 +465,12 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 			return isString(m["host"])
 				? { type: "forget-fill-host", host: m["host"] }
 				: undefined;
-		case "set-target-mode":
-			return m["mode"] === "front" || m["mode"] === "pinned"
-				? { type: "set-target-mode", mode: m["mode"] }
-				: undefined;
-		case "work-here":
+		case "pin":
 			return Number.isSafeInteger(m["tabId"])
-				? { type: "work-here", tabId: m["tabId"] as number }
+				? { type: "pin", tabId: m["tabId"] as number }
 				: undefined;
+		case "unpin":
+			return { type: "unpin" };
 		default:
 			return undefined;
 	}

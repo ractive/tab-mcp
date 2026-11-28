@@ -110,9 +110,11 @@
 		<div class="target">
 			<p id="target-line" class="target-line" role="status">AI apps work in: the tab in front</p>
 			<div class="buttons">
-				<button id="work-here" type="button" aria-describedby="work-here-note" hidden>Work here</button>
+				<!-- A toggle: "Pin" (nothing pinned) or "Pinned" (pressed); the icon is outlined or filled, the text says it too. -->
+				<button id="pin" type="button" class="pin" aria-pressed="false" aria-describedby="pin-note"><svg class="pin-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path class="pin-head" d="M8 3h8l-1.5 6.5L18 13v2H6v-2l3.5-3.5z"/><path d="M12 15v6"/></svg><span id="pin-text">Pin</span></button>
+				<button id="pin-instead" type="button" hidden>Pin this tab instead</button>
 			</div>
-			<p id="work-here-note" class="muted small" hidden>Pins this tab: AI apps work in it wherever you are, until you pin another.</p>
+			<p id="pin-note" class="muted small"></p>
 		</div>
 	</section>
 
@@ -126,14 +128,6 @@
 			</div>
 		</form>
 		<p id="relay-problem" class="problem" hidden></p>
-		<div class="target-setting">
-			<label for="target-mode">AI apps work in</label>
-			<select id="target-mode" aria-describedby="target-mode-note">
-				<option value="front">the tab in front</option>
-				<option value="pinned">a pinned tab</option>
-			</select>
-			<p id="target-mode-note" class="muted small">A pinned tab stays where AI apps work when you switch tabs; the first call pins the tab in front, and "Work here" pins another. An AI app can also pin a tab it may use.</p>
-		</div>
 	</details>
 </main>
 <script type="module" src="./main.ts"></script>

@@ -245,10 +245,10 @@ export function hostEnd(host: string): string {
 export interface NavigationChrome {
 	/**
 	 * The tab a call goes to: the one `tab` names, else the tab AI apps work
-	 * in, pinned now in mode "a pinned tab" without a pin (`Targets.forCall`).
+	 * in, the pinned tab or the tab in front (`Targets.forCall`).
 	 */
 	target(tab?: string): Promise<TargetTab>;
-	/** The same without pinning, to check after a question (`Targets.peek`). */
+	/** The same, asked again after a question: is it still that tab? */
 	current(tab?: string): Promise<TargetTab>;
 	/** Tab `tabId` now (its address empty where Chrome hides it), `undefined` if closed. */
 	tab(tabId: number): Promise<TargetTab | undefined>;
