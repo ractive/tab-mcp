@@ -6041,32 +6041,43 @@ next call); the panel speaks of pinning only, with one toggle.
 - **No reads for a pinned tab on a tab switch:** with a tab pinned, a tab switch, a
   window's focus or a load in the tab in front reads the pinned tab's tools no more
   (each read is a moment for Chromium issue 585631961, DEC-177); its own load and
-  toolchange do, and the panels read the tab in front for themselves, compiling each of
-  its tools once (review of PR 255).
+  toolchange do. The panels show the pinned tab then, so they read no tools of the tab
+  in front either, only its address and title for the line naming it (review of PR 255;
+  the owner, 2026-11-28).
 - **The question names the tab:** a question (a page tool's or a navigation's) for a
   tab that is not the tab in front says "In another tab: <its title>", with "(pinned)"
   for the pinned tab; its notification says "in another tab", and the short line for
   screen readers too. Two tabs of one site are so not taken for each other (review of
   PR 255).
-- **The panel:** the card of the tab in front ends with a line "AI apps work in:
-  <title>" (a line, no tooltip, DEC-160): the tab in front's title while nothing is
-  pinned (it follows the user's tab switches), the pinned tab's while one is (it stays);
-  for a pinned tab that was closed its title and "(closed)" (the title the worker last
-  showed; "the pinned tab (closed)" after the worker stopped). Under it a toggle button
-  (`aria-pressed`) with a pin icon (inline SVG in the text's colour, outlined or filled)
-  and its words beside it, never in a tooltip alone: "Pin" pins the tab in front,
-  "Pinned" unpins; the words and the icon's shape say the state, not a colour alone.
-  "Pin" is unavailable (`aria-disabled`, the panel's unavailable look, no opacity,
-  DEC-160) while the extension may not read the tab in front, whose reason the card
-  already gives. With a tab pinned and another tab in front the extension may read,
-  "Pin this tab instead" pins that one in one click. Both pin only the tab the panel
-  shows, at the card's end so that their changes move nothing that allows something,
-  and like the switches they take no click for 750 ms after they came, the tab they
-  would pin changed or they moved (ES 5); not after the user's own click turned the
-  toggle on the same tab, which would flicker. The panel's commands are `pin {tabId}`
-  and `unpin`, checked as the others are. Settings has no such setting any more. With a
-  pinned tab elsewhere, the card still lists the tab in front's tools (a read for the
-  panel only) with their "Always allow" switches.
+- **The panel shows the tab AI apps work in** (the owner, 2026-11-28, after trying it:
+  with Hobby Shop pinned and allbirds.ch in front, the card "Tab in front" listed
+  allbirds.ch's 12 tools and their "Always allow" switches, while the line saying calls
+  go to Hobby Shop sat far below; a user could allow a tool thinking it was for the tab
+  the AI works in). The second card is the target's: the tab in front while nothing is
+  pinned, the pinned tab while one is (the tab `Targets.forCall()` gives, whose tools the
+  bridge already offers as `page_<name>`), with its title, host, badges, the notices
+  (cannot read the tab, no WebMCP, no tools) and its tools and switches. Its heading is
+  "AI apps work in", the pin toggle beside it on one line. A pinned tab that was closed:
+  "<title> (closed)" (the title the worker last showed; "The pinned tab (closed)" after
+  the worker stopped), no tools, no badge. With a tab pinned and another in front, the
+  card ends with "You are on <host, else title>." and, where `list_tabs` would list that
+  tab, "Pin this tab instead". The waits of DEC-228 are keyed on the tab the card shows:
+  unseen after it changed (a pin, an unpin, a tab switch with nothing pinned), the
+  unavailable look after the same tab's list changed; a tab switch while a tab is
+  pinned changes nothing in them.
+- **The toggle:** a button (`aria-pressed`) with a pin icon (inline SVG in the text's
+  colour, outlined or filled) and its words beside it, never in a tooltip alone: "Pin"
+  pins the tab shown, "Pinned" unpins; the words and the icon's shape say the state,
+  not a colour alone. "Pin" is unavailable (`aria-disabled`, the panel's unavailable
+  look, no opacity, DEC-160) while the extension may not read the tab shown, whose
+  reason the card already gives. What the toggle does is a line at the card's end
+  (`role="status"`, so a screen reader hears a pin or an unpin). "Pin" and "Pin this tab
+  instead" pin only the tab the panel offers (the worker checks the id against its own
+  view), and like the switches they take no click for 750 ms after they came, the tab
+  they would pin changed or they moved (ES 5); not after the user's own click turned
+  the toggle on the same tab, which would flicker. The panel's commands are
+  `pin {tabId}` and `unpin`, checked as the others are. Settings has no such setting
+  any more.
 - **Pages with the client library** are told `whileInFront: false`: an AI app can reach
   a tab that is not in front whether or not one is pinned (a `tab` argument), so "while
   this tab is in front" would no longer be true. The client library is unchanged (it

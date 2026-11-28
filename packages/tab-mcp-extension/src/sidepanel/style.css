@@ -990,10 +990,23 @@ button.copy {
 }
 
 /*
- * Where AI apps work (DEC-230): the card's last part, under a rule, so that
- * its changes move nothing that allows something. The line, then the pin
- * toggle and "Pin this tab instead".
+ * Where AI apps work (DEC-230). The card's heading names it, with the pin
+ * toggle beside it on one line (it does not wrap, so a change of its words
+ * moves nothing below). The card's last part, under a rule, so that its
+ * changes move nothing that allows something: what the toggle does, and
+ * with a tab pinned the tab the user is on, with "Pin this tab instead".
  */
+.target-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s2);
+}
+
+.target-head h2 {
+	min-width: 0;
+}
+
 .target {
 	display: flex;
 	flex-direction: column;
@@ -1004,7 +1017,14 @@ button.copy {
 	border-top: 1px solid var(--rule);
 }
 
-.target-line {
+.front-other {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--s2);
+}
+
+.front-line {
 	overflow-wrap: anywhere;
 }
 
@@ -1015,8 +1035,10 @@ button.copy {
  */
 button.pin {
 	display: inline-flex;
+	flex: none;
 	align-items: center;
 	gap: var(--s1);
+	white-space: nowrap;
 }
 
 .pin-icon {

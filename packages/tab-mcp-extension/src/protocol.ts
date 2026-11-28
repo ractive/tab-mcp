@@ -91,15 +91,24 @@ export type PanelCommand =
 	/** "Pinned", clicked: nothing pinned, calls go to the tab in front (DEC-230). */
 	| { type: "unpin" };
 
-/** Where AI apps' calls go, as the panel shows it (DEC-230). */
+/**
+ * Where AI apps' calls go, as the panel shows it (DEC-230). The card shows
+ * that tab (`PanelState.tab`): the pinned one, else the tab in front.
+ */
 export interface TargetView {
 	/**
-	 * The pinned tab, if one is (else calls go to the tab in front): its id,
-	 * and its title ("" where the extension may not read it now and none is
-	 * known); `closed`: it was closed, and calls fail until it is unpinned or
+	 * The pinned tab, if one is (else calls go to the tab in front);
+	 * `closed`: it was closed, and calls fail until it is unpinned or
 	 * another is pinned.
 	 */
-	pinned?: { tabId: number; title: string; closed?: true };
+	pinned?: { tabId: number; closed?: true };
+	/**
+	 * With a tab pinned, the tab in front when it is another one: its id,
+	 * what the panel calls it (its host, else its title, "" if the extension
+	 * may not see either), and whether it may be pinned (`list_tabs` would
+	 * list it).
+	 */
+	front?: { tabId: number; name: string; canPin: boolean };
 }
 
 /** A connected AI app. */
@@ -164,6 +173,8 @@ export interface ToolView {
 
 /** The tab in front, as the panel shows it. */
 export interface TabView {
+	/** The pinned tab, closed: `title` is the one it was last shown with, if known. */
+	closed?: true;
 	/**
 	 * The page announced the client library (DEC-207), with the AI apps
 	 * connected to it directly (the page's word).
@@ -232,6 +243,7 @@ export interface PanelState {
 	fillAlways?: string[];
 	/** The last fill without a question, while it is recent: what the panel says. */
 	fillNotice?: { text: string; at: number };
+	/** The tab AI apps work in (DEC-230): the pinned tab, else the tab in front. */
 	tab?: TabView;
 	/** Where AI apps' calls go (DEC-230). */
 	target?: TargetView;

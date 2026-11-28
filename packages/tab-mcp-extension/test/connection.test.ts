@@ -45,6 +45,8 @@ interface Fake {
 	session: Map<string, unknown>;
 	/** Tabs closed: `tabs.get` finds no tab of these ids. */
 	closed?: Set<number>;
+	/** The tab in front, if not the one of `SITE` (one of `moreTabs`). */
+	front?: number;
 	/** How often the page's tools were read (`webmcp-list`). */
 	lists?: number;
 	/** More tabs than the one of `SITE` (`tabs.query` lists them after it). */
@@ -107,7 +109,11 @@ function fakeChrome(fake: Fake) {
 			}),
 		},
 		tabs: {
-			query: async () => [tab, ...(fake.moreTabs ?? [])],
+			query: async (query?: { active?: boolean }) => {
+				const all = [tab, ...(fake.moreTabs ?? [])];
+				const front = all.find((t) => t.id === fake.front);
+				return query?.active && front !== undefined ? [front] : all;
+			},
 			get: async (id: number) => {
 				if (fake.closed?.has(id)) throw new Error(`No tab with id: ${id}.`);
 				const more = fake.moreTabs?.find((t) => t.id === id);
@@ -663,9 +669,7 @@ describe("where AI apps work, in the worker (DEC-230)", () => {
 			"the pin shown",
 		);
 		expect(fake.session.get("pinnedTab")).toBe(1);
-		expect(panel.state()?.target).toEqual({
-			pinned: { tabId: 1, title: "Shop" },
-		});
+		expect(panel.state()?.target).toEqual({ pinned: { tabId: 1 } });
 		receive({ type: "unpin" });
 		await until(
 			() => panel.state()?.target?.pinned === undefined,
@@ -682,8 +686,77 @@ describe("where AI apps work, in the worker (DEC-230)", () => {
 			"closed shown",
 		);
 		expect(panel.state()?.target).toEqual({
-			pinned: { tabId: 1, title: "Shop", closed: true },
+			pinned: { tabId: 1, closed: true },
 		});
+		expect(panel.state()?.tab).toMatchObject({
+			tabId: 1,
+			title: "Shop",
+			closed: true,
+			tools: [],
+		});
+	});
+
+	test("with a tab pinned the card is the pinned tab's, its tools too; the tab in front is named, and Pin this tab instead pins it, only that one", async () => {
+		const { c, fake } = await connection({ tools: [pageTool("look", true)] });
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
+		await callTool("use_tab", { tab: "1" });
+		// The user switches to another tab (of the same site: the fake's
+		// content script answers as the page of SITE in every tab).
+		fake.moreTabs = [
+			{
+				id: 2,
+				url: `${SITE}/other`,
+				title: "Other",
+				active: true,
+				windowId: 1,
+			},
+		];
+		fake.front = 2;
+		c.frontChanged();
+		await until(
+			() => panel.state()?.target?.front !== undefined,
+			"the tab in front named",
+		);
+		expect(panel.state()?.target).toEqual({
+			pinned: { tabId: 1 },
+			front: { tabId: 2, name: new URL(SITE).host, canPin: true },
+		});
+		// The card: the pinned tab, with its tools and their switches.
+		expect(panel.state()?.tab).toMatchObject({
+			tabId: 1,
+			title: "Shop",
+			origin: SITE,
+			tools: [{ name: "look" }],
+		});
+		// Only the tab in front is offered to pin: not the pinned one again.
+		receive({ type: "pin", tabId: 1 });
+		receive({ type: "pin", tabId: 7 });
+		await Bun.sleep(20);
+		expect(fake.session.get("pinnedTab")).toBe(1);
+		receive({ type: "pin", tabId: 2 });
+		await until(() => fake.session.get("pinnedTab") === 2, "pinned instead");
+		await until(
+			() => panel.state()?.target?.front === undefined,
+			"in front is pinned",
+		);
+		// A tab in front the extension may not see: named so, not offered.
+		fake.moreTabs.push({ id: 3, active: true, windowId: 1 });
+		fake.front = 3;
+		c.frontChanged();
+		await until(
+			() => panel.state()?.target?.front?.tabId === 3,
+			"the hidden tab named",
+		);
+		expect(panel.state()?.target?.front).toEqual({
+			tabId: 3,
+			name: "",
+			canPin: false,
+		});
+		receive({ type: "pin", tabId: 3 });
+		await Bun.sleep(20);
+		expect(fake.session.get("pinnedTab")).toBe(2);
 	});
 
 	test("with a tab pinned, a tab switch or a window's focus does not read the pinned tab's tools again; its own load does (DEC-177)", async () => {

@@ -583,7 +583,7 @@ function sendVisible(): void {
 }
 document.addEventListener("visibilitychange", sendVisible);
 
-// --- The tab in front ---
+// --- The tab AI apps work in ---
 
 function badge(text: string, kind = ""): HTMLElement {
 	const span = document.createElement("span");
@@ -668,12 +668,13 @@ function toolItem(
 function showTab(s: PanelState): void {
 	$("host-access").hidden = s.allSites;
 	$("allowed-all").hidden = !s.allSites;
+	// The tab AI apps work in (DEC-230): the pinned tab, else the tab in front.
 	const tab = s.tab;
-	setText($("tab-title"), tab?.title ?? "–");
+	setText($("tab-title"), targetShown(tab, s.target).title);
 	setText($("tab-host"), tab?.host ?? "");
 	const count = tab?.webmcp?.tools ?? 0;
 	$("tab-badges").replaceChildren(
-		...(tab === undefined
+		...(tab === undefined || tab.closed
 			? []
 			: tab.webmcp === undefined
 				? [badge("Not readable")]
@@ -771,8 +772,9 @@ let insteadAt = "";
 
 function showTarget(s: PanelState): void {
 	const shown = targetShown(s.tab, s.target);
-	setText($("target-line"), shown.line);
 	setText($("pin-note"), shown.note);
+	$("front-other").hidden = shown.frontLine === undefined;
+	setText($("front-line"), shown.frontLine ?? "");
 	const pin = $("pin");
 	pin.setAttribute("aria-pressed", String(shown.pinned));
 	setText($("pin-text"), shown.pinned ? "Pinned" : "Pin");
@@ -793,7 +795,7 @@ function showTarget(s: PanelState): void {
 	const insteadIs = JSON.stringify([
 		shown.instead,
 		s.target?.pinned?.tabId,
-		s.tab?.tabId,
+		s.target?.front?.tabId,
 		instead.offsetTop,
 	]);
 	if (insteadIs !== insteadAt) {
@@ -979,7 +981,8 @@ $("pin").addEventListener("click", () => {
 });
 
 $("pin-instead").addEventListener("click", () => {
-	const tabId = state?.tab?.tabId;
+	// The tab in front, not the pinned one the card shows.
+	const tabId = state?.target?.front?.tabId;
 	if (isUnavailable($("pin-instead")) || quiet() || tabId === undefined) return;
 	send({ type: "pin", tabId });
 });

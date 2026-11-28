@@ -57,6 +57,7 @@ import {
 	getTab,
 	giveWebMCP,
 	isSitePage,
+	mayList,
 	NoAccessError,
 	normalTabs,
 	type TargetTab,
@@ -71,7 +72,7 @@ import {
 	setAllowed,
 	setAllowedMany,
 } from "./allowed.ts";
-import { type BridgeState, type LookedUp, PageToolBridge } from "./bridge.ts";
+import { type LookedUp, PageToolBridge } from "./bridge.ts";
 import { RunningCalls } from "./calls.ts";
 import { decide } from "./decide.ts";
 import {
@@ -190,6 +191,15 @@ export function panelStatus(s: StatusInput): PanelState["status"] {
 	return "off";
 }
 
+/** The host of `url`, "" for an address without one (or none shown). */
+function hostOf(url: string): string {
+	try {
+		return new URL(url).host;
+	} catch {
+		return "";
+	}
+}
+
 /**
  * A navigation tool whose call "Recent calls" names with the site of the
  * tab it acts on as it starts (DEC-226).
@@ -268,12 +278,6 @@ export class Connection {
 	#commands: Promise<void> = Promise.resolve();
 	#allSites = false;
 	#tab: TabView | undefined;
-	/**
-	 * The tools of the tab the panels show, as `#tab` lists them: the
-	 * bridge's state, or a read of their own where calls go to another tab
-	 * (a pinned one).
-	 */
-	#tabTools: BridgeState | undefined;
 	#target: TargetView | undefined;
 	/** The pinned tab's title as last shown, for the panels once it is closed. */
 	#pinnedTitle: { tabId: number; title: string } | undefined;
@@ -914,9 +918,9 @@ export class Connection {
 				// not taken on trust.
 				let names = command.names;
 				if (command.on) {
-					// The tools the panels list: the bridge's, or those of the
-					// tab in front where calls go to a pinned one.
-					const state = this.#tabTools ?? this.#bridge.state;
+					// The tools the panels list: the bridge's, of the tab AI
+					// apps work in.
+					const state = this.#bridge.state;
 					if (state.origin !== command.origin) return;
 					const wanted = new Set(command.names);
 					names = state.tools
@@ -951,9 +955,16 @@ export class Connection {
 				await this.#targets.unpin();
 				return;
 			case "pin": {
-				// Only the tab the panels show now: a click on a tab shown
-				// before (the user switched since) pins nothing.
-				if (this.#tab?.tabId !== command.tabId) return;
+				// Only the tab the panels offer to pin now ("Pin": the tab
+				// shown, nothing pinned; "Pin this tab instead": the tab in
+				// front): a click on a tab shown before pins nothing.
+				const offered =
+					this.#target?.pinned === undefined
+						? this.#tab?.tabId
+						: this.#target.front?.canPin
+							? this.#target.front.tabId
+							: undefined;
+				if (offered !== command.tabId) return;
 				const tab = await tabInNormalWindow(command.tabId);
 				if (tab === undefined) return;
 				// Only a tab the extension may read, as use_tab: this throws
@@ -1246,34 +1257,80 @@ export class Connection {
 		};
 	}
 
-	/** The tab in front as the panels show it (only while one is open). */
+	/**
+	 * The tab AI apps work in as the panels show it (only while one is
+	 * open, DEC-230): the pinned tab, else the tab in front; with a tab
+	 * pinned, also the tab in front if it is another one.
+	 */
 	async #readTab(): Promise<void> {
 		if (this.#panels.size === 0) return;
 		const read = ++this.#tabRead;
-		const [allSites, target] = await Promise.all([
+		const [allSites, { pin }, front] = await Promise.all([
 			chrome.permissions.contains(ALL_SITES),
-			this.#targetView(),
+			this.#targets.setting(),
+			tabInFront().catch(() => undefined),
 		]);
-		let tab: TargetTab;
-		try {
-			tab = await tabInFront();
-		} catch {
-			if (read !== this.#tabRead) return;
-			this.#allSites = allSites;
-			this.#target = target;
-			this.#tabTools = undefined;
-			this.#tab = {
-				title: "No tab",
-				host: "",
-				access: "",
-				tools: [],
-				canAllow: false,
-			};
-			this.#changed();
-			return;
-		}
 		let view: TabView;
-		let tools: BridgeState | undefined;
+		let target: TargetView = {};
+		if (pin === undefined)
+			view =
+				front === undefined
+					? {
+							title: "No tab",
+							host: "",
+							access: "",
+							tools: [],
+							canAllow: false,
+						}
+					: await this.#tabView(front);
+		else {
+			const pinned = await tabInNormalWindow(pin);
+			if (pinned !== undefined && pinned.title !== "")
+				this.#pinnedTitle = { tabId: pin, title: pinned.title };
+			target = {
+				pinned: {
+					tabId: pin,
+					...(pinned === undefined ? { closed: true } : {}),
+				},
+				...(front !== undefined && front.id !== pin
+					? {
+							front: {
+								tabId: front.id,
+								name: hostOf(front.url) || front.title,
+								canPin: mayList(front.url),
+							},
+						}
+					: {}),
+			};
+			// Closed: its title as last shown, no tools; Pinned unpins.
+			view =
+				pinned === undefined
+					? {
+							tabId: pin,
+							title:
+								this.#pinnedTitle?.tabId === pin
+									? this.#pinnedTitle.title
+									: "The pinned tab",
+							host: "",
+							access: "",
+							tools: [],
+							canAllow: false,
+							closed: true,
+						}
+					: await this.#tabView(pinned);
+		}
+		if (read !== this.#tabRead) return;
+		this.#allSites = allSites;
+		this.#target = target;
+		this.#tab = view;
+		this.#changed();
+	}
+
+	/**
+	 * Tab `tab` as the panels show it, with the tools the bridge read of it:
+	 * the bridge offers the tools of the tab AI apps work in, the one shown.
+	 */
+	async #tabView(tab: TargetTab): Promise<TabView> {
 		let host = "";
 		let tabOrigin: string | undefined;
 		try {
@@ -1285,13 +1342,7 @@ export class Connection {
 		}
 		try {
 			const page = await askPage(tab);
-			// The bridge's last read, or, where calls go to another tab (a
-			// pinned one), a read of the tab in front of its own: the panel
-			// lists the tools of the tab it shows.
-			let state = this.#bridge.state;
-			if (state.tabId !== tab.id && target.pinned?.tabId !== undefined)
-				state = await this.#bridge.stateOf(tab, { refresh: false });
-			tools = state;
+			const state = this.#bridge.state;
 			// The bridge's last read is of this tab and its site. Not the
 			// address: a pushState or #part changes it without a new read
 			// (EQ 12), and the tools stay the page's.
@@ -1307,7 +1358,7 @@ export class Connection {
 				(current
 					? this.#late.pending(tab.id, state.documentId)
 					: state.tabId !== tab.id && this.#late.pending(tab.id, undefined));
-			view = {
+			return {
 				tabId: tab.id,
 				title: page.title || tab.title || host || "(no title)",
 				host,
@@ -1344,7 +1395,7 @@ export class Connection {
 					: [],
 			};
 		} catch (error) {
-			view = {
+			return {
 				tabId: tab.id,
 				title: tab.title || host || "(no title)",
 				host,
@@ -1355,34 +1406,6 @@ export class Connection {
 				canAllow: false,
 			};
 		}
-		if (read !== this.#tabRead) return;
-		this.#allSites = allSites;
-		this.#target = target;
-		this.#tabTools = tools;
-		this.#tab = view;
-		this.#changed();
-	}
-
-	/**
-	 * Where calls go, for the panels: the pinned tab and its title, if one
-	 * is. A closed one keeps the title it was last shown with, while the
-	 * worker knows it (not after it stopped).
-	 */
-	async #targetView(): Promise<TargetView> {
-		const { pin } = await this.#targets.setting();
-		if (pin === undefined) return {};
-		const tab = await tabInNormalWindow(pin);
-		if (tab === undefined)
-			return {
-				pinned: {
-					tabId: pin,
-					title:
-						this.#pinnedTitle?.tabId === pin ? this.#pinnedTitle.title : "",
-					closed: true,
-				},
-			};
-		if (tab.title !== "") this.#pinnedTitle = { tabId: pin, title: tab.title };
-		return { pinned: { tabId: pin, title: tab.title } };
 	}
 
 	// --- State ---

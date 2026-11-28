@@ -63,25 +63,30 @@ Either a tab is pinned, or nothing is:
 - **nothing pinned** (the default, as before): calls go to the active tab of the window
   you used last, and follow it when you switch tabs.
 - **a pinned tab**: calls go to that tab wherever you are, and switching tabs moves
-  nothing: the pinned tab's tools are not read again for it (only the panel reads the
-  tab in front). A pinned tab that was closed makes every call fail with that reason
+  nothing: a tab switch does not read the pinned tab's tools again. A pinned tab that was closed makes every call fail with that reason
   and the hint to call `list_tabs`; no call goes to another tab by itself.
 
-The card of the tab in front ends with a line that says where calls go now ("AI apps work
-in: Shop", the title of the tab in front or of the pinned tab; "Docs (closed)" for a pinned
-tab that was closed) and a toggle with a pin icon and its words: "Pin" while nothing is
-pinned (it pins the tab in front; unavailable where the extension may not read that tab,
-whose reason the card already gives) and "Pinned", pressed, while a tab is pinned (a click
-unpins). With a tab pinned and another tab in front that the extension may read, "Pin
-this tab instead" pins that one in one click. The icon is outlined or filled and the
-words say the state, so it is never a colour alone. Like the switches that allow
-something, "Pin" and "Pin this tab instead" take no click for 750 ms after they came, the
-tab they would pin changed or they moved; not after your own click turned the toggle on
-the same tab. With a tab pinned, the card still lists the tools of the tab in front (read
-for the panel), with their "Always allow" switches. The pin is kept in `storage.session`,
+The panel's second card shows the tab AI apps work in, under the heading "AI apps work in":
+the tab in front while nothing is pinned, the pinned tab while one is, with its title,
+host, badges, notices (the extension may not read it, no WebMCP, no tools), tools and
+"Always allow" switches. So the tools and switches the card shows are always those of the
+tab AI apps' calls go to, never of a tab they do not work in. Beside the heading, a toggle
+with a pin icon and its words: "Pin" while nothing is pinned (it pins the tab shown;
+unavailable where the extension may not read that tab, whose reason the card already
+gives) and "Pinned", pressed, while a tab is pinned (a click unpins). The icon is outlined
+or filled and the words say the state, so it is never a colour alone. A pinned tab that
+was closed shows "<title> (closed)" and no tools; "Pinned" unpins it. With a tab pinned
+and another tab in front, the card ends with that tab ("You are on shop.example.", its
+host, else its title) and, if the extension may read it, "Pin this tab instead", which
+pins it in one click. Like the switches that allow something, "Pin" and "Pin this tab
+instead" take no click for 750 ms after they came, the tab they would pin changed or they
+moved; not after your own click turned the toggle on the same tab. The tool switches wait
+as before (DEC-228), keyed on the tab the card shows: unseen after it changed (a pin, an
+unpin, a tab switch with nothing pinned), in the unavailable look after its own list
+changed; a tab switch while a tab is pinned changes nothing in them. The pin is kept in `storage.session`,
 which the browser empties with every browser session (its tab ids start anew): after a
 browser start nothing is pinned. The title of a pinned tab that was closed is the one the
-worker last showed; after the worker stopped, the line says "the pinned tab (closed)".
+worker last showed; after the worker stopped, the card says "The pinned tab (closed)".
 
 A question for a tab that is not the tab in front (the pinned one, or one a `tab`
 argument named) says "In another tab" with that tab's title, and "(pinned)" for the

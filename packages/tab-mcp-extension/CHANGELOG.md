@@ -18,12 +18,14 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 - **Pin a tab** (DEC-230). With nothing pinned, calls go to the tab in front, as before;
   with a tab pinned, they go there wherever you are, and switching tabs moves nothing
-  (and reads the pinned tab's tools no more). A pinned tab that was closed makes calls
-  fail with that reason, never go elsewhere. The card of the tab in front ends with a
-  line that says where calls go ("AI apps work in: Shop") and a toggle with a pin icon:
-  "Pin" pins the tab in front, "Pinned" unpins; with another tab pinned, "Pin this tab
-  instead" pins the tab in front in one click (both wait 750 ms after they came, the tab
-  changed or they moved, as the switches that allow something do). A question for a tab
+  (and does not read the pinned tab's tools again). A pinned tab that was closed makes
+  calls fail with that reason, never go elsewhere. The panel's "Tab in front" card is
+  now "AI apps work in": it shows the tab calls go to, the pinned one while a tab is
+  pinned, with its tools and "Always allow" switches, and beside the heading a toggle
+  with a pin icon: "Pin" pins the tab shown, "Pinned" unpins. With a tab pinned and
+  another in front, the card ends with "You are on <host>" and "Pin this tab instead",
+  which pins the tab in front in one click (both buttons wait 750 ms after they came,
+  the tab changed or they moved, as the switches that allow something do). A question for a tab
   that is not in front says "In another tab" with its title. The pin lasts one browser
   session.
 - **The `storage` permission**, for `storage.session` alone: the pinned tab's id, which

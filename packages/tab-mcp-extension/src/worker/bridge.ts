@@ -441,7 +441,7 @@ export interface Offered {
 	problem?: string;
 }
 
-/** What the bridge knows about the page in front, for `webmcp_tools` and the panel. */
+/** What the bridge knows about the page in the tab AI apps work in, for `webmcp_tools` and the panel. */
 export interface BridgeState {
 	/** The tab it was read from. */
 	tabId?: number;
@@ -648,9 +648,8 @@ export class PageToolBridge {
 	/** The schemas and validators of the last read, by `keyOf`. */
 	#compiled = new Map<string, Compiled>();
 	/**
-	 * Those of the last read of a tab whose tools are not offered (the
-	 * panel's tab in front while a pinned one is, a `tab` argument): read
-	 * again and again, it compiles each tool once.
+	 * Those of the last read of a tab whose tools are not offered (a `tab`
+	 * argument's): read again and again, it compiles each tool once.
 	 */
 	#otherCompiled = new Map<string, Compiled>();
 	#state: BridgeState = { available: false, tools: [] };
@@ -709,17 +708,12 @@ export class PageToolBridge {
 	}
 
 	/**
-	 * The state of `tab` as `webmcp_tools` lists it, read again now (unless
-	 * `refresh` is false: the panel's read, after a refresh). For the tab
-	 * whose tools are offered, the bridge's own state; for another tab (a
-	 * `tab` argument, the panel's tab in front while a pinned one is
-	 * offered), a read of its own that offers nothing.
+	 * The state of `tab` as `webmcp_tools` lists it, read again now. For the
+	 * tab whose tools are offered, the bridge's own state; for another tab
+	 * (a `tab` argument's), a read of its own that offers nothing.
 	 */
-	async stateOf(
-		tab: TargetTab,
-		{ refresh = true }: { refresh?: boolean } = {},
-	): Promise<BridgeState> {
-		if (refresh) await this.refresh();
+	async stateOf(tab: TargetTab): Promise<BridgeState> {
+		await this.refresh();
 		if (this.#state.tabId === tab.id) return this.#state;
 		try {
 			return (await this.#readOther(tab)).state;

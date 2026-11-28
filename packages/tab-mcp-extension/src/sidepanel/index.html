@@ -81,7 +81,12 @@
 	</section>
 
 	<section class="card" aria-labelledby="tab-heading">
-		<h2 id="tab-heading">Tab in front</h2>
+		<!-- The tab AI apps work in (DEC-230): the pinned tab, else the tab in front. -->
+		<div class="target-head">
+			<h2 id="tab-heading">AI apps work in</h2>
+			<!-- A toggle: "Pin" (nothing pinned) or "Pinned" (pressed); the icon is outlined or filled, the text says it too. -->
+			<button id="pin" type="button" class="pin small" aria-pressed="false" aria-describedby="pin-note"><svg class="pin-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path class="pin-head" d="M8 3h8l-1.5 6.5L18 13v2H6v-2l3.5-3.5z"/><path d="M12 15v6"/></svg><span id="pin-text">Pin</span></button>
+		</div>
 		<p id="tab-title" class="tab-title">–</p>
 		<p id="tab-host" class="muted"></p>
 		<p id="tab-badges" class="badges"></p>
@@ -108,13 +113,14 @@
 			tab-mcp has access to all sites. <button id="disallow-all" type="button" class="link">Remove access to all sites</button>
 		</p>
 		<div class="target">
-			<p id="target-line" class="target-line" role="status">AI apps work in: the tab in front</p>
-			<div class="buttons">
-				<!-- A toggle: "Pin" (nothing pinned) or "Pinned" (pressed); the icon is outlined or filled, the text says it too. -->
-				<button id="pin" type="button" class="pin" aria-pressed="false" aria-describedby="pin-note"><svg class="pin-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path class="pin-head" d="M8 3h8l-1.5 6.5L18 13v2H6v-2l3.5-3.5z"/><path d="M12 15v6"/></svg><span id="pin-text">Pin</span></button>
-				<button id="pin-instead" type="button" hidden>Pin this tab instead</button>
+			<p id="pin-note" class="muted small" role="status"></p>
+			<!-- A tab pinned and another in front: which one the user is on. -->
+			<div id="front-other" class="front-other" hidden>
+				<p id="front-line" class="front-line"></p>
+				<div class="buttons">
+					<button id="pin-instead" type="button" hidden>Pin this tab instead</button>
+				</div>
 			</div>
-			<p id="pin-note" class="muted small"></p>
 		</div>
 	</section>
 
