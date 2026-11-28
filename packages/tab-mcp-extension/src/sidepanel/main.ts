@@ -54,7 +54,7 @@ import {
 	updateCountdowns,
 } from "./question.ts";
 import { copyText, SELECTED, setupSteps } from "./setup.ts";
-import { targetLine, workHereFor } from "./target.ts";
+import { targetShown } from "./target.ts";
 
 /** How long the panel must be visible and focused before Allow counts. */
 const ALLOW_DELAY_MS = 750;
@@ -561,7 +561,8 @@ function arm(): void {
 		"input.always-allow, #allow-tools",
 	))
 		setAvailable(control, now >= movedUntil);
-	setAvailable($("work-here"), now >= Math.max(movedUntil, workHereUntil));
+	setAvailable($("pin"), pinPossible && now >= Math.max(movedUntil, pinUntil));
+	setAvailable($("pin-instead"), now >= Math.max(movedUntil, insteadUntil));
 	account.arm(now, movedUntil);
 	// The quiet after the dialog, for the end-to-end tests: no look.
 	document.body.toggleAttribute("data-quiet", now < quietUntil);
@@ -571,7 +572,15 @@ setInterval(() => {
 	const now = Date.now();
 	if (
 		cards.size > 0 ||
-		now < Math.max(movedUntil, quietUntil, workHereUntil, account.until()) + 200
+		now <
+			Math.max(
+				movedUntil,
+				quietUntil,
+				pinUntil,
+				insteadUntil,
+				account.until(),
+			) +
+				200
 	)
 		arm();
 }, 100);
@@ -584,7 +593,7 @@ function sendVisible(): void {
 }
 document.addEventListener("visibilitychange", sendVisible);
 
-// --- The tab in front ---
+// --- The tab AI apps work in ---
 
 function badge(text: string, kind = ""): HTMLElement {
 	const span = document.createElement("span");
@@ -667,14 +676,20 @@ function toolItem(
 }
 
 function showTab(s: PanelState): void {
-	$("host-access").hidden = s.allSites;
-	$("allowed-all").hidden = !s.allSites;
+	// The tab AI apps work in (DEC-230): the pinned tab, else the tab in
+	// front; signed in, with the group's pin in another browser, none of
+	// this browser's (DEC-233): no badges, access or tools here.
 	const tab = s.tab;
-	setText($("tab-title"), tab?.title ?? "–");
+	const shown = targetShown(tab, s.target);
+	$("host-access").hidden = s.allSites || shown.elsewhere;
+	$("allowed-all").hidden = !s.allSites || shown.elsewhere;
+	setText($("tab-title"), shown.title);
+	$("tab-browser").hidden = shown.browserLine === undefined;
+	setText($("tab-browser"), shown.browserLine ?? "");
 	setText($("tab-host"), tab?.host ?? "");
 	const count = tab?.webmcp?.tools ?? 0;
 	$("tab-badges").replaceChildren(
-		...(tab === undefined
+		...(tab === undefined || tab.closed || shown.elsewhere
 			? []
 			: tab.webmcp === undefined
 				? [badge("Not readable")]
@@ -754,32 +769,55 @@ function showTab(s: PanelState): void {
 // --- Where AI apps work (DEC-230) ---
 
 /**
- * Until when "Work here" takes no click: after the tab it pins changed (the
- * user switched tabs), the target changed, or the button moved (the card
- * above it changed), a click meant for what was there must not pin this
- * tab (ES 5). Shown: it waits in the disabled look.
+ * Until when "Pin" takes no click: after the tab it would pin changed (the
+ * user switched tabs, or another tab was unpinned) or the button moved (the
+ * card above it changed), a click meant for what was there must not pin
+ * this tab (ES 5). Not when the user's own click turned it, "Pin" to
+ * "Pinned" and back on the same tab: that would flicker. Waiting, it has
+ * the unavailable look.
  */
-let workHereUntil = 0;
-/** What "Work here" was last shown for: the tab, the target, where it sat. */
-let workHereAt = "";
+let pinUntil = 0;
+/** The tab "Pin" would pin or the pinned tab, whether it can act, and where it sat. */
+let pinAt = "";
+/** "Pin" can pin the tab in front, or "Pinned" can unpin. */
+let pinPossible = false;
+/** The same for "Pin this tab instead": it waits after it came, the tab or the pin changed. */
+let insteadUntil = 0;
+let insteadAt = "";
 
 function showTarget(s: PanelState): void {
-	setText($("target-line"), targetLine(s.target));
-	const mode = $<HTMLSelectElement>("target-mode");
-	const wanted = s.target?.mode ?? "front";
-	if (mode.value !== wanted) mode.value = wanted;
-	const button = $("work-here");
-	const shown = workHereFor(s.tab, s.target);
-	button.hidden = !shown;
-	$("work-here-note").hidden = !shown;
-	const at = JSON.stringify([shown, s.tab?.tabId, s.target, button.offsetTop]);
-	if (at !== workHereAt) {
-		workHereAt = at;
-		if (shown) workHereUntil = Date.now() + ALLOW_DELAY_MS;
+	const shown = targetShown(s.tab, s.target);
+	setText($("pin-note"), shown.note);
+	$("front-other").hidden = shown.frontLine === undefined;
+	setText($("front-line"), shown.frontLine ?? "");
+	const pin = $("pin");
+	pin.setAttribute("aria-pressed", String(shown.pinned));
+	setText($("pin-text"), shown.pinned ? "Pinned" : "Pin");
+	pinPossible = shown.pinned || shown.canPin;
+	const now = Date.now();
+	const at = JSON.stringify([
+		s.target?.pinned?.tabId ?? s.tab?.tabId,
+		pinPossible,
+		pin.offsetTop,
+	]);
+	if (at !== pinAt) {
+		pinAt = at;
+		if (shown.canPin) pinUntil = now + ALLOW_DELAY_MS;
 	}
-	setAvailable(button, Date.now() >= Math.max(movedUntil, workHereUntil));
-	// Signed in, the setting is the group's (DEC-233).
-	$("target-mode-group").hidden = s.signIn?.members === undefined;
+	setAvailable(pin, pinPossible && now >= Math.max(movedUntil, pinUntil));
+	const instead = $("pin-instead");
+	instead.hidden = !shown.instead;
+	const insteadIs = JSON.stringify([
+		shown.instead,
+		s.target?.pinned?.tabId,
+		s.target?.front?.tabId,
+		instead.offsetTop,
+	]);
+	if (insteadIs !== insteadAt) {
+		insteadAt = insteadIs;
+		if (shown.instead) insteadUntil = now + ALLOW_DELAY_MS;
+	}
+	setAvailable(instead, now >= Math.max(movedUntil, insteadUntil));
 }
 
 /** "Your browsers": the sign-in and the group (DEC-233). */
@@ -973,17 +1011,22 @@ $("allow-tools").addEventListener("click", (event) => {
 	});
 });
 
-$("work-here").addEventListener("click", () => {
-	const tabId = state?.tab?.tabId;
-	// During the wait after it moved, or the tab changed, the click does nothing.
-	if (isUnavailable($("work-here")) || quiet() || tabId === undefined) return;
-	send({ type: "work-here", tabId });
+// The pin toggle: "Pin" pins the tab in front, "Pinned" unpins. During the
+// wait after it moved or the tab changed, and where it cannot pin, a click
+// does nothing.
+$("pin").addEventListener("click", () => {
+	if (isUnavailable($("pin")) || quiet() || state === undefined) return;
+	const shown = targetShown(state.tab, state.target);
+	const tabId = state.tab?.tabId;
+	if (shown.pinned) send({ type: "unpin" });
+	else if (shown.canPin && tabId !== undefined) send({ type: "pin", tabId });
 });
 
-$("target-mode").addEventListener("change", () => {
-	const mode = $<HTMLSelectElement>("target-mode").value;
-	if (mode === "front" || mode === "pinned")
-		send({ type: "set-target-mode", mode });
+$("pin-instead").addEventListener("click", () => {
+	// The tab in front, not the pinned one the card shows.
+	const tabId = state?.target?.front?.tabId;
+	if (isUnavailable($("pin-instead")) || quiet() || tabId === undefined) return;
+	send({ type: "pin", tabId });
 });
 
 $("allow-all").addEventListener("click", () => {

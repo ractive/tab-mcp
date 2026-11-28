@@ -82,8 +82,15 @@
 	</section>
 
 	<section class="card" aria-labelledby="tab-heading">
-		<h2 id="tab-heading">Tab in front</h2>
+		<!-- The tab AI apps work in (DEC-230): the pinned tab, else the tab in front. -->
+		<div class="target-head">
+			<h2 id="tab-heading">AI apps work in</h2>
+			<!-- A toggle: "Pin" (nothing pinned) or "Pinned" (pressed); the icon is outlined or filled, the text says it too. -->
+			<button id="pin" type="button" class="pin small" aria-pressed="false" aria-describedby="pin-note"><svg class="pin-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path class="pin-head" d="M8 3h8l-1.5 6.5L18 13v2H6v-2l3.5-3.5z"/><path d="M12 15v6"/></svg><span id="pin-text">Pin</span></button>
+		</div>
 		<p id="tab-title" class="tab-title">–</p>
+		<!-- Signed in (DEC-233): the browser of the group calls go to. -->
+		<p id="tab-browser" class="muted small" hidden></p>
 		<p id="tab-host" class="muted"></p>
 		<p id="tab-badges" class="badges"></p>
 		<p id="tab-access" class="tab-access" role="status"></p>
@@ -109,11 +116,14 @@
 			tab-mcp has access to all sites. <button id="disallow-all" type="button" class="link">Remove access to all sites</button>
 		</p>
 		<div class="target">
-			<p id="target-line" class="target-line" role="status">AI apps work in: the tab in front</p>
-			<div class="buttons">
-				<button id="work-here" type="button" aria-describedby="work-here-note" hidden>Work here</button>
+			<p id="pin-note" class="muted small" role="status"></p>
+			<!-- A tab pinned and another in front: which one the user is on. -->
+			<div id="front-other" class="front-other" hidden>
+				<p id="front-line" class="front-line"></p>
+				<div class="buttons">
+					<button id="pin-instead" type="button" hidden>Pin this tab instead</button>
+				</div>
 			</div>
-			<p id="work-here-note" class="muted small" hidden>Pins this tab: AI apps work in it wherever you are, until you pin another.</p>
 		</div>
 	</section>
 
@@ -148,15 +158,6 @@
 			</div>
 		</form>
 		<p id="relay-problem" class="problem" hidden></p>
-		<div class="target-setting">
-			<label for="target-mode">AI apps work in</label>
-			<select id="target-mode" aria-describedby="target-mode-note">
-				<option value="front">the tab in front</option>
-				<option value="pinned">a pinned tab</option>
-			</select>
-			<p id="target-mode-note" class="muted small">A pinned tab stays where AI apps work when you switch tabs; the first call pins the tab in front, and "Work here" pins another. An AI app can also pin a tab it may use.</p>
-			<p id="target-mode-group" class="muted small" hidden>While signed in, this setting is the same in all your browsers.</p>
-		</div>
 	</details>
 </main>
 <script type="module" src="./main.ts"></script>

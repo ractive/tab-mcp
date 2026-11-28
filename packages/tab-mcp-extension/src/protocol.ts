@@ -86,10 +86,6 @@ export type PanelCommand =
 	| { type: "set-fill"; on: boolean; id: string }
 	/** Remove an AI app's host from "Filled in without asking for:" (DEC-213). */
 	| { type: "forget-fill-host"; host: string }
-	/** "AI apps work in": the tab in front, or a pinned tab (DEC-230). */
-	| { type: "set-target-mode"; mode: "front" | "pinned" }
-	/** "Work here": pin tab `tabId`, the tab the panel shows (DEC-230). */
-	| { type: "work-here"; tabId: number }
 	/** "Sign in with <provider>" (DEC-233). */
 	| { type: "sign-in"; provider: string }
 	| { type: "sign-out" }
@@ -100,26 +96,46 @@ export type PanelCommand =
 	/** An AI app connected to the whole group: Disconnect. */
 	| { type: "revoke-group-grant"; grantId: string }
 	/** OK under the sign-in's notice. */
-	| { type: "dismiss-sign-in-notice" };
-
-/** Where AI apps' calls go, as the panel shows it (DEC-230). */
-export interface TargetView {
-	mode: "front" | "pinned";
+	| { type: "dismiss-sign-in-notice" }
 	/**
-	 * Mode "pinned" once a tab is pinned: its id, and its title ("" where
-	 * the extension may not read it now); `closed`: it was closed, and calls
-	 * fail until another is pinned.
+	 * "Pin" or "Pin this tab instead": pin tab `tabId`, the tab in front the
+	 * panel shows (DEC-230).
 	 */
-	pinned?: { tabId: number; title: string; closed?: true };
+	| { type: "pin"; tabId: number }
 	/**
-	 * Signed in (DEC-233), mode "pinned": the pin is in another browser of
-	 * the group (`browser`), not one of this browser's tabs.
+	 * "Pinned", clicked: nothing pinned, calls go to the tab in front
+	 * (DEC-230); signed in, also a pin in another browser of the group.
+	 */
+	| { type: "unpin" };
+
+/**
+ * Where AI apps' calls go, as the panel shows it (DEC-230). The card shows
+ * that tab (`PanelState.tab`): the pinned one, else the tab in front.
+ */
+export interface TargetView {
+	/**
+	 * The pinned tab, if one is (else calls go to the tab in front);
+	 * `closed`: it was closed, and calls fail until it is unpinned or
+	 * another is pinned.
+	 */
+	pinned?: { tabId: number; closed?: true };
+	/**
+	 * Signed in (DEC-233): the group's pin is in another browser of the
+	 * group, named in `browser`; no `pinned`, and the card shows no tab of
+	 * this browser (no tools, no switches).
 	 */
 	elsewhere?: true;
 	/**
-	 * Signed in: the browser of the group whose tab calls without `tab` go
-	 * to, as the relay last said (the focus in mode "front", the pin's
-	 * member in mode "pinned"); `self` is this browser.
+	 * With a tab pinned, the tab in front when it is another one: its id,
+	 * what the panel calls it (its host, else its title, "" if the extension
+	 * may not see either), and whether it may be pinned (`list_tabs` would
+	 * list it).
+	 */
+	front?: { tabId: number; name: string; canPin: boolean };
+	/**
+	 * Signed in (DEC-233): the browser of the group calls without `tab` go
+	 * to, as the relay last said (the pin's member, or with nothing pinned
+	 * the one whose window had the focus last); `self` is this browser.
 	 */
 	browser?: { label: string; self: boolean };
 }
@@ -186,6 +202,8 @@ export interface ToolView {
 
 /** The tab in front, as the panel shows it. */
 export interface TabView {
+	/** The pinned tab, closed: `title` is the one it was last shown with, if known. */
+	closed?: true;
 	/**
 	 * The page announced the client library (DEC-207), with the AI apps
 	 * connected to it directly (the page's word).
@@ -254,6 +272,7 @@ export interface PanelState {
 	fillAlways?: string[];
 	/** The last fill without a question, while it is recent: what the panel says. */
 	fillNotice?: { text: string; at: number };
+	/** The tab AI apps work in (DEC-230): the pinned tab, else the tab in front. */
 	tab?: TabView;
 	/** Where AI apps' calls go (DEC-230). */
 	target?: TargetView;
@@ -492,13 +511,9 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 			return isString(m["host"])
 				? { type: "forget-fill-host", host: m["host"] }
 				: undefined;
-		case "set-target-mode":
-			return m["mode"] === "front" || m["mode"] === "pinned"
-				? { type: "set-target-mode", mode: m["mode"] }
-				: undefined;
-		case "work-here":
+		case "pin":
 			return Number.isSafeInteger(m["tabId"])
-				? { type: "work-here", tabId: m["tabId"] as number }
+				? { type: "pin", tabId: m["tabId"] as number }
 				: undefined;
 		case "sign-in":
 			return isString(m["provider"])
@@ -521,6 +536,8 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 			return isString(m["grantId"])
 				? { type: "revoke-group-grant", grantId: m["grantId"] }
 				: undefined;
+		case "unpin":
+			return { type: "unpin" };
 		default:
 			return undefined;
 	}

@@ -103,10 +103,9 @@ pinned tab's id alone in the browser's session storage, as said below):
   changes;
 - the tools the user allowed to run without asking, per site: the site's origin and the
   tool names;
-- where AI apps' calls go ("the tab in front" or "a pinned tab") and, in the second
-  case, the browser's id of the pinned tab (a number, nothing of its page), kept in the
-  browser's session storage (`storage.session`), which the browser empties when it
-  starts again;
+- while a tab is pinned (where AI apps' calls go), the browser's id of that tab (a
+  number, nothing of its page), kept in the browser's session storage
+  (`storage.session`), which the browser empties when it starts again;
 - with "Fill in the code for me" on, the relay it is on for; when it went off because the
   user took the relay's site away in the browser's settings, that relay instead, for the
   panel's note;
@@ -184,10 +183,9 @@ to the relay over its connection, and only then is the browser signed in.
 
 What goes to the relay for it, beyond the connection itself: a name for this browser
 ("Chrome on macOS" by default, or what the user renames it to), shown to the account's
-other browsers; the code; the user's renames and removals of the group's browsers, their
-choice of where AI apps work and, in mode "a pinned tab", the browser's id of the pinned
-tab (a number, nothing of its page); and, in mode "the tab in front" only, that a window
-of this browser gained the focus (no address, no title, no tab), so that AI apps' calls
+other browsers; the code; the user's renames and removals of the group's browsers, the
+browser's id of a tab they pin and that they unpin (a number, nothing of its page); and,
+while nothing is pinned only, that a window of this browser gained the focus (no address, no title, no tab), so that AI apps' calls
 go to the browser in use. The relay sends back the name to show and, for Microsoft, the
 kind of account, once, and the group: its browsers' names and whether they are online,
 where calls go, and the AI apps connected to all of them.

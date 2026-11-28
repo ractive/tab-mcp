@@ -17,9 +17,9 @@
  * the account is personal or a work or school one, which the relay sends
  * once and keeps nowhere; and the ids of the group's members it has seen,
  * so that a browser that joins while this one was off is announced too.
- * None of it is sent anywhere. While signed in, the group's mode and pin
- * (the relay's record) are where calls go (`TargetStore`), not the
- * browser's own setting.
+ * None of it is sent anywhere. While signed in, the group's pin (the
+ * relay's record) is where calls go (`TargetStore`), not the browser's own
+ * pin.
  */
 
 import type { GrantView } from "../protocol.ts";
@@ -60,10 +60,9 @@ export interface GroupRecord {
 	self: string;
 	members: GroupMember[];
 	maxMembers: number;
-	mode: "front" | "pinned";
-	/** The pinned tab: a member's, its own tab id (decimal). */
+	/** The pinned tab, if one is: a member's, its own tab id (decimal). */
 	pin?: { member: string; tab: string };
-	/** In mode "front": the member calls without `tab` go to now. */
+	/** Nothing pinned: the member calls without `tab` go to now. */
 	focus?: string;
 	/** The AI apps connected to the whole group. */
 	grants: GrantView[];
@@ -109,7 +108,7 @@ export interface SignInHost {
 	notify(id: string, title: string, message: string): void;
 	/** Something the panel shows changed. */
 	changed(): void;
-	/** Where calls go may have changed: the mode, the pin, or which store holds them. */
+	/** Where calls go may have changed: the pin, or which store holds it. */
 	targetsChanged(): void;
 	/** Only what the panel's target line names changed: the focus, a label. */
 	targetShown(): void;
@@ -129,7 +128,7 @@ const ADMIN_CODES = /\bAADSTS(65001|90094|90095)\b/;
 
 /** What changing the group's setting says while not connected. */
 export const SETTING_WHILE_DOWN =
-	"Turn on AI access to change where AI apps work: while signed in, it is the setting of all your browsers.";
+	"Turn on AI access to pin or unpin: while signed in, the pin is the same in all your browsers.";
 
 /** How long a call waits for the group's state after the session came. */
 const GROUP_WAIT_MS = 2_000;
@@ -184,7 +183,7 @@ function parseGrant(v: unknown): GrantView | undefined {
 
 /** The relay's `group` message, checked; `undefined` if it is not one. */
 export function parseGroup(m: Json): GroupRecord | undefined {
-	const { self, members, mode, pin, focus, grants, maxMembers } = m;
+	const { self, members, pin, focus, grants, maxMembers } = m;
 	if (!isId(self) || !Array.isArray(members)) return undefined;
 	const listed = members
 		.filter(
@@ -207,21 +206,18 @@ export function parseGroup(m: Json): GroupRecord | undefined {
 			typeof maxMembers === "number" && Number.isSafeInteger(maxMembers)
 				? maxMembers
 				: 16,
-		// Anything but "pinned" is the tab in front, the relay's default.
-		mode: mode === "pinned" ? "pinned" : "front",
 		grants: Array.isArray(grants)
 			? grants.flatMap((g) => parseGrant(g) ?? [])
 			: [],
 	};
 	if (
-		record.mode === "pinned" &&
 		isObject(pin) &&
 		isId(pin["member"]) &&
 		str(pin["tab"]) &&
 		/^\d{1,15}$/.test(pin["tab"])
 	)
 		record.pin = { member: pin["member"], tab: pin["tab"] };
-	if (record.mode === "front" && isId(focus)) record.focus = focus;
+	if (record.pin === undefined && isId(focus)) record.focus = focus;
 	return record;
 }
 
@@ -321,8 +317,8 @@ export const SIGN_IN_MESSAGES: ReadonlySet<string> = new Set([
 	"signin.out",
 	"member.rename",
 	"member.remove",
-	"group.mode",
 	"group.pin",
+	"group.unpin",
 	"group.grant.revoke",
 ]);
 
@@ -716,7 +712,7 @@ export class SignIn {
 		this.#groupWait?.resolve();
 		this.#groupWait = undefined;
 		const where = (g: GroupRecord | undefined) =>
-			JSON.stringify([g?.mode, g?.pin, g?.self]);
+			JSON.stringify([g?.pin, g?.self]);
 		const named = (g: GroupRecord | undefined) =>
 			JSON.stringify([g?.focus, g?.members.map((x) => x.label)]);
 		// Before the write below: a call meanwhile goes where the group says.
@@ -741,9 +737,12 @@ export class SignIn {
 		}
 		if (joined.length > 0) this.#announce(joined.map((x) => x.label));
 		if (!moved && named(before) !== named(record)) this.#host.targetShown();
-		// The relay learns which browser is in use in mode "front" only: once
-		// as the group comes after a connect, and as the mode turns to it.
-		if (record.mode === "front" && before?.mode !== "front")
+		// The relay learns which browser is in use only while nothing is
+		// pinned: once as the group comes after a connect, and as the pin goes.
+		if (
+			record.pin === undefined &&
+			(before === undefined || before.pin !== undefined)
+		)
 			void this.#host.focusedHere().then(
 				(focused) => {
 					if (focused) this.windowFocused();
@@ -766,14 +765,19 @@ export class SignIn {
 	}
 
 	/**
-	 * A window of this browser gained the focus: the relay hears it in mode
-	 * "the tab in front" only (no address, no title, no tab), so that calls
-	 * go to the browser in use; in mode "a pinned tab" it learns nothing of
+	 * A window of this browser gained the focus: the relay hears it only
+	 * while nothing is pinned (no address, no title, no tab), so that calls
+	 * go to the browser in use; while a tab is pinned it learns nothing of
 	 * the user's switching.
 	 */
 	windowFocused(): void {
 		const group = this.#group;
-		if (this.#member === undefined || group?.mode !== "front") return;
+		if (
+			this.#member === undefined ||
+			group === undefined ||
+			group.pin !== undefined
+		)
+			return;
 		// Calls go here already: nothing to tell.
 		if (group.focus === this.#member) return;
 		this.#host.send({ type: "focus" });
@@ -782,9 +786,9 @@ export class SignIn {
 	// --- Where calls go, while signed in ---
 
 	/**
-	 * The group's mode and pin as a `TargetStore`: loaded from the relay's
-	 * last `group` (waiting a moment for the first one after a connect),
-	 * saved by telling the relay (`group.mode`, `group.pin`), which tells
+	 * The group's pin as a `TargetStore`: loaded from the relay's last
+	 * `group` (waiting a moment for the first one after a connect), saved by
+	 * telling the relay (`group.pin`, `group.unpin`), which tells
 	 * every member. Saved here at once too, so that the next call goes where
 	 * this one pinned; the relay's `group` that follows confirms it.
 	 */
@@ -799,28 +803,24 @@ export class SignIn {
 					]);
 				return settingOf(this.group);
 			},
-			save: async ({ mode, pin }) => {
+			save: async ({ pin }) => {
 				const group = this.#group;
 				const sent =
 					this.#member !== undefined &&
 					group !== undefined &&
 					this.#host.send(
 						pin === undefined
-							? { type: "group.mode", mode }
+							? { type: "group.unpin" }
 							: { type: "group.pin", tab: String(pin) },
 					);
 				if (!sent || group === undefined) throw new Error(SETTING_WHILE_DOWN);
-				if (pin !== undefined) {
-					group.mode = "pinned";
+				if (pin !== undefined)
 					group.pin = { member: group.self, tab: String(pin) };
-				} else {
-					group.mode = mode;
-					delete group.pin;
-				}
+				else delete group.pin;
 				delete group.focus;
-				// Back to the tab in front from this browser's panel: it is
-				// the one in use (the relay takes `focus` in that mode only).
-				if (pin === undefined && mode === "front")
+				// Unpinned from this browser's panel: it is the one in use (the
+				// relay takes `focus` only while nothing is pinned).
+				if (pin === undefined)
 					void this.#host.focusedHere().then(
 						(focused) => {
 							if (focused) this.windowFocused();
@@ -877,11 +877,10 @@ export class SignIn {
 
 /** The group's record as the targets' setting. */
 export function settingOf(group: GroupRecord | undefined): TargetSetting {
-	if (group === undefined || group.mode === "front") return { mode: "front" };
-	if (group.pin === undefined) return { mode: "pinned" };
+	if (group?.pin === undefined) return {};
 	return group.pin.member === group.self
-		? { mode: "pinned", pin: Number(group.pin.tab) }
-		: { mode: "pinned", elsewhere: true };
+		? { pin: Number(group.pin.tab) }
+		: { elsewhere: true };
 }
 
 /** The operating system's name for a member's label (`runtime.getPlatformInfo().os`). */

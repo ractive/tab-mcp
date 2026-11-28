@@ -1165,10 +1165,10 @@ describe("messages the library does not speak (relayMessages, DEC-233)", () => {
 				type: "signin.url",
 				url: "https://relay.example/signin",
 			});
-			expect(send?.({ type: "group.mode", mode: "front" })).toBe(true);
-			expect(await relay.next("group.mode")).toEqual({
-				type: "group.mode",
-				mode: "front",
+			expect(send?.({ type: "group.pin", tab: "7" })).toBe(true);
+			expect(await relay.next("group.pin")).toEqual({
+				type: "group.pin",
+				tab: "7",
 			});
 			// The library's own types are its own.
 			for (const type of ["hello", "grant.revoke", "pong", "identity"])

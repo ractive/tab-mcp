@@ -379,9 +379,9 @@ sends.
   with "Fill in the code for me" on its relay and the hosts chosen for "Always allow",
   and, signed in, the provider, the account's name to show, for Microsoft its kind, and
   the relay's ids of the group's browsers (PRIVACY.md has the full list). Signed in, the
-  relay also gets the browser's name ("Chrome on macOS" or the user's), the group's
-  setting of where AI apps work and, in mode "the tab in front", that a window of the
-  browser gained the focus (nothing of the page). Transmitted only to the
+  relay also gets the browser's name ("Chrome on macOS" or the user's), the id of a tab
+  the user pins for the group and that they unpin, and, while nothing is pinned, that a
+  window of the browser gained the focus (nothing of the page). Transmitted only to the
   relay the user chose (by default tab-mcp.ractive.ch, run by the developer) and the AI
   app the user connected, only while AI access is on; and, inside the browser, to a page
   that uses the tab-mcp client library, only while AI access is on: the extension's

@@ -8,7 +8,7 @@
  *
  * A sign-in grants something: an AI app connected to the group reaches this
  * browser from then on. So its buttons take no click for a moment after
- * they came or moved, as "Always allow" and "Work here" (ES 5, DEC-228):
+ * they came or moved, as "Always allow" and "Pin" (ES 5, DEC-228):
  * the panel's `arm()` calls `arm` here.
  */
 

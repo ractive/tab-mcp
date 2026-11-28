@@ -42,7 +42,7 @@ describe("what it reads of the relay's messages", () => {
 		expect(parseSessionSignIn({ member: SELF })).toBeUndefined();
 	});
 
-	test("group: members, mode, pin and focus checked; a pin only in mode pinned, a focus only in front; labels cut and cleaned", () => {
+	test("group: members, pin and focus checked; a focus only with nothing pinned; labels cut and cleaned", () => {
 		const record = parseGroup({
 			type: "group",
 			self: SELF,
@@ -52,7 +52,6 @@ describe("what it reads of the relay's messages", () => {
 				{ id: B, label: "work‮Chrome", online: false },
 				{ id: C, label: 3, online: true },
 			],
-			mode: "pinned",
 			pin: { member: B, tab: "42" },
 			focus: B,
 			grants: [
@@ -70,47 +69,37 @@ describe("what it reads of the relay's messages", () => {
 				{ id: SELF, label: "Chrome on macOS", online: true },
 				{ id: B, label: "workChrome", online: false },
 			],
-			mode: "pinned",
 			pin: { member: B, tab: "42" },
 			grants: [{ grantId: "g_1", name: "Claude", host: "claude.ai" }],
 		});
+		expect(parseGroup({ self: SELF, members: [], focus: B })).toMatchObject({
+			focus: B,
+		});
+		const bad = parseGroup({
+			self: SELF,
+			members: [],
+			pin: { member: B, tab: "x1" },
+			focus: B,
+		});
+		expect(bad?.pin).toBeUndefined();
+		expect(bad?.focus).toBe(B);
+		// A relay of the first version's mode field: ignored.
 		expect(
-			parseGroup({
-				self: SELF,
-				members: [],
-				mode: "front",
-				pin: { member: B, tab: "1" },
-				focus: B,
-			}),
-		).toMatchObject({ mode: "front", focus: B });
-		expect(
-			parseGroup({
-				self: SELF,
-				members: [],
-				mode: "pinned",
-				pin: { member: B, tab: "x1" },
-			})?.pin,
-		).toBeUndefined();
-		// An unknown mode is the relay's default.
-		expect(parseGroup({ self: SELF, members: [], mode: "?" })?.mode).toBe(
-			"front",
-		);
+			parseGroup({ self: SELF, members: [], mode: "pinned" }),
+		).not.toHaveProperty("mode");
 		expect(parseGroup({ members: [] })).toBeUndefined();
 	});
 
 	test("where calls go, from the group's record", () => {
-		expect(settingOf(undefined)).toEqual({ mode: "front" });
+		expect(settingOf(undefined)).toEqual({});
 		const base = { self: SELF, members: [], maxMembers: 16, grants: [] };
-		expect(settingOf({ ...base, mode: "front", focus: B })).toEqual({
-			mode: "front",
+		expect(settingOf({ ...base, focus: B })).toEqual({});
+		expect(settingOf({ ...base, pin: { member: SELF, tab: "7" } })).toEqual({
+			pin: 7,
 		});
-		expect(settingOf({ ...base, mode: "pinned" })).toEqual({ mode: "pinned" });
-		expect(
-			settingOf({ ...base, mode: "pinned", pin: { member: SELF, tab: "7" } }),
-		).toEqual({ mode: "pinned", pin: 7 });
-		expect(
-			settingOf({ ...base, mode: "pinned", pin: { member: B, tab: "7" } }),
-		).toEqual({ mode: "pinned", elsewhere: true });
+		expect(settingOf({ ...base, pin: { member: B, tab: "7" } })).toEqual({
+			elsewhere: true,
+		});
 	});
 });
 
@@ -212,7 +201,6 @@ describe("a browser that joined the group", () => {
 			label: id === SELF ? "here" : `browser ${id.slice(2, 3)}`,
 			online: true,
 		})),
-		mode: "front",
 		grants: [],
 	});
 	const settle = () => Bun.sleep(5);

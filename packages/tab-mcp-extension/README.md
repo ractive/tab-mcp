@@ -37,51 +37,64 @@ Privacy policy: [PRIVACY.md](PRIVACY.md).
 | Tool | What it does |
 |---|---|
 | `page_info` | The tab AI apps work in (below): address (with its query and fragment), title, language, whether WebMCP is available on the page and how many tools it registered. Read-only; its text is the page's own (untrusted). |
-| `webmcp_tools` | The page's WebMCP tools: each one's `page_<name>`, title, description, input schema (what `webmcp_call` checks the arguments against; 192 KB of schemas together at most, past that a tool says where its schema is), whether it only reads, whether it is destructive (as its `page_<name>` tool's hint), and why a tool is left out; empty with the reason when the tab has none or may not be read. |
+| `webmcp_tools` | The page's WebMCP tools, with the tab's id as `list_tabs` gives it (`tab`, a string): each one's `page_<name>`, title, description, input schema (what `webmcp_call` checks the arguments against; 192 KB of schemas together at most, past that a tool says where its schema is), whether it only reads, whether it is destructive (as its `page_<name>` tool's hint), and why a tool is left out; empty with the reason when the tab has none or may not be read. |
 | `page_<name>` | One per tool the page in the tab AI apps work in registered. The list follows that tab and the page's `toolchange`. They take no `tab` argument (it could clash with the page's own arguments). Its hints for the AI app: `readOnlyHint` as the page marks it; `destructiveHint` false for a read-only tool, else as the page's `consequentialHint`, and true when a page that registers its tools with WebMCP itself gave the tool no annotations at all (nothing known). A page built with the tab-mcp client library always gives them: a tool without hints is not consequential there, so not destructive. The hint only describes the tool: every tool that is not read-only asks you all the same. |
 | `webmcp_call` | Calls a tool of the page by its name, with the same rules. For AI apps that read their tool list once (Claude, Codex): a `page_<name>` tool that came with a later tab is not in their list, but `webmcp_call` reaches it; with `tab`, so do the tools of another tab. |
 | `navigate` | Opens an http(s) address (or one relative to the page, `/sale`) in the tab, waits until it has loaded and answers with its `page_info`. |
 | `go_back`, `go_forward` | Back or forward one page in that tab, as the browser's buttons do, with the new page's `page_info`. |
 | `reload` | Reloads the page in that tab, with its `page_info`. |
 | `list_tabs` | The tabs the extension may read (a click on its icon there, or "Give access to all sites"), in the browser's normal windows: each one's id, title and address (the pages' own text, cut to 200 and 2048 characters, at most 100 tabs), which one is in front and which one is pinned, and where calls without `tab` go. Of every other tab only how many there are: the browser gives the extension no address or title of a tab it may not read, and the AI app gets none. Read-only. |
-| `use_tab` | Pins a tab from `list_tabs`: calls without `tab` go there from now on, wherever you are. With "AI apps work in: the tab in front" it pins all the same and switches that setting to "a pinned tab" (the panel shows it): a request the AI app makes on purpose does not fail on a setting it cannot see. Only a tab the extension may read now, else it fails with `page_info`'s reason. Answers with the tab's `page_info`. |
+| `use_tab` | Pins a tab from `list_tabs`: calls without `tab` go there from now on, wherever you are, until another tab is pinned or you unpin it in the panel (which shows the pin). Only a tab `list_tabs` would list, else it fails as an id that names no tab. Answers with the tab's `page_info`. |
 
 Every tool above that acts on a tab but `list_tabs` and `use_tab` takes an optional `tab`
-argument, a tab's id from `list_tabs` (a string): the call goes to that tab, whatever the
-setting, and the pin stays where it is. The `page_<name>` tools cannot take it. The
+argument, a tab's id from `list_tabs` (a string): the call goes to that tab, whatever is
+pinned, and the pin stays where it is. An id of a tab `list_tabs` would not list (one the
+extension may not read, a browser page) fails word for word as an id of no open tab, so a
+guessed id tells the AI app nothing of a tab it may not see; a call without `tab` to the
+tab in front still says why the extension may not read it. The `page_<name>` tools cannot take it. The
 extension's MCP server keeps no state per conversation, so the tool descriptions ask the
 AI to pass `tab` with every call after `list_tabs` or `use_tab`: two conversations of one
 AI app then keep to their own tabs, while the pin is one for the browser.
 
 ### Where calls go (DEC-230)
 
-"AI apps work in" under Settings, one setting for the browser:
+Either a tab is pinned, or nothing is:
 
-- **the tab in front** (the default, as before): calls go to the active tab of the window
-  you used last.
-- **a pinned tab**: the first call pins the tab in front at that moment, if the extension
-  may read it (else the call is answered as for the tab in front, and the next call may
-  pin); later calls go to that tab wherever you are, and switching tabs moves nothing:
-  the pinned tab's tools are not read again for it (only the panel reads the tab in
-  front). "Work here" in the
-  card of the tab in front pins that tab, as `use_tab` does. A pinned tab that was
-  closed makes every call fail with that reason and the hint to call `list_tabs`; no
-  call goes to another tab by itself. Back to "the tab in front" drops the pin.
+- **nothing pinned** (the default, as before): calls go to the active tab of the window
+  you used last, and follow it when you switch tabs.
+- **a pinned tab**: calls go to that tab wherever you are, and switching tabs moves
+  nothing: a tab switch does not read the pinned tab's tools again. A pinned tab that was closed makes every call fail with that reason
+  and the hint to call `list_tabs`; no call goes to another tab by itself.
 
-Signed in at the relay, the setting and the pin are the group's: [Signing
+Signed in at the relay, the pin is the group's: [Signing
 in](#signing-in-your-browsers-as-one-group-dec-233).
 
-The card of the tab in front ends with a line that says where calls go now ("AI apps work
-in: the tab in front", "AI apps work in: Shop (pinned)") and, for a tab the extension may
-read that is not the pinned one, "Work here". Like the switches that allow something, it
-takes no click for 750 ms after it came, the tab changed or it moved. With a tab pinned,
-the card still lists the tools of the tab in front (read for the panel), with their
-"Always allow" switches. The pin is kept in `storage.session`, which the browser empties
-with every browser session (its tab ids start anew), the setting in IndexedDB. A question
-for a tab that is not the tab in front (the pinned one, or one a `tab` argument named)
-says "In another tab" with that tab's title, and "(pinned)" for the pinned tab, so that
-two tabs of one site are not taken for each other; its notification says "in another
-tab". A `tab` argument names its tab throughout a call: another tab coming to the front
+The panel's second card shows the tab AI apps work in, under the heading "AI apps work in":
+the tab in front while nothing is pinned, the pinned tab while one is, with its title,
+host, badges, notices (the extension may not read it, no WebMCP, no tools), tools and
+"Always allow" switches. So the tools and switches the card shows are always those of the
+tab AI apps' calls go to, never of a tab they do not work in. Beside the heading, a toggle
+with a pin icon and its words: "Pin" while nothing is pinned (it pins the tab shown;
+unavailable where the extension may not read that tab, whose reason the card already
+gives) and "Pinned", pressed, while a tab is pinned (a click unpins). The icon is outlined
+or filled and the words say the state, so it is never a colour alone. A pinned tab that
+was closed shows "<title> (closed)" and no tools; "Pinned" unpins it. With a tab pinned
+and another tab in front, the card ends with that tab ("You are on shop.example.", its
+host, else its title) and, if the extension may read it, "Pin this tab instead", which
+pins it in one click. Like the switches that allow something, "Pin" and "Pin this tab
+instead" take no click for 750 ms after they came, the tab they would pin changed or they
+moved; not after your own click turned the toggle on the same tab. The tool switches wait
+as before (DEC-228), keyed on the tab the card shows: unseen after it changed (a pin, an
+unpin, a tab switch with nothing pinned), in the unavailable look after its own list
+changed; a tab switch while a tab is pinned changes nothing in them. The pin is kept in `storage.session`,
+which the browser empties with every browser session (its tab ids start anew): after a
+browser start nothing is pinned. The title of a pinned tab that was closed is the one the
+worker last showed; after the worker stopped, the card says "The pinned tab (closed)".
+
+A question for a tab that is not the tab in front (the pinned one, or one a `tab`
+argument named) says "In another tab" with that tab's title, and "(pinned)" for the
+pinned tab, so that two tabs of one site are not taken for each other; its notification
+says "in another tab". A `tab` argument names its tab throughout a call: another tab coming to the front
 or being pinned while you are asked does not stop it. A page with the tab-mcp client
 library is no longer told that the extension serves only the tab in front
 (`whileInFront: false`).
@@ -441,18 +454,25 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   Disconnect (`group.grant.revoke`, for the whole group). "Connect your AI app" says so
   while this browser is signed in. They count as connected AI apps (the state line, the
   icon, and the pages with the tab-mcp library are told their names).
-- **Where calls go**, signed in, is the group's setting, the same in every panel: "AI
-  apps work in" under Settings sends `group.mode`, "Work here" and the first call in mode
-  "a pinned tab" send `group.pin`, and every panel follows the relay's `group`. The pin
-  can be in another browser of the group: then a call without `tab` that reaches this
-  browser runs nothing ("The pinned tab is in another of the user's browsers; …") and the
-  line says "AI apps work in: work Chrome › a tab there (pinned)"; "Work here" moves the
-  pin here. In mode "the tab in front" the relay picks the browser whose window had the
-  focus last: this browser tells it when one of its windows gains the focus (`focus`, no
-  address, no title, no tab), once after connecting if one has it, and when the mode turns
-  to "the tab in front" from its panel; in mode "a pinned tab" it says nothing of it. Tab
-  ids stay the browser's own; the relay adds and takes off the member part
-  (`<member>:<tab>`).
+- **Where calls go**, signed in: one pin for the group, the same in every panel (owner,
+  2026-11-28): a default for calls without `tab`. "Pin" and "Pin this tab instead" send
+  `group.pin`, "Pinned" sends `group.unpin` (in whichever browser the tab is), and every
+  panel follows the relay's `group`; `use_tab` pins for the group too. The pin can be in
+  another browser of the group: then a call without `tab` that reaches this browser runs
+  nothing ("The pinned tab is in another of the user's browsers; …"), and the card "AI
+  apps work in" shows no tab of this browser: "A tab in another of your browsers" (the
+  relay names the tab by its id only, no title reaches this browser), a line with that
+  browser's name ("Chrome · work"), no tools or switches (only the browser that holds the
+  tab shows them), "Pinned" (a click unpins for the whole group), and "You are on
+  <host>." with "Pin this tab instead", which moves the group's pin here. Signed in, a
+  line under the card's title names the browser otherwise too ("This browser"; with
+  nothing pinned and another browser used last, "Calls go to the tab in front of …").
+  While nothing is pinned the relay picks the browser whose window had the focus last:
+  this browser tells it when one of its windows gains the focus (`focus`, no address, no
+  title, no tab), once after connecting if one has it, and when the pin goes; while a tab
+  is pinned it says nothing of it. Working in a particular browser is the AI app's, per
+  conversation: it passes a `tab` id from `list_tabs` with every call. Tab ids stay the
+  browser's own; the relay adds and takes off the member part (`<member>:<tab>`).
 
 ## Permissions
 

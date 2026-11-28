@@ -16,25 +16,31 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Added
 
-- **Where AI apps work** (DEC-230). A setting under Settings, "AI apps work in": the
-  tab in front (the default, as before) or a pinned tab. Pinned, the first call pins the
-  tab in front if the extension may read it, and later calls go there wherever you are;
-  switching tabs moves nothing (and reads the pinned tab's tools no more). A pinned tab
-  that was closed makes calls fail with that reason, never go elsewhere. The card of the
-  tab in front ends with a line that says where calls go ("AI apps work in: Shop
-  (pinned)") and "Work here", which pins that tab (it waits 750 ms after it came or
-  moved, as the switches that allow something do). A question for a tab that is not in
-  front says "In another tab" with its title. The pin lasts one browser session.
+- **Pin a tab** (DEC-230). With nothing pinned, calls go to the tab in front, as before;
+  with a tab pinned, they go there wherever you are, and switching tabs moves nothing
+  (and does not read the pinned tab's tools again). A pinned tab that was closed makes
+  calls fail with that reason, never go elsewhere. The panel's "Tab in front" card is
+  now "AI apps work in": it shows the tab calls go to, the pinned one while a tab is
+  pinned, with its tools and "Always allow" switches, and beside the heading a toggle
+  with a pin icon: "Pin" pins the tab shown, "Pinned" unpins. With a tab pinned and
+  another in front, the card ends with "You are on <host>" and "Pin this tab instead",
+  which pins the tab in front in one click (both buttons wait 750 ms after they came,
+  the tab changed or they moved, as the switches that allow something do). A question for a tab
+  that is not in front says "In another tab" with its title. The pin lasts one browser
+  session.
 - **The `storage` permission**, for `storage.session` alone: the pinned tab's id, which
   the browser empties with every browser session. Nothing is kept in `storage.local` or
   `sync`; the settings stay in IndexedDB.
 - **`list_tabs` and `use_tab`.** `list_tabs` names the tabs the extension may read, with
   their ids, titles and addresses, which one is in front and which one is pinned, and
-  only counts the others. `use_tab` pins one of them (and, in mode "the tab in front",
-  switches the setting to a pinned tab); a tab the extension may not read is refused.
+  only counts the others. `use_tab` pins one of them; a tab `list_tabs` would not list
+  is refused as an id that names no tab.
 - **The `tab` argument** on `page_info`, `webmcp_tools`, `webmcp_call`, `navigate`,
   `go_back`, `go_forward` and `reload`: an id from `list_tabs`; the call goes to that
-  tab and the pin stays. The `page_<name>` tools follow the tab AI apps work in.
+  tab and the pin stays. An id of a tab `list_tabs` would not list answers as an id of
+  no tab, so a guessed id says nothing of a tab the AI app may not see. The
+  `page_<name>` tools follow the tab AI apps work in. `webmcp_tools` names its tab as
+  `tab` (a string, as `list_tabs` gives it), no longer as `tabId` (a number).
 - **Sign-in at the relay, and your browsers as one group** (DEC-233, with relay 0.14:
   DEC-231, DEC-232). Where the relay offers it, the panel has a card "Your browsers"
   with "Sign in with Google / Microsoft / GitHub" (only the providers the relay offers).
@@ -51,13 +57,17 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   has to approve tab-mcp relay first"). A new member's name is "<browser> on <system>"
   ("Chrome on macOS"). The sign-in buttons wait 750 ms after they came or moved, as the
   other controls that grant something do.
-- **Where AI apps work, signed in**: the setting is the group's, the same in every panel
-  of it; "Work here" and the first call in mode "a pinned tab" pin for the group, and a
-  tab pinned in another browser of the group runs nothing here (a call without `tab`
-  fails with that reason). The line names the browser: "AI apps work in: work Chrome ›
-  a tab there (pinned)". In mode "the tab in front" the relay hears when a window of
-  this browser gains the focus (no address, no title), so that calls go to the browser
-  in use; in mode "a pinned tab" it hears nothing of it.
+- **Where AI apps work, signed in**: one pin for the group, the same in every panel of
+  it (owner, 2026-11-28): "Pin", "Pin this tab instead" and `use_tab` pin for the group,
+  "Pinned" unpins in all its browsers. A tab pinned in another browser of the group runs
+  nothing here (a call without `tab` fails with that reason); the card then shows no tab
+  of this browser, only "A tab in another of your browsers" and that browser's name, no
+  tools or switches, and "You are on <host>." with "Pin this tab instead". Signed in, a
+  line under the card's title names the browser ("This browser"). While nothing is
+  pinned the relay hears when a window of this browser gains the focus (no address, no
+  title), so that calls go to the browser in use; while a tab is pinned it hears nothing
+  of it. Working in a particular browser is the AI app's, per conversation: it passes a
+  `tab` id from `list_tabs` with every call.
 - **The `identity` permission**, for `identity.launchWebAuthFlow` alone (not
   `identity.email`: the extension reads no account of the browser). Chrome lists no
   warning for it, so an update does not ask for a new consent there.

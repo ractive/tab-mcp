@@ -766,14 +766,15 @@ like any other, `chrome-extension://<id>` (A11).
   http(s) pages, no `file:` pages and no Incognito tabs. The page's address goes to the
   AI app (`page_info`, navigation results) with its query and fragment, without a
   question, so a token in a link (a magic link, an OAuth callback) goes with it.
-- **Which tab (DEC-230).** Calls go to the tab in front, or, if the user chose "a pinned
-  tab" (or the AI app called `use_tab`), to the pinned tab wherever the user is; a
-  call's `tab` argument reaches any other tab the extension may read. `list_tabs`
-  gives the AI app the address and title of every tab the extension may read (all of
-  them with "Give access to all sites"), not only the one in front, and of the others
-  only how many there are: the extension has no `tabs` permission, so the browser gives
-  it nothing of a tab it may not read, and `use_tab` and `tab` refuse such a tab as
-  `page_info` does. A pinned tab that was closed fails the call; nothing goes to
+- **Which tab (DEC-230).** Calls go to the pinned tab wherever the user is (the user
+  pins one in the side panel, the AI app with `use_tab`), or, with nothing pinned, to
+  the tab in front; a call's `tab` argument reaches any other tab the extension may
+  read. `list_tabs` gives the AI app the address and title of every tab the extension
+  may read (all of them with "Give access to all sites"), not only the one in front,
+  and of the others only how many there are: the extension has no `tabs` permission, so
+  the browser gives it nothing of a tab it may not read, and `use_tab` and `tab` refuse
+  such a tab word for word as an id of no open tab, so a guessed id says nothing of it
+  (not even that it is a browser page). A pinned tab that was closed fails the call; nothing goes to
   another tab instead. The rules of every call are those of the tab it goes to: the
   questions, "Always allow" per site, the navigation questions.
 - **Navigation.** `navigate`, `go_back`, `go_forward` and `reload` act only on a tab the
@@ -894,7 +895,7 @@ like any other, `chrome-extension://<id>` (A11).
     a closed connection replaced counts for nothing.
   - Signing in grants: from then on the group's AI apps reach this browser. So the
     buttons take no click for 750 ms after they came or moved, as "Always allow" and
-    "Work here" (ES 5, DEC-228), and the provider's own sign-in follows in a window of
+    "Pin" (ES 5, DEC-228), and the provider's own sign-in follows in a window of
     its own.
   - A browser that joins the group is announced in every panel and with a notification,
     also one that joined while this browser was off (the extension keeps the member ids it
@@ -902,12 +903,13 @@ like any other, `chrome-extension://<id>` (A11).
     got the user's code (A16), and to remove that browser. The extension cannot prevent
     either: whoever can sign in with the account joins the group.
   - A member of the group is in the middle of the group's calls (A17): it can pin a tab of
-    its own or claim the focus and so take the calls without `tab`, and answer them. The
+    its own, unpin the group's, or claim the focus and so take the calls without `tab`,
+    and answer them. The
     extension fails closed where the pin is in another member: a call without `tab` that
     still reaches it runs nothing, and the panel names the browser calls go to. A member
     never gets another member's tabs.
-  - In mode "the tab in front" the relay learns when a window of this browser gains the
-    focus (no address, no title, no tab); in mode "a pinned tab" nothing of it.
+  - While nothing is pinned the relay learns when a window of this browser gains the
+    focus (no address, no title, no tab); while a tab is pinned nothing of it.
   - The account's name (an e-mail address for Google) and Microsoft's kind stay in the
     extension's IndexedDB, for the panel; they go to no page, no AI app and back to no
     relay. The member's label ("Chrome on macOS", or the user's) is what the other

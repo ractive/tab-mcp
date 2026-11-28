@@ -430,9 +430,9 @@ did, by connecting the extension.
   the extension cannot prevent either. A member is a man in the middle of the group's
   calls (it can pin a tab or claim the focus, see the arguments, answer falsely); a call
   without `tab` that reaches this browser while the pin is in another runs nothing, and
-  the panel names the browser calls go to. In mode "the tab in front" the relay learns
-  when a window of this browser gains the focus (nothing of the page); in mode "a pinned
-  tab" nothing. The account's name and Microsoft's kind stay in the extension's IndexedDB.
+  the panel names the browser calls go to. While nothing is pinned the relay learns when
+  a window of this browser gains the focus (nothing of the page); while a tab is pinned
+  nothing. The account's name and Microsoft's kind stay in the extension's IndexedDB.
 - **Who may send what (iteration 26).** The connection lives in the service worker,
   which content scripts in every granted tab can message too. Commands (connect, turn
   off, pairing, disconnect an app, disconnect all apps, the relay, the "Always allow" switches,

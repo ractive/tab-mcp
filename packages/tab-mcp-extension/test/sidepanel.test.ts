@@ -896,7 +896,7 @@ describe("a question for a tab that is not in front (DEC-230)", () => {
 });
 
 describe("where AI apps work (DEC-230)", () => {
-	/** The state with the shop's tab (id 5) and `target`. */
+	/** The state with the shop's tab (id 5) shown, and `target`. */
 	const at = (target?: PanelState["target"], tabId = 5): PanelState => {
 		const s = stateWith([]);
 		return {
@@ -905,92 +905,242 @@ describe("where AI apps work (DEC-230)", () => {
 			...(s.tab ? { tab: { ...s.tab, tabId } } : {}),
 		};
 	};
-	const line = (panel: Awaited<ReturnType<typeof openPanel>>) =>
-		panel.$("#target-line")?.textContent;
-
-	test("a line, not a tooltip: the tab in front, or the pinned tab by its title", async () => {
-		const panel = await openPanel();
-		panel.show(at());
-		expect(line(panel)).toBe("AI apps work in: the tab in front");
-		expect(panel.$("#target-line")?.getAttribute("role")).toBe("status");
-		panel.show(at({ mode: "pinned" }));
-		expect(line(panel)).toBe(
-			"AI apps work in: the tab in front, pinned at their next call",
-		);
-		panel.show(at({ mode: "pinned", pinned: { tabId: 9, title: "Docs" } }));
-		expect(line(panel)).toBe("AI apps work in: Docs (pinned)");
-		panel.show(at({ mode: "pinned", pinned: { tabId: 9, title: "" } }));
-		expect(line(panel)).toBe(
-			"AI apps work in: a tab the extension may not read now (pinned)",
-		);
-		panel.show(
-			at({ mode: "pinned", pinned: { tabId: 9, title: "", closed: true } }),
-		);
-		expect(line(panel)).toContain("a pinned tab that was closed");
-		// The page's title is text, never markup.
-		panel.show(at({ mode: "pinned", pinned: { tabId: 9, title: "<b>x</b>" } }));
-		expect(panel.$("#target-line b")).toBeNull();
-	});
-
-	test("Work here: for a tab it may read that is not pinned; it waits after it came or the tab changed, then pins the tab shown", async () => {
-		const panel = await openPanel();
-		const button = () => panel.$<HTMLButtonElement>("#work-here");
-		panel.show(at({ mode: "front" }));
-		expect(button()?.hidden).toBe(false);
-		expect(panel.$("#work-here-note")?.hidden).toBe(false);
-		// It just came: a click meant for what was there pins nothing.
-		expect(disabled(button())).toBe("true");
-		panel.take();
-		button()?.click();
-		expect(panel.take()).toEqual([]);
-		panel.later(WAIT_MS);
-		expect(disabled(button())).toBeNull();
-		button()?.click();
-		expect(panel.take()).toEqual([{ type: "work-here", tabId: 5 }]);
-		// Another tab came to the front: it waits again.
-		panel.show(at({ mode: "front" }, 6));
-		expect(disabled(button())).toBe("true");
-		button()?.click();
-		expect(panel.take()).toEqual([]);
-		panel.later(WAIT_MS);
-		button()?.click();
-		expect(panel.take()).toEqual([{ type: "work-here", tabId: 6 }]);
-		// The pinned tab itself: no button.
-		panel.show(at({ mode: "pinned", pinned: { tabId: 6, title: "Shop" } }, 6));
-		expect(button()?.hidden).toBe(true);
-		// Another one pinned: there, for this one.
-		panel.show(at({ mode: "pinned", pinned: { tabId: 9, title: "Docs" } }, 6));
-		expect(button()?.hidden).toBe(false);
-		// A tab it may not read: none.
-		const s = at({ mode: "front" });
-		panel.show({
+	/** The same with a tab the extension may not read. */
+	const unreadable = (target?: PanelState["target"]): PanelState => {
+		const s = at(target);
+		return {
 			...s,
 			...(s.tab
-				? { tab: { ...s.tab, noAccess: "no-grant", webmcp: undefined } }
+				? {
+						tab: {
+							...s.tab,
+							title: "(no title)",
+							noAccess: "no-grant",
+							webmcp: undefined,
+						},
+					}
 				: {}),
-		} as PanelState);
-		expect(button()?.hidden).toBe(true);
+		} as PanelState;
+	};
+	/** The pinned tab 9 shown, "Docs", and `front` in front. */
+	const pinnedDocs = (
+		front?: NonNullable<PanelState["target"]>["front"],
+		more: Record<string, unknown> = {},
+	): PanelState => {
+		const s = stateWith([tool("lookup", true)]);
+		return {
+			...s,
+			target: {
+				pinned: { tabId: 9, ...(more["closed"] ? { closed: true } : {}) },
+				...(front === undefined ? {} : { front }),
+			},
+			...(s.tab
+				? {
+						tab: {
+							...s.tab,
+							tabId: 9,
+							title: "Docs",
+							host: "docs.example",
+							...more,
+						},
+					}
+				: {}),
+		} as PanelState;
+	};
+	const shop = { tabId: 5, name: "shop.example", canPin: true };
+
+	test("the card's heading is where AI apps work, the toggle beside it; the card shows that tab", async () => {
+		const panel = await openPanel();
+		panel.show(at({}));
+		expect(panel.$("#tab-heading")?.textContent).toBe("AI apps work in");
+		expect(panel.$(".target-head #pin")).not.toBeNull();
+		expect(panel.$("#tab-title")?.textContent).toBe("Shop");
+		// Pinned elsewhere: the pinned tab, its host and tools, not the tab in front.
+		panel.show(pinnedDocs(shop));
+		expect(panel.$("#tab-title")?.textContent).toBe("Docs");
+		expect(panel.$("#tab-host")?.textContent).toBe("docs.example");
+		expect(panel.$("#tools")?.textContent).toContain("lookup");
+		// The tab the user is on, at the card's end, as text.
+		expect(panel.$("#front-other")?.hidden).toBe(false);
+		expect(panel.$("#front-line")?.textContent).toBe(
+			"You are on shop.example.",
+		);
+		panel.show(pinnedDocs({ tabId: 5, name: "", canPin: false }));
+		expect(panel.$("#front-line")?.textContent).toBe(
+			"You are on a tab tab-mcp may not read.",
+		);
+		// The pinned tab in front: no such line.
+		panel.show(pinnedDocs());
+		expect(panel.$("#front-other")?.hidden).toBe(true);
+		// The page's title is text, never markup.
+		panel.show(pinnedDocs(undefined, { title: "<b>x</b>" }));
+		expect(panel.$("#tab-title b")).toBeNull();
 	});
 
-	test("the setting in Settings shows the mode and sends a change", async () => {
+	test("the pinned tab closed: (closed), no tools, no badge; Pinned unpins", async () => {
 		const panel = await openPanel();
-		const select = () => panel.$<HTMLSelectElement>("#target-mode");
-		panel.show(at());
-		expect(select()?.value).toBe("front");
-		expect(
-			[...(select()?.options ?? [])].map((o) => [o.value, o.textContent]),
-		).toEqual([
-			["front", "the tab in front"],
-			["pinned", "a pinned tab"],
-		]);
-		panel.show(at({ mode: "pinned" }));
-		expect(select()?.value).toBe("pinned");
+		panel.show(
+			pinnedDocs(shop, {
+				closed: true,
+				webmcp: undefined,
+				tools: [],
+				origin: undefined,
+				canAllow: false,
+				host: "",
+			}),
+		);
+		expect(panel.$("#tab-title")?.textContent).toBe("Docs (closed)");
+		expect(panel.$("#tab-badges")?.textContent).toBe("");
+		expect(panel.$("#tools")?.children.length).toBe(0);
+		expect(panel.$("#pin-text")?.textContent).toBe("Pinned");
+		expect(panel.$("#pin-note")?.textContent).toContain("was closed");
+		panel.later(WAIT_MS);
 		panel.take();
-		const s = select();
-		if (s === null) throw new Error("no #target-mode");
-		s.value = "front";
-		s.dispatchEvent(new (g["Event"] as typeof Event)("change"));
-		expect(panel.take()).toEqual([{ type: "set-target-mode", mode: "front" }]);
+		panel.$<HTMLButtonElement>("#pin")?.click();
+		expect(panel.take()).toEqual([{ type: "unpin" }]);
+	});
+
+	test("the toggle: Pin, pressed it says Pinned, the icon filled; the words are there, not in a tooltip", async () => {
+		const panel = await openPanel();
+		const pin = () => panel.$<HTMLButtonElement>("#pin");
+		panel.show(at());
+		expect(pin()?.getAttribute("aria-pressed")).toBe("false");
+		expect(pin()?.textContent).toBe("Pin");
+		expect(pin()?.hasAttribute("title")).toBe(false);
+		expect(pin()?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+			"true",
+		);
+		expect(panel.$("#pin-note")?.textContent).toContain("Nothing is pinned");
+		expect(panel.$("#pin-note")?.getAttribute("role")).toBe("status");
+		panel.show(at({ pinned: { tabId: 5 } }));
+		expect(pin()?.getAttribute("aria-pressed")).toBe("true");
+		expect(pin()?.textContent).toBe("Pinned");
+		expect(panel.$("#pin-note")?.textContent).toContain("until you unpin it");
+	});
+
+	test("Pin waits after it came or the tab changed, then pins the tab shown; Pinned unpins at once, on the same tab Pin does not wait again", async () => {
+		const panel = await openPanel();
+		const pin = () => panel.$<HTMLButtonElement>("#pin");
+		panel.show(at({}));
+		// It just came: a click meant for what was there pins nothing.
+		expect(disabled(pin())).toBe("true");
+		panel.take();
+		pin()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(pin())).toBeNull();
+		pin()?.click();
+		expect(panel.take()).toEqual([{ type: "pin", tabId: 5 }]);
+		// Pinned by that click: it does not wait to unpin.
+		panel.show(at({ pinned: { tabId: 5 } }));
+		expect(disabled(pin())).toBeNull();
+		pin()?.click();
+		expect(panel.take()).toEqual([{ type: "unpin" }]);
+		// Unpinned, the same tab: no wait either (it would flicker).
+		panel.show(at({}));
+		expect(disabled(pin())).toBeNull();
+		// Another tab came to the front: it waits again.
+		panel.show(at({}, 6));
+		expect(disabled(pin())).toBe("true");
+		pin()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		pin()?.click();
+		expect(panel.take()).toEqual([{ type: "pin", tabId: 6 }]);
+	});
+
+	test("nothing pinned and a tab it may not read: Pin is unavailable, and why stays said", async () => {
+		const panel = await openPanel();
+		const pin = () => panel.$<HTMLButtonElement>("#pin");
+		panel.show(unreadable({}));
+		panel.later(WAIT_MS);
+		expect(disabled(pin())).toBe("true");
+		expect(pin()?.textContent).toBe("Pin");
+		panel.take();
+		pin()?.click();
+		expect(panel.take()).toEqual([]);
+		expect(panel.$("#tab-access")?.textContent).not.toBe("");
+	});
+
+	test("Pin this tab instead: for the tab in front that may be pinned, with another tab pinned (or closed); it waits after it came, then pins the tab in front", async () => {
+		const panel = await openPanel();
+		const instead = () => panel.$<HTMLButtonElement>("#pin-instead");
+		panel.show(at({}));
+		expect(instead()?.hidden).toBe(true);
+		panel.show(pinnedDocs());
+		expect(instead()?.hidden).toBe(true);
+		panel.show(pinnedDocs({ tabId: 5, name: "", canPin: false }));
+		expect(instead()?.hidden).toBe(true);
+		panel.show(pinnedDocs(shop));
+		expect(instead()?.hidden).toBe(false);
+		expect(instead()?.textContent).toBe("Pin this tab instead");
+		expect(disabled(instead())).toBe("true");
+		panel.take();
+		instead()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		instead()?.click();
+		// The tab in front, not the pinned one the card shows.
+		expect(panel.take()).toEqual([{ type: "pin", tabId: 5 }]);
+		// Another tab in front: it waits again.
+		panel.show(pinnedDocs({ tabId: 6, name: "other.example", canPin: true }));
+		expect(disabled(instead())).toBe("true");
+		// The pinned tab closed: there too, one click pins the tab in front.
+		panel.show(
+			pinnedDocs(
+				{ tabId: 6, name: "other.example", canPin: true },
+				{ closed: true },
+			),
+		);
+		expect(instead()?.hidden).toBe(false);
+		expect(panel.$("#pin-text")?.textContent).toBe("Pinned");
+	});
+
+	test("a tab pinned elsewhere: the tools' switches are the pinned tab's, and wait as after a tab switch when the shown tab changes", async () => {
+		const panel = await openPanel();
+		const s = stateWith([tool("buy", false)]);
+		panel.show({
+			...s,
+			...(s.tab ? { tab: { ...s.tab, tabId: 5 } } : {}),
+		} as PanelState);
+		panel.later(WAIT_MS);
+		// Pinned another tab: the card's tab changed, its switches wait.
+		const docs = pinnedDocs(shop, {
+			tools: [tool("order", false)],
+			webmcp: { available: true, tools: 1 },
+		});
+		panel.show(docs);
+		const order = () => panel.$<HTMLInputElement>(switchOf("order"));
+		const quietNow = () => panel.doc.body.hasAttribute("data-quiet");
+		expect(order()).not.toBeNull();
+		expect(panel.$(switchOf("buy"))).toBeNull();
+		// The wait after the shown tab changed (DEC-228): unseen.
+		expect(quietNow()).toBe(true);
+		panel.take();
+		order()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		// Another tab in front while pinned: the card's tab is the same, no wait.
+		panel.show({
+			...docs,
+			target: {
+				...docs.target,
+				front: { tabId: 6, name: "other.example", canPin: true },
+			},
+		} as PanelState);
+		expect(quietNow()).toBe(false);
+		expect(disabled(order())).toBeNull();
+		order()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "set-allowed", origin: SITE, name: "order", on: true },
+		]);
+	});
+
+	test("Settings has no setting of where AI apps work any more", async () => {
+		const panel = await openPanel();
+		expect(panel.$("#target-mode")).toBeNull();
+		expect(panel.$("#work-here")).toBeNull();
+		expect(panel.$("#target-line")).toBeNull();
 	});
 });
 
@@ -1057,7 +1207,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		panel.show(stateWith([]));
 		expect(panel.$("#account")?.hidden).toBe(true);
 		expect(panel.$("#pairing-group")?.hidden).toBe(true);
-		expect(panel.$("#target-mode-group")?.hidden).toBe(true);
+		expect(panel.$("#tab-browser")?.hidden).toBe(true);
 	});
 
 	test("the buttons of the providers offered, in their order; they wait after they came, then send the sign-in", async () => {
@@ -1106,7 +1256,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#account-problem")?.getAttribute("role")).toBe("alert");
 	});
 
-	test("signed in: the name with the provider and, for Microsoft, the kind; the browsers with this one marked; the setting is all of theirs", async () => {
+	test("signed in: the name with the provider and, for Microsoft, the kind; the browsers with this one marked", async () => {
 		const panel = await openPanel();
 		panel.show(signedIn());
 		expect(panel.$("#signed-in")?.textContent).toBe(
@@ -1144,7 +1294,6 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Remove",
 		]);
 		expect(panel.$("#sign-out")?.hidden).toBe(false);
-		expect(panel.$("#target-mode-group")?.hidden).toBe(false);
 		// The labels are text, never markup.
 		panel.show(
 			signedIn({
@@ -1250,7 +1399,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.doc.querySelectorAll("#members li").length).toBe(0);
 	});
 
-	test("Connect your AI app says the AI app can sign in instead; the target line names the browser", async () => {
+	test("Connect your AI app says the AI app can sign in instead; the card names the browser, and with the pin in another one shows none of this one's tabs (owner, 2026-11-28)", async () => {
 		const panel = await openPanel();
 		panel.show({
 			...signedIn(),
@@ -1259,28 +1408,69 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			pairing: true,
 			address: "https://relay.example/s/tab-mcp-extension/mcp",
 			code: "BCDF-GHJK",
+			tab: {
+				title: "A tab in another of your browsers",
+				host: "",
+				access: "",
+				tools: [],
+				canAllow: false,
+			},
 			target: {
-				mode: "pinned",
 				elsewhere: true,
-				browser: { label: "work Chrome", self: false },
+				front: { tabId: 4, name: "shop.example", canPin: true },
+				browser: { label: "Chrome · work", self: false },
 			},
 		});
 		expect(panel.$("#pairing-group")?.hidden).toBe(false);
 		expect(panel.$("#pairing-group")?.textContent).toBe(
 			"Or, on the sign-in page, sign in with your Microsoft account instead of typing the code: the AI app then works with all your browsers.",
 		);
-		expect(panel.$("#target-line")?.textContent).toBe(
-			"AI apps work in: work Chrome › a tab there (pinned)",
+		expect(panel.$("#tab-heading")?.textContent).toBe("AI apps work in");
+		expect(panel.$("#tab-title")?.textContent).toBe(
+			"A tab in another of your browsers",
+		);
+		expect(panel.$("#tab-browser")?.hidden).toBe(false);
+		expect(panel.$("#tab-browser")?.textContent).toBe("Chrome · work");
+		expect(panel.$("#pin")?.getAttribute("aria-pressed")).toBe("true");
+		expect(panel.$("#pin-text")?.textContent).toBe("Pinned");
+		// No tools, switches, badges or access of this browser's tabs.
+		expect(panel.$("#tab-badges")?.children.length).toBe(0);
+		expect(panel.$("#tools-head")?.hidden).toBe(true);
+		expect(panel.doc.querySelectorAll("#tools li").length).toBe(0);
+		expect(panel.$("#host-access")?.hidden).toBe(true);
+		expect(panel.$("#front-other")?.hidden).toBe(false);
+		expect(panel.$("#front-line")?.textContent).toBe(
+			"You are on shop.example.",
+		);
+		expect(panel.$("#pin-instead")?.hidden).toBe(false);
+		expect(panel.$("#pin-note")?.textContent).toContain(
+			"Pinned unpins it in all your browsers.",
 		);
 		panel.show({
 			...signedIn(),
-			target: {
-				mode: "front",
-				browser: { label: "Chrome on macOS", self: true },
+			tab: {
+				tabId: 1,
+				title: "Shop",
+				host: "shop.example",
+				access: "",
+				tools: [],
+				canAllow: false,
+				webmcp: { available: true, tools: 0 },
 			},
+			target: { browser: { label: "Chrome on macOS", self: true } },
 		});
-		expect(panel.$("#target-line")?.textContent).toBe(
-			"AI apps work in: this browser › the tab in front",
+		expect(panel.$("#tab-browser")?.textContent).toBe("This browser");
+		expect(panel.$("#pin-text")?.textContent).toBe("Pin");
+		expect(panel.$("#pin-note")?.textContent).toContain(
+			"The pin is the same in all your browsers.",
+		);
+		// Nothing pinned and another browser used last: said so.
+		panel.show({
+			...signedIn(),
+			target: { browser: { label: "Chrome · work", self: false } },
+		});
+		expect(panel.$("#tab-browser")?.textContent).toBe(
+			"Calls go to the tab in front of Chrome · work, the browser you used last.",
 		);
 	});
 

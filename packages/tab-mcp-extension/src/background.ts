@@ -202,7 +202,7 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
 		withConnection((c) => c.pageChanged(id, tab.active));
 });
 chrome.windows.onFocusChanged.addListener(frontChanged);
-// Signed in, in mode "the tab in front": the relay hears which browser is
+// Signed in, while nothing is pinned: the relay hears which browser is
 // in use, nothing more (DEC-233).
 chrome.windows.onFocusChanged.addListener((windowId) =>
 	withConnection((c) => c.windowFocused(windowId)),

@@ -45,10 +45,20 @@ interface Fake {
 	pageCalls: string[];
 	/** `chrome.storage.session`: the pinned tab (DEC-230). */
 	session: Map<string, unknown>;
+	/** Tabs closed: `tabs.get` finds no tab of these ids. */
+	closed?: Set<number>;
+	/** The tab in front, if not the one of `SITE` (one of `moreTabs`). */
+	front?: number;
 	/** How often the page's tools were read (`webmcp-list`). */
 	lists?: number;
 	/** More tabs than the one of `SITE` (`tabs.query` lists them after it). */
-	moreTabs?: { id: number; url?: string; active: boolean; windowId: number }[];
+	moreTabs?: {
+		id: number;
+		url?: string;
+		title?: string;
+		active: boolean;
+		windowId: number;
+	}[];
 	/** The `extension-state` messages sent, by tab id. */
 	states?: [number, unknown][];
 	/** Each page call's vouch and the state that came with it. */
@@ -116,8 +126,16 @@ function fakeChrome(fake: Fake) {
 			}),
 		},
 		tabs: {
-			query: async () => [tab, ...(fake.moreTabs ?? [])],
-			get: async () => ({ ...tab, status: "complete" }),
+			query: async (query?: { active?: boolean }) => {
+				const all = [tab, ...(fake.moreTabs ?? [])];
+				const front = all.find((t) => t.id === fake.front);
+				return query?.active && front !== undefined ? [front] : all;
+			},
+			get: async (id: number) => {
+				if (fake.closed?.has(id)) throw new Error(`No tab with id: ${id}.`);
+				const more = fake.moreTabs?.find((t) => t.id === id);
+				return { ...(more ?? tab), status: "complete" };
+			},
 			sendMessage: async (
 				tabId: number,
 				request: {
@@ -706,38 +724,112 @@ describe("the panel's commands", () => {
 });
 
 describe("where AI apps work, in the worker (DEC-230)", () => {
-	test("the panel's state says it; Work here pins the tab the panel shows, only that one; the setting back to the tab in front drops the pin", async () => {
-		const { c, kv, fake } = await connection({
+	test("the panel's state says it; Pin pins the tab the panel shows, only that one; Pinned unpins; a closed pinned tab keeps its title", async () => {
+		const { c, fake } = await connection({
 			tools: [pageTool("look", true)],
 		});
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
 		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
-		expect(panel.state()?.target).toEqual({ mode: "front" });
+		expect(panel.state()?.target).toEqual({});
 		// A tab the panel no longer shows: nothing is pinned.
-		receive({ type: "work-here", tabId: 7 });
+		receive({ type: "pin", tabId: 7 });
 		await Bun.sleep(20);
-		expect(kv.data.get("aiTarget")).toBeUndefined();
-		receive({ type: "work-here", tabId: 1 });
+		expect(fake.session.has("pinnedTab")).toBe(false);
+		receive({ type: "pin", tabId: 1 });
 		await until(
 			() => panel.state()?.target?.pinned !== undefined,
 			"the pin shown",
 		);
-		expect(kv.data.get("aiTarget")).toEqual({ mode: "pinned" });
 		expect(fake.session.get("pinnedTab")).toBe(1);
-		expect(panel.state()?.target).toEqual({
-			mode: "pinned",
-			pinned: { tabId: 1, title: "Shop" },
-		});
-		receive({ type: "set-target-mode", mode: "front" });
+		expect(panel.state()?.target).toEqual({ pinned: { tabId: 1 } });
+		receive({ type: "unpin" });
 		await until(
-			() => panel.state()?.target?.mode === "front",
-			"the tab in front shown",
+			() => panel.state()?.target?.pinned === undefined,
+			"nothing pinned shown",
 		);
-		expect(kv.data.get("aiTarget")).toEqual({ mode: "front" });
-		receive({ type: "set-target-mode", mode: "pinned" });
-		await until(() => panel.state()?.target?.mode === "pinned", "pinned");
-		expect(panel.state()?.target).toEqual({ mode: "pinned" });
+		expect(fake.session.has("pinnedTab")).toBe(false);
+		// Pinned again, then closed: its title stays, with closed.
+		receive({ type: "pin", tabId: 1 });
+		await until(() => panel.state()?.target?.pinned !== undefined, "pinned");
+		fake.closed = new Set([1]);
+		c.tabClosed(1);
+		await until(
+			() => panel.state()?.target?.pinned?.closed === true,
+			"closed shown",
+		);
+		expect(panel.state()?.target).toEqual({
+			pinned: { tabId: 1, closed: true },
+		});
+		expect(panel.state()?.tab).toMatchObject({
+			tabId: 1,
+			title: "Shop",
+			closed: true,
+			tools: [],
+		});
+	});
+
+	test("with a tab pinned the card is the pinned tab's, its tools too; the tab in front is named, and Pin this tab instead pins it, only that one", async () => {
+		const { c, fake } = await connection({ tools: [pageTool("look", true)] });
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
+		await callTool("use_tab", { tab: "1" });
+		// The user switches to another tab (of the same site: the fake's
+		// content script answers as the page of SITE in every tab).
+		fake.moreTabs = [
+			{
+				id: 2,
+				url: `${SITE}/other`,
+				title: "Other",
+				active: true,
+				windowId: 1,
+			},
+		];
+		fake.front = 2;
+		c.frontChanged();
+		await until(
+			() => panel.state()?.target?.front !== undefined,
+			"the tab in front named",
+		);
+		expect(panel.state()?.target).toEqual({
+			pinned: { tabId: 1 },
+			front: { tabId: 2, name: new URL(SITE).host, canPin: true },
+		});
+		// The card: the pinned tab, with its tools and their switches.
+		expect(panel.state()?.tab).toMatchObject({
+			tabId: 1,
+			title: "Shop",
+			origin: SITE,
+			tools: [{ name: "look" }],
+		});
+		// Only the tab in front is offered to pin: not the pinned one again.
+		receive({ type: "pin", tabId: 1 });
+		receive({ type: "pin", tabId: 7 });
+		await Bun.sleep(20);
+		expect(fake.session.get("pinnedTab")).toBe(1);
+		receive({ type: "pin", tabId: 2 });
+		await until(() => fake.session.get("pinnedTab") === 2, "pinned instead");
+		await until(
+			() => panel.state()?.target?.front === undefined,
+			"in front is pinned",
+		);
+		// A tab in front the extension may not see: named so, not offered.
+		fake.moreTabs.push({ id: 3, active: true, windowId: 1 });
+		fake.front = 3;
+		c.frontChanged();
+		await until(
+			() => panel.state()?.target?.front?.tabId === 3,
+			"the hidden tab named",
+		);
+		expect(panel.state()?.target?.front).toEqual({
+			tabId: 3,
+			name: "",
+			canPin: false,
+		});
+		receive({ type: "pin", tabId: 3 });
+		await Bun.sleep(20);
+		expect(fake.session.get("pinnedTab")).toBe(2);
 	});
 
 	test("with a tab pinned, a tab switch or a window's focus does not read the pinned tab's tools again; its own load does (DEC-177)", async () => {
@@ -766,7 +858,9 @@ describe("where AI apps work, in the worker (DEC-230)", () => {
 		const { c, fake } = await connection({
 			tools: [pageTool("place_order", false)],
 		});
-		fake.moreTabs = [{ id: 2, url: `${SITE}/`, active: false, windowId: 1 }];
+		fake.moreTabs = [
+			{ id: 2, url: `${SITE}/`, title: "Shop", active: false, windowId: 1 },
+		];
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
 		const running = callTool("webmcp_call", {
@@ -800,8 +894,9 @@ describe("where AI apps work, in the worker (DEC-230)", () => {
 				windowId: 1,
 			},
 		];
-		expect(await callTool("list_tabs")).toMatchObject({
-			mode: "the tab in front",
+		const listed = await callTool("list_tabs");
+		expect(listed).not.toHaveProperty("mode");
+		expect(listed).toMatchObject({
 			tabs: [{ tab: "1", title: "Shop", url: `${SITE}/`, inFront: true }],
 			notReadable: 1,
 		});
@@ -810,8 +905,18 @@ describe("where AI apps work, in the worker (DEC-230)", () => {
 			pinned: true,
 			title: "Shop",
 		});
-		expect(kv.data.get("aiTarget")).toEqual({ mode: "pinned" });
 		expect(fake.session.get("pinnedTab")).toBe(1);
+		// The tab it may not read, by a guessed id: as an id of no tab, its
+		// browser's reason not said (DEC-230).
+		await expect(callTool("page_info", { tab: "2" })).rejects.toThrow(
+			"No tab 2 is open: it was closed, or the id is not one list_tabs gave.",
+		);
+		await expect(callTool("use_tab", { tab: "2" })).rejects.toThrow(
+			"No tab 2 is open",
+		);
+		expect(fake.session.get("pinnedTab")).toBe(1);
+		// Nothing was kept in IndexedDB of it.
+		expect(JSON.stringify([...kv.data])).not.toContain("pinned");
 	});
 });
 
@@ -864,7 +969,6 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
 		maxMembers: 16,
 		members: [{ id: SELF, label: "Chrome on macOS", online: true }],
-		mode: "front",
 		grants: [],
 		...more,
 	});
@@ -893,16 +997,24 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		return { ...made, panel, receive, socket, stop };
 	}
 
-	test("hello names signin.v1; a relay that offers no sign-in shows nothing new, and the setting stays the browser's own", async () => {
-		const { c, panel, receive, socket, kv, stop } = await signedIn(undefined, {
-			tools: [pageTool("look", true)],
-		});
+	test("hello names signin.v1; a relay that offers no sign-in shows nothing new, and the pin stays the browser's own", async () => {
+		const { c, panel, receive, socket, fake, stop } = await signedIn(
+			undefined,
+			{
+				tools: [pageTool("look", true)],
+			},
+		);
 		expect(socket.of("hello")[0]?.["capabilities"]).toEqual(["signin.v1"]);
 		expect(panel.state()?.signIn).toBeUndefined();
-		receive({ type: "set-target-mode", mode: "pinned" });
-		await until(() => panel.state()?.target?.mode === "pinned", "pinned");
-		expect(kv.data.get("aiTarget")).toEqual({ mode: "pinned" });
-		expect(socket.of("group.mode")).toEqual([]);
+		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
+		receive({ type: "pin", tabId: 1 });
+		await until(() => panel.state()?.target?.pinned?.tabId === 1, "pinned");
+		expect(fake.session.get("pinnedTab")).toBe(1);
+		expect(panel.state()?.target?.browser).toBeUndefined();
+		expect(socket.of("group.pin")).toEqual([]);
+		receive({ type: "unpin" });
+		await until(() => panel.state()?.target?.pinned === undefined, "unpinned");
+		expect(socket.of("group.unpin")).toEqual([]);
 		c.windowFocused(1);
 		await Bun.sleep(10);
 		expect(socket.of("focus")).toEqual([]);
@@ -1066,70 +1178,31 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
-	test("signed in, where calls go is the group's: the setting sends group.mode, the first pinning call and Work here group.pin; a pin in another browser runs nothing here", async () => {
-		const { c, panel, receive, socket, kv, fake, stop } = await signedIn(
+	test("signed in, the pin is the group's: Pin sends group.pin, Pinned group.unpin; a pin in another browser runs nothing here, shows no tab of this one, and Pin this tab instead takes it back", async () => {
+		const { c, panel, receive, socket, fake, stop } = await signedIn(
 			{ providers: PROVIDERS, member: SELF },
 			{ tools: [pageTool("look", true)] },
 		);
-		socket.deliver(
-			group({
-				members: [
-					{ id: SELF, label: "Chrome on macOS", online: true },
-					{ id: OTHER_MEMBER, label: "work Chrome", online: true },
-				],
-				focus: OTHER_MEMBER,
-			}),
-		);
+		const members = [
+			{ id: SELF, label: "Chrome on macOS", online: true },
+			{ id: OTHER_MEMBER, label: "work Chrome", online: true },
+		];
+		socket.deliver(group({ members, focus: OTHER_MEMBER }));
 		await until(
 			() => panel.state()?.target?.browser?.label === "work Chrome",
 			"the focus shown",
 		);
 		expect(panel.state()?.target).toEqual({
-			mode: "front",
 			browser: { label: "work Chrome", self: false },
 		});
-		receive({ type: "set-target-mode", mode: "pinned" });
-		await until(() => socket.of("group.mode").length === 1, "group.mode");
-		expect(socket.of("group.mode")[0]).toEqual({
-			type: "group.mode",
-			mode: "pinned",
-		});
-		// The browser's own setting is left as it was.
-		expect(kv.data.get("aiTarget")).toBeUndefined();
-		// The first call in mode "pinned" pins the tab in front, for the group.
-		await callTool("page_info");
-		expect(socket.of("group.pin")).toEqual([{ type: "group.pin", tab: "1" }]);
-		expect(fake.session.get("pinnedTab")).toBeUndefined();
-		// The relay confirms; then another browser pins one of its tabs.
-		socket.deliver(group({ mode: "pinned", pin: { member: SELF, tab: "1" } }));
-		socket.deliver(
-			group({
-				members: [
-					{ id: SELF, label: "Chrome on macOS", online: true },
-					{ id: OTHER_MEMBER, label: "work Chrome", online: true },
-				],
-				mode: "pinned",
-				pin: { member: OTHER_MEMBER, tab: "77" },
-			}),
-		);
-		await until(() => panel.state()?.target?.elsewhere === true, "elsewhere");
-		expect(panel.state()?.target).toEqual({
-			mode: "pinned",
-			elsewhere: true,
-			browser: { label: "work Chrome", self: false },
-		});
-		await expect(callTool("page_info")).rejects.toThrow(
-			"The pinned tab is in another of the user's browsers",
-		);
-		// A call that names its tab still runs here.
-		expect(await callTool("page_info", { tab: "1" })).toMatchObject({
-			title: "Shop",
-		});
-		// Work here takes the pin back.
 		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
-		receive({ type: "work-here", tabId: 1 });
-		await until(() => socket.of("group.pin").length === 2, "Work here");
-		expect(socket.of("group.pin")[1]).toEqual({ type: "group.pin", tab: "1" });
+		receive({ type: "pin", tabId: 1 });
+		await until(() => socket.of("group.pin").length === 1, "group.pin");
+		expect(socket.of("group.pin")[0]).toEqual({ type: "group.pin", tab: "1" });
+		// The browser's own pin is left as it was.
+		expect(fake.session.get("pinnedTab")).toBeUndefined();
+		// No call pins by itself any more.
+		socket.deliver(group({ members, pin: { member: SELF, tab: "1" } }));
 		await until(
 			() => panel.state()?.target?.pinned?.tabId === 1,
 			"pinned here",
@@ -1138,11 +1211,48 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			label: "Chrome on macOS",
 			self: true,
 		});
+		// Another browser pins one of its tabs.
+		socket.deliver(
+			group({ members, pin: { member: OTHER_MEMBER, tab: "77" } }),
+		);
+		await until(() => panel.state()?.target?.elsewhere === true, "elsewhere");
+		expect(panel.state()?.target).toEqual({
+			elsewhere: true,
+			front: { tabId: 1, name: new URL(SITE).host, canPin: true },
+			browser: { label: "work Chrome", self: false },
+		});
+		// No tab of this browser: no tools, no switches.
+		expect(panel.state()?.tab).toEqual({
+			title: "A tab in another of your browsers",
+			host: "",
+			access: "",
+			tools: [],
+			canAllow: false,
+		});
+		await expect(callTool("page_info")).rejects.toThrow(
+			"The pinned tab is in another of the user's browsers",
+		);
+		// A call that names its tab still runs here.
+		expect(await callTool("page_info", { tab: "1" })).toMatchObject({
+			title: "Shop",
+		});
+		// "Pinned" there unpins for the whole group.
+		receive({ type: "unpin" });
+		await until(() => socket.of("group.unpin").length === 1, "group.unpin");
+		expect(socket.of("group.unpin")[0]).toEqual({ type: "group.unpin" });
+		// "Pin this tab instead" moves the group's pin here.
+		socket.deliver(
+			group({ members, pin: { member: OTHER_MEMBER, tab: "77" } }),
+		);
+		await until(() => panel.state()?.target?.elsewhere === true, "elsewhere");
+		receive({ type: "pin", tabId: 1 });
+		await until(() => socket.of("group.pin").length === 2, "instead");
+		expect(socket.of("group.pin")[1]).toEqual({ type: "group.pin", tab: "1" });
 		void c;
 		await stop();
 	});
 
-	test('focus: in mode "the tab in front" only, once after connecting if a window has it, and as one gains it; never in mode "a pinned tab"', async () => {
+	test("focus: only while nothing is pinned, once after connecting if a window has it, as one gains it and as the pin goes; never while a tab is pinned", async () => {
 		const { c, socket, stop } = await signedIn({
 			providers: PROVIDERS,
 			member: SELF,
@@ -1155,10 +1265,13 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		// The browser lost the focus: nothing to say.
 		c.windowFocused(-1);
 		expect(socket.of("focus").length).toBe(2);
-		socket.deliver(group({ mode: "pinned" }));
+		socket.deliver(group({ pin: { member: OTHER_MEMBER, tab: "77" } }));
 		await Bun.sleep(20);
 		c.windowFocused(1);
 		expect(socket.of("focus").length).toBe(2);
+		// The pin goes (another browser unpinned): this window has the focus.
+		socket.deliver(group());
+		await until(() => socket.of("focus").length === 3, "focus after unpin");
 		await stop();
 	});
 
@@ -1242,13 +1355,13 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
-	test("Sign out: the relay ends it; what was kept goes, the buttons are back, and the setting is the browser's own again", async () => {
+	test("Sign out: the relay ends it; what was kept goes, the buttons are back, and the pin is the browser's own again", async () => {
 		const { panel, receive, socket, kv, stop } = await signedIn(
 			{ providers: PROVIDERS, member: SELF },
 			{ stored: { signInAccount: ACCOUNT } },
 		);
-		socket.deliver(group({ mode: "pinned" }));
-		await until(() => panel.state()?.target?.mode === "pinned", "the group's");
+		socket.deliver(group({ pin: { member: OTHER_MEMBER, tab: "77" } }));
+		await until(() => panel.state()?.target?.elsewhere === true, "the group's");
 		receive({ type: "sign-out" });
 		await until(() => socket.of("signin.out").length === 1, "signin.out");
 		socket.deliver({ type: "signin.ended", reason: "signed_out" });
@@ -1259,7 +1372,12 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		expect(kv.data.get("signInAccount")).toBeUndefined();
 		expect(kv.data.get("signInKnown")).toBeUndefined();
 		expect(panel.state()?.signIn?.members).toBeUndefined();
-		await until(() => panel.state()?.target?.mode === "front", "its own");
+		await until(
+			() =>
+				panel.state()?.target !== undefined &&
+				panel.state()?.target?.elsewhere === undefined,
+			"its own",
+		);
 		// Removed by another browser: said so.
 		socket.deliver({ type: "signin.ended", reason: "removed" });
 		await until(
@@ -1286,7 +1404,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			type: "error",
 			code: "unknown_id",
 			message: "not signed in",
-			for: "group.mode",
+			for: "group.unpin",
 		});
 		await until(
 			() => first.panel.state()?.signIn?.problem !== undefined,
@@ -1313,7 +1431,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		const receive = c.addPanel(panel.port);
 		// Read before the session: what a new worker knows, the default.
 		await until(() => panel.state()?.target !== undefined, "the setting read");
-		expect(panel.state()?.target?.mode).toBe("front");
+		expect(panel.state()?.target?.pinned).toBeUndefined();
 		receive({ type: "connect" });
 		await until(
 			() => panel.state()?.status === "waiting",
@@ -1333,7 +1451,6 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 					{ id: SELF, label: "Chrome on macOS", online: true },
 					{ id: OTHER_MEMBER, label: "work Chrome", online: true },
 				],
-				mode: "pinned",
 				pin: { member: OTHER_MEMBER, tab: "77" },
 			}),
 		);
@@ -1378,7 +1495,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
-	test("review 5: with the pin in another browser, the panel still lists the tools of the tab in front", async () => {
+	test("review 5: with the pin in another browser, the panel lists no tools of this one and offers its tab in front instead", async () => {
 		const { panel, socket, stop } = await signedIn(
 			{ providers: PROVIDERS, member: SELF },
 			{ tools: [pageTool("look", true), pageTool("buy", false)] },
@@ -1389,21 +1506,16 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 					{ id: SELF, label: "Chrome on macOS", online: true },
 					{ id: OTHER_MEMBER, label: "work Chrome", online: true },
 				],
-				mode: "pinned",
 				pin: { member: OTHER_MEMBER, tab: "77" },
 			}),
 		);
 		await until(() => panel.state()?.target?.elsewhere === true, "elsewhere");
 		await Bun.sleep(50);
-		await until(
-			() => (panel.state()?.tab?.tools.length ?? 0) === 2,
-			"the tools listed",
-		);
-		expect(panel.state()?.tab?.tools.map((t) => t.name)).toEqual([
-			"look",
-			"buy",
-		]);
-		expect(panel.state()?.tab?.canAllow).toBe(true);
+		// Owner, 2026-11-28: only the browser that holds the tab shows its
+		// tools and switches; this one offers its tab in front to pin instead.
+		expect(panel.state()?.tab?.tools).toEqual([]);
+		expect(panel.state()?.tab?.canAllow).toBe(false);
+		expect(panel.state()?.target?.front?.canPin).toBe(true);
 		await stop();
 	});
 

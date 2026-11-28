@@ -472,7 +472,7 @@ describe("the tab card's texts", () => {
 			).toEqual([
 				"AI access",
 				"Connect your AI app",
-				"Tab in front",
+				"AI apps work in",
 				"Tools",
 				"Your browsers",
 				"AI apps connected to all your browsers",
