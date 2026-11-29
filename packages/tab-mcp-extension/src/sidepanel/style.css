@@ -1237,6 +1237,12 @@ button.pin[aria-pressed="true"] .pin-slash {
 	overflow-wrap: anywhere;
 }
 
+/* Its button keeps its width beside a long text ("OK" broke into two lines). */
+.notice button {
+	flex: none;
+	white-space: nowrap;
+}
+
 /* A member's Rename and Remove, side by side at the row's end. */
 .member-buttons {
 	display: inline-flex;
