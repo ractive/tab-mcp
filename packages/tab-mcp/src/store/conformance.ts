@@ -162,6 +162,30 @@ export function tokenStoreConformance(
 			expect([0, 5]).toContain(methods.length);
 		});
 
+		test("the group of a group grant round-trips, and its grants list under the group's address (DEC-232)", async () => {
+			const grant = record({
+				grantId: "g_group",
+				addressId: "group:group-a",
+				group: "group-a",
+				kind: "refresh",
+			});
+			const page = record({ grantId: "g_page" });
+			await store.put(grant);
+			await store.put(page);
+			expect(await store.get(grant.hash)).toEqual(grant);
+			const got = await store.get(page.hash);
+			expect(got !== undefined && "group" in got).toBe(false);
+			expect(await store.markUsed(grant.hash, now, now + 1000)).toBe(true);
+			expect((await store.get(grant.hash))?.group).toBe("group-a");
+			await store.put({ ...grant, hash: `${grant.hash}-a`, kind: "access" });
+			expect(
+				(await store.listGrants("group:group-a", now)).map((g) => g.grantId),
+			).toEqual(["g_group"]);
+			expect(
+				(await store.listGrants("addr-a", now)).map((g) => g.grantId),
+			).toEqual(["g_page"]);
+		});
+
 		test("bindings, if implemented: put, get, list oldest first, replace by address", async () => {
 			if (!hasBindings(store)) return;
 			const a = binding();

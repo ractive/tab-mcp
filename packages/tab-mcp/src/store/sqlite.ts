@@ -11,7 +11,7 @@ import type {
 	TokenStore,
 } from "./types.ts";
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 /**
  * The oldest schema a relay must know to use a file of this version safely,
  * kept in the file's `meta` table (review of PR 65). A relay refuses a file
@@ -20,7 +20,12 @@ const SCHEMA_VERSION = 7;
  * one on refuse to open that file rather than quietly lose the column.
  * Version 6 added `app` (DEC-196): an older relay would drop it, and it
  * serves addresses that no longer exist. Version 7 added the `bindings`
- * table (DEC-231), which an older relay leaves alone: it stays 6.
+ * table (DEC-231), which an older relay leaves alone. Version 8 added the
+ * tokens' `group_key` (DEC-232); it stays 6 (coordinator for the owner,
+ * 2026-11-26): an older relay fails closed on a group grant (its address id
+ * `group:<key>` is no page's, so "not open"), and one it refreshes loses
+ * its group and then reaches no browser, so after a rollback group grants
+ * stop until their AI apps sign in again, and nothing else is lost.
  */
 const MIN_READER_VERSION = 6;
 /** The reuse window of used refresh tokens (DEC-091), for the version 4 step. */
@@ -41,6 +46,7 @@ interface Row {
 	used_at: number | null;
 	subject: string | null;
 	client_auth: string | null;
+	group_key: string | null;
 }
 
 function toRecord(row: Row): TokenRecord {
@@ -61,6 +67,7 @@ function toRecord(row: Row): TokenRecord {
 	if (row.subject !== null) record.subject = row.subject;
 	if (row.client_auth === "private_key_jwt")
 		record.clientAuth = "private_key_jwt";
+	if (row.group_key !== null) record.group = row.group_key;
 	return record;
 }
 
@@ -161,7 +168,8 @@ export class SqliteTokenStore implements TokenStore {
 				used_at INTEGER,
 				subject TEXT,
 				client_auth TEXT,
-				app TEXT NOT NULL DEFAULT ''
+				app TEXT NOT NULL DEFAULT '',
+				group_key TEXT
 			) STRICT`);
 			// Version 3: the subject of identity-bound grants (DEC-077).
 			const columns = this.#db.query("PRAGMA table_info(tokens)").all() as {
@@ -199,6 +207,11 @@ export class SqliteTokenStore implements TokenStore {
 			this.#db.run(
 				"CREATE INDEX IF NOT EXISTS bindings_group ON bindings (group_key)",
 			);
+			// Version 8: group grants (DEC-232). Rows without a group stay
+			// page grants, as before.
+			if (!columns.some((c) => c.name === "group_key")) {
+				this.#db.run("ALTER TABLE tokens ADD COLUMN group_key TEXT");
+			}
 			this.#db.run(`CREATE TABLE IF NOT EXISTS nonces (
 				key TEXT PRIMARY KEY,
 				expires_at INTEGER NOT NULL
@@ -250,10 +263,10 @@ export class SqliteTokenStore implements TokenStore {
 			.query(
 				`INSERT OR REPLACE INTO tokens (hash, kind, grant_id, address_id, client_id,
 				client_name, scopes, grant_created_at, issued_at, expires_at, used_at, subject,
-				client_auth, app)
+				client_auth, app, group_key)
 				VALUES ($hash, $kind, $grant_id, $address_id, $client_id, $client_name,
 				$scopes, $grant_created_at, $issued_at, $expires_at, $used_at, $subject,
-				$client_auth, $app)`,
+				$client_auth, $app, $group_key)`,
 			)
 			.run({
 				hash: r.hash,
@@ -270,6 +283,7 @@ export class SqliteTokenStore implements TokenStore {
 				subject: r.subject ?? null,
 				client_auth: r.clientAuth ?? null,
 				app: r.app,
+				group_key: r.group ?? null,
 			});
 	}
 

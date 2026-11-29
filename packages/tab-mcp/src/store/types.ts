@@ -61,6 +61,15 @@ export interface TokenRecord {
 	 * client's key.
 	 */
 	clientAuth?: "private_key_jwt";
+	/**
+	 * A group grant (DEC-232): the group (a binding's `group`, the hash of a
+	 * signed-in account) the grant was made for, instead of one browser. Its
+	 * `addressId` is then the group's own (`groupAddress`), which no page
+	 * has. Must be stored and returned unchanged: a store that drops it makes
+	 * such a grant reach no browser (the relay answers that the page is not
+	 * open).
+	 */
+	group?: string;
 }
 
 /** One connected AI app of an address. */
