@@ -15,7 +15,7 @@ import type { TabView, TargetView } from "../protocol.ts";
 export interface TargetShown {
 	/** The card's tab, by its title: "(closed)" after a pinned tab that was closed. */
 	title: string;
-	/** A tab is pinned: the icon is filled and the button pressed. */
+	/** A tab is pinned: the icon is a filled pin (crossed out while not) and the button pressed. */
 	pinned: boolean;
 	/** Nothing pinned: whether the button can pin the tab shown (the extension may read it). */
 	canPin: boolean;

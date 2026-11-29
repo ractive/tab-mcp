@@ -85,7 +85,7 @@
 		<h2 id="tab-heading">AI apps work in</h2>
 		<div class="tab-line">
 			<!-- A toggle before the title, named for what it does ("Pin this tab" / "Unpin"); the icon outlined or filled; the line under the title says the state in words. -->
-			<button id="pin" type="button" class="pin" aria-pressed="false" aria-label="Pin this tab" title="Pin this tab" aria-describedby="pin-state"><svg class="pin-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path class="pin-head" d="M8 3h8l-1.5 6.5L18 13v2H6v-2l3.5-3.5z"/><path d="M12 15v6"/></svg></button>
+			<button id="pin" type="button" class="pin" aria-pressed="false" aria-label="Pin this tab" title="Pin this tab" aria-describedby="pin-state"><svg class="pin-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><mask id="pin-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff"/><path d="M3 3l18 18" stroke="#000" stroke-width="5"/></mask><g class="pin-shape"><path class="pin-head" d="M8 3h8l-1.5 6.5L18 13v2H6v-2l3.5-3.5z"/><path d="M12 15v6"/></g><path class="pin-slash" d="M3 3l18 18"/></svg></button>
 			<p id="tab-title" class="tab-title"><span id="tab-title-text">–</span><button id="go-pinned" type="button" class="link tab-title-link" aria-label="Go to the pinned tab" hidden></button></p>
 		</div>
 		<p id="pin-state" class="muted small"></p>

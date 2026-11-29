@@ -1052,9 +1052,11 @@ button.tab-title-link {
 }
 
 /*
- * The pin toggle: an icon in the text's colour, outlined while nothing is
- * pinned and filled while the tab is, so the state is never a colour alone;
- * the line under the title says it in words.
+ * The pin toggle: an icon in the text's colour, a crossed-out pin while
+ * nothing is pinned and a filled pin while the tab is (owner, 2026-11-29),
+ * so the state is never a colour alone; the line under the title says it in
+ * words. The stroke through the pin cuts a gap into it (the mask), as the
+ * common "no pin" icon does.
  */
 button.pin {
 	display: inline-flex;
@@ -1075,8 +1077,16 @@ button.pin {
 	stroke-linejoin: round;
 }
 
+button.pin[aria-pressed="false"] .pin-shape {
+	mask: url(#pin-cut);
+}
+
 button.pin[aria-pressed="true"] .pin-head {
 	fill: currentColor;
+}
+
+button.pin[aria-pressed="true"] .pin-slash {
+	display: none;
 }
 
 /* Host access: what it is, then its button. */
