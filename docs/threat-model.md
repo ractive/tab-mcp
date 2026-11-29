@@ -890,7 +890,10 @@ like any other, `chrome-extension://<id>` (A11).
   - The sign-in runs in a normal tab, which opens only an address of the relay in use (its
     origin, as configured); another one in `signin.url` is refused. The relay ends it at
     the extension's own page, `signin.html` (the only redirect address it takes, at the
-    session's origin), which takes the code out of its address at once and hands it to
+    session's origin), which takes the code out of its address at once (the address bar
+    and the tab's back and forward entry; the browser's own history may keep it, but the
+    code is single-use, bound to the session that started the sign-in, used within
+    seconds and expired after two minutes) and hands it to
     the extension's worker. The worker takes it only from the tab it opened, while that
     sign-in waits, once, and sends the one-time code back only on its own connection to
     the relay, never to a page or to the panel. The page is web accessible (the relay's

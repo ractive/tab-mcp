@@ -2,7 +2,10 @@
  * The extension's sign-in page, `signin.html` (DEC-233): the relay sends the
  * sign-in's tab here at its end, with the completion code (`?signin=`) or
  * why not (`?signin_error=`). The page takes the query out of its address at
- * once (the code goes to no history and no address bar), hands it to the
+ * once (out of the address bar and the tab's back and forward entry; the
+ * browser's own history may still have it: the code works once, for this
+ * extension's connection alone, is used within seconds and expires after 2
+ * minutes), hands it to the
  * worker, and shows what the worker answers: signed in (the worker then
  * closes the tab), or why not in the panel's words. The worker takes it only
  * from the tab of a sign-in it started (`SignIn.pageReturned`); opened any

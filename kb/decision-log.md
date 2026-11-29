@@ -6208,7 +6208,10 @@ had not decided, marked (open) where the owner may want otherwise.
   `moz-extension://<uuid>/signin.html`; the relay takes only `<session origin>/signin.html`),
   and the relay's URL opens in a new tab in front, in the window of the panel the user
   clicked in. The relay ends the sign-in there with `?signin=` or `?signin_error=`. The
-  page takes the query out of its address at once (`history.replaceState`) and hands it
+  page takes the query out of its address at once (`history.replaceState`: out of the
+  address bar and the tab's back and forward entry, not necessarily out of the browser's
+  own history, review of PR 259; the code works once, only for this session, is used
+  within seconds and expires after 2 minutes) and hands it
   to the worker, which takes it only while a sign-in it started waits for its tab, only
   from that tab (`sender.tab.id`) and only from the extension's own `signin.html` in the
   top frame; once. Any other page (a web page can open it, with a code of its own) says
@@ -6217,12 +6220,19 @@ had not decided, marked (open) where the owner may want otherwise.
   "Signed in. You can close this tab.", then the worker closes the tab and brings the
   tab and window the sign-in started from to the front; refused, the reason in the
   panel's words, in the page and the panel, and the tab stays open. Closed before the
-  relay sent it back, the sign-in ends as "The sign-in tab was closed before the sign-in
-  finished."; closed after, the relay's answer still signs in. A new sign-in while one
+  relay answered (also after the page handed over the code), the sign-in ends as "The
+  sign-in tab was closed before the sign-in finished."; a `signin.done` that still
+  comes signs in. A code the relay would refuse (not 1 to 128 characters of base64url;
+  the relay's are 32) is not sent and ends the sign-in as an error does: the relay
+  answers a malformed one with an `error` without `for`, and the sign-in would wait for
+  nothing. Without an answer to the code in 30 s the sign-in ends with "The relay did
+  not answer the sign-in. Sign in again." (review of PR 259). A new sign-in while one
   waits closes the old one's tab (the relay ends its link at the new `signin.start`)
   rather than reusing it: the old tab may be on the provider's page with a half-filled
   form, and a new tab gives the new tab id one check. A lost connection leaves the tab
-  open and its page (if it waits) says so.
+  open; the panel says "The connection to the relay was lost during the sign-in. Sign
+  in again.", and so does the tab's page, now if it waits, or once when it comes (the
+  worker keeps that tab's id in memory; review of PR 259).
   `signin.html` is the extension's only web-accessible resource, at its static address
   (no `use_dynamic_url`), for `https://*/*` and the loopback hosts a relay may use over
   plain http (`http://localhost/*`, `http://127.0.0.1/*`, `http://[::1]/*`); no other

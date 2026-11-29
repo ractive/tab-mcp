@@ -427,7 +427,9 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   own page, `signin.html` (`chrome-extension://<id>/signin.html`, Firefox
   `moz-extension://<uuid>/signin.html`, the `redirectUrl` of `signin.start`), with
   `?signin=<code>` or `?signin_error=<reason>`. The page takes the query out of its
-  address at once and hands it to the worker, which takes it only from the tab it
+  address at once (the address bar and the tab's back and forward entry; the
+  browser's own history may keep it, but the code works once, only for this
+  extension's connection, and expires after two minutes) and hands it to the worker, which takes it only from the tab it
   opened while that sign-in waits, once, and sends the one-time code back to the relay
   over its connection (`signin.complete`). Only then is this browser bound to the
   account. The page says "Signed in. You can close this tab." and the tab closes, back

@@ -126,6 +126,23 @@ export const SIGNED_IN_PAGE = "Signed in. You can close this tab.";
 const CONNECTION_LOST =
 	"The connection to the relay was lost during the sign-in. Sign in again.";
 
+/** The relay answered a code with neither `signin.done` nor `signin.failed` in time. */
+export const NO_ANSWER_TEXT =
+	"The relay did not answer the sign-in. Sign in again.";
+
+/**
+ * How long the page waits for the relay's answer to its code. The relay
+ * answers at once; its code lives 2 minutes.
+ */
+export const ANSWER_WAIT_MS = 30_000;
+
+/**
+ * A completion code as the relay makes it (32 characters of base64url) and
+ * takes it (at most 128 characters): anything else is not sent.
+ */
+const isCode = (v: string | null): v is string =>
+	v !== null && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+
 /** A sign-in whose tab was closed before the relay sent it back. */
 export const TAB_CLOSED =
 	"The sign-in tab was closed before the sign-in finished.";
@@ -411,17 +428,32 @@ export class SignIn {
 				tab: SignInTab;
 				returned: boolean;
 				answer?: (answer: SignInPageAnswer) => void;
+				/** Ends the wait for the relay's answer (`ANSWER_WAIT_MS`). */
+				timer?: ReturnType<typeof setTimeout>;
 		  }
 		| undefined;
+	/**
+	 * The tab of a sign-in the lost connection ended before the relay sent
+	 * it back: its page, if it still comes, says so.
+	 */
+	#lostTab: number | undefined;
+	readonly #answerWaitMs: number;
 	/** The window of the panel the sign-in started from: its tab opens there. */
 	#window: number | undefined;
 	/** Messages to the relay, one after the other: the account's writes keep their order. */
 	#queue: Promise<unknown> = Promise.resolve();
 
 	/** `stored`: what `SignIn.stored()` read at the worker's start. */
-	constructor(kv: Kv, host: SignInHost, stored: StoredSignIn = {}) {
+	/** `answerWaitMs`: `ANSWER_WAIT_MS` but in tests. */
+	constructor(
+		kv: Kv,
+		host: SignInHost,
+		stored: StoredSignIn = {},
+		answerWaitMs = ANSWER_WAIT_MS,
+	) {
 		this.#kv = kv;
 		this.#host = host;
+		this.#answerWaitMs = answerWaitMs;
 		this.#account = stored.account;
 		this.#known = stored.known;
 		this.#notice = stored.notice;
@@ -512,11 +544,15 @@ export class SignIn {
 		this.#connected = false;
 		this.#providers = undefined;
 		this.#member = undefined;
+		// A sign-in under way can no longer finish: the panel says so, and so
+		// does the page, now if it waits, or when it comes (the tab stays:
+		// the user may be on the provider's page).
+		if (this.#pending !== undefined) this.#problem = CONNECTION_LOST;
 		this.#pending = undefined;
 		this.#flow++;
-		// Its sign-in can no longer finish: the page that waits says so; the
-		// tab stays (the user may be reading the provider's page).
 		this.#answer({ ok: false, text: CONNECTION_LOST });
+		if (this.#tab !== undefined && !this.#tab.returned)
+			this.#lostTab = this.#tab.tab.id;
 		this.#tab = undefined;
 		this.#groupWait?.resolve();
 		this.#groupWait = undefined;
@@ -584,7 +620,9 @@ export class SignIn {
 		// One under way is replaced: its tab closes (the relay ends its
 		// link at the new start).
 		const old = this.#tab;
+		this.#answer({ ok: false, text: NO_SIGN_IN_HERE });
 		this.#tab = undefined;
+		this.#lostTab = undefined;
 		if (old !== undefined) this.#host.tabs.close({ id: old.tab.id });
 		this.#pending = offered;
 		this.#urlTaken = false;
@@ -653,6 +691,10 @@ export class SignIn {
 	 * once the relay answered it.
 	 */
 	pageReturned(tabId: number, search: string): Promise<SignInPageAnswer> {
+		if (tabId === this.#lostTab) {
+			this.#lostTab = undefined;
+			return Promise.resolve({ ok: false, text: CONNECTION_LOST });
+		}
 		const current = this.#tab;
 		const provider = this.#pending;
 		if (
@@ -667,7 +709,9 @@ export class SignIn {
 		const params = new URLSearchParams(search);
 		const code = params.get("signin");
 		const error = params.get("signin_error");
-		if (code === null || code === "" || error !== null) {
+		// A code the relay would refuse (it answers that with no `for`, and
+		// the sign-in would wait for nothing) ends it here, as an error does.
+		if (!isCode(code) || error !== null) {
 			const text = redirectErrorText(error ?? "", provider, params);
 			this.#fail(text);
 			return Promise.resolve({ ok: false, text });
@@ -675,25 +719,42 @@ export class SignIn {
 		const answered = new Promise<SignInPageAnswer>((resolve) => {
 			current.answer = resolve;
 		});
-		if (!this.#host.send({ type: "signin.complete", code }))
+		if (!this.#host.send({ type: "signin.complete", code })) {
 			this.#fail(CONNECTION_LOST);
+			return answered;
+		}
+		// A relay that answers nothing: the sign-in ends after a while. A
+		// `signin.done` that still comes signs in.
+		const flow = this.#flow;
+		current.timer = setTimeout(() => {
+			if (flow === this.#flow && this.#tab === current)
+				this.#fail(NO_ANSWER_TEXT);
+		}, this.#answerWaitMs);
 		return answered;
 	}
 
-	/** A tab closed: the sign-in's own, before it came back, cancels it. */
+	/**
+	 * A tab closed: the sign-in's own, before the relay answered, ends it
+	 * (a `signin.done` that still comes signs in).
+	 */
 	tabClosed(tabId: number): void {
+		if (tabId === this.#lostTab) this.#lostTab = undefined;
 		const current = this.#tab;
 		if (current === undefined || current.tab.id !== tabId) return;
-		this.#tab = undefined;
-		// Sent back already: the relay's answer still signs in.
-		if (current.returned || current.flow !== this.#flow) return;
+		if (current.flow !== this.#flow) {
+			this.#tab = undefined;
+			return;
+		}
 		this.#fail(TAB_CLOSED);
 	}
 
 	/** The page waiting for the relay's answer to its code hears it. */
 	#answer(answer: SignInPageAnswer): void {
 		const current = this.#tab;
-		if (current?.answer === undefined) return;
+		if (current === undefined) return;
+		clearTimeout(current.timer);
+		delete current.timer;
+		if (current.answer === undefined) return;
 		current.answer(answer);
 		delete current.answer;
 	}
@@ -734,11 +795,9 @@ export class SignIn {
 		this.#problem = undefined;
 		// The tab it ran in closes, and the user is back where it started.
 		const done = this.#tab;
+		this.#answer({ ok: true, text: SIGNED_IN_PAGE });
 		this.#tab = undefined;
-		if (done !== undefined) {
-			done.answer?.({ ok: true, text: SIGNED_IN_PAGE });
-			this.#host.tabs.close(done.tab);
-		}
+		if (done !== undefined) this.#host.tabs.close(done.tab);
 		// The members there now are not news: only those that come later.
 		this.#known = undefined;
 		this.#group = undefined;

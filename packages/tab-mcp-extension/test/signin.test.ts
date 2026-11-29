@@ -12,6 +12,7 @@ import {
 	ADMIN_APPROVAL,
 	browserName,
 	failedText,
+	NO_ANSWER_TEXT,
 	NO_SIGN_IN_HERE,
 	osName,
 	parseGroup,
@@ -271,6 +272,9 @@ describe("a browser that joined the group", () => {
 	});
 });
 
+const CONNECTION_LOST =
+	"The connection to the relay was lost during the sign-in. Sign in again.";
+
 describe("the sign-in's tab (DEC-233)", () => {
 	const PAGE = "chrome-extension://x/signin.html";
 	const RELAY = "https://relay.example";
@@ -280,7 +284,7 @@ describe("the sign-in's tab (DEC-233)", () => {
 	];
 
 	/** A sign-in connected to a relay that offers it, and the tabs it opened and closed. */
-	function setup() {
+	function setup(answerWaitMs?: number) {
 		const sent: Record<string, unknown>[] = [];
 		const opened: { url: string; windowId?: number; id: number }[] = [];
 		const closed: SignInTab[] = [];
@@ -312,7 +316,7 @@ describe("the sign-in's tab (DEC-233)", () => {
 			targetShown: () => {},
 			focusedHere: async () => false,
 		};
-		const signIn = new SignIn(memoryKv(), h);
+		const signIn = new SignIn(memoryKv(), h, {}, answerWaitMs);
 		signIn.receive({ type: "session", signIn: { providers: PROVIDERS } });
 		const of = (type: string) => sent.filter((m) => m["type"] === type);
 		/** "Sign in with Google" in window 3, and the relay's URL: the tab's id. */
@@ -438,7 +442,7 @@ describe("the sign-in's tab (DEC-233)", () => {
 		});
 	});
 
-	test("the tab closed before the relay sent it back: cancelled in the panel; closed after, the sign-in still finishes", async () => {
+	test("the tab closed before the relay sent it back: cancelled in the panel; closed before the relay answered the code, ended too, and a signin.done that still comes signs in", async () => {
 		const { signIn, begin, closed } = setup();
 		const tab = await begin();
 		signIn.tabClosed(tab + 7);
@@ -453,7 +457,9 @@ describe("the sign-in's tab (DEC-233)", () => {
 		const second = await begin();
 		const answer = signIn.pageReturned(second, "?signin=code-1");
 		signIn.tabClosed(second);
-		expect(signIn.view()?.problem).toBeUndefined();
+		// The panel's buttons are back: nothing waits for a closed tab.
+		expect(signIn.view()?.pending).toBeUndefined();
+		expect(signIn.view()?.problem).toBe(TAB_CLOSED);
 		signIn.receive({
 			type: "signin.done",
 			provider: "google",
@@ -462,9 +468,91 @@ describe("the sign-in's tab (DEC-233)", () => {
 		});
 		await Bun.sleep(1);
 		expect(signIn.view()?.account?.displayName).toBe("ada@example.ch");
+		expect(signIn.view()?.problem).toBeUndefined();
 		// Its page went with the tab, and there is no tab to close.
 		expect(closed).toEqual([]);
 		void answer;
+	});
+
+	test("a code the relay would refuse is not sent: the sign-in ends as with an error", async () => {
+		const { signIn, of, begin } = setup();
+		for (const search of [
+			`?signin=${"a".repeat(129)}`,
+			"?signin=a%20b",
+			"?signin=x.y",
+		]) {
+			const tab = await begin();
+			expect(await signIn.pageReturned(tab, search)).toEqual({
+				ok: false,
+				text: "The sign-in did not finish. Try again.",
+			});
+			expect(signIn.view()?.pending).toBeUndefined();
+		}
+		expect(of("signin.complete")).toEqual([]);
+		const tab = await begin();
+		void signIn.pageReturned(tab, `?signin=${"A-_9".repeat(8)}`);
+		expect(of("signin.complete")).toEqual([
+			{ type: "signin.complete", code: "A-_9".repeat(8) },
+		]);
+	});
+
+	test("a relay that answers the code with nothing: the sign-in ends after a while; a signin.done that still comes signs in", async () => {
+		const { signIn, begin, closed } = setup(20);
+		const tab = await begin();
+		expect(await signIn.pageReturned(tab, "?signin=code-1")).toEqual({
+			ok: false,
+			text: NO_ANSWER_TEXT,
+		});
+		expect(signIn.view()?.pending).toBeUndefined();
+		expect(signIn.view()?.problem).toBe(NO_ANSWER_TEXT);
+		signIn.receive({
+			type: "signin.done",
+			provider: "google",
+			displayName: "ada@example.ch",
+			member: SELF,
+		});
+		await Bun.sleep(1);
+		expect(signIn.view()?.account?.displayName).toBe("ada@example.ch");
+		expect(signIn.view()?.problem).toBeUndefined();
+		// The tab is no longer the sign-in's: the user closes it.
+		expect(closed).toEqual([]);
+		// One answered in time sets no timer that fires later.
+		const { signIn: other, begin: beginOther } = setup(20);
+		const second = await beginOther();
+		const answer = other.pageReturned(second, "?signin=code-2");
+		other.receive({
+			type: "signin.done",
+			provider: "google",
+			displayName: "ada@example.ch",
+			member: SELF,
+		});
+		expect(await answer).toEqual({ ok: true, text: SIGNED_IN_PAGE });
+		await Bun.sleep(40);
+		expect(other.view()?.problem).toBeUndefined();
+	});
+
+	test("the connection lost while the user is at the provider: the panel says so, and so does the tab's page when it comes, once", async () => {
+		const { signIn, of, begin } = setup();
+		const tab = await begin();
+		signIn.disconnected();
+		expect(signIn.view()).toBeUndefined();
+		signIn.receive({ type: "session", signIn: { providers: PROVIDERS } });
+		expect(signIn.view()?.problem).toBe(CONNECTION_LOST);
+		expect(signIn.view()?.pending).toBeUndefined();
+		expect(await signIn.pageReturned(tab, "?signin=code-1")).toEqual({
+			ok: false,
+			text: CONNECTION_LOST,
+		});
+		expect(await signIn.pageReturned(tab, "?signin=code-1")).toEqual({
+			ok: false,
+			text: NO_SIGN_IN_HERE,
+		});
+		expect(of("signin.complete")).toEqual([]);
+		// Without a sign-in under way, a lost connection is no problem of it.
+		const { signIn: idle } = setup();
+		idle.disconnected();
+		idle.receive({ type: "session", signIn: { providers: PROVIDERS } });
+		expect(idle.view()?.problem).toBeUndefined();
 	});
 
 	test("a new sign-in replaces the one under way: its tab closes, and its page and its closing count for nothing", async () => {

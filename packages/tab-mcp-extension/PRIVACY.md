@@ -179,8 +179,10 @@ the user and the provider, under the provider's privacy policy, as for any site'
 "Sign in with …"; the extension sees none of it. The relay asks the provider only for
 what identifies the account (Google: `openid email`; Microsoft: `openid profile`;
 GitHub: no scope, its public profile). The relay sends the tab back to a page of the
-extension's own, which takes the one-time code out of its address at once (it stays in
-no history) and hands it to the extension, which sends it back to the relay over its
+extension's own, which takes the one-time code out of its address at once (out of the
+address bar and the tab's back and forward entry; the browser's own history may still
+list it, but the code works once, only for this extension's connection, is used within
+seconds and expires after two minutes) and hands it to the extension, which sends it back to the relay over its
 connection; only then is the browser signed in, and the tab closes.
 
 What goes to the relay for it, beyond the connection itself: a name for this browser
