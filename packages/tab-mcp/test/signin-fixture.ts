@@ -71,6 +71,12 @@ export interface FakeProviders {
 	tokenError: Record<string, unknown> | undefined;
 	/** GitHub answers the code exchange with this `error` (HTTP 200, as GitHub does). */
 	githubTokenError: string | undefined;
+	/**
+	 * The authorization endpoints answer once this settles: the user still
+	 * on the provider's page (the extension's end-to-end tests close the tab
+	 * meanwhile). Recorded in `authorizeRequests` before the wait.
+	 */
+	hold: Promise<void> | undefined;
 	/** Requests to GitHub's user API (with the token each carried). */
 	readonly githubUserRequests: string[];
 	stop(): Promise<void>;
@@ -116,6 +122,7 @@ export async function startFakeProviders(): Promise<FakeProviders> {
 		denyDescription: undefined,
 		tokenError: undefined,
 		githubTokenError: undefined,
+		hold: undefined,
 	};
 	const authorizeRequests: FakeProviders["authorizeRequests"] = [];
 	const tokenRequests: FakeProviders["tokenRequests"] = [];
@@ -126,12 +133,13 @@ export async function startFakeProviders(): Promise<FakeProviders> {
 			? `${base}/google`
 			: `${base}/ms/${String(account["tid"])}/v2.0`;
 
-	const authorize = (
+	const authorize = async (
 		provider: Issued["provider"],
 		q: URLSearchParams,
 		account: Json,
 	) => {
 		authorizeRequests.push({ provider, query: q });
+		await state.hold;
 		const redirect = new URL(q.get("redirect_uri") ?? "");
 		const st = q.get("state") ?? "";
 		const params: Record<string, string> =

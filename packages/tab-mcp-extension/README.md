@@ -748,6 +748,17 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
   hand, the tab closing, Allow pairs the AI app, AI access off (also while a question
   waits), Stop. Chrome's prompt for the relay's site is not tested: the test builds
   have access to all sites at install.
+- `test/extension-signin.browser.test.ts` (Chrome for Testing),
+  `test/firefox-signin-smoke.browser.test.ts` (every pull request) and
+  `test/firefox-signin-full.browser.test.ts` (the full run): the sign-in at the relay end
+  to end, with a relay of this repository in the test process and its fake providers
+  (`test/signin-relay.ts`, the relay's `test/signin-fixture.ts`). The panel's button, the
+  browser's own tab at the relay's `/signin`, the provider, the relay's callback and
+  `signin.html`: signed in, this browser listed, the tab closed; Sign out; the provider's
+  refusal on the page and in the panel, the tab left open; the tab closed before the
+  provider answered; two browsers of one account listing each other (in Chrome also a
+  pin in one named "A tab in …" in the other, and Unpin there). The smoke file has the
+  sign-in and Sign out only.
 - `test/hosted.ts` (by hand): the development build connects to the hosted relay and
   shows an address and a pairing code.
 - `test/notifications.browser.test.ts` (macOS): a question-like notification of the test
