@@ -42,7 +42,7 @@ export const MAX_ARGS_NOTIFICATION = 150;
 /** The title of the tab a question is for, when it is not in front, is cut to this. */
 export const MAX_TAB_TITLE = 200;
 /** What a notification says when it cut the arguments. */
-export const ARGS_CUT_NOTE = "Arguments cut: click to see them in full.";
+export const ARGS_CUT_NOTE = "Input cut short: click to see all of it.";
 
 /**
  * The buttons of a notification. Don't allow is closing it. A click on its
@@ -53,7 +53,7 @@ export const ARGS_CUT_NOTE = "Arguments cut: click to see them in full.";
 export const NOTIFICATION_BUTTONS = ["Allow once"] as const;
 
 /** A notification's context line says what closing it does. */
-export const CLOSE_NOTE = "Closing this is Don't allow";
+export const CLOSE_NOTE = "Closing this means Don't allow";
 
 /**
  * The button of a pairing question's notification (DEC-203): Allow, not

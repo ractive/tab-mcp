@@ -597,7 +597,7 @@ describe("Always allow all from the panel (set-allowed-all)", () => {
 	});
 });
 
-describe("Recent calls in the worker (DEC-226)", () => {
+describe("Recent activity in the worker (DEC-226)", () => {
 	let lastId = 1000;
 	/**
 	 * A call as the library makes it for an AI app: `toolcall`, the tool the
@@ -1189,20 +1189,20 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			return panel.state()?.signIn?.problem;
 		};
 		expect(await back("?signin_error=provider_error")).toBe(
-			"Microsoft did not sign you in: cancelled or refused. With a work or school account, your organisation's administrator may have to approve tab-mcp relay first.",
+			"Microsoft did not sign you in: the sign-in was cancelled or refused. With a work or school account, your organisation's administrator may have to approve the app “tab-mcp relay” first.",
 		);
 		expect(
 			await back(
 				"?signin_error=provider_error&error_description=AADSTS90094%3A+Admin+consent+is+required",
 			),
 		).toBe(
-			"Your organisation's administrator has to approve tab-mcp relay first.",
+			"Your organisation's administrator has to approve the app “tab-mcp relay” first.",
 		);
 		expect(await back("?signin_error=admin_approval")).toBe(
-			"Your organisation's administrator has to approve tab-mcp relay first.",
+			"Your organisation's administrator has to approve the app “tab-mcp relay” first.",
 		);
 		expect(await back("?signin_error=provider_error", "google")).toBe(
-			"Google did not sign you in: cancelled or refused.",
+			"Google did not sign you in: the sign-in was cancelled or refused.",
 		);
 		expect(await back("?signin_error=cancelled")).toBe(
 			"The sign-in was cancelled.",
@@ -1393,14 +1393,14 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			"the join notice",
 		);
 		expect(panel.state()?.signIn?.notice).toBe(
-			"“Firefox on Linux” signed in with your account and joined your browsers. If this was not you, remove it below.",
+			"“Firefox on Linux” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
 		);
 		expect(
 			fake.notifications.filter((id) => id.startsWith("joined:")).length,
 		).toBe(1);
 		const shown = fake.notificationOptions.at(-1);
 		expect(shown?.["message"]).toContain(
-			"“Firefox on Linux” signed in with your account.",
+			"“Firefox on Linux” is now one of your browsers.",
 		);
 		receive({ type: "dismiss-sign-in-notice" });
 		await until(() => panel.state()?.signIn?.notice === undefined, "dismissed");
@@ -1550,8 +1550,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			receive({ type: "sign-in", provider: "google" });
 			await until(() => socket.of("signin.start").length === n, "start");
 		};
-		const unusable =
-			"The relay's answer to the sign-in could not be used. Try again.";
+		const unusable = "The sign-in could not be started. Try again.";
 		await start(1);
 		socket.deliver({
 			type: "signin.url",
@@ -1601,7 +1600,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
-	test("review 2 of PR 259: Disconnect all apps forgets the sign-in here, quietly, and sends no signin.out (the relay ends it as the address is taken back)", async () => {
+	test("review 2 of PR 259: Disconnect all AI apps forgets the sign-in here, quietly, and sends no signin.out (the relay ends it as the address is taken back)", async () => {
 		const { panel, receive, socket, kv, stop } = await signedIn(
 			{ providers: PROVIDERS, member: SELF },
 			{ stored: { signInAccount: ACCOUNT } },
@@ -1951,7 +1950,7 @@ describe("a page tool's question", () => {
 			title: "Allow place_order?",
 			message:
 				'Claude (claude.ai) wants to run page_place_order: {"item":"tea"}',
-			contextMessage: "On shop.example · Closing this is Don't allow",
+			contextMessage: "On shop.example · Closing this means Don't allow",
 			buttons: [{ title: "Allow once" }],
 			requireInteraction: true,
 			priority: 2,

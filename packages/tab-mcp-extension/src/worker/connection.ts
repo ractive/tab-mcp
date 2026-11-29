@@ -129,7 +129,7 @@ import { createTools, INSTRUCTIONS, tabOf } from "./tools.ts";
 
 /** What a Disconnect while not connected says (it did nothing). */
 export const DISCONNECT_WHILE_DOWN =
-	"The AI app was not disconnected: AI access has to be on and connected first.";
+	"The AI app was not disconnected. Turn on AI access, wait until it is connected, then try again.";
 
 /** Wakes the worker while AI access is on, should the connection be down. */
 export const ALARM = "tab-mcp-keepup";
@@ -144,7 +144,7 @@ interface Panel {
 	visible: boolean;
 	/** The questions whose arguments it got (they are sent once). */
 	argsSent: Set<string>;
-	/** Its "Recent calls" is open: it gets the calls' changes (DEC-226). */
+	/** Its "Recent activity" is open: it gets the calls' changes (DEC-226). */
 	calls: boolean;
 }
 
@@ -268,7 +268,7 @@ function hostOf(url: string): string {
 }
 
 /**
- * A navigation tool whose call "Recent calls" names with the site of the
+ * A navigation tool whose call "Recent activity" names with the site of the
  * tab it acts on as it starts (DEC-226).
  */
 function withSite(
@@ -323,7 +323,7 @@ export class Connection {
 	 */
 	readonly #calls = new RunningCalls(() => this.#tellPanels());
 	/**
-	 * "Recent calls" (DEC-226), in memory only: each change goes to the
+	 * "Recent activity" (DEC-226), in memory only: each change goes to the
 	 * panels that have it open; the state carries only the count.
 	 */
 	readonly #recent = new RecentCalls(
@@ -520,7 +520,7 @@ export class Connection {
 			},
 		});
 		// Every tool of the extension's, the page's too, binds its call for
-		// "Recent calls" as it runs (DEC-226).
+		// "Recent activity" as it runs (DEC-226).
 		const recent = this.#recent;
 		const targets = this.#targets;
 		const bridge = new PageToolBridge(
@@ -592,7 +592,7 @@ export class Connection {
 	}
 
 	/**
-	 * A question for a page tool or a navigation; "Recent calls" shows it
+	 * A question for a page tool or a navigation; "Recent activity" shows it
 	 * waiting, then the answer (DEC-226).
 	 */
 	async #ask(
@@ -678,7 +678,7 @@ export class Connection {
 		// call `#changed` too.
 		mcp.addEventListener("pairingcode", changed, { signal });
 		// The library sets its list only from the relay (connected) or empties
-		// it on Disconnect all apps: either way the list to keep (EQ 8).
+		// it on Disconnect all AI apps: either way the list to keep (EQ 8).
 		mcp.addEventListener(
 			"grantschange",
 			() => {
@@ -897,7 +897,7 @@ export class Connection {
 	 */
 	notificationClicked(id: string): void {
 		if (id.startsWith(JOINED_PREFIX)) {
-			// "A browser joined your browsers": the panel, where it can be
+			// "A browser signed in with your account": the panel, where it can be
 			// removed, in the window used last (review of PR 259). No await
 			// before it: the gesture would be gone.
 			void notificationApi()
@@ -1212,7 +1212,7 @@ export class Connection {
 	}
 
 	/**
-	 * Disconnect all apps (`disconnectAll()`). After a takeover the library
+	 * Disconnect all AI apps (`disconnectAll()`). After a takeover the library
 	 * first takes the page back, so the relay disconnects the AI apps that
 	 * now talk to whoever took it (DEC-095), but only if the takeover happened
 	 * in this worker's life: a new worker's library knows nothing of it. Then
@@ -1843,7 +1843,7 @@ export class Connection {
 	}
 
 	/**
-	 * A call added to "Recent calls" or changed: to the panels that have it
+	 * A call added to "Recent activity" or changed: to the panels that have it
 	 * open; the others learn only the count, in the state, while it grows.
 	 */
 	#callChanged(call: CallView, added: boolean): void {

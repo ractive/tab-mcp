@@ -75,7 +75,7 @@ export function targetShown(
 	const browser = target?.browser;
 	// Signed in, the pin is the group's (DEC-233).
 	const group =
-		browser === undefined ? "" : " The pin is the same in all your browsers.";
+		browser === undefined ? "" : " All your browsers share one pin.";
 	if (pinned === undefined && target?.elsewhere !== true) {
 		const canPin = readable(tab);
 		return {
@@ -88,8 +88,8 @@ export function targetShown(
 			goPinned: false,
 			instead: false,
 			note: canPin
-				? `Pin it with the icon before the title to keep AI apps in this tab.${group}`
-				: `This tab can be pinned once tab-mcp may read it.${group}`,
+				? `To keep AI apps in this tab, click the pin next to its title.${group}`
+				: `You can pin this tab once tab-mcp may read it.${group}`,
 		};
 	}
 	const front = target?.front;
@@ -113,7 +113,7 @@ export function targetShown(
 			stateLine: STAYS,
 			goPinned: false,
 			...frontPart,
-			note: "Until you unpin it or pin another tab. Unpin unpins it in all your browsers.",
+			note: "Pinned until you unpin it or pin another tab. Unpin applies to all your browsers.",
 		};
 	return {
 		title: pinned.closed ? `${title} (closed)` : title,
@@ -125,8 +125,8 @@ export function targetShown(
 		goPinned: !pinned.closed && front !== undefined,
 		...frontPart,
 		note: pinned.closed
-			? `The pinned tab was closed: AI apps' calls fail until you unpin it or pin another tab.${group}`
-			: `Until you unpin it or pin another tab. An AI app can pin a tab too.${group}`,
+			? `The pinned tab was closed. AI apps cannot work until you unpin it or pin another tab.${group}`
+			: `Pinned until you unpin it or pin another tab. An AI app can pin a tab too.${group}`,
 	};
 }
 

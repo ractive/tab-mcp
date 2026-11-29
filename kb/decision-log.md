@@ -6653,3 +6653,14 @@ page that can be read but offers nothing.
   for what needs doing.
 - `#no-webmcp` and `#late-webmcp` stay muted lines: they are longer explanations and
   come with their own conditions.
+- 2026-11-29: the owner found much of the panel hard to understand and asked for every
+  user-facing text of the extension in simple language, short and concise. The panel's,
+  the worker's and the sign-in page's texts were written again for someone who has never
+  heard of MCP, relays or WebMCP; behaviour, layout and ids are as before. The note here
+  reads "This page offers no tools." and "AI apps can still see its address and title,
+  and navigate the tab."; the texts say "the tab-mcp server" where they said "the
+  relay" (the Settings field keeps "Relay"), "Recent calls" is "Recent activity", the
+  state with no AI app connected is "Ready · no AI app connected yet", and the note
+  under the address says which tab AI apps work in and what to do when that is the AI
+  app's own website. `#no-webmcp` no longer names Chrome's flag and origin trial (the
+  README does), so it and the note under the address are the same in Firefox.

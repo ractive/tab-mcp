@@ -31,7 +31,7 @@
 		<div id="replaced" class="replaced" hidden>
 			<p id="replaced-text"></p>
 			<div class="buttons">
-				<button id="replaced-disconnect-all" type="button">Disconnect all apps</button>
+				<button id="replaced-disconnect-all" type="button">Disconnect all AI apps</button>
 			</div>
 		</div>
 		<div class="buttons">
@@ -42,7 +42,7 @@
 		<!-- Where the relay offers sign-in (DEC-233), signed out: the sign-in, a box of its own before the code's. -->
 		<div id="sign-in-box" class="pairing" hidden>
 			<h3>Sign in for all your browsers</h3>
-			<p id="sign-in-intro">Optional. Sign in with the same account in each of your browsers. Your AI app then connects once and works in all of them, without a code.</p>
+			<p id="sign-in-intro">Optional. Sign in with the same account in each browser you use. Your AI app then connects once and works in all of them, without a code.</p>
 			<div id="sign-in" class="buttons sign-in" hidden></div>
 			<p id="sign-in-pending" class="muted small" role="status" hidden></p>
 			<p id="sign-in-problem" class="problem" role="alert" hidden></p>
@@ -60,7 +60,7 @@
 				<p><a id="setup-guide" href="https://ractive.ch/tab-mcp/connect/" target="_blank" rel="noopener">Step by step, and what to do when it fails</a></p>
 			</details>
 			<p id="copy-status" class="visually-hidden" role="status"></p>
-			<p id="pairing-profile" class="muted small">Open your AI app somewhere else: in its desktop app, or in another browser or profile. If you chat in a tab of this Chrome, that chat is the tab in front, and the AI app sees its own chat instead of your page. Or pin the tab it should work in.</p>
+			<p id="pairing-profile" class="muted small">AI apps work in the tab in front, the one you are looking at. If that is the AI app's own website (claude.ai, chatgpt.com), pin the tab it should work in (below), or use its desktop app or another browser.</p>
 			<!-- Signed in (DEC-233): the account is the way in, and the code is put away behind a link; asked for, both show under a heading each. -->
 			<div id="pairing-account" class="pairing-way" hidden>
 				<h4 id="way-all">All your browsers</h4>
@@ -69,7 +69,7 @@
 			</div>
 			<div id="pairing-code" class="pairing-way">
 				<h4 id="way-this" tabindex="-1" hidden>Only this browser</h4>
-				<p id="code-intro">When your AI app opens the sign-in page, type this code there:</p>
+				<p id="code-intro">Your AI app then opens a sign-in page. Type this code there:</p>
 				<p class="code-line"><code id="code" class="code">––––-––––</code>
 					<button id="copy-code" type="button" class="copy" aria-label="Copy code" title="Copy code" disabled></button></p>
 				<p class="muted small">The code changes every 2 minutes and after each use.</p>
@@ -84,15 +84,15 @@
 			</div>
 			<div class="buttons">
 				<button id="pair-done" type="button" class="strong" hidden>Done</button>
-				<button id="disconnect-all" type="button" class="quiet">Disconnect all apps</button>
+				<button id="disconnect-all" type="button" class="quiet">Disconnect all AI apps</button>
 			</div>
 			<p id="disconnect-all-note" class="muted small" hidden></p>
 		</div>
-		<p class="muted small">AI access stays on with this panel closed, until you turn it off.</p>
+		<p class="muted small">AI access stays on when you close this panel, until you turn it off.</p>
 		<details id="calls" class="calls">
-			<summary id="calls-summary">Recent calls (0)</summary>
-			<p id="calls-note" class="muted small">The last 100 calls of your AI apps, newest first, with their arguments cut. Not saved: they are gone when the extension stops.</p>
-			<p id="calls-empty" class="muted small">No AI app has called a tool since the extension started.</p>
+			<summary id="calls-summary">Recent activity (0)</summary>
+			<p id="calls-note" class="muted small">The last 100 things your AI apps did, newest first, with long input cut short. Not saved: the list is gone when the extension stops.</p>
+			<p id="calls-empty" class="muted small">No AI app has done anything since the extension started.</p>
 			<ol id="calls-list" class="calls-list" aria-labelledby="calls-summary" hidden></ol>
 		</details>
 	</section>
@@ -129,11 +129,11 @@
 		<p id="tab-library" class="muted small" hidden><span data-subject="start">This page</span> has tab-mcp built in.</p>
 		<p id="tab-both" class="small" hidden></p>
 		<div id="no-tools" class="tab-note" hidden>
-			<p><strong><span data-subject="start">This page</span> offers no WebMCP tools.</strong></p>
-			<p class="muted small">page_info and the navigation tools still work.</p>
+			<p><strong><span data-subject="start">This page</span> offers no tools.</strong></p>
+			<p class="muted small">AI apps can still see its address and title, and navigate the tab.</p>
 		</div>
-		<p id="no-webmcp" class="muted small" hidden><span data-subject="start">This page</span> has no WebMCP. While AI access is on, tab-mcp gives it its own, and pages with tab-mcp built in then offer their tools. Pages that look for WebMCP only as they load need access to all sites and a reload. Only https pages (and localhost) get it. Chrome's own WebMCP is on for sites in its origin trial, or everywhere with <code>chrome://flags/#enable-webmcp-testing</code> (<a href="https://developer.chrome.com/docs/ai/webmcp" target="_blank" rel="noopener">WebMCP in Chrome</a>). page_info and the navigation tools still work.</p>
-		<p id="late-webmcp" class="muted small" hidden>tab-mcp gave <span data-subject="inside">this page</span> WebMCP after it had loaded, and the page registered no tools: it looks for WebMCP only as it loads. With access to all sites, tab-mcp gives every page WebMCP as it starts loading; then reload <span data-subject="inside">this page</span>. page_info and the navigation tools still work.</p>
+		<p id="no-webmcp" class="muted small" hidden><span data-subject="start">This page</span> cannot offer tools (it has no WebMCP). While AI access is on, tab-mcp lets https pages (and localhost) offer theirs. If a page's tools still do not show, give access to all sites and reload the page. AI apps can still see its address and title, and navigate the tab.</p>
+		<p id="late-webmcp" class="muted small" hidden><span data-subject="start">This page</span> offered no tools. tab-mcp could only get ready after the page had loaded, which is too late for some pages: give access to all sites, then reload <span data-subject="inside">this page</span>. AI apps can still see its address and title, and navigate the tab.</p>
 		<div id="tools-head" class="tools-head" hidden>
 			<h3>Tools</h3>
 			<label class="allow-switch"><input id="allow-tools" type="checkbox" role="switch" aria-checked="false" aria-controls="tools" aria-describedby="always-allow-note"><span aria-hidden="true">Always allow all</span></label>
@@ -145,7 +145,7 @@
 				<!-- Its label: `allSitesButton` in browser.ts, the one place. -->
 				<button id="allow-all" type="button"></button>
 			</div>
-			<p id="host-access-note" class="muted small">Or let it read every tab without a click. Chrome asks you first.</p>
+			<p id="host-access-note" class="muted small">This lets tab-mcp read every tab without a click. Chrome asks you first.</p>
 		</div>
 		<p id="allowed-all" class="muted small" hidden>
 			tab-mcp has access to all sites. <button id="disallow-all" type="button" class="link">Remove access to all sites</button>

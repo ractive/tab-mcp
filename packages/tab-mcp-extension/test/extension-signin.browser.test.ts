@@ -280,7 +280,8 @@ describe.skipIf(chrome === undefined)(
 			try {
 				await clickSignIn(a, "google");
 				const { page, answer } = await signInPage(a);
-				const said = "Google did not sign you in: cancelled or refused.";
+				const said =
+					"Google did not sign you in: the sign-in was cancelled or refused.";
 				expect(answer).toEqual({ ok: false, text: said });
 				// The code and the error are out of the address bar.
 				expect(await page.eval<string>("location.href")).toBe(
@@ -365,7 +366,7 @@ describe.skipIf(chrome === undefined)(
 				expect(shown.members.every((m) => m.includes("online"))).toBe(true);
 				const shownNotice = await untilView(a, relay, (v) => v.notice !== null);
 				expect(shownNotice.notice).toContain(
-					"signed in with your account and joined your browsers",
+					"signed in with your account and is now one of your browsers",
 				);
 			});
 			await step("a pin in the second names it in the first", async () => {

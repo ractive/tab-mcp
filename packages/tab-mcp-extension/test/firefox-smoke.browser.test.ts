@@ -233,7 +233,7 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 		);
 	});
 
-	test("Recent calls lists a read-only call and a declined one, newest first, once opened (DEC-226)", async () => {
+	test("Recent activity lists a read-only call and a declined one, newest first, once opened (DEC-226)", async () => {
 		await listsTheCalls(
 			(expression) => stack.panel.eval(expression),
 			() => call(stack, "page_get_greeting", { name: "Ada" }),

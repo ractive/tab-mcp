@@ -331,7 +331,7 @@ describe("questions", () => {
 		const [[id, text]] = [...host.shown] as [[string, NotificationText]];
 		expect(text.title).toBe("Allow Place order?");
 		expect(text.contextMessage).toBe(
-			"On site.test · Closing this is Don't allow",
+			"On site.test · Closing this means Don't allow",
 		);
 		expect(text.message).toBe(
 			'Claude (claude.ai) wants to run page_place_order: {"item":"tea"}',
@@ -736,7 +736,7 @@ describe("questions", () => {
 		const text = notificationText(view, "{}");
 		expect(text.title).toBe(`Allow ${"A".repeat(59)}…?`);
 		expect(text.contextMessage).toBe(
-			"On shop.example · Closing this is Don't allow",
+			"On shop.example · Closing this means Don't allow",
 		);
 		expect(notificationText({ ...view, title: "Order" }, "{}").title).toBe(
 			"Allow Order?",
@@ -745,7 +745,7 @@ describe("questions", () => {
 		expect(notificationText({ ...bare, site: false }, "{}")).toEqual({
 			title: "Allow page_x?",
 			message: "Claude (claude.ai) wants to run page_x.",
-			contextMessage: "Closing this is Don't allow",
+			contextMessage: "Closing this means Don't allow",
 			buttons: ["Allow once"],
 		});
 		// Not the tab in front (DEC-230): said in the message.

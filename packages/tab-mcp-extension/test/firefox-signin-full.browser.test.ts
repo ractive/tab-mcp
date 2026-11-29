@@ -78,7 +78,8 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 		try {
 			await clickSignIn(side, "google");
 			const page = await signInPage(side);
-			const said = "Google did not sign you in: cancelled or refused.";
+			const said =
+				"Google did not sign you in: the sign-in was cancelled or refused.";
 			expect(await page.waitFor(PAGE_ANSWER)).toEqual({
 				ok: false,
 				text: said,
@@ -156,7 +157,7 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 			const shown = await untilView(side, relay, (v) => v.notice !== null);
 			expect(shown.members).toHaveLength(2);
 			expect(shown.notice).toContain(
-				"signed in with your account and joined your browsers",
+				"signed in with your account and is now one of your browsers",
 			);
 		});
 	}, 90_000);

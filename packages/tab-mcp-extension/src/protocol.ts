@@ -64,7 +64,7 @@ export type PanelCommand =
 	/** The pairing view opened (`on`) or closed: codes only while it is open. */
 	| { type: "pair"; on: boolean }
 	/**
-	 * "Recent calls" opened (`open`) or closed (DEC-226): the list comes
+	 * "Recent activity" opened (`open`) or closed (DEC-226): the list comes
 	 * once it opens, its changes while it is open.
 	 */
 	| { type: "calls"; open: boolean }
@@ -259,7 +259,7 @@ export interface PanelState {
 	 * (DEC-225).
 	 */
 	calling: boolean;
-	/** How many calls "Recent calls" lists (DEC-226), at most `MAX_CALLS`. */
+	/** How many calls "Recent activity" lists (DEC-226), at most `MAX_CALLS`. */
 	recentCalls: number;
 	/** The last error, until the next connection. */
 	problem?: string;
@@ -300,7 +300,7 @@ export interface PanelState {
 export type QuestionSummary = Omit<QuestionView, "args">;
 
 /**
- * A call of an AI app through the extension, as "Recent calls" lists it
+ * A call of an AI app through the extension, as "Recent activity" lists it
  * (DEC-226). Every text is cut and on one line, invisible characters
  * escaped (`worker/recent.ts`); the panel shows it as text.
  */
@@ -338,7 +338,7 @@ export type WorkerMessage =
 	| { type: "state"; state: PanelState }
 	/** A question's arguments, in full, once per panel. */
 	| { type: "question-args"; id: string; args: string }
-	/** "Recent calls", newest first: once the section opened. */
+	/** "Recent activity", newest first: once the section opened. */
 	| { type: "calls"; calls: CallView[] }
 	/** A call added or changed, while the section is open. */
 	| { type: "call"; call: CallView };

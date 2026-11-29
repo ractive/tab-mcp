@@ -832,7 +832,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		expect(result.content[0]?.text).toContain("tea");
 	});
 
-	test("Recent calls lists a read-only call and a declined one, newest first, once opened, with the AI app's name (DEC-226)", async () => {
+	test("Recent activity lists a read-only call and a declined one, newest first, once opened, with the AI app's name (DEC-226)", async () => {
 		// The relay lists the AI app: its name comes with the calls.
 		await listTestApp(stack);
 		await listsTheCalls(
@@ -1148,7 +1148,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					await panel.eval(`(() => {
 					document.getElementById("setup").open = true;
 					document.querySelector("details.settings").open = true;
-					// "Recent calls" open: the question's call below lists its long arguments.
+					// "Recent activity" open: the question's call below lists its long arguments.
 					document.getElementById("calls").open = true;
 					for (const id of ["local-problem", "replaced"]) document.getElementById(id).hidden = false;
 					document.getElementById("local-problem").textContent = "Could not reach the relay at https://${LONG}.example";
@@ -1184,7 +1184,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						item: LONG.repeat(4),
 					});
 					await panel.waitFor(`document.querySelector("[data-question] pre")`);
-					// Its call in "Recent calls", the arguments unfolded: they wrap.
+					// Its call in "Recent activity", the arguments unfolded: they wrap.
 					await panel.waitFor(
 						`document.querySelector("#calls-list details.call-args") !== null`,
 					);
@@ -1356,7 +1356,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						true,
 						"",
 						"always-allow-note",
-						`Always allow, on: the tool runs without asking on ${SITE}, for every connected AI app. Off: it asks you before each call.`,
+						`Always allow, on: the tool runs on ${SITE} without asking you, for every connected AI app. Off: tab-mcp asks you each time.`,
 						// Only the buttons that are an icon alone, with their name: the
 						// Copy buttons (the address, the two commands, the code) and
 						// the pin, its state said under the title (DEC-230).
@@ -1594,7 +1594,7 @@ describe.skipIf(chrome === undefined)(
 				await stack.panel.eval(
 					`document.querySelector("[data-question] .countdown").textContent`,
 				),
-			).toMatch(/^(59|60) s left to answer; no answer is Don't allow\.$/);
+			).toMatch(/^(59|60) s left to answer\. No answer means Don't allow\.$/);
 			await answerInPanel(stack, "allow");
 			expect((await asked).isError).toBeFalsy();
 			expect(await badge()).toBe("on");
@@ -1802,7 +1802,7 @@ describe.skipIf(chrome === undefined)(
 					`[document.getElementById("state-text").textContent, document.querySelectorAll("#grants li").length, document.querySelectorAll("#grants button").length, document.getElementById("grants-note").hidden, document.getElementById("grants-note").textContent]`,
 				);
 			const expectedOff = [
-				"AI access is off · your AI apps stay connected for next time",
+				"AI access is off · your AI apps are kept for next time",
 				1,
 				0,
 				false,
@@ -1927,7 +1927,7 @@ describe.skipIf(chrome === undefined)(
 						`document.getElementById("state").dataset.state`,
 					),
 				).toBe("off");
-				// Disconnect all apps: the connection is taken back with a new
+				// Disconnect all AI apps: the connection is taken back with a new
 				// secret behind it. The address names the app and stays
 				// (DEC-196); the notice going away says it is done.
 				await stack.panel.click("#replaced-disconnect-all");

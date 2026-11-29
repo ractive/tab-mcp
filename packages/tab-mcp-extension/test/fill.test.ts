@@ -177,7 +177,7 @@ describe("the question", () => {
 			title: "Connect an AI app?",
 			message:
 				"Connect Claude (claude.ai) to the tab-mcp browser extension? Allow fills in the code on the sign-in page.",
-			contextMessage: "AI app at claude.ai · Closing this is Don't allow",
+			contextMessage: "AI app at claude.ai · Closing this means Don't allow",
 			buttons: ["Allow"],
 		});
 		host.advance(NOTIFICATION_GUARD_MS);
@@ -236,7 +236,7 @@ describe("the panel", () => {
 				"Connect Claude (claude.ai) to the tab-mcp browser extension?",
 			);
 			expect(card.querySelector(".app-host")?.textContent).toBe(
-				"AI app at (verified) claude.ai",
+				"AI app's site (verified) claude.ai",
 			);
 			expect(lines).toContain("Its name (from the AI app) Claude");
 			expect(card.querySelector("pre")).toBeNull();
@@ -257,10 +257,10 @@ describe("the panel", () => {
 	test("Fill in the code for me: a switch that shows what is in effect, what it does in one line", () => {
 		const relay = "https://tab-mcp.ractive.ch";
 		const does =
-			"While this is on, tab-mcp asks you and fills in the code when an AI app opens the sign-in page of tab-mcp.ractive.ch in this Chrome profile.";
+			"When on: if an AI app opens the sign-in page of tab-mcp.ractive.ch in this browser, tab-mcp asks you, then fills in the code.";
 		const asks = "Chrome asks you for access to that site when you turn it on.";
 		const gone =
-			"tab-mcp no longer has access to tab-mcp.ractive.ch, so this went off.";
+			"tab-mcp no longer has access to tab-mcp.ractive.ch, so this was turned off.";
 		// Off, the site not granted: Chrome asks when it is turned on.
 		expect(fillView(relay, false, false, false)).toEqual({
 			text: `${does} ${asks}`,
@@ -428,7 +428,7 @@ function panel(granted: boolean) {
 
 describe("the panel's switch against the worker's own permission changes", () => {
 	const host = new URL(RELAY).host;
-	const why = `tab-mcp no longer has access to ${host}, so this went off.`;
+	const why = `tab-mcp no longer has access to ${host}, so this was turned off.`;
 
 	test("turning on: Chrome asks, Allow sends on; the switch stays on until the worker answers", async () => {
 		const p = panel(false);
@@ -937,7 +937,7 @@ describe("Always allow for the sign-in question (DEC-213)", () => {
 			title: "Connect an AI app?",
 			message:
 				"Connect Claude (claude.ai) to the tab-mcp browser extension? Allow once fills in the code on the sign-in page.",
-			contextMessage: "AI app at claude.ai · Closing this is Don't allow",
+			contextMessage: "AI app at claude.ai · Closing this means Don't allow",
 			buttons: ["Allow once"],
 		});
 		expect(notificationText({ ...view, site: false }, "").buttons).toEqual([

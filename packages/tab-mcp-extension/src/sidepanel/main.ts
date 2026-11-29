@@ -131,7 +131,7 @@ let switchIntent: SwitchIntent | undefined;
 /** In the code's place until the relay sends one: as wide as a code. */
 const CODE_PLACEHOLDER = "––––-––––";
 
-/** "Disconnect all apps" with apps connected asks first: a second click does it. */
+/** "Disconnect all AI apps" with apps connected asks first: a second click does it. */
 let disconnectAllArmed = false;
 /** The address the setup steps were made for. */
 let stepsFor = "";
@@ -183,7 +183,7 @@ function connect(): void {
 	if (callsSection.open) send({ type: "calls", open: true });
 }
 
-// --- Recent calls (DEC-226) ---
+// --- Recent activity (DEC-226) ---
 
 const callsSection = $<HTMLDetailsElement>("calls");
 const calls = new CallsView($("calls-list"), $("calls-empty"), {
@@ -295,8 +295,8 @@ function showConnection(s: PanelState): void {
 	setText(
 		$("replaced-text"),
 		s.replaced?.sibling
-			? "Opened elsewhere in this browser: your AI apps use that one now."
-			: "Another tab or program took over tab-mcp's connection: your AI apps may now use it instead. “Disconnect all apps” ends that.",
+			? "tab-mcp was opened somewhere else in this browser. Your AI apps now use that one."
+			: "Another tab or program took this browser's place: your AI apps may now use it instead. “Disconnect all AI apps” stops that.",
 	);
 	// A keyboard user's focus stays on the app's Disconnect, which is made
 	// anew: the second Enter of the two-step Disconnect must find it.
@@ -723,7 +723,7 @@ function toolItem(
 		tool.problem
 			? badge("left out")
 			: tool.readOnly
-				? badge("reads")
+				? badge("only reads")
 				: canAllow
 					? alwaysAllowSwitch(origin, tool)
 					: badge("asks first", "asks"),

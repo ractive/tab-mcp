@@ -236,7 +236,7 @@ const allowOf = (id: string) =>
 	`[data-question="${id}"] button[data-answer="allow"]`;
 const disabled = (e: Element | null) => e?.getAttribute("aria-disabled");
 
-describe("Recent calls (DEC-226)", () => {
+describe("Recent activity (DEC-226)", () => {
 	const call = (id: number, more: Partial<CallView> = {}): CallView => ({
 		id,
 		at: Date.UTC(2026, 10, 24, 9, 30, id),
@@ -307,7 +307,7 @@ describe("Recent calls (DEC-226)", () => {
 		expect(rows()).toEqual([
 			[
 				`page_place_order${time(2)}`,
-				"Declined by you",
+				"Not allowed by you",
 				"Claude claude.ai · on shop.example",
 				'{"item":"tea"}',
 			],
@@ -832,7 +832,7 @@ describe("a tab the extension may not read (the owner's words, iteration 51)", (
 			icon,
 			button: "Give access to all sites",
 			shown: true,
-			note: "Or let it read every tab without a click. Chrome asks you first.",
+			note: "This lets tab-mcp read every tab without a click. Chrome asks you first.",
 			hint: null,
 		});
 		// The same state again leaves the line as it is (a live region).
@@ -854,7 +854,7 @@ describe("a tab the extension may not read (the owner's words, iteration 51)", (
 			icon,
 			button: "Give access to all sites",
 			shown: true,
-			note: "Or let it read every page without a click. Firefox asks you first.",
+			note: "This lets tab-mcp read every page without a click. Firefox asks you first.",
 			hint: null,
 		});
 	});
@@ -1026,7 +1026,7 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(pin()?.getAttribute("aria-describedby")).toBe("pin-state");
 		// What the line above does not say: how to pin.
 		expect(panel.$("#pin-note")?.textContent).toBe(
-			"Pin it with the icon before the title to keep AI apps in this tab.",
+			"To keep AI apps in this tab, click the pin next to its title.",
 		);
 		expect(panel.$("#pin-note")?.getAttribute("role")).toBe("status");
 		panel.show(at({ pinned: { tabId: 5 } }));
@@ -1037,7 +1037,7 @@ describe("where AI apps work (DEC-230)", () => {
 			"Stays when you switch tabs.",
 		);
 		expect(panel.$("#pin-note")?.textContent).toBe(
-			"Until you unpin it or pin another tab. An AI app can pin a tab too.",
+			"Pinned until you unpin it or pin another tab. An AI app can pin a tab too.",
 		);
 	});
 
@@ -1053,7 +1053,7 @@ describe("where AI apps work (DEC-230)", () => {
 				? { tab: { ...none.tab, webmcp: { available: true, tools: 0 } } }
 				: {}),
 		} as PanelState);
-		expect(strong()).toBe("This page offers no WebMCP tools.");
+		expect(strong()).toBe("This page offers no tools.");
 		// The pinned tab, with another in front: "The pinned tab".
 		panel.show(
 			pinnedDocs(shop, { tools: [], webmcp: { available: true, tools: 0 } }),
@@ -1062,12 +1062,12 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(go()?.textContent).toBe("Docs");
 		expect(go()?.getAttribute("aria-label")).toBe("Go to the pinned tab");
 		expect(panel.$("#tab-title")?.textContent).toBe("Docs");
-		expect(strong()).toBe("The pinned tab offers no WebMCP tools.");
+		expect(strong()).toBe("The pinned tab offers no tools.");
 		panel.show(
 			pinnedDocs(shop, { tools: [], webmcp: { available: false, tools: 0 } }),
 		);
 		expect(panel.$("#no-webmcp")?.textContent).toStartWith(
-			"The pinned tab has no WebMCP.",
+			"The pinned tab cannot offer tools (it has no WebMCP).",
 		);
 		panel.show(
 			pinnedDocs(shop, {
@@ -1076,7 +1076,7 @@ describe("where AI apps work (DEC-230)", () => {
 			}),
 		);
 		expect(panel.$("#late-webmcp")?.textContent).toContain(
-			"tab-mcp gave the pinned tab WebMCP",
+			"The pinned tab offered no tools.",
 		);
 		expect(panel.$("#late-webmcp")?.textContent).toContain(
 			"then reload the pinned tab.",
@@ -1104,7 +1104,7 @@ describe("where AI apps work (DEC-230)", () => {
 			}),
 		);
 		expect(go()?.hidden).toBe(true);
-		expect(strong()).toBe("This page offers no WebMCP tools.");
+		expect(strong()).toBe("This page offers no tools.");
 	});
 
 	test("Pin waits after it came or the tab changed, then pins the tab shown; Pinned unpins at once, on the same tab Pin does not wait again", async () => {
@@ -1260,7 +1260,7 @@ describe("the Firefox build's panel", () => {
 	});
 });
 
-describe("Disconnect all apps (DEC-233)", () => {
+describe("Disconnect all AI apps (DEC-233)", () => {
 	test("asks first with only AI apps of the group, and says this browser leaves the group", async () => {
 		const panel = await openPanel();
 		panel.show({
@@ -1287,13 +1287,13 @@ describe("Disconnect all apps (DEC-233)", () => {
 		panel.take();
 		// Signed in, the button says what else it does (owner, 2026-11-29).
 		expect(panel.$("#disconnect-all")?.textContent).toBe(
-			"Disconnect all apps and sign out",
+			"Disconnect all AI apps and sign out",
 		);
 		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
 		expect(panel.take()).toEqual([]);
 		expect(panel.$("#disconnect-all-note")?.hidden).toBe(false);
 		expect(panel.$("#disconnect-all-note")?.textContent).toBe(
-			"This signs this browser out of the group of your browsers: the AI apps connected to all of them no longer reach it. Click again to do it.",
+			"This signs this browser out: the AI apps connected to all your browsers can no longer reach this one. Click again to confirm.",
 		);
 		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
 		expect(panel.take()).toEqual([{ type: "disconnect-all" }]);
@@ -1383,7 +1383,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
 		expect(panel.$("#pairing-account")?.hidden).toBe(true);
 		expect(panel.$("#code-intro")?.textContent).toBe(
-			"When your AI app opens the sign-in page, type this code there:",
+			"Your AI app then opens a sign-in page. Type this code there:",
 		);
 		expect(panel.$("#pin-state")?.textContent).toBe(
 			"Follows the tab in front.",
@@ -1409,10 +1409,10 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Sign in for all your browsers",
 		);
 		expect(panel.$("#sign-in-intro")?.textContent).toBe(
-			"Optional. Sign in with the same account in each of your browsers. Your AI app then connects once and works in all of them, without a code.",
+			"Optional. Sign in with the same account in each browser you use. Your AI app then connects once and works in all of them, without a code.",
 		);
 		expect(panel.$("#code-intro")?.textContent).toBe(
-			"When your AI app opens the sign-in page, type this code there:",
+			"Your AI app then opens a sign-in page. Type this code there:",
 		);
 		// Nothing of the account's way, and no heading over the code.
 		expect(
@@ -1457,7 +1457,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#sign-in-pending")?.getAttribute("role")).toBe("status");
 		// The buttons came back: they wait again.
 		const admin =
-			"Your organisation's administrator has to approve tab-mcp relay first.";
+			"Your organisation's administrator has to approve the app “tab-mcp relay” first.";
 		const failed = withSignIn({ providers, connected: true, problem: admin });
 		// With "Connect your AI app" open: by the buttons, not in Your browsers.
 		panel.show({ ...failed, status: "waiting", grants: [], pairing: true });
@@ -1479,13 +1479,12 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			withSignIn({
 				providers: [],
 				connected: false,
-				problem:
-					"The connection to the relay was lost during the sign-in. Sign in again.",
+				problem: "The connection was lost during the sign-in. Sign in again.",
 			}),
 		);
 		expect(panel.$("#account")?.hidden).toBe(false);
 		expect(panel.$("#account-problem")?.textContent).toContain(
-			"The connection to the relay was lost",
+			"The connection was lost during the sign-in",
 		);
 	});
 
@@ -1506,7 +1505,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 				providers,
 				connected: true,
 				notice:
-					"Another of your browsers removed this one: it is no longer signed in.",
+					"One of your other browsers removed this one. It is no longer signed in.",
 			}),
 		);
 		expect(panel.$("#account")?.hidden).toBe(false);
@@ -1644,7 +1643,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		panel.show(
 			signedIn({
 				notice:
-					"“Firefox on Linux” signed in with your account and joined your browsers. If this was not you, remove it below.",
+					"“Firefox on Linux” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
 			}),
 		);
 		expect(panel.$("#account-notice-box")?.hidden).toBe(false);
@@ -1685,7 +1684,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
 		expect(panel.$("#pairing-account")?.hidden).toBe(false);
 		expect(panel.$("#code-intro")?.textContent).toBe(
-			"When your AI app opens the sign-in page, type this code there:",
+			"Your AI app then opens a sign-in page. Type this code there:",
 		);
 		const shown = () =>
 			["#way-all", "#way-this", "#pairing-code", "#code-instead"].map(
@@ -1700,7 +1699,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(shown()).toEqual([false, false, false, true]);
 		expect(panel.doc.activeElement?.id).toBe("way-this");
 		expect(panel.$("#code-intro")?.textContent).toBe(
-			"Type this code on your AI app's sign-in page:",
+			"Type this code on the sign-in page your AI app opens:",
 		);
 		// A state that comes meanwhile leaves them; closing Connect your AI
 		// app puts them away for the next time.
@@ -1736,7 +1735,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		});
 		expect(panel.$("#pairing-account")?.hidden).toBe(false);
 		expect(panel.$("#pairing-group")?.textContent).toBe(
-			"On your AI app's sign-in page, choose Microsoft and sign in as ada@example.ch (work or school account).",
+			"On the sign-in page your AI app opens, choose Microsoft and sign in as ada@example.ch (work or school account).",
 		);
 		// Signed in: no sign-in box.
 		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
@@ -1774,7 +1773,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		);
 		expect(panel.$("#pin-instead")?.hidden).toBe(false);
 		expect(panel.$("#pin-note")?.textContent).toContain(
-			"Unpin unpins it in all your browsers.",
+			"Unpin applies to all your browsers.",
 		);
 		panel.show({
 			...signedIn(),
@@ -1794,7 +1793,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		);
 		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Pin this tab");
 		expect(panel.$("#pin-note")?.textContent).toContain(
-			"The pin is the same in all your browsers.",
+			"All your browsers share one pin.",
 		);
 		// Nothing pinned and another browser used last: said so.
 		panel.show({

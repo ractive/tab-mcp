@@ -141,15 +141,13 @@ describe("its words", () => {
 		// Without the provider's word, that it may be the reason.
 		expect(
 			redirectErrorText("provider_error", microsoft, new URLSearchParams()),
-		).toContain("may have to approve tab-mcp relay first");
+		).toContain("may have to approve the app “tab-mcp relay” first");
 		expect(
 			redirectErrorText("provider_error", github, new URLSearchParams()),
-		).toBe("GitHub did not sign you in: cancelled or refused.");
+		).toBe("GitHub did not sign you in: the sign-in was cancelled or refused.");
 		expect(
 			redirectErrorText("session_gone", github, new URLSearchParams()),
-		).toBe(
-			"The connection to the relay was renewed during the sign-in. Sign in again.",
-		);
+		).toBe("The connection was restarted during the sign-in. Sign in again.");
 	});
 
 	test("every refusal of the relay in a sentence of its own, none with the relay's code", () => {
@@ -238,13 +236,13 @@ describe("a browser that joined the group", () => {
 		again.receive(group([SELF, B, C]));
 		await settle();
 		expect(again.view()?.notice).toBe(
-			"“browser c” signed in with your account and joined your browsers. If this was not you, remove it below.",
+			"“browser c” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
 		);
 		expect(second.notified).toEqual([
 			{
-				title: "A browser joined your browsers",
+				title: "A browser signed in with your account",
 				message:
-					"“browser c” signed in with your account. If this was not you, remove it in the tab-mcp panel.",
+					"“browser c” is now one of your browsers. If this was not you, remove it in the tab-mcp panel.",
 			},
 		]);
 		again.receive(group([SELF, B, C]));
@@ -273,7 +271,7 @@ describe("a browser that joined the group", () => {
 });
 
 const CONNECTION_LOST =
-	"The connection to the relay was lost during the sign-in. Sign in again.";
+	"The connection was lost during the sign-in. Sign in again.";
 
 describe("the sign-in's tab (DEC-233)", () => {
 	const PAGE = "chrome-extension://x/signin.html";
@@ -438,7 +436,7 @@ describe("the sign-in's tab (DEC-233)", () => {
 		signIn.disconnected();
 		expect(await lost).toEqual({
 			ok: false,
-			text: "The connection to the relay was lost during the sign-in. Sign in again.",
+			text: "The connection was lost during the sign-in. Sign in again.",
 		});
 	});
 

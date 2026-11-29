@@ -117,18 +117,18 @@ export interface SignInPageAnswer {
 
 /** What the sign-in page says when no sign-in of this tab is under way. */
 export const NO_SIGN_IN_HERE =
-	"There is no sign-in to finish here. Start it in the tab-mcp panel.";
+	"There is no sign-in to finish in this tab. Start one in the tab-mcp panel.";
 
 /** What the sign-in page says once this browser is signed in. */
 export const SIGNED_IN_PAGE = "Signed in. You can close this tab.";
 
 /** The session ended while the sign-in ran. */
 const CONNECTION_LOST =
-	"The connection to the relay was lost during the sign-in. Sign in again.";
+	"The connection was lost during the sign-in. Sign in again.";
 
 /** The relay answered a code with neither `signin.done` nor `signin.failed` in time. */
 export const NO_ANSWER_TEXT =
-	"The relay did not answer the sign-in. Sign in again.";
+	"The tab-mcp server did not answer. Sign in again.";
 
 /**
  * How long the page waits for the relay's answer to its code. The relay
@@ -173,14 +173,14 @@ export const JOINED_PREFIX = "joined:";
 
 /** A Microsoft sign-in refused until the user's company approves the app. */
 export const ADMIN_APPROVAL =
-	"Your organisation's administrator has to approve tab-mcp relay first.";
+	"Your organisation's administrator has to approve the app “tab-mcp relay” first.";
 
 /** Microsoft's codes for "an administrator has to consent" (Entra ID). */
 const ADMIN_CODES = /\bAADSTS(65001|90094|90095)\b/;
 
 /** What changing the group's setting says while not connected. */
 export const SETTING_WHILE_DOWN =
-	"Turn on AI access to pin or unpin: while signed in, the pin is the same in all your browsers.";
+	"Turn on AI access to pin or unpin: while signed in, all your browsers share one pin.";
 
 /** How long a call waits for the group's state after the session came. */
 const GROUP_WAIT_MS = 2_000;
@@ -196,7 +196,7 @@ const NOTICE = "signInNotice";
  * days passed), so the sign-in is forgotten (review of PR 259).
  */
 export const NO_LONGER_SIGNED_IN =
-	"This browser is no longer signed in: another of your browsers removed it, or 90 days passed. Sign in again to keep it with your others.";
+	"This browser was signed out: one of your other browsers removed it, or 90 days passed. Sign in again to use it with your other browsers.";
 
 const NAMES: Readonly<Record<string, string>> = {
 	google: "Google",
@@ -308,23 +308,23 @@ function parseAccount(v: unknown): Account | undefined {
 export function failedText(reason: string, provider: string): string {
 	switch (reason) {
 		case "not_offered":
-			return `This relay does not offer sign-in with ${provider}.`;
+			return `The tab-mcp server does not offer sign-in with ${provider}.`;
 		case "bad_redirect":
-			return "The relay refused this browser's sign-in.";
+			return "The tab-mcp server refused this browser's sign-in.";
 		case "rate_limited":
 			return "Too many sign-ins from here. Wait a minute, then try again.";
 		case "busy":
-			return "The relay is busy. Try again in a minute.";
+			return "The tab-mcp server is busy. Try again in a minute.";
 		case "provider_unavailable":
-			return `The relay cannot reach ${provider} now. Try again later.`;
+			return `${provider} cannot be reached right now. Try again later.`;
 		case "code_refused":
 			return "The sign-in took too long or was already used. Sign in again.";
 		case "group_full":
-			return "Your account has as many browsers signed in as it may have. Remove one first, in this panel of another of your browsers.";
+			return "Your account has reached its limit of signed-in browsers. Remove one first, in the tab-mcp panel of another of your browsers.";
 		case "store_unavailable":
-			return "The relay cannot save the sign-in now. Try again shortly.";
+			return "The sign-in could not be saved. Try again in a moment.";
 		default:
-			return "The relay did not sign this browser in. Try again.";
+			return "The sign-in did not work. Try again.";
 	}
 }
 
@@ -346,12 +346,12 @@ export function redirectErrorText(
 	switch (reason) {
 		case "provider_error":
 			return provider.id === "microsoft"
-				? `${provider.name} did not sign you in: cancelled or refused. With a work or school account, your organisation's administrator may have to approve tab-mcp relay first.`
-				: `${provider.name} did not sign you in: cancelled or refused.`;
+				? `${provider.name} did not sign you in: the sign-in was cancelled or refused. With a work or school account, your organisation's administrator may have to approve the app “tab-mcp relay” first.`
+				: `${provider.name} did not sign you in: the sign-in was cancelled or refused.`;
 		case "unchecked":
-			return `The relay could not check the sign-in with ${provider.name}. Try again.`;
+			return `The sign-in with ${provider.name} could not be checked. Try again.`;
 		case "session_gone":
-			return "The connection to the relay was renewed during the sign-in. Sign in again.";
+			return "The connection was restarted during the sign-in. Sign in again.";
 		case "cancelled":
 			return "The sign-in was cancelled.";
 		default:
@@ -362,7 +362,7 @@ export function redirectErrorText(
 /** Why a message about the group was refused (`error` with `for`), in the panel's words. */
 function refusedText(code: string, about: string): string | undefined {
 	if (code === "store_unavailable")
-		return "The relay cannot save the change now. Try again shortly.";
+		return "The change could not be saved. Try again in a moment.";
 	if (code !== "unknown_id") return undefined;
 	switch (about) {
 		case "member.rename":
@@ -372,7 +372,7 @@ function refusedText(code: string, about: string): string | undefined {
 			// Gone already: the next `group` lists the grants as they are.
 			return undefined;
 		default:
-			return "This browser is not signed in at the relay any more. Sign in again.";
+			return "This browser is no longer signed in. Sign in again.";
 	}
 }
 
@@ -591,7 +591,7 @@ export class SignIn {
 			// offers it and names no member of this browser knows none: it was
 			// removed while this browser was off, or its 90 days passed, and
 			// no `signin.ended` comes for that (review of PR 259); said so,
-			// unless "Disconnect all apps" ended it. `unknown` (the relay
+			// unless "Disconnect all AI apps" ended it. `unknown` (the relay
 			// could not read it): kept, unused and not shown.
 			const said = signIn !== undefined && !this.#replacing;
 			this.#run(async () => {
@@ -657,14 +657,14 @@ export class SignIn {
 			start = undefined;
 		}
 		if (start === undefined || m["provider"] !== provider.id) {
-			this.#fail(
-				"The relay's answer to the sign-in could not be used. Try again.",
-			);
+			this.#fail("The sign-in could not be started. Try again.");
 			return;
 		}
 		// The relay's own page, nothing else.
 		if (start.origin !== this.#host.relayOrigin()) {
-			this.#fail("The relay sent a sign-in address that is not its own.");
+			this.#fail(
+				"The sign-in was stopped: the tab-mcp server sent a sign-in page that is not its own.",
+			);
 			return;
 		}
 		const flow = this.#flow;
@@ -820,9 +820,9 @@ export class SignIn {
 		await this.#forget();
 		this.#notice =
 			reason === "removed"
-				? "Another of your browsers removed this one: it is no longer signed in."
+				? "One of your other browsers removed this one. It is no longer signed in."
 				: reason === "expired"
-					? "The sign-in ended after 90 days. Sign in again to keep this browser with your others."
+					? "This browser was signed out after 90 days. Sign in again to use it with your other browsers."
 					: undefined;
 		if (this.active !== was) this.#host.targetsChanged();
 		this.#host.changed();
@@ -837,11 +837,11 @@ export class SignIn {
 		await this.#kv.remove(NOTICE);
 	}
 
-	/** "Disconnect all apps" runs: its new secret's session names no member. */
+	/** "Disconnect all AI apps" runs: its new secret's session names no member. */
 	#replacing = false;
 
 	/**
-	 * "Disconnect all apps" (`run`): the page's secret is replaced, a new
+	 * "Disconnect all AI apps" (`run`): the page's secret is replaced, a new
 	 * browser to the relay, which ends the old address's sign-in itself (at
 	 * the `hello` that takes it back). The sign-in kept here goes with it,
 	 * without a notice; also when only connecting with the new secret failed
@@ -984,12 +984,14 @@ export class SignIn {
 	async #announce(labels: string[]): Promise<void> {
 		const names = labels.map(quoted).join(", ");
 		const one = labels.length === 1;
-		this.#notice = `${names} signed in with your account and joined your browsers. If this was not you, remove ${one ? "it" : "them"} below.`;
+		this.#notice = `${names} signed in with your account and ${one ? "is now one of" : "are now among"} your browsers. If this was not you, remove ${one ? "it" : "them"} below.`;
 		await this.#kv.set({ [NOTICE]: this.#notice });
 		this.#host.notify(
 			`${JOINED_PREFIX}${crypto.randomUUID()}`,
-			one ? "A browser joined your browsers" : "Browsers joined your browsers",
-			`${names} signed in with your account. If this was not you, remove ${one ? "it" : "them"} in the tab-mcp panel.`,
+			one
+				? "A browser signed in with your account"
+				: "Browsers signed in with your account",
+			`${names} ${one ? "is now one of" : "are now among"} your browsers. If this was not you, remove ${one ? "it" : "them"} in the tab-mcp panel.`,
 		);
 	}
 

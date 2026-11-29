@@ -4,7 +4,7 @@
  * build's) in Chrome for Testing, as wide as the side panel and as tall as
  * the panel's content, light and dark. A stub of the few `chrome` APIs the
  * panel uses stands in for the worker: it hands the panel each state as the
- * worker's port would (and "Recent calls" its rows, a question its
+ * worker's port would (and "Recent activity" its rows, a question its
  * arguments), and some states then click in the panel (Rename, Remove, the
  * questions' dialog comes by itself). One PNG per state and scheme,
  * `NN-<state>-light.png` and `-dark.png`.
@@ -169,7 +169,7 @@ const signedIn = (more: Partial<SignInView> = {}): SignInView => ({
 const BUSY = base({
 	signIn: signedIn({
 		notice:
-			"“Firefox on Linux” signed in with your account and joined your browsers. If this was not you, remove it below.",
+			"“Firefox on Linux” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
 	}),
 	target: { browser: { label: "Chrome on macOS", self: true } },
 });
@@ -272,7 +272,8 @@ const SHOTS: Shot[] = [
 			signIn: {
 				providers: PROVIDERS,
 				connected: true,
-				problem: "Google did not sign you in: cancelled or refused.",
+				problem:
+					"Google did not sign you in: the sign-in was cancelled or refused.",
 			},
 		}),
 	},

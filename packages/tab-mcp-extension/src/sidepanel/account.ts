@@ -49,13 +49,13 @@ export function signedInText(view: SignInView): string {
 export function pairingGroupText(view: SignInView | undefined): string {
 	const account = view?.account;
 	if (account === undefined || view?.members === undefined) return "";
-	return `On your AI app's sign-in page, choose ${account.providerName} and sign in as ${account.displayName}${kindText(account.kind)}.`;
+	return `On the sign-in page your AI app opens, choose ${account.providerName} and sign in as ${account.displayName}${kindText(account.kind)}.`;
 }
 
 /** What comes before the code: alone, and under its heading beside the account's way (signed in, asked for). */
 export const CODE_INTRO = {
-	alone: "When your AI app opens the sign-in page, type this code there:",
-	way: "Type this code on your AI app's sign-in page:",
+	alone: "Your AI app then opens a sign-in page. Type this code there:",
+	way: "Type this code on the sign-in page your AI app opens:",
 } as const;
 
 export interface AccountElements {
@@ -380,8 +380,8 @@ export function accountPanel(
 			members.length === 0
 				? ""
 				: removing
-					? "Removing a browser signs it out: AI apps connected to all your browsers no longer reach it. It can sign in again, which is announced here."
-					: `Every browser signed in with this account, up to ${v.maxMembers ?? 16}. Rename gives one a name you know it by.`,
+					? "Removing a browser signs it out: AI apps connected to all your browsers can no longer reach it. If it signs in again, you are told here."
+					: `The browsers signed in with this account (at most ${v.maxMembers ?? 16}). Rename one to tell them apart.`,
 		);
 		el.off.hidden = v.connected || !signedIn;
 		el.signOut.hidden = !v.connected || v.members === undefined;

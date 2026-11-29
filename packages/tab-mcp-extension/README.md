@@ -83,7 +83,7 @@ the tooltip or a colour alone. A pinned tab that was closed shows "<title> (clos
 no tools; "Unpin" unpins it. With a tab pinned and another tab in front, the title is a
 link-styled button, "Go to the pinned tab", that brings the pinned tab to the front and
 focuses its window (`tabs.update`, `windows.update`, no permission); the card's notices
-then say "The pinned tab …" instead of "This page …" ("The pinned tab offers no WebMCP
+then say "The pinned tab …" instead of "This page …" ("The pinned tab offers no
 tools.", and where the extension may not read it, to go to the pinned tab and click the
 icon there); and the card ends with the tab in front ("You are on shop.example.", its
 host, else its title) and, if the extension may read it, "Pin this tab instead", which
@@ -202,7 +202,7 @@ The page's tools are the page's word:
   (the extension vouches for that one call, right before it runs), the page can show
   which AI apps reach it through the extension, and the panel says "This page has
   tab-mcp built in." and when an AI app is connected to the page directly too (it then
-  sees the page's tools twice: disconnect it in one of the two). While AI access is on,
+  sees the page's tools twice: disconnect it in one place). While AI access is on,
   the extension tells such a page only its name, that AI access is on and the AI apps
   connected now (name and verified host), not its version. While AI access is off, the
   extension answers no page and sends it nothing (DEC-221). A page can still see that
@@ -264,15 +264,17 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   panel says to click its icon in the toolbar or the puzzle-piece menu, showing the icon
   (or that Chrome does not let extensions read the page); on a tab it may read whose tools could not be read
   (the page changed meanwhile, or says it is another site), the notice says that.
-  On a page without tools it says so, that `page_info` and the navigation tools still
-  work, and, where WebMCP is off, how Chrome turns it on.
+  On a page without tools it says so, and that AI apps can still see its address and
+  title and navigate the tab (`page_info` and the navigation tools); where WebMCP is
+  off, that the extension adds it to https pages while AI access is on.
 - "Turn on AI access" (or the switch beside the card's heading "AI access") connects to
   the relay. While no AI app is connected, a line under the heading says what the
-  extension does and names the relay. With no AI app connected yet ("On · no AI app
+  extension does and names the relay. With no AI app connected yet ("Ready · no AI app
   connected yet"), the panel shows "Connect your AI app": the address for your AI app and a pairing
-  code at once, with a note to open the AI app somewhere else (a chat in a tab of the
-  same profile is the tab in front while you type in it, so the AI app would see its
-  own chat), or to pin the tab it should work in. The address
+  code at once, with a note that AI apps work in the tab in front (a chat on claude.ai
+  or chatgpt.com in the same browser is that tab while you type in it, so the AI app
+  would work on its own chat): pin the tab it should work in, or use the AI app's
+  desktop app or another browser. The address
   is `<relay>/s/tab-mcp-extension/mcp`, the same for everyone who has the extension;
   the code (8 letters, `XXXX-XXXX`) pairs the AI app with this installation.
   "How do I add it?" under the address says how to add it in Claude, ChatGPT, Claude Code
@@ -285,7 +287,7 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   the list is kept from the relay's last one, also across a restart of the extension.
   "+ Connect another AI app" shows the address and a code again. The address shows only
   while pairing. Off with apps paired, the panel says "AI access is off · your AI apps
-  stay connected for next time". The relay address is under "Settings". Where you name the connector
+  are kept for next time". The relay address is under "Settings". Where you name the connector
   yourself (Claude, ChatGPT), a name such as "Browser" helps: "in my browser" then leads
   the AI to it (the Claude Code and Codex commands name it `tab-mcp-browser-extension`). The
   extension's instructions and `page_info` tell the AI to call `page_info` first when you
@@ -298,8 +300,8 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   shows "on" while it is connected, "…" while it connects or retries, "?" while a tool asks. If
   another tab or program takes the extension's connection over (it connects with the
   extension's secret), the extension does not take it back by itself, also after a
-  restart: the panel says so and offers "Disconnect all apps" (or Connect, to take it
-  back). "Disconnect all apps", also under the pairing code, disconnects every AI app
+  restart: the panel says so and offers "Disconnect all AI apps" (or Connect, to take it
+  back). "Disconnect all AI apps", also under the pairing code, disconnects every AI app
   and makes a new secret; the address stays, and each AI app connects again with a new
   code. With apps paired, the button under the code asks for a second click first.
 - While an AI app's tool call runs through the extension (any of its tools, a call that
@@ -310,12 +312,12 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   nothing of it; with reduced motion the ring and the halo show without moving, in
   forced colours the ring is the system's highlight colour. The toolbar icon does not
   change with it.
-- "Recent calls", folded at the foot of the AI access card, lists the last 100 tool
+- "Recent activity", folded at the foot of the AI access card, lists the last 100 tool
   calls of your AI apps through the extension, newest first, with their count in its
   title (DEC-226): read-only ones too, which run without a question. Each says when it
   started (as your browser writes times), the tool as the AI app named it, how it went
   ("Running", "Waiting for your answer", "Ran", "Failed: <the error's first words>",
-  "Declined by you", "Not answered in time", "Cancelled by the AI app", "The page did
+  "Not allowed by you", "Not answered in time", "Cancelled by the AI app", "The page did
   not answer in time", with "Allowed by you" or "Always allowed" before it when it
   asked or was allowed for its site), the AI app (its name and verified host, as the
   card lists it), the site for a page tool or a navigation (a long host keeps its end), and the arguments on one line, cut to 150
@@ -367,9 +369,9 @@ switches and "Always allow all" under it ignore a click, without changing their 
 the second click of a double click on "Allow once" does nothing there.
 
 Otherwise it asks in a Chrome notification, "Allow <tool>?" (the page's title of the tool,
-cut to 60 characters) with "On <site> · Closing this is Don't allow" below, naming the AI
+cut to 60 characters) with "On <site> · Closing this means Don't allow" below, naming the AI
 app (its name and its verified host) and the arguments in short (cut to 150 characters;
-when they are cut, the notification says "Arguments cut: click to see them in full."),
+when they are cut, the notification says "Input cut short: click to see all of it."),
 with the button "Allow once". "Always allow on <host>" is not on the notification: allowing a
 tool for good needs the whole question. A click on the notification's body opens the side
 panel of the tab's window, where the question waits, the arguments in full, with Don't
@@ -398,7 +400,7 @@ its verified host) and the form's hidden request id. It reads nothing else of th
 the extension's own app (`tab-mcp-extension`; `tab-mcp-extension-firefox` in Firefox),
 only in the tab's top frame, only on a form with a code field (a relay that pairs by
 sign-in alone has none) and only while AI access is on, the service worker asks:
-"Connect <name> (<host>) to the tab-mcp browser extension?", with "AI app at (verified)
+"Connect <name> (<host>) to the tab-mcp browser extension?", with "AI app's site (verified)
 <host>" on a line of its own and the AI app's name for itself apart, Don't allow and
 Allow, in the side panel or a notification ("Connect an AI app?") like a tool's question.
 The worker takes the page's word only from the relay's exact origin, port included: the
@@ -421,7 +423,7 @@ without sign-in. Signed in, the box is gone and "Connect your AI app" shows the
 account's way: which provider to choose on the AI app's sign-in page, and a link
 "Connect an AI app to only this browser" that brings the code back until it closes.
 With an AI app connected already, "+ Connect another AI app" opens both. Signed in,
-"Disconnect all apps" reads "Disconnect all apps and sign out": it replaces this
+"Disconnect all AI apps" reads "Disconnect all AI apps and sign out": it replaces this
 browser's secret, so the browser leaves the group too.
 Signed in, the card "Your browsers", right under "AI access", lists the account's
 browsers. Without such a relay (an older or a self-hosted one without sign-in) neither
@@ -455,7 +457,7 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   closed, cancelled or refused at the provider, the relay busy or out of reach, the
   account's browsers full (16), the code too late. A Microsoft work or school account
   whose company lets no user consent to the app: "Your organisation's administrator has
-  to approve tab-mcp relay first." when the relay or the provider's answer says so
+  to approve the app “tab-mcp relay” first." when the relay or the provider's answer says so
   (`signin_error=admin_approval`, or an `AADSTS65001`, `AADSTS90094` or `AADSTS90095` in
   the query the sign-in page came back with; the relay sends `admin_approval` for it from PR 258's
   review on); for a Microsoft `provider_error` without either the panel adds that this
@@ -464,12 +466,12 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   account)" or "(work or school account)" (one address can name both, two accounts and two
   groups). The relay sends the name and the kind once and keeps neither; the extension
   keeps them in its IndexedDB to show them later, and sends them nowhere. "Sign out" ends
-  the binding at the relay; so does "Disconnect all apps" (its new secret is a new browser
+  the binding at the relay; so does "Disconnect all AI apps" (its new secret is a new browser
   to the relay, which ends the old address's sign-in as the library takes it back; the
   extension forgets its own), and another relay under Settings starts signed out. A
   browser removed by another one, or whose 90 days passed, while it was off finds no
-  sign-in at its next connect: it forgets its own and says "This browser is no longer
-  signed in: …". Only when the relay could not read it (`signIn.unknown`) is it kept.
+  sign-in at its next connect: it forgets its own and says "This browser was signed
+  out: …". Only when the relay could not read it (`signIn.unknown`) is it kept.
 - **The group**: every browser signed in with the same account, up to 16, each with a dot
   (online), its name, "this browser" for this one, Rename and, for the others, Remove
   (which asks first: "Remove? Click again", no double click). A new browser is named
@@ -696,7 +698,7 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
   labels and live regions of `index.html`, a question's countdown and its end, the AI
   access switch's glow (on while a call runs, held 5 s after, gone at once with the
   connection, calls that overlap).
-- `test/recent.test.ts`: "Recent calls" in the worker (`src/worker/recent.ts`): 100
+- `test/recent.test.ts`: "Recent activity" in the worker (`src/worker/recent.ts`): 100
   kept and the oldest dropped, each way a call ends, a note bound to its own call, the
   ends of a connection that went, other people's text (long, markup, invisible and
   control characters) cut to one line, no storage API. `test/sidepanel.test.ts` and
@@ -729,7 +731,7 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
   the test process, an MCP client calling `page_info`, `webmcp_tools` and the page's
   tools (the look: nothing past the panel's edge at 345, 360 and 420 px, each scheme's
   colours as computed, both switches' contrast; confirmation in the panel, the AI access
-  switch's glow while a call runs and its hold, "Recent calls" after a read-only and a
+  switch's glow while a call runs and its hold, "Recent activity" after a read-only and a
   declined call, cancellation, `toolchange`, a forged
   `document.modelContext`, a tool that takes the tab to another page, "Always allow on <host>")
   across navigations and tab switches; a `toolchange` read with one `getTools()`, and
@@ -780,7 +782,7 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
   temporary add-on; harness `test/firefox-e2e.ts`): the same test page registers its tools
   with the extension's `document.modelContext` as it loads, and a relay and an MCP client
   list, call, confirm (the AI access switch glowing meanwhile and for the hold after;
-  "Recent calls" listing a read-only and a declined call),
+  "Recent activity" listing a read-only and a declined call),
   cancel and follow them (`toolchange`, a signal's abort, a page
   replacing the getter), notifications as Firefox has them, an extension reload, the
   client library; in the full run, the event page outlasts Firefox's idle timeout with

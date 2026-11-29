@@ -53,7 +53,7 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   "Connect your AI app" and its code; signed in, a card "Your browsers" right under "AI
   access" lists the account's browsers, "Connect your AI app" shows which provider to
   choose in place of the code (the code behind a link "Connect an AI app to only this
-  browser"), and "Disconnect all apps" reads "Disconnect all apps and sign out".
+  browser"), and "Disconnect all AI apps" reads "Disconnect all AI apps and sign out".
   The sign-in runs in a normal tab, opened in front at the relay's own address, where
   the browser's password manager and the user's sessions at the provider work; the relay
   is the only one that talks to the provider. It ends on the extension's own page,
@@ -69,9 +69,9 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   browser's in "AI access", marked "all your browsers", with Disconnect. A browser
   that joins is announced with a notice (kept until OK) and a notification (a click opens
   the panel). A browser removed or expired while it was off forgets its sign-in at its
-  next connect and says so; "Disconnect all apps" ends the sign-in too. A Microsoft work account
+  next connect and says so; "Disconnect all AI apps" ends the sign-in too. A Microsoft work account
   whose company has to approve the app first says so ("Your organisation's administrator
-  has to approve tab-mcp relay first"). A new member's name is "<browser> on <system>"
+  has to approve the app “tab-mcp relay” first"). A new member's name is "<browser> on <system>"
   ("Chrome on macOS"). The sign-in buttons wait 750 ms after they came or moved, as the
   other controls that grant something do.
 - **Where AI apps work, signed in**: one pin for the group, the same in every panel of
@@ -96,6 +96,19 @@ shows, and codes work as before. Signed in or not, codes keep working.
 
 ### Changed
 
+- **Plain texts** (owner, 2026-11-29). Every text the extension shows (the panel, its
+  questions and notifications, the sign-in page, the problems it reports) is written
+  again in simple language, for someone who has never heard of MCP, relays or WebMCP;
+  nothing behaves differently. The first look says "Lets an AI app such as Claude or
+  ChatGPT work with a page in this browser: …"; with no AI app connected the state is
+  "Ready · no AI app connected yet" (was "On · …"); the note under the address says
+  that AI apps work in the tab in front and what to do when that is the AI app's own
+  website (pin a tab, or use its desktop app or another browser); "Recent calls" is
+  "Recent activity"; "Disconnect all apps" is "Disconnect all AI apps"; a read-only
+  tool's badge is "only reads"; a question shows the AI app's "input", not
+  "arguments"; problems say "the tab-mcp server" where they said "the relay" (the
+  Settings field is still "Relay"). The note for a page without WebMCP no longer names
+  Chrome's flag and origin trial (the README does).
 - A page with the tab-mcp client library is told `whileInFront: false`, so it no longer
   says "while this tab is in front".
 - A page tool's call the AI app cancelled before it reached the page is not sent to the
