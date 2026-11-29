@@ -252,7 +252,7 @@ describe("the style sheet's rules", () => {
 		// attribute and one element, or is on something that is never hidden.
 		const NEVER_HIDDEN = [
 			".grants .app",
-			".grants .app.member",
+			".grants .app.stacked",
 			".setup .command",
 			".tools .why",
 		];

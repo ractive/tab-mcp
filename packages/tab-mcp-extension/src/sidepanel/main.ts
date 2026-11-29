@@ -313,8 +313,10 @@ function showConnection(s: PanelState): void {
 		...listed.map(({ grant, group }) => {
 			const li = document.createElement("li");
 			// The row says the state (a green dot: connected); the button acts.
+			// The same two lines in every row: the dot and the name, then
+			// the host (and "all your browsers"), small.
 			const app = document.createElement("span");
-			app.className = "app";
+			app.className = "app stacked";
 			const dot = document.createElement("span");
 			// Green only while connected: off, connecting or retrying the
 			// apps keep their access but cannot reach the tab now.
@@ -411,6 +413,16 @@ let movedUntil = 0;
  */
 let quietUntil = 0;
 const quiet = (): boolean => Date.now() < quietUntil;
+/**
+ * Until when the tools' switches ignore a click, unseen, after the list
+ * came with a switch to another tab (DEC-228). Only theirs: "Unpin" and the
+ * other buttons of the card did not move or change their meaning with it,
+ * and a wait that does not show would drop their click while they look
+ * ready ("I clicked Unpin and nothing happened": the click came between the
+ * pin's own wait and this one's end).
+ */
+let toolsQuietUntil = 0;
+const toolsQuiet = (): boolean => quiet() || Date.now() < toolsQuietUntil;
 /** The button over the tool list as last shown: its visibility, label and tools. */
 let allowAllShown = "";
 /**
@@ -593,8 +605,12 @@ function arm(): void {
 	setAvailable($("pin"), pinPossible && now >= Math.max(movedUntil, pinUntil));
 	setAvailable($("pin-instead"), now >= Math.max(movedUntil, insteadUntil));
 	account.arm(now, movedUntil);
-	// The quiet after the dialog, for the end-to-end tests: no look.
-	document.body.toggleAttribute("data-quiet", now < quietUntil);
+	// The quiet after the dialog, or the tools' after a switch, for the
+	// end-to-end tests: no look.
+	document.body.toggleAttribute(
+		"data-quiet",
+		now < Math.max(quietUntil, toolsQuietUntil),
+	);
 }
 
 setInterval(() => {
@@ -605,6 +621,7 @@ setInterval(() => {
 			Math.max(
 				movedUntil,
 				quietUntil,
+				toolsQuietUntil,
 				pinUntil,
 				insteadUntil,
 				account.until(),
@@ -652,7 +669,7 @@ function alwaysAllowSwitch(origin: string, tool: ToolView): HTMLElement {
 	setAvailable(input, Date.now() >= movedUntil);
 	input.addEventListener("click", (event) => {
 		// During the wait after the layout moved the click does nothing.
-		if (isUnavailable(input) || quiet()) {
+		if (isUnavailable(input) || toolsQuiet()) {
 			event.preventDefault();
 			return;
 		}
@@ -772,7 +789,7 @@ function showTab(s: PanelState): void {
 	const shownAs = JSON.stringify([allowAll.shown, allowAll.names]);
 	if (allowAll.shown && shownAs !== allowAllShown) {
 		if (switched)
-			quietUntil = Math.max(quietUntil, Date.now() + ALLOW_DELAY_MS);
+			toolsQuietUntil = Math.max(toolsQuietUntil, Date.now() + ALLOW_DELAY_MS);
 		else movedUntil = Date.now() + ALLOW_DELAY_MS;
 		arm();
 	}
@@ -941,8 +958,10 @@ function problem(text: string): void {
 }
 
 /**
- * What a Copy in the pairing box did, for everyone and for screen readers
- * (outside "How do I add it?", which may be closed).
+ * What a Copy in the pairing box did, for screen readers (outside "How do I
+ * add it?", which may be closed). Seen, the button says it ("Copied", in
+ * the width it keeps): a line that came and went would move what is under
+ * it while the pointer is there.
  */
 let copyStatusTimer: ReturnType<typeof setTimeout> | undefined;
 function copyStatus(message: string): void {
@@ -1042,7 +1061,7 @@ $("allow-tools").addEventListener("click", (event) => {
 	const view = allowAllView(tab);
 	if (
 		isUnavailable(button) ||
-		quiet() ||
+		toolsQuiet() ||
 		!view.shown ||
 		tab?.origin === undefined
 	) {

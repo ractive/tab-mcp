@@ -649,6 +649,18 @@ describe("How do I add it? (the pairing box)", () => {
 		return () => copied;
 	}
 
+	test("what a Copy did is said by its button; the status line is for screen readers and takes no room", async () => {
+		const html = await Bun.file(
+			join(import.meta.dir, "../src/sidepanel/index.html"),
+		).text();
+		doc.write(html);
+		const status = doc.getElementById("copy-status");
+		expect(status?.getAttribute("role")).toBe("status");
+		expect(status?.className).toBe("visually-hidden");
+		for (const id of ["copy", "copy-code"])
+			expect(doc.getElementById(id)?.classList.contains("copy")).toBe(true);
+	});
+
 	test("in the pairing box under the address, collapsed, the guide at its end", async () => {
 		const html = await Bun.file(
 			join(import.meta.dir, "../src/sidepanel/index.html"),

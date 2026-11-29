@@ -1208,6 +1208,11 @@ describe("where AI apps work (DEC-230)", () => {
 		panel.take();
 		order()?.click();
 		expect(panel.take()).toEqual([]);
+		// Only the tools' switches wait so: Unpin, which looks ready, unpins
+		// (the click once dropped while it looked ready).
+		expect(disabled(panel.$("#pin"))).toBeNull();
+		panel.$<HTMLButtonElement>("#pin")?.click();
+		expect(panel.take()).toEqual([{ type: "unpin" }]);
 		panel.later(WAIT_MS);
 		// Another tab in front while pinned: the card's tab is the same, no wait.
 		panel.show({

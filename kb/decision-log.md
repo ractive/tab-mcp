@@ -6460,7 +6460,9 @@ had not decided, marked (open) where the owner may want otherwise.
     the note on using the AI app outside this profile after "How do I add it?"; a
     line with nothing to say takes no space (what a Copy said, the host, badges and
     access line of a tab in another browser; a live region is kept out of the flow
-    instead of hidden), so the box moves a line when a Copy speaks. The two headings
+    instead of hidden). What a Copy did is said by its button ("Copied", in the
+    width it keeps) and, for screen readers, by a status line that takes no room: a
+    line that came and went moved what was under the pointer. The two headings
     have a rule above each, in small capitals, a level below "Connect your AI app".
     The provider buttons are one row of equal buttons named by the provider alone
     ("Google"; their accessible name "Sign in with Google"), wrapping where three do
@@ -6473,10 +6475,16 @@ had not decided, marked (open) where the owner may want otherwise.
     again". They count as connected for the state line ("Connected · Claude,
     ChatGPT"), the first look and "+ Connect another AI app". "Your browsers" holds who
     is signed in, the notices, the members, their note and Sign out.
-  - A member's row is the same in every row: the dot and the name, under them the
-    state small ("this browser · online", "online", "not online"), the buttons at the
+  - Every row of AI apps and members alike: the dot and the name, under them the
+    host (with "· all your browsers") or the state small ("this browser · online", "online", "not online"), the buttons at the
     end, under the name where both do not fit; rows of AI apps and tools wrap the same
     way instead of cutting names into letters.
+  - "Unpin" dropped a click while it looked ready (the owner saw it once; the
+    browser test, once in about nine runs): the tool list of a tab that came to the
+    card (use_tab pinned it) starts the tools' switches' unseen wait (DEC-228), which
+    held every click that checked the dialog's quiet, the pin's too, while the pin
+    shows no wait for it. That wait now holds only the tools' switches; the dialog's
+    quiet still holds them all.
   - "AI apps work in": the browser is said in the line under the title (above); the
     note at the card's end says only what that line does not: nothing pinned, "Pin it
     with the icon before the title to keep AI apps in this tab."; pinned, "Until you

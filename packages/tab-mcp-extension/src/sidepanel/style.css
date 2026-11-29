@@ -838,14 +838,17 @@ html:has(#questions[open]) {
 	font-weight: 600;
 }
 
-/* A member of the group: the dot and the name, under them its state. */
-.grants .app.member {
+/*
+ * An AI app or a member of the group, every row alike: the dot and the
+ * name, under them the host or the state, small.
+ */
+.grants .app.stacked {
 	display: grid;
 	grid-template-columns: auto 1fr;
 	align-items: baseline;
 }
 
-.grants .app.member .host {
+.grants .app.stacked .host {
 	grid-column: 2;
 }
 

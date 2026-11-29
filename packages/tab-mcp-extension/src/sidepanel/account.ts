@@ -197,7 +197,7 @@ export function accountPanel(
 		// Two lines, the same in every row: the dot and the name, then the
 		// state, small; the buttons at the end, under it where they do not fit.
 		const who = document.createElement("span");
-		who.className = "app member";
+		who.className = "app stacked";
 		const dot = document.createElement("span");
 		dot.className = member.online ? "dot on" : "dot";
 		dot.setAttribute("aria-hidden", "true");
