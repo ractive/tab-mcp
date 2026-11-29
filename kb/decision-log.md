@@ -6205,3 +6205,19 @@ say, decided here; the conservative choice where the owner had not decided, mark
   again (no `notifications/tools/list_changed` from the relay). Labels come from the
   last announcement; a member that just joined may be named "Browser" for one call.
   At most 64 requests per group wait for a member.
+
+## DEC-234: "This page offers no WebMCP tools" is a framed note (owner)
+
+2026-11-26. The owner asked for the hint to be more prominent. It was one muted 12 px
+line under the tab's badges, the same as the lines around it, and was easy to miss on a
+page that can be read but offers nothing.
+
+- `#no-tools` is now a note (`.tab-note`): a `--wash` fill with a 1 px `--edge` and the
+  notice's radius, its first sentence in bold `--ink`, then "page_info and the
+  navigation tools still work." muted and small. Every pair is in the contrast tables
+  already (`--ink`, `--ink-2` and `--edge` on `--wash`).
+- Not the warning notice of `#tab-access`: that one says the tab cannot be read and
+  gives the way out. A page without tools is not a fault, and the warning colours stay
+  for what needs doing.
+- `#no-webmcp` and `#late-webmcp` stay muted lines: they are longer explanations and
+  come with their own conditions.
