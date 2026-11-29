@@ -9,19 +9,7 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
-## Unreleased
-
-### Changed
-
-- Browser sign-in (DEC-231) runs in a normal tab, not in `identity.launchWebAuthFlow`'s
-  window, which has no password manager, none of the user's sessions at the provider and
-  no address bar: `signin.start`'s `redirectUrl` must be the extension's own sign-in page,
-  exactly `<the session's origin>/signin.html` (`chrome-extension://<id>/signin.html`,
-  `moz-extension://<id>/signin.html`); the `chromiumapp.org` and `allizom.org` addresses
-  are refused. The relay's page for another network lets Cancel's redirect go back to
-  that page. No extension released so far signs in, so nothing breaks.
-
-## [0.14.0-rc.1][relay-0.14.0-rc.1] - 2026-11-29
+## [0.14.0-rc.2][relay-0.14.0-rc.2] - 2026-11-29
 
 ### Added
 
@@ -29,8 +17,12 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
   Google, Microsoft (personal and work accounts) or GitHub, and every browser signed in
   with one account is a member of that account's group (at most 16). The relay sends the
   group's members, their labels and who is online to every member; any member can rename
-  or remove any member. A sign-in lasts 90 days. The relay binds a browser only when the
-  extension itself hands back the completion code of the sign-in's redirect URL
+  or remove any member. A sign-in lasts 90 days. The sign-in runs in a normal tab (not
+  in `identity.launchWebAuthFlow`'s window, which has no password manager, none of the
+  user's sessions at the provider and no address bar) and ends on the extension's own
+  page: `signin.start`'s `redirectUrl` must be exactly
+  `<the session's origin>/signin.html`. The relay binds a browser only when the
+  extension itself hands back the completion code of that redirect
   (`signin.complete`), so someone else's sign-in link finished in another person's
   browser binds nothing unless they also send its code on; a link opened from another
   network than its browser's first shows a page that warns, with Continue and Cancel.
@@ -836,7 +828,7 @@ CI-signed tarball (no GitHub release, no Docker image). It runs on Bun 1.4.3 or 
 - `/healthz` with the version, and JSON-line logs that never contain request or response
   bodies.
 
-[relay-0.14.0-rc.1]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.14.0-rc.1
+[relay-0.14.0-rc.2]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.14.0-rc.2
 [relay-0.13.3]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.3
 [relay-0.13.2]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.2
 [relay-0.13.1]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.1
