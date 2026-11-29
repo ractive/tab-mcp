@@ -428,7 +428,7 @@ Local development (a page on `http://localhost:3000`):
 docker run --rm -p 8080:8080 -e NODE_ENV=development \
   -e TAB_MCP_PUBLIC_URL=http://localhost:8080 \
   -e TAB_MCP_ALLOWED_ORIGINS=http://localhost:3000 \
-  -e TAB_MCP_STORE=memory ractive/tab-mcp:0.14.0-rc.1
+  -e TAB_MCP_STORE=memory ractive/tab-mcp:0.14.0-rc.2
 ```
 
 Production: name the image version (pre-releases have no `latest` tag), keep `/data` on
@@ -438,7 +438,7 @@ a volume, and put the relay behind TLS:
 docker run -d -p 127.0.0.1:8080:8080 -v tab-mcp-data:/data \
   -e TAB_MCP_PUBLIC_URL=https://relay.example.com \
   -e TAB_MCP_ALLOWED_ORIGINS=https://app.example.com \
-  -e TAB_MCP_TRUST_PROXY=x-real-ip ractive/tab-mcp:0.14.0-rc.1
+  -e TAB_MCP_TRUST_PROXY=x-real-ip ractive/tab-mcp:0.14.0-rc.2
 ```
 
 `x-real-ip` fits an nginx proxy that sets `X-Real-IP $remote_addr`; behind Caddy use
@@ -482,11 +482,11 @@ first-byte limits of CDNs happy. Health check: `GET /healthz`.
 Try the pairing flow by hand with Claude Code against a local relay. For automated
 tests of the page's tools, `@ractive-ch/tab-mcp/testing` starts a relay in the test
 process and gives a token without pairing
-([the relay's README](https://github.com/ractive/tab-mcp/tree/relay-v0.14.0-rc.1/packages/tab-mcp#testing-a-pages-tools)).
+([the relay's README](https://github.com/ractive/tab-mcp/tree/relay-v0.14.0-rc.2/packages/tab-mcp#testing-a-pages-tools)).
 Live pages to try are at <https://ractive.ch/tab-mcp/>. The relay's docs cover every
 setting and the proxy details:
-[configuration](https://github.com/ractive/tab-mcp/blob/relay-v0.14.0-rc.1/docs/configuration.md),
-[self-hosting](https://github.com/ractive/tab-mcp/blob/relay-v0.14.0-rc.1/docs/self-hosting.md),
+[configuration](https://github.com/ractive/tab-mcp/blob/relay-v0.14.0-rc.2/docs/configuration.md),
+[self-hosting](https://github.com/ractive/tab-mcp/blob/relay-v0.14.0-rc.2/docs/self-hosting.md),
 [compatibility](https://github.com/ractive/tab-mcp/blob/main/docs/compatibility.md) (which
 AI apps work, kept up to date) and the
 [security policy](https://github.com/ractive/tab-mcp/blob/main/SECURITY.md).
