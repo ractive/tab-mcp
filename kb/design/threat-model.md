@@ -584,6 +584,64 @@ single page: whoever holds a person's unused assertion can bind a session of the
 that person (DEC-196). The threats and mitigations are in `docs/threat-model.md` (A12)
 and DEC-076 to DEC-079.
 
+### A16: Signed-in browsers and their groups (iteration 53)
+
+The extension can sign in at the relay with Google, Microsoft or GitHub; the relay binds
+its address id to a hash of the account, and every browser of one account is a member of
+that account's group (DEC-229, DEC-231). The relay is the only OAuth client: one callback,
+the flow told apart by its `browser.<provider>.` state, PKCE S256, `nonce` for OpenID
+Connect, Microsoft's issuer checked against the token's own `tid`, GitHub's access token
+used once for `GET /user` and dropped. Only a session that names `signin.v1` in `hello`,
+of an app in `TAB_MCP_SIGN_IN_APPS`, from an extension origin whose redirect URL fits,
+gets any of it.
+
+- An account taken over at the provider puts a browser of its own into the group; once
+  AI apps connect to groups (PR 3), it can receive their calls. Every member sees it and
+  can remove it.
+- The relay's sign-in URL is single use, 10 minutes, cookie-bound to the browser that
+  opened it, and bound to the session that asked for it. The relay binds only when the
+  extension hands back the completion code of the redirect URL (`signin.complete`, 2
+  minutes, once, that session only); the redirect URL is the extension's own sign-in
+  page (`<origin>/signin.html`, the sign-in runs in a normal tab), which accepts a code
+  only for a sign-in it started in the tab it opened for it. A user who finishes someone else's link
+  therefore binds nothing and tells that session nothing, their display name included,
+  unless they also hand over the address they land on (ConsentFix): then the stranger's
+  session can complete it within 2 minutes and join the user's group. A link opened from
+  another network than the session's first shows a relay page that names the browser
+  and the app, says "Only continue if you started this yourself in the tab-mcp panel of
+  that browser." and warns never to send that address; Continue is a form post with a
+  single-use token and the cookie. No page on the same network (review of PR 257,
+  DEC-231).
+- A member sees labels, member ids, sign-in times and who is online, never address ids,
+  tabs or display names; any member can rename or remove any other.
+- The store keeps an unkeyed SHA-256 of prefix, provider and stable id (the relay has no
+  secret to key it with): a copy of the store reveals which public GitHub accounts
+  signed in. No e-mail address or name is stored or logged.
+- Sign-in lasts 90 days; limits per session, per network, flows in all, page views per
+  network, 16 members per group. The full analysis is A16 in `docs/threat-model.md`.
+
+### A17: AI apps connected to a group (iteration 53, PR 3)
+
+An AI app pairs with a group by signing in on the pairing page with the account
+(`account.<provider>.` state, the same providers, PKCE); the grant is the group's
+(`group` on the token record, its address id `group:<key>`), allowed when the group has
+a binding, online or not (DEC-232).
+
+- A member is a man in the middle of the calls the relay sends it: it sees their
+  arguments, answers as it likes, and can steer calls to itself (`group.pin`,
+  `group.unpin`, `focus`, which is its own word stamped with the relay's clock); never a
+  caller, never another member's tabs or calls. Every result names the member that
+  answered; every panel shows the pin and focus.
+- Whoever can sign in to the account (A16) connects an AI app without asking any browser;
+  members see the grant and any member revokes it for the whole group.
+- The relay reads method, tool name, `tab` argument and the result of a group grant's
+  requests (rewrites `tab`, adds the answered-by line); page grants pass byte for byte.
+  It learns focus changes only while nothing is pinned.
+- A `tab` or pin naming an offline or removed member fails with the reason and the
+  `list_tabs` hint; only a call with nothing pinned falls back to the member online last, and says so.
+- Limits: fan-out to at most 16 members, 15 s each; 256 KiB of joined tabs; 64 waiting
+  requests per group; `focus` 20, then 2/s per session, dropped past it.
+
 ### A14: WebMCP callers of mirrored tools (iteration 25)
 
 Unless a page sets `webmcp: false`, the library also registers the page's tools with
@@ -727,6 +785,13 @@ is A15 in `docs/threat-model.md` (DEC-122 to DEC-126, DEC-164 to DEC-167).
   page wrote them (cut, prefixed, marked); a read-only claim is the page's (A13).
 - The known Claude header bug tolerance (decision log) slightly widens what the relay
   accepts; it is limited to one exact version pair.
+- Browser sign-in (A16): a taken-over provider account adds a browser to the group, and
+  so does a stranger whose link a user finishes and who gets the address the user lands
+  on (warned against on another network, not on the same one); members can rename and
+  remove each other; a store copy reveals which public GitHub accounts signed in.
+- Group grants (A17): a taken-over account connects an AI app to the group without a
+  browser asking; every member sees and may falsify the calls routed to it and can steer
+  calls to itself; results name the member.
 
 # Citations
 

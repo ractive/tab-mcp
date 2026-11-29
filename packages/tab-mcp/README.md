@@ -16,7 +16,7 @@ How the relay, the browser library and the tab-mcp browser extension fit togethe
 with a picture:
 [How the parts fit together](https://github.com/ractive/tab-mcp#how-the-parts-fit-together).
 
-**Status: 0.13.3.** Until 1.0, a new minor version can still change settings and the API.
+**Status: 0.14.0-rc.2.** Until 1.0, a new minor version can still change settings and the API.
 The relay speaks MCP revision 2026-07-28 only and accepts AI apps that register through
 OAuth Client ID Metadata Documents; see [compatibility](https://github.com/ractive/tab-mcp/blob/main/docs/compatibility.md)
 for which apps work.
@@ -38,7 +38,7 @@ Or with Docker (linux/amd64 and linux/arm64):
 docker run -d -p 127.0.0.1:8080:8080 -v tab-mcp-data:/data \
   -e TAB_MCP_PUBLIC_URL=https://relay.example.com \
   -e TAB_MCP_ALLOWED_ORIGINS=https://app.example.com \
-  ractive/tab-mcp:0.13.3
+  ractive/tab-mcp:0.14.0-rc.2
 ```
 
 The image is also on `ghcr.io/ractive/tab-mcp`. Put the relay behind a reverse proxy
@@ -69,6 +69,8 @@ The most important:
 | `TAB_MCP_TRUST_PROXY` | `none` | `x-real-ip` or `x-forwarded-for` behind a proxy |
 | `TAB_MCP_PORT` | `8080` | listen port |
 | `TAB_MCP_IDENTITY` | `code` | `oidc` pairs AI apps by the same sign-in at your OpenID Connect provider instead of a code (identity binding; needs the `TAB_MCP_OIDC_*` and `TAB_MCP_TAB_ASSERTION_*` settings) |
+| `TAB_MCP_SIGN_IN_APPS` | empty | app ids whose pages may sign in at the relay (browser sign-in: the tab-mcp browser extension's `tab-mcp-extension,tab-mcp-extension-firefox`); every browser signed in with one account is one group, and an AI app that signs in on their pairing page is connected to the whole group |
+| `TAB_MCP_SIGN_IN_GOOGLE_CLIENT_ID`, `TAB_MCP_SIGN_IN_GOOGLE_CLIENT_SECRET`, and the same with `MICROSOFT` and `GITHUB` | none | the relay's client at each provider offered for browser sign-in, both or neither; each registers `<public URL>/authorize/callback` |
 
 `GET /healthz` answers `200` with the version, for health checks.
 
