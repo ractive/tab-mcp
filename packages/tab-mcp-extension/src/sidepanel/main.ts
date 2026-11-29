@@ -961,15 +961,20 @@ function problem(text: string): void {
  * What a Copy in the pairing box did, for screen readers (outside "How do I
  * add it?", which may be closed). Seen, the button says it ("Copied", in
  * the width it keeps): a line that came and went would move what is under
- * it while the pointer is there.
+ * it while the pointer is there. Only a refused Copy shows the line.
  */
 let copyStatusTimer: ReturnType<typeof setTimeout> | undefined;
 function copyStatus(message: string): void {
 	const status = $("copy-status");
 	status.textContent = message;
+	// The clipboard refused and the text is selected in place: everyone
+	// needs to know to copy it by hand, so the line shows while it says so
+	// (it follows the user's own click; rare).
+	status.className = message === SELECTED ? "muted small" : "visually-hidden";
 	clearTimeout(copyStatusTimer);
 	copyStatusTimer = setTimeout(() => {
 		status.textContent = "";
+		status.className = "visually-hidden";
 	}, 5000);
 }
 

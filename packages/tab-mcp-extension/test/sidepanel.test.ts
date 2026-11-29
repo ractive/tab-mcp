@@ -1260,6 +1260,44 @@ describe("the Firefox build's panel", () => {
 	});
 });
 
+describe("Copy in the pairing box", () => {
+	test("Copied is said by the button, the status line unseen; a refused Copy shows its hint, then hides it again", async () => {
+		const panel = await openPanel();
+		panel.show({
+			...stateWith([]),
+			status: "waiting",
+			grants: [],
+			pairing: true,
+			address: "https://relay.example/s/abc/mcp",
+			code: "BCDF-GHJK",
+		});
+		let refuse = true;
+		Object.defineProperty(panel.doc.defaultView?.navigator, "clipboard", {
+			value: {
+				writeText: async () => {
+					if (refuse) throw new Error("Document is not focused.");
+				},
+			},
+			configurable: true,
+		});
+		const status = () => panel.$("#copy-status");
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		panel.$<HTMLButtonElement>("#copy")?.click();
+		await settle();
+		expect(status()?.textContent).toBe("Selected: copy it with Ctrl+C or ⌘C");
+		expect(status()?.className).toBe("muted small");
+		expect(panel.doc.getSelection()?.toString()).toBe(
+			"https://relay.example/s/abc/mcp",
+		);
+		refuse = false;
+		panel.$<HTMLButtonElement>("#copy-code")?.click();
+		await settle();
+		expect(panel.$("#copy-code")?.textContent).toBe("Copied");
+		expect(status()?.textContent).toBe("Copied code");
+		expect(status()?.className).toBe("visually-hidden");
+	});
+});
+
 describe("your browsers: sign-in and the group (DEC-233)", () => {
 	const SELF = "m_self000000000000";
 	const OTHER = "m_other00000000000";
