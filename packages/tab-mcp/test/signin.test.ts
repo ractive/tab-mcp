@@ -46,9 +46,9 @@ import { type FakeProviders, startFakeProviders } from "./signin-fixture.ts";
 
 const CHROME_ID = "abcdefghijklmnopabcdefghijklmnop";
 const CHROME = `chrome-extension://${CHROME_ID}`;
-const CHROME_REDIRECT = `https://${CHROME_ID}.chromiumapp.org/`;
+const CHROME_REDIRECT = `${CHROME}/signin.html`;
 const FIREFOX = "moz-extension://0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
-const FIREFOX_REDIRECT = `https://${"ab12".repeat(10)}.extensions.allizom.org/`;
+const FIREFOX_REDIRECT = `${FIREFOX}/signin.html`;
 const APP = "tab-mcp-extension";
 
 let fakes: FakeProviders;
@@ -215,7 +215,7 @@ function completionCode(
 	redirectUrl = CHROME_REDIRECT,
 ): string {
 	const url = new URL(location);
-	expect(`${url.origin}${url.pathname}`).toBe(redirectUrl);
+	expect(`${url.protocol}//${url.host}${url.pathname}`).toBe(redirectUrl);
 	expect([...url.searchParams.keys()]).toEqual(["signin"]);
 	const code = url.searchParams.get("signin") ?? "";
 	expect(code).toMatch(/^[A-Za-z0-9_-]{32}$/);
@@ -378,21 +378,37 @@ describe("configuration", () => {
 		).toThrow(/needs a token store with bindings/);
 	});
 
-	test("redirect URLs: the extension's own, root only", () => {
+	test("redirect URLs: the extension's own sign-in page, nothing else", () => {
 		expect(redirectUrlFits(CHROME_REDIRECT, CHROME)).toBe(true);
 		expect(
-			redirectUrlFits(`https://${"b".repeat(32)}.chromiumapp.org/`, CHROME),
+			redirectUrlFits(
+				`chrome-extension://${"b".repeat(32)}/signin.html`,
+				CHROME,
+			),
 		).toBe(false);
-		expect(redirectUrlFits(`${CHROME_REDIRECT}cb`, CHROME)).toBe(false);
+		expect(redirectUrlFits(`${CHROME}/other.html`, CHROME)).toBe(false);
+		expect(redirectUrlFits(`${CHROME_REDIRECT}?x=1`, CHROME)).toBe(false);
+		expect(redirectUrlFits(`${CHROME}/`, CHROME)).toBe(false);
+		// The old launchWebAuthFlow addresses are no longer accepted.
 		expect(
-			redirectUrlFits(CHROME_REDIRECT.replace("https", "http"), CHROME),
+			redirectUrlFits(`https://${CHROME_ID}.chromiumapp.org/`, CHROME),
 		).toBe(false);
 		expect(redirectUrlFits(FIREFOX_REDIRECT, FIREFOX)).toBe(true);
-		expect(redirectUrlFits(FIREFOX_REDIRECT, CHROME)).toBe(false);
+		// Firefox: the page's own installation only, no longer any extension's.
 		expect(
-			redirectUrlFits("https://abc.extensions.allizom.org/", FIREFOX),
+			redirectUrlFits(
+				"moz-extension://11111111-2222-3333-4444-555555555555/signin.html",
+				FIREFOX,
+			),
 		).toBe(false);
-		expect(redirectUrlFits(CHROME_REDIRECT, ORIGIN)).toBe(false);
+		expect(
+			redirectUrlFits(
+				`https://${"ab12".repeat(10)}.extensions.allizom.org/`,
+				FIREFOX,
+			),
+		).toBe(false);
+		expect(redirectUrlFits(FIREFOX_REDIRECT, CHROME)).toBe(false);
+		expect(redirectUrlFits(`${ORIGIN}/signin.html`, ORIGIN)).toBe(false);
 		expect(redirectUrlFits("https://evil.example/", FIREFOX)).toBe(false);
 	});
 });
@@ -812,7 +828,7 @@ describe("signing in with GitHub", () => {
 		);
 	});
 
-	test("Firefox: the allizom redirect URL", async () => {
+	test("Firefox: the page of its own installation", async () => {
 		const ctx = start();
 		const tab = await extension(ctx, {
 			origin: FIREFOX,
@@ -1005,7 +1021,7 @@ describe("flows: single use, short-lived, bound to their session and browser", (
 		const reasons: string[] = [];
 		for (const [provider, redirectUrl] of [
 			["facebook", CHROME_REDIRECT],
-			["google", `https://${"b".repeat(32)}.chromiumapp.org/`],
+			["google", `chrome-extension://${"b".repeat(32)}/signin.html`],
 			["google", "https://evil.example/"],
 		]) {
 			tab.send({ type: "signin.start", provider, redirectUrl });
@@ -1485,6 +1501,8 @@ describe("review of PR 257: a link opened on another network", () => {
 		expect(page.text).not.toContain("<script");
 		// The form may post here, and its redirect go to the provider.
 		expect(page.csp).toContain("form-action 'self' http://127.0.0.1:");
+		// Cancel's redirect goes back to the extension's page.
+		expect(page.csp).toContain(` ${CHROME}`);
 		const answer = await post(
 			ctx,
 			{

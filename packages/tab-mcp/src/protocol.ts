@@ -108,7 +108,7 @@ export interface SessionMessage {
 		unknown?: true;
 	};
 }
-/** The URL to open for a sign-in (`identity.launchWebAuthFlow`), single use. */
+/** The URL to open for a sign-in, in a normal tab; single use. */
 export interface SignInUrlMessage {
 	type: "signin.url";
 	provider: string;

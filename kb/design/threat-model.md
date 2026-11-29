@@ -578,8 +578,9 @@ gets any of it.
 - The relay's sign-in URL is single use, 10 minutes, cookie-bound to the browser that
   opened it, and bound to the session that asked for it. The relay binds only when the
   extension hands back the completion code of the redirect URL (`signin.complete`, 2
-  minutes, once, that session only); the redirect URL is never loaded, only the
-  extension's `launchWebAuthFlow` sees it. A user who finishes someone else's link
+  minutes, once, that session only); the redirect URL is the extension's own sign-in
+  page (`<origin>/signin.html`, the sign-in runs in a normal tab), which accepts a code
+  only for a sign-in it started in the tab it opened for it. A user who finishes someone else's link
   therefore binds nothing and tells that session nothing, their display name included,
   unless they also hand over the address they land on (ConsentFix): then the stranger's
   session can complete it within 2 minutes and join the user's group. A link opened from

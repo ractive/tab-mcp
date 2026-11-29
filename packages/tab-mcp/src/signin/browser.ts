@@ -3,17 +3,19 @@
  *
  * The tab-mcp browser extension, over its tab session, asks to sign in with
  * a provider; the relay answers with a single-use URL of its own, which the
- * extension opens with `identity.launchWebAuthFlow`. That URL sets a cookie
+ * extension opens in a normal tab. That URL sets a cookie
  * and sends the browser to the provider; the provider sends it back to
  * `/authorize/callback` (the one callback of every flow, told apart by the
  * `state`'s `browser.` prefix). The relay checks the account but binds
- * nothing yet: it sends the browser to the extension's redirect URL with a
- * single-use completion code, a URL that only the `launchWebAuthFlow` the
- * extension started sees. The extension hands the code back over its own
- * session (`signin.complete`), and only then does the relay bind the
+ * nothing yet: it sends the tab to the extension's own sign-in page
+ * (`<extension origin>/signin.html`) with a single-use completion code,
+ * which that page hands to its extension, and the extension back over its
+ * own session (`signin.complete`); only then does the relay bind the
  * session's address id to the account and tell it who signed in. A user who
- * finishes someone else's link is left with the code in their own address
- * bar; the other session never gets it, and nothing is bound.
+ * finishes someone else's link lands on the other session's page: in Chrome
+ * their own extension's (one id for every installation), which ignores a
+ * sign-in it did not start; in Firefox a page that does not load. The other
+ * session never gets the code, and nothing is bound.
  *
  * Every browser bound to the same account is a member of one group. The
  * group's state goes to every member's session when it changes and when a
@@ -208,24 +210,25 @@ function cookieValue(req: Request, name: string): string | undefined {
 	return undefined;
 }
 
+/** The extension's page a sign-in ends on, in the tab it ran in. */
+export const SIGN_IN_PAGE = "/signin.html";
+
 /**
- * Whether `url` is the redirect URL of the extension whose page `origin`
- * is (`identity.getRedirectURL()` without a path): Chrome and Edge
- * `https://<extension id>.chromiumapp.org/` with the origin's own id,
- * Firefox `https://<40 hex digits>.extensions.allizom.org/` (a hash of the
- * extension's id, which its per-installation origin does not show).
+ * Whether `url` is the sign-in page of the extension whose page `origin` is:
+ * exactly `<origin>/signin.html`, for a Chrome or Edge page
+ * (`chrome-extension://<extension id>`) or a Firefox page
+ * (`moz-extension://<per-installation id>`). The sign-in runs in a normal
+ * tab (owner, 2026-11-29: `launchWebAuthFlow`'s window has no password
+ * manager, none of the user's sessions and no address bar), and ends on
+ * that page, which hands the code to its extension.
  */
 export function redirectUrlFits(url: string, origin: string): boolean {
-	const chrome = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin)?.[1];
-	if (chrome !== undefined) return url === `https://${chrome}.chromiumapp.org/`;
-	if (
+	const extension =
+		/^chrome-extension:\/\/[a-p]{32}$/.test(origin) ||
 		/^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
 			origin,
-		)
-	) {
-		return /^https:\/\/[0-9a-f]{40}\.extensions\.allizom\.org\/$/.test(url);
-	}
-	return false;
+		);
+	return extension && url === `${origin}${SIGN_IN_PAGE}`;
 }
 
 const FAILURE_TEXT: Record<SignInFailure, string> = {
@@ -1150,7 +1153,13 @@ export class BrowserSignIn {
 		}
 		flow.proceed = randomBase64url(24);
 		const headers = pageHeaders({
-			formAction: ["'self'", ...originList(flow.authorizationUrl)],
+			// Continue goes on to the provider, Cancel back to the extension's
+			// page (a form's redirect is checked against form-action too).
+			formAction: [
+				"'self'",
+				...originList(flow.authorizationUrl),
+				flow.redirectUrl.slice(0, -SIGN_IN_PAGE.length),
+			],
 		});
 		headers.append("set-cookie", cookie);
 		return new Response(
@@ -1249,9 +1258,8 @@ export class BrowserSignIn {
 	 * redeem the code and check the account, then send the browser to the
 	 * extension's redirect URL with a completion code (`?signin=<code>`), or
 	 * the reason it failed (`?signin_error=<reason>`). Nothing is bound and
-	 * nothing goes to the session here: only the extension that started the
-	 * `launchWebAuthFlow` sees that URL, and it hands the code back itself
-	 * (`complete`).
+	 * nothing goes to the session here: the extension's own page gets that
+	 * URL, and the extension hands the code back itself (`complete`).
 	 */
 	async callback(req: Request, ip: string): Promise<Response> {
 		if (!this.#viewsPerNetwork.take(networkKey(ip))) {
@@ -1487,7 +1495,7 @@ export class BrowserSignIn {
 				"Sign-in",
 				`<h1>The sign-in cannot be finished</h1>
 <p role="alert">${escapeHtml(message)}</p>
-<p>Close this window. Nothing was signed in.</p>`,
+<p>Close this tab. Nothing was signed in.</p>`,
 			),
 			{ status, headers: pageHeaders() },
 		);
