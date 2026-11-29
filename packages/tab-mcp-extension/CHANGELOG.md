@@ -48,8 +48,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   tab's) and reads that tab alone, not the offered tools again. A navigation of a tab
   named by `tab` that costs the extension its access says so.
 - **Sign-in at the relay, and your browsers as one group** (DEC-233, with relay 0.14:
-  DEC-231, DEC-232). Where the relay offers it, the panel has a card "Your browsers"
-  with "Sign in with Google / Microsoft / GitHub" (only the providers the relay offers).
+  DEC-231, DEC-232). Where the relay offers it, "Connect your AI app" has two ways in:
+  "All your browsers", with "Sign in with Google / Microsoft / GitHub" (only the providers
+  the relay offers), and "Only this browser", the code; signed in, a card "Your
+  browsers" right under "AI access" lists the account's browsers.
   The sign-in runs in a normal tab, opened in front at the relay's own address, where
   the browser's password manager and the user's sessions at the provider work; the relay
   is the only one that talks to the provider. It ends on the extension's own page,

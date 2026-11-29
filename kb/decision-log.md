@@ -6435,8 +6435,23 @@ had not decided, marked (open) where the owner may want otherwise.
   redirect, never the relay's or the provider's code. "Signed in as <name> with
   <provider>", for Microsoft with "(personal account)" or "(work or school account)"
   (open: the brief had "Signed in as <name>" alone; the provider tells a GitHub login
-  from an address). The card is "Your browsers", below "AI apps work in", so that
-  its changes move neither "Pin" nor the tools' switches.
+  from an address).
+- **Where it is in the panel** (owner, 2026-11-29; the first version had a card "Your
+  browsers" below "AI apps work in" with the buttons in it): signing in and the code
+  answer one question, how the AI app gets in, so where the relay offers sign-in,
+  "Connect your AI app" has the two ways under a heading each, after the address:
+  "All your browsers" ("Sign in here, then sign in with the same account on your AI
+  app's sign-in page.", the buttons, the line while it runs, its problem; signed in,
+  "Signed in with <provider> as <name>. On your AI app's sign-in page, choose
+  <provider>." in their place), then "Only this browser" ("Type this code on your AI
+  app's sign-in page:", the code, the fill-in switch). Without sign-in at the relay it is
+  as before, without the headings. "Your browsers" keeps the rest (who is signed in,
+  the members, the join notice, the group's AI apps, Sign out), shows only signed in or
+  with a notice, and is the card right under "AI access", above "AI apps work in"; its
+  intro went. With an AI app connected by code and "Connect your AI app" closed, the
+  sign-in is behind "+ Connect another AI app", which opens it: no line of its own, as
+  connecting the browsers is connecting an AI app once more (coordinator's call; open:
+  the owner may want it more visible).
 - **The label**: "<browser> on <system>" (Chrome, Edge by its user agent's `Edg/`, the
   rest of Chromium as Chrome, Firefox; `runtime.getPlatformInfo().os`), sent with
   `signin.start`. Rename in the row (a field, Save, Cancel), any member. Remove only

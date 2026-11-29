@@ -835,6 +835,23 @@ html:has(#questions[open]) {
 	color: var(--ink);
 }
 
+/*
+ * Where the relay offers sign-in (DEC-233): "All your browsers" and "Only
+ * this browser", the two ways in, each under its heading, with space above.
+ */
+.pairing-way {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+}
+
+.pairing h4 {
+	margin: var(--s2) 0 0;
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 600;
+}
+
 .address,
 .code-line {
 	display: flex;

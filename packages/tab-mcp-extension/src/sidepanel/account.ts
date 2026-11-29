@@ -1,10 +1,13 @@
 /**
- * "Your browsers" (DEC-233): signing this browser in at the relay, and its
- * group. Shown only where the relay offers sign-in (or while signed in):
- * the buttons "Sign in with …", then "Signed in as …", the group's members
- * with Rename and Remove (asked in the panel first, no `confirm()`), the
- * AI apps connected to all of them with Disconnect, a notice when a browser
- * joined, and Sign out. The worker does the rest (`worker/signin.ts`).
+ * Signing this browser in at the relay, and its group (DEC-233). Where the
+ * relay offers sign-in, "Connect your AI app" has two ways in: "All your
+ * browsers", the buttons "Sign in with …" (then "Signed in with … as …" and
+ * which provider to choose on the AI app's sign-in page), and "Only this
+ * browser", the code. "Your browsers", a card of its own, shows only while
+ * signed in (or with a notice): "Signed in as …", the group's members with
+ * Rename and Remove (asked in the panel first, no `confirm()`), the AI apps
+ * connected to all of them with Disconnect, a notice when a browser joined,
+ * and Sign out. The worker does the rest (`worker/signin.ts`).
  *
  * A sign-in grants something: an AI app connected to the group reaches this
  * browser from then on. So its buttons take no click for a moment after
@@ -38,16 +41,27 @@ export function signedInText(view: SignInView): string {
 	return `Signed in as ${account.displayName} with ${account.providerName}${kindText(account.kind)}`;
 }
 
-/** The line in "Connect your AI app" while signed in. */
+/** The line in "Connect your AI app" while signed in, in place of the buttons. */
 export function pairingGroupText(view: SignInView | undefined): string {
-	const name = view?.account?.providerName;
-	if (name === undefined || view?.members === undefined) return "";
-	return `Or, on the sign-in page, sign in with your ${name} account instead of typing the code: the AI app then works with all your browsers.`;
+	const account = view?.account;
+	if (account === undefined || view?.members === undefined) return "";
+	return `Signed in with ${account.providerName} as ${account.displayName}${kindText(account.kind)}. On your AI app's sign-in page, choose ${account.providerName}.`;
 }
+
+/** What comes before the code: with the two ways in, and without (a relay that offers no sign-in). */
+export const CODE_INTRO = {
+	alone: "When your AI app opens the sign-in page, type this code there:",
+	way: "Type this code on your AI app's sign-in page:",
+} as const;
 
 export interface AccountElements {
 	card: HTMLElement;
-	intro: HTMLElement;
+	/** "All your browsers" under "Connect your AI app", up to the heading "Only this browser". */
+	way: HTMLElement;
+	wayIntro: HTMLElement;
+	codeIntro: HTMLElement;
+	pairingGroup: HTMLElement;
+	signInProblem: HTMLElement;
 	signIn: HTMLElement;
 	pending: HTMLElement;
 	signedIn: HTMLElement;
@@ -265,11 +279,26 @@ export function accountPanel(
 	/** Draw `view` again: after a state, a click that armed something, a rename. */
 	function draw(): void {
 		const v = view;
-		el.card.hidden = v === undefined;
-		if (v === undefined) return;
-		const signedIn = v.members !== undefined || v.account !== undefined;
+		const signedIn =
+			v !== undefined && (v.members !== undefined || v.account !== undefined);
+		// "Your browsers": only signed in, or with a notice (removed, expired).
+		el.card.hidden = v === undefined || (!signedIn && v.notice === undefined);
+		// The two ways in, while connected to a relay that offers sign-in.
+		const way =
+			v !== undefined &&
+			v.connected &&
+			(v.providers.length > 0 || signedIn || v.pending !== undefined);
+		el.way.hidden = !way;
+		setText(el.codeIntro, way ? CODE_INTRO.way : CODE_INTRO.alone);
+		const group = pairingGroupText(v);
+		el.pairingGroup.hidden = group === "";
+		setText(el.pairingGroup, group);
+		if (v === undefined) {
+			el.signInProblem.hidden = true;
+			return;
+		}
 		const offered = v.providers.length > 0 && v.pending === undefined;
-		el.intro.hidden = signedIn || v.providers.length === 0;
+		el.wayIntro.hidden = signedIn;
 		// Made again only when they change: a keyboard user's focus stays.
 		const providers = JSON.stringify(offered ? v.providers : []);
 		if (el.signIn.dataset["shown"] !== providers) {
@@ -288,8 +317,13 @@ export function accountPanel(
 		setText(el.signedIn, signedIn ? signedInText(v) : "");
 		el.noticeBox.hidden = v.notice === undefined;
 		setText(el.notice, v.notice ?? "");
-		el.problem.hidden = v.problem === undefined;
-		setText(el.problem, v.problem ?? "");
+		// A sign-in's problem by its buttons; the group's in its card.
+		const problemHere = v.problem !== undefined && signedIn;
+		el.problem.hidden = !problemHere;
+		setText(el.problem, problemHere ? (v.problem ?? "") : "");
+		const signInProblem = v.problem !== undefined && !signedIn;
+		el.signInProblem.hidden = !signInProblem;
+		setText(el.signInProblem, signInProblem ? (v.problem ?? "") : "");
 		// The rows are made anew: a keyboard user's focus goes back to the
 		// same button of the same row.
 		const focused =

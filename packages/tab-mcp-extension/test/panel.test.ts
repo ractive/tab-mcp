@@ -478,14 +478,18 @@ describe("the tab card's texts", () => {
 			expect(doc.getElementById("pin-state")).not.toBeNull();
 			expect(doc.getElementById("always-allow-note")?.hidden).toBe(true);
 			expect(
-				[...doc.querySelectorAll("h2, h3")].map((h) => h.textContent),
+				[...doc.querySelectorAll("h2, h3, h4")].map((h) => h.textContent),
 			).toEqual([
 				"AI access",
 				"Connect your AI app",
-				"AI apps work in",
-				"Tools",
+				// The two ways in, where the relay offers sign-in (DEC-233).
+				"All your browsers",
+				"Only this browser",
+				// Signed in: right under AI access.
 				"Your browsers",
 				"AI apps connected to all your browsers",
+				"AI apps work in",
+				"Tools",
 			]);
 			// The AI access switch is named by the card's heading: no second
 			// "AI access" beside it.

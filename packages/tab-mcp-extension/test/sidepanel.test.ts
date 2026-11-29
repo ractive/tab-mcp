@@ -1286,19 +1286,41 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		selector: string,
 	) => [...panel.doc.querySelectorAll(selector)].map((e) => e.textContent);
 
-	test("a relay that offers no sign-in: nothing of it shows", async () => {
+	test("a relay that offers no sign-in: nothing of it shows; Connect your AI app is as before, without the two headings", async () => {
 		const panel = await openPanel();
 		panel.show(stateWith([]));
 		expect(panel.$("#account")?.hidden).toBe(true);
+		expect(panel.$("#pairing-sign-in")?.hidden).toBe(true);
 		expect(panel.$("#pairing-group")?.hidden).toBe(true);
+		expect(panel.$("#code-intro")?.textContent).toBe(
+			"When your AI app opens the sign-in page, type this code there:",
+		);
 		expect(panel.$("#tab-browser")?.hidden).toBe(true);
 	});
 
 	test("the buttons of the providers offered, in their order; they wait after they came, then send the sign-in", async () => {
 		const panel = await openPanel();
 		panel.show(withSignIn({ providers, connected: true }));
-		expect(panel.$("#account")?.hidden).toBe(false);
-		expect(panel.$("#account-intro")?.hidden).toBe(false);
+		// Under Connect your AI app, before the code, each under its heading;
+		// no Your browsers card while signed out.
+		expect(panel.$("#account")?.hidden).toBe(true);
+		expect(panel.$("#pairing-sign-in")?.hidden).toBe(false);
+		expect(panel.$("#pairing #sign-in")).not.toBeNull();
+		expect(texts(panel, "#pairing h4")).toEqual([
+			"All your browsers",
+			"Only this browser",
+		]);
+		expect(panel.$("#sign-in-intro")?.textContent).toBe(
+			"Sign in here, then sign in with the same account on your AI app's sign-in page.",
+		);
+		expect(panel.$("#code-intro")?.textContent).toBe(
+			"Type this code on your AI app's sign-in page:",
+		);
+		// The code comes after both headings.
+		const order = [...panel.doc.querySelectorAll("#pairing h4, #code")].map(
+			(e) => e.id || e.textContent,
+		);
+		expect(order).toEqual(["All your browsers", "Only this browser", "code"]);
 		expect(texts(panel, "#sign-in button")).toEqual([
 			"Sign in with Google",
 			"Sign in with Microsoft",
@@ -1334,10 +1356,37 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			}),
 		);
 		expect(disabled(microsoft())).toBe("true");
-		expect(panel.$("#account-problem")?.textContent).toBe(
+		// By the buttons, not in Your browsers.
+		expect(panel.$("#account-problem")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-problem")?.textContent).toBe(
 			"Your organisation's administrator has to approve tab-mcp relay first.",
 		);
-		expect(panel.$("#account-problem")?.getAttribute("role")).toBe("alert");
+		expect(panel.$("#sign-in-problem")?.getAttribute("role")).toBe("alert");
+	});
+
+	test("an AI app connected by code: the sign-in is behind + Connect another AI app; Your browsers shows only signed in or with a notice", async () => {
+		const panel = await openPanel();
+		panel.show(withSignIn({ providers, connected: true }));
+		expect(panel.$("#pairing")?.hidden).toBe(true);
+		expect(panel.$("#account")?.hidden).toBe(true);
+		expect(panel.$("#add-app")?.hidden).toBe(false);
+		panel.$<HTMLButtonElement>("#add-app")?.click();
+		expect(panel.$("#pairing")?.hidden).toBe(false);
+		expect(panel.$("#pairing-sign-in")?.hidden).toBe(false);
+		expect(texts(panel, "#sign-in button").length).toBe(3);
+		// Removed by another browser: the notice in Your browsers, the buttons by the code.
+		panel.show(
+			withSignIn({
+				providers,
+				connected: true,
+				notice:
+					"Another of your browsers removed this one: it is no longer signed in.",
+			}),
+		);
+		expect(panel.$("#account")?.hidden).toBe(false);
+		expect(panel.$("#account-notice-box")?.hidden).toBe(false);
+		expect(panel.$("#signed-in")?.hidden).toBe(true);
+		expect(panel.$("#sign-out")?.hidden).toBe(true);
 	});
 
 	test("signed in: the name with the provider and, for Microsoft, the kind; the browsers with this one marked", async () => {
@@ -1507,8 +1556,22 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		});
 		expect(panel.$("#pairing-group")?.hidden).toBe(false);
 		expect(panel.$("#pairing-group")?.textContent).toBe(
-			"Or, on the sign-in page, sign in with your Microsoft account instead of typing the code: the AI app then works with all your browsers.",
+			"Signed in with Microsoft as ada@example.ch (work or school account). On your AI app's sign-in page, choose Microsoft.",
 		);
+		// In place of the buttons and their intro; both headings stay.
+		expect(panel.$("#sign-in")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-intro")?.hidden).toBe(true);
+		expect(texts(panel, "#pairing h4")).toEqual([
+			"All your browsers",
+			"Only this browser",
+		]);
+		// Your browsers is the card right under AI access.
+		expect(panel.$("#account")?.hidden).toBe(false);
+		expect(
+			panel
+				.$("#account")
+				?.previousElementSibling?.getAttribute("aria-labelledby"),
+		).toBe("ai-heading");
 		expect(panel.$("#tab-heading")?.textContent).toBe("AI apps work in");
 		expect(panel.$("#tab-title")?.textContent).toBe("A tab in Chrome · work");
 		// The title names the browser: no second line for it.

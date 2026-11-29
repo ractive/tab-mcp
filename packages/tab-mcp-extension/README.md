@@ -69,7 +69,7 @@ Either a tab is pinned, or nothing is:
 Signed in at the relay, the pin is the group's: [Signing
 in](#signing-in-your-browsers-as-one-group-dec-233).
 
-The panel's second card shows the tab AI apps work in, under the heading "AI apps work in":
+The panel's card "AI apps work in" (the second, or the third while signed in) shows the tab AI apps work in:
 the tab in front while nothing is pinned, the pinned tab while one is, with its title,
 host, badges, notices (the extension may not read it, no WebMCP, no tools), tools and
 "Always allow" switches. So the tools and switches the card shows are always those of the
@@ -413,9 +413,13 @@ waiting already, the panel says so: type the code, or reload the page once answe
 
 ## Signing in: your browsers as one group (DEC-233)
 
-With a relay that offers it (the hosted relay from 0.14 on, DEC-231 and DEC-232), the
-panel has a card "Your browsers" below the tab in front. Without one (an older or a
-self-hosted relay without sign-in) the card is not there and nothing else changes: the
+With a relay that offers it (the hosted relay from 0.14 on, DEC-231 and DEC-232),
+"Connect your AI app" has two ways in, after the address: "All your browsers" (sign in
+here, then with the same account on the AI app's sign-in page) and "Only this browser"
+(the code). With an AI app connected already, "+ Connect another AI app" opens it.
+Signed in, the card "Your browsers", right under "AI access", lists the account's
+browsers. Without such a relay (an older or a self-hosted one without sign-in) neither
+is there and nothing else changes: the
 extension names `signin.v1` in its `hello` (the client library's `relayMessages`), and a
 relay that does not know it answers as before. Codes keep working, signed in or not.
 
@@ -472,8 +476,9 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   at the provider.
 - **AI apps connected to all your browsers**: an AI app that signs in on the relay's
   sign-in page with the same account gets one grant for the group, listed here, each with
-  Disconnect (`group.grant.revoke`, for the whole group). "Connect your AI app" says so
-  while this browser is signed in. They count as connected AI apps (the state line, the
+  Disconnect (`group.grant.revoke`, for the whole group). "Connect your AI app" says,
+  while this browser is signed in, which provider to choose on the AI app's sign-in
+  page. They count as connected AI apps (the state line, the
   icon, and the pages with the tab-mcp library are told their names).
 - **Where calls go**, signed in: one pin for the group, the same in every panel (owner,
   2026-11-28): a default for calls without `tab`. "Pin this tab" and "Pin this tab instead"

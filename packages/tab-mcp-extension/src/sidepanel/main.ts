@@ -24,7 +24,7 @@ import {
 } from "../protocol.ts";
 import { relayProblem } from "../relay.ts";
 import { ALL_SITES } from "../tabs.ts";
-import { accountPanel, pairingGroupText } from "./account.ts";
+import { accountPanel } from "./account.ts";
 import { CallsView, summaryText } from "./calls.ts";
 import {
 	allowAllLabel,
@@ -841,11 +841,15 @@ function showTarget(s: PanelState): void {
 	setAvailable(instead, now >= Math.max(movedUntil, insteadUntil));
 }
 
-/** "Your browsers": the sign-in and the group (DEC-233). */
+/** The sign-in under "Connect your AI app", and "Your browsers" (DEC-233). */
 const account = accountPanel(
 	{
 		card: $("account"),
-		intro: $("account-intro"),
+		way: $("pairing-sign-in"),
+		wayIntro: $("sign-in-intro"),
+		codeIntro: $("code-intro"),
+		pairingGroup: $("pairing-group"),
+		signInProblem: $("sign-in-problem"),
 		signIn: $("sign-in"),
 		pending: $("sign-in-pending"),
 		signedIn: $("signed-in"),
@@ -895,9 +899,6 @@ function show(s: PanelState): void {
 	showFillNotice(s);
 	fill.show(s);
 	account.show(s);
-	const group = pairingGroupText(s.signIn);
-	$("pairing-group").hidden = group === "";
-	setText($("pairing-group"), group);
 	showQuestions(s.questions, s.expired);
 	showTab(s);
 	showTarget(s);
