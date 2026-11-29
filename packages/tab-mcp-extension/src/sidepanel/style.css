@@ -933,10 +933,37 @@ html:has(#questions[open]) {
 	white-space: nowrap;
 }
 
-/* "Copy" and "Copied" take the same width: nothing beside them moves. */
+/*
+ * Copy: a button with the copy icon alone, as the pin (owner, 2026-11-29);
+ * its tooltip and name say what it copies. Copied, a check takes the
+ * icon's place in the same square: nothing beside it moves.
+ */
 button.copy {
-	min-width: 5em;
+	display: inline-flex;
 	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	min-height: 26px;
+	padding: 0;
+}
+
+.copy-icon {
+	flex: none;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+button.copy:not([data-copied]) .copy-done,
+button.copy[data-copied] .copy-shape {
+	display: none;
+}
+
+.copy-done {
+	stroke: var(--ok);
 }
 
 /* "How do I add it?": per AI app its steps, each command with its own Copy. */

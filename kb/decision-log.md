@@ -6476,7 +6476,12 @@ had not decided, marked (open) where the owner may want otherwise.
     access line of a tab in another browser; a live region is kept out of the flow
     instead of hidden). What a Copy did is said by its button ("Copied", in the
     width it keeps) and, for screen readers, by a status line that takes no room: a
-    line that came and went moved what was under the pointer. The two headings
+    line that came and went moved what was under the pointer. Changed the same day
+    (owner, 2026-11-29: "Instead of the 'Copy' links (why not buttons?), use buttons
+    with just the copy icon in it and a tooltip"): every Copy is a bordered button
+    with the copy icon alone, as the pin; its name and its tooltip say what it copies
+    ("Copy address", "Copy code", "Copy Codex command"), and copied, a check takes
+    the icon's place in the same square while the name says "Copied …". The two headings
     have a rule above each, in small capitals, a level below "Connect your AI app".
     The provider buttons are one row of equal buttons named by the provider alone
     ("Google"; their accessible name "Sign in with Google"), wrapping where three do

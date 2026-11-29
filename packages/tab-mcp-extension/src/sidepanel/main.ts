@@ -55,7 +55,7 @@ import {
 	setReady,
 	updateCountdowns,
 } from "./question.ts";
-import { copyText, SELECTED, setupSteps } from "./setup.ts";
+import { copyButton, copyText, SELECTED, setupSteps } from "./setup.ts";
 import { cardSubject, targetShown } from "./target.ts";
 
 /** How long the panel must be visible and focused before Allow counts. */
@@ -1126,6 +1126,9 @@ $("replaced-disconnect-all").addEventListener("click", () =>
 	send({ type: "disconnect-all" }),
 );
 
+// The icon of the two Copy buttons of the page (setup.ts makes its own).
+copyButton($("copy"), "address");
+copyButton($("copy-code"), "code");
 $("copy").addEventListener("click", () =>
 	copy($("copy"), $("address"), state?.address, "address"),
 );

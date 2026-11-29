@@ -525,11 +525,17 @@ describe("the tab card's texts", () => {
 				),
 			).toEqual(["Turn on AI access", "Done", "Save"]);
 			expect(doc.querySelector(".primary")).toBeNull();
-			// One tooltip: the pin button's name ("Pin this tab" / "Unpin"),
-			// whose state the line under the title says in words (DEC-230).
+			// Tooltips only on the buttons that are an icon alone, with their
+			// name: the two Copy buttons, and the pin ("Pin this tab" /
+			// "Unpin"), whose state the line under the title says in words
+			// (DEC-230).
 			expect([...doc.querySelectorAll("[title]")].map((e) => e.id)).toEqual([
+				"copy",
+				"copy-code",
 				"pin",
 			]);
+			expect(doc.getElementById("copy")?.title).toBe("Copy address");
+			expect(doc.getElementById("copy-code")?.title).toBe("Copy code");
 			expect(doc.getElementById("pin-state")).not.toBeNull();
 			expect(doc.getElementById("always-allow-note")?.hidden).toBe(true);
 			expect(
@@ -748,7 +754,7 @@ describe("How do I add it? (the pairing box)", () => {
 		);
 	});
 
-	test("Copy copies the command whole and says Copied, then Copy again", async () => {
+	test("Copy copies the command whole, shows its check and says Copied, then Copy again", async () => {
 		const copied = stubClipboard();
 		const said: string[] = [];
 		const items = setupSteps(doc, ADDRESS, (t) => said.push(t));
@@ -760,11 +766,18 @@ describe("How do I add it? (the pairing box)", () => {
 		expect(copied()).toBe(
 			`codex features enable mcp_2026_07_28\ncodex mcp add tab-mcp-browser-extension --url ${ADDRESS}\ncodex mcp login tab-mcp-browser-extension`,
 		);
-		expect(copy.textContent).toBe("Copied");
+		// The icon alone, no words in the button: its name and its tooltip
+		// say them (owner, 2026-11-29).
+		expect(copy.textContent).toBe("");
+		expect(copy.querySelector("svg.copy-icon .copy-shape")).not.toBeNull();
+		expect(copy.querySelector("svg.copy-icon .copy-done")).not.toBeNull();
+		expect(copy.hasAttribute("data-copied")).toBe(true);
 		expect(copy.getAttribute("aria-label")).toBe("Copied Codex command");
+		expect(copy.title).toBe("Copied Codex command");
 		jest.advanceTimersByTime(COPIED_MS);
-		expect(copy.textContent).toBe("Copy");
+		expect(copy.hasAttribute("data-copied")).toBe(false);
 		expect(copy.getAttribute("aria-label")).toBe("Copy Codex command");
+		expect(copy.title).toBe("Copy Codex command");
 		// Said for a screen reader too, whose focus stays on the button.
 		expect(said).toEqual(["Copied Codex command"]);
 	});

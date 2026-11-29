@@ -1033,9 +1033,9 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					const pres = [...setup.querySelectorAll("pre")];
 					const copy = setup.querySelector("button.copy");
 					const before = copy.getBoundingClientRect().width;
-					copy.textContent = "Copied";
+					copy.setAttribute("data-copied", "");
 					const after = copy.getBoundingClientRect().width;
-					copy.textContent = "Copy";
+					copy.removeAttribute("data-copied");
 					const style = getComputedStyle(pres[0]);
 					return {
 						apps: [...setup.querySelectorAll("li > strong")].map((e) => e.textContent),
@@ -1357,8 +1357,10 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						"",
 						"always-allow-note",
 						`Always allow, on: the tool runs without asking on ${SITE}, for every connected AI app. Off: it asks you before each call.`,
-						// The pin button's name, its state said under the title (DEC-230).
-						["pin"],
+						// Only the buttons that are an icon alone, with their name: the
+						// Copy buttons (the address, the two commands, the code) and
+						// the pin, its state said under the title (DEC-230).
+						["copy", "copy", "copy", "copy-code", "pin"],
 					]);
 				} finally {
 					await panel.send("Emulation.setEmulatedMedia", { features: [] });

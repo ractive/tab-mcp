@@ -1332,7 +1332,9 @@ describe("Copy in the pairing box", () => {
 		refuse = false;
 		panel.$<HTMLButtonElement>("#copy-code")?.click();
 		await settle();
-		expect(panel.$("#copy-code")?.textContent).toBe("Copied");
+		expect(panel.$("#copy-code")?.hasAttribute("data-copied")).toBe(true);
+		expect(panel.$("#copy-code")?.title).toBe("Copied code");
+		expect(panel.$("#copy-code svg.copy-icon")).not.toBeNull();
 		expect(status()?.textContent).toBe("Copied code");
 		expect(status()?.className).toBe("visually-hidden");
 	});
