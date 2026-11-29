@@ -1017,6 +1017,9 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(pin()?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
 			"true",
 		);
+		// A crossed-out pin while nothing is pinned (the stroke is hidden while pinned).
+		expect(pin()?.querySelector("svg .pin-slash")).not.toBeNull();
+		expect(pin()?.querySelector("svg mask#pin-cut")).not.toBeNull();
 		expect(panel.$("#pin-state")?.textContent).toBe(
 			"Follows the tab in front.",
 		);

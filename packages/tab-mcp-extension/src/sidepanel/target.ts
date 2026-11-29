@@ -24,7 +24,7 @@ export interface TargetShown {
 	browserLine?: string;
 	/** The group's pin is in another browser: no tab of this one, no tools. */
 	elsewhere: boolean;
-	/** A tab is pinned: the icon is filled and the button pressed. */
+	/** A tab is pinned: the icon is a filled pin (crossed out while not) and the button pressed. */
 	pinned: boolean;
 	/** Nothing pinned: whether the button can pin the tab shown (the extension may read it). */
 	canPin: boolean;
