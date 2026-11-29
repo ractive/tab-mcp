@@ -1285,6 +1285,10 @@ describe("Disconnect all apps (DEC-233)", () => {
 		// Connected through the group: "Connect your AI app" opens by its link.
 		panel.$<HTMLButtonElement>("#add-app")?.click();
 		panel.take();
+		// Signed in, the button says what else it does (owner, 2026-11-29).
+		expect(panel.$("#disconnect-all")?.textContent).toBe(
+			"Disconnect all apps and sign out",
+		);
 		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
 		expect(panel.take()).toEqual([]);
 		expect(panel.$("#disconnect-all-note")?.hidden).toBe(false);
@@ -1374,8 +1378,8 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		const panel = await openPanel();
 		panel.show(stateWith([]));
 		expect(panel.$("#account")?.hidden).toBe(true);
-		expect(panel.$("#pairing-sign-in")?.hidden).toBe(true);
-		expect(panel.$("#pairing-group")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
+		expect(panel.$("#pairing-account")?.hidden).toBe(true);
 		expect(panel.$("#code-intro")?.textContent).toBe(
 			"When your AI app opens the sign-in page, type this code there:",
 		);
@@ -1386,28 +1390,35 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 
 	test("the buttons of the providers offered, in their order; they wait after they came, then send the sign-in", async () => {
 		const panel = await openPanel();
-		panel.show(withSignIn({ providers, connected: true }));
-		// Under Connect your AI app, before the code, each under its heading;
-		// no Your browsers card while signed out.
+		panel.show({
+			...withSignIn({ providers, connected: true }),
+			status: "waiting",
+			grants: [],
+			pairing: true,
+		});
+		// The ways in are kept apart (owner, 2026-11-29): signed out, the
+		// sign-in is a box of its own before Connect your AI app, which
+		// shows the code as without sign-in. No Your browsers card.
 		expect(panel.$("#account")?.hidden).toBe(true);
-		expect(panel.$("#pairing-sign-in")?.hidden).toBe(false);
-		expect(panel.$("#pairing #sign-in")).not.toBeNull();
-		expect(texts(panel, "#pairing h4")).toEqual([
-			"All your browsers",
-			"Only this browser",
-		]);
+		expect(panel.$("#sign-in-box")?.hidden).toBe(false);
+		expect(panel.$("#sign-in-box")?.nextElementSibling?.id).toBe("pairing");
+		expect(panel.$("#pairing #sign-in")).toBeNull();
+		expect(panel.$("#sign-in-box h3")?.textContent).toBe(
+			"Sign in for all your browsers",
+		);
 		expect(panel.$("#sign-in-intro")?.textContent).toBe(
-			"Sign in here, then sign in with the same account on your AI app's sign-in page.",
+			"Optional. An AI app you connect then reaches every browser signed in with the same account, without a code.",
 		);
 		expect(panel.$("#code-intro")?.textContent).toBe(
-			"Type this code on your AI app's sign-in page:",
+			"When your AI app opens the sign-in page, type this code there:",
 		);
-		// The code comes after both headings.
-		const order = [...panel.doc.querySelectorAll("#pairing h4, #code")].map(
-			(e) => e.id || e.textContent,
-		);
-		expect(order).toEqual(["All your browsers", "Only this browser", "code"]);
-		// The providers' names; the line above says "Sign in here".
+		// Nothing of the account's way, and no heading over the code.
+		expect(
+			["#pairing-account", "#way-this", "#pairing-code"].map(
+				(id) => panel.$(id)?.hidden,
+			),
+		).toEqual([true, true, false]);
+		// The providers' names; the box's heading says "Sign in".
 		expect(texts(panel, "#sign-in button")).toEqual([
 			"Google",
 			"Microsoft",
@@ -1480,11 +1491,12 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		const panel = await openPanel();
 		panel.show(withSignIn({ providers, connected: true }));
 		expect(panel.$("#pairing")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
 		expect(panel.$("#account")?.hidden).toBe(true);
 		expect(panel.$("#add-app")?.hidden).toBe(false);
 		panel.$<HTMLButtonElement>("#add-app")?.click();
 		expect(panel.$("#pairing")?.hidden).toBe(false);
-		expect(panel.$("#pairing-sign-in")?.hidden).toBe(false);
+		expect(panel.$("#sign-in-box")?.hidden).toBe(false);
 		expect(texts(panel, "#sign-in button").length).toBe(3);
 		// Removed by another browser: the notice in Your browsers, the buttons by the code.
 		panel.show(
@@ -1630,7 +1642,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		panel.show(
 			signedIn({
 				notice:
-					"“Firefox on Linux” signed in with your account and joined your browsers. If you did not sign it in, remove it below.",
+					"“Firefox on Linux” signed in with your account and joined your browsers. If this was not you, remove it below.",
 			}),
 		);
 		expect(panel.$("#account-notice-box")?.hidden).toBe(false);
@@ -1651,6 +1663,51 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#account-off")?.hidden).toBe(false);
 		expect(panel.$("#sign-out")?.hidden).toBe(true);
 		expect(panel.doc.querySelectorAll("#members li").length).toBe(0);
+	});
+
+	test("signed in, Connect your AI app shows one way in: the code is put away behind a link, and comes back put away (owner, 2026-11-29)", async () => {
+		const panel = await openPanel();
+		// Signed in, one way in at a time (owner, 2026-11-29): the code and
+		// both headings are put away, behind a link. With no AI app
+		// connected yet, so Connect your AI app is open.
+		const pairingState: PanelState = {
+			...signedIn({ grants: [] }),
+			status: "waiting",
+			grants: [],
+			pairing: true,
+			address: "https://relay.example/s/tab-mcp-extension/mcp",
+			code: "BCDF-GHJK",
+		};
+		panel.show(pairingState);
+		expect(panel.$("#pairing")?.hidden).toBe(false);
+		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
+		expect(panel.$("#pairing-account")?.hidden).toBe(false);
+		expect(panel.$("#code-intro")?.textContent).toBe(
+			"When your AI app opens the sign-in page, type this code there:",
+		);
+		const shown = () =>
+			["#way-all", "#way-this", "#pairing-code", "#code-instead"].map(
+				(id) => panel.$(id)?.hidden,
+			);
+		expect(shown()).toEqual([true, true, true, false]);
+		expect(panel.$("#code-instead")?.textContent).toBe(
+			"Connect an AI app to only this browser",
+		);
+		// The link brings them back, and the focus goes to the code's heading.
+		panel.$<HTMLButtonElement>("#code-instead-button")?.click();
+		expect(shown()).toEqual([false, false, false, true]);
+		expect(panel.doc.activeElement?.id).toBe("way-this");
+		expect(panel.$("#code-intro")?.textContent).toBe(
+			"Type this code on your AI app's sign-in page:",
+		);
+		// A state that comes meanwhile leaves them; closing Connect your AI
+		// app puts them away for the next time.
+		panel.show(pairingState);
+		expect(shown()).toEqual([false, false, false, true]);
+		panel.show({ ...pairingState, status: "off" });
+		expect(panel.$("#pairing")?.hidden).toBe(true);
+		panel.show(pairingState);
+		expect(shown()).toEqual([true, true, true, false]);
 	});
 
 	test("Connect your AI app says the AI app can sign in instead; the card names the browser, and with the pin in another one shows none of this one's tabs (owner, 2026-11-28)", async () => {
@@ -1675,17 +1732,12 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 				browser: { label: "Chrome · work", self: false },
 			},
 		});
-		expect(panel.$("#pairing-group")?.hidden).toBe(false);
+		expect(panel.$("#pairing-account")?.hidden).toBe(false);
 		expect(panel.$("#pairing-group")?.textContent).toBe(
 			"On your AI app's sign-in page, choose Microsoft and sign in as ada@example.ch (work or school account).",
 		);
-		// In place of the buttons and their intro; both headings stay.
-		expect(panel.$("#sign-in")?.hidden).toBe(true);
-		expect(panel.$("#sign-in-intro")?.hidden).toBe(true);
-		expect(texts(panel, "#pairing h4")).toEqual([
-			"All your browsers",
-			"Only this browser",
-		]);
+		// Signed in: no sign-in box.
+		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
 		// Your browsers is the card right under AI access.
 		expect(panel.$("#account")?.hidden).toBe(false);
 		expect(

@@ -238,13 +238,13 @@ describe("a browser that joined the group", () => {
 		again.receive(group([SELF, B, C]));
 		await settle();
 		expect(again.view()?.notice).toBe(
-			"“browser c” signed in with your account and joined your browsers. If you did not sign it in, remove it below.",
+			"“browser c” signed in with your account and joined your browsers. If this was not you, remove it below.",
 		);
 		expect(second.notified).toEqual([
 			{
 				title: "A browser joined your browsers",
 				message:
-					"“browser c” signed in with your account. If you did not sign it in, remove it in the tab-mcp panel.",
+					"“browser c” signed in with your account. If this was not you, remove it in the tab-mcp panel.",
 			},
 		]);
 		again.receive(group([SELF, B, C]));

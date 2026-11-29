@@ -39,6 +39,14 @@
 		</div>
 		<p><button id="add-app" type="button" class="link" hidden>+ Connect another AI app</button></p>
 
+		<!-- Where the relay offers sign-in (DEC-233), signed out: the sign-in, a box of its own before the code's. -->
+		<div id="sign-in-box" class="pairing" hidden>
+			<h3>Sign in for all your browsers</h3>
+			<p id="sign-in-intro">Optional. An AI app you connect then reaches every browser signed in with the same account, without a code.</p>
+			<div id="sign-in" class="buttons sign-in" hidden></div>
+			<p id="sign-in-pending" class="muted small" role="status" hidden></p>
+			<p id="sign-in-problem" class="problem" role="alert" hidden></p>
+		</div>
 		<div id="pairing" class="pairing" hidden>
 			<h3>Connect your AI app</h3>
 			<p>Add this address to your AI app:</p>
@@ -53,26 +61,25 @@
 			</details>
 			<p id="copy-status" class="visually-hidden" role="status"></p>
 			<p id="pairing-profile" class="muted small">Use the AI app outside this Chrome profile (its desktop app, another browser or another profile): a chat open in a tab here becomes the tab in front while you type in it.</p>
-			<!-- Where the relay offers sign-in (DEC-233): the two ways in, under a heading each. -->
-			<div id="pairing-sign-in" class="pairing-way" hidden>
-				<h4>All your browsers</h4>
-				<p id="sign-in-intro">Sign in here, then sign in with the same account on your AI app's sign-in page.</p>
-				<div id="sign-in" class="buttons sign-in" hidden></div>
-				<p id="sign-in-pending" class="muted small" role="status" hidden></p>
-				<p id="pairing-group" hidden></p>
-				<p id="sign-in-problem" class="problem" role="alert" hidden></p>
-				<h4>Only this browser</h4>
+			<!-- Signed in (DEC-233): the account is the way in, and the code is put away behind a link; asked for, both show under a heading each. -->
+			<div id="pairing-account" class="pairing-way" hidden>
+				<h4 id="way-all">All your browsers</h4>
+				<p id="pairing-group"></p>
+				<p id="code-instead" hidden><button id="code-instead-button" type="button" class="link">Connect an AI app to only this browser</button></p>
 			</div>
-			<p id="code-intro">When your AI app opens the sign-in page, type this code there:</p>
-			<p class="code-line"><code id="code" class="code">––––-––––</code>
-				<button id="copy-code" type="button" class="quiet small copy" aria-label="Copy code" disabled>Copy</button></p>
-			<p class="muted small">The code changes every 2 minutes and after each use.</p>
-			<div id="fill" class="fill" hidden>
-				<label id="fill-label" class="allow-switch"><input id="fill-switch" type="checkbox" role="switch" aria-checked="false" aria-describedby="fill-text"><span>Fill in the code for me</span></label>
-				<p id="fill-text" class="muted small"></p>
-				<div id="fill-always" class="fill-always" hidden>
-					<p id="fill-always-heading" class="muted small">Filled in without asking for:</p>
-					<ul id="fill-always-list" class="grants" aria-labelledby="fill-always-heading"></ul>
+			<div id="pairing-code" class="pairing-way">
+				<h4 id="way-this" tabindex="-1" hidden>Only this browser</h4>
+				<p id="code-intro">When your AI app opens the sign-in page, type this code there:</p>
+				<p class="code-line"><code id="code" class="code">––––-––––</code>
+					<button id="copy-code" type="button" class="quiet small copy" aria-label="Copy code" disabled>Copy</button></p>
+				<p class="muted small">The code changes every 2 minutes and after each use.</p>
+				<div id="fill" class="fill" hidden>
+					<label id="fill-label" class="allow-switch"><input id="fill-switch" type="checkbox" role="switch" aria-checked="false" aria-describedby="fill-text"><span>Fill in the code for me</span></label>
+					<p id="fill-text" class="muted small"></p>
+					<div id="fill-always" class="fill-always" hidden>
+						<p id="fill-always-heading" class="muted small">Filled in without asking for:</p>
+						<ul id="fill-always-list" class="grants" aria-labelledby="fill-always-heading"></ul>
+					</div>
 				</div>
 			</div>
 			<div class="buttons">

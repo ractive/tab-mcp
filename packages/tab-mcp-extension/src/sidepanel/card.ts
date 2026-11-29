@@ -79,6 +79,21 @@ export function cardView(state: PanelState, adding: boolean): CardView {
 	};
 }
 
+const isSignedIn = (state: PanelState): boolean =>
+	state.signIn !== undefined &&
+	(state.signIn.members !== undefined || state.signIn.account !== undefined);
+
+/**
+ * The button's own words: signed in it also signs this browser out, and
+ * says so before the first click (owner, 2026-11-29: "I pressed disconnect
+ * all AI apps, and then I was also signed out").
+ */
+export function disconnectAllLabel(state: PanelState): string {
+	return isSignedIn(state)
+		? "Disconnect all apps and sign out"
+		: "Disconnect all apps";
+}
+
 /**
  * What "Disconnect all apps" asks before it acts, "" when it acts at once:
  * it replaces this browser's secret, so every AI app connected to it has to
@@ -88,9 +103,7 @@ export function cardView(state: PanelState, adding: boolean): CardView {
 export function disconnectAllNote(state: PanelState): string {
 	const own = state.grants.length > 0;
 	const signIn = state.signIn;
-	const signedIn =
-		signIn !== undefined &&
-		(signIn.members !== undefined || signIn.account !== undefined);
+	const signedIn = isSignedIn(state);
 	if (!own && !signedIn && (signIn?.grants?.length ?? 0) === 0) return "";
 	const parts = [
 		own

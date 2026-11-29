@@ -169,7 +169,7 @@ const signedIn = (more: Partial<SignInView> = {}): SignInView => ({
 const BUSY = base({
 	signIn: signedIn({
 		notice:
-			"“Firefox on Linux” signed in with your account and joined your browsers. If you did not sign it in, remove it below.",
+			"“Firefox on Linux” signed in with your account and joined your browsers. If this was not you, remove it below.",
 	}),
 	target: { browser: { label: "Chrome on macOS", self: true } },
 });
@@ -257,7 +257,7 @@ const SHOTS: Shot[] = [
 	},
 	{ name: "pairing-no-sign-in", state: pairingOpen() },
 	{
-		name: "pairing-sign-in-signed-out",
+		name: "sign-in-box-signed-out",
 		state: pairingOpen({ signIn: { providers: PROVIDERS, connected: true } }),
 	},
 	{
@@ -282,6 +282,14 @@ const SHOTS: Shot[] = [
 			signIn: signedIn({ grants: [] }),
 			target: { browser: { label: "Chrome on macOS", self: true } },
 		}),
+	},
+	{
+		name: "signed-in-code-asked",
+		state: pairingOpen({
+			signIn: signedIn({ grants: [] }),
+			target: { browser: { label: "Chrome on macOS", self: true } },
+		}),
+		click: `document.getElementById("code-instead-button").click()`,
 	},
 	{ name: "signed-in-busy", state: BUSY },
 	{

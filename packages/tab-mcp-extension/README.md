@@ -414,9 +414,14 @@ waiting already, the panel says so: type the code, or reload the page once answe
 ## Signing in: your browsers as one group (DEC-233)
 
 With a relay that offers it (the hosted relay from 0.14 on, DEC-231 and DEC-232),
-"Connect your AI app" has two ways in, after the address: "All your browsers" (sign in
-here, then with the same account on the AI app's sign-in page) and "Only this browser"
-(the code). With an AI app connected already, "+ Connect another AI app" opens it.
+the two ways in are kept apart. Signed out, a box "Sign in for all your browsers" (the
+providers' buttons) comes before "Connect your AI app", which shows the code as it does
+without sign-in. Signed in, the box is gone and "Connect your AI app" shows the
+account's way: which provider to choose on the AI app's sign-in page, and a link
+"Connect an AI app to only this browser" that brings the code back until it closes.
+With an AI app connected already, "+ Connect another AI app" opens both. Signed in,
+"Disconnect all apps" reads "Disconnect all apps and sign out": it replaces this
+browser's secret, so the browser leaves the group too.
 Signed in, the card "Your browsers", right under "AI access", lists the account's
 browsers. Without such a relay (an older or a self-hosted one without sign-in) neither
 is there and nothing else changes: the

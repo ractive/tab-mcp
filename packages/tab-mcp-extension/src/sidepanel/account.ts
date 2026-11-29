@@ -1,14 +1,18 @@
 /**
  * Signing this browser in at the relay, and its group (DEC-233). Where the
- * relay offers sign-in, "Connect your AI app" has two ways in: "All your
- * browsers", the buttons "Sign in with …" (then "Signed in with … as …" and
- * which provider to choose on the AI app's sign-in page), and "Only this
- * browser", the code. "Your browsers", a card of its own, shows only while
- * signed in (or with a notice): "Signed in as …", the group's members with
- * Rename and Remove (asked in the panel first, no `confirm()`), a notice
- * when a browser joined, and Sign out. The AI apps connected to all of them
- * are in the AI access card's list, with the others (main.ts). The worker
- * does the rest (`worker/signin.ts`).
+ * relay offers sign-in, the ways in are kept apart (owner, 2026-11-29:
+ * "either you want to log in or you want to connect manually"). Signed out,
+ * a box of its own, "Sign in for all your browsers", comes before "Connect
+ * your AI app", which shows the code as without sign-in. Signed in, the box
+ * is gone and "Connect your AI app" shows the account's way: which provider
+ * to choose on the AI app's sign-in page, and a link "Connect an AI app to
+ * only this browser" that brings the code back, both then under a heading
+ * each, until "Connect your AI app" closes. "Your browsers", a card of its
+ * own, shows only while signed in (or with a notice): "Signed in as …", the
+ * group's members with Rename and Remove (asked in the panel first, no
+ * `confirm()`), a notice when a browser joined, and Sign out. The AI apps
+ * connected to all of them are in the AI access card's list, with the
+ * others (main.ts). The worker does the rest (`worker/signin.ts`).
  *
  * A sign-in grants something: an AI app connected to the group reaches this
  * browser from then on. So its buttons take no click for a moment after
@@ -48,7 +52,7 @@ export function pairingGroupText(view: SignInView | undefined): string {
 	return `On your AI app's sign-in page, choose ${account.providerName} and sign in as ${account.displayName}${kindText(account.kind)}.`;
 }
 
-/** What comes before the code: with the two ways in, and without (a relay that offers no sign-in). */
+/** What comes before the code: alone, and under its heading beside the account's way (signed in, asked for). */
 export const CODE_INTRO = {
 	alone: "When your AI app opens the sign-in page, type this code there:",
 	way: "Type this code on your AI app's sign-in page:",
@@ -56,9 +60,18 @@ export const CODE_INTRO = {
 
 export interface AccountElements {
 	card: HTMLElement;
-	/** "All your browsers" under "Connect your AI app", up to the heading "Only this browser". */
+	/** "Sign in for all your browsers": the box before "Connect your AI app", signed out. */
+	signInBox: HTMLElement;
+	/** Signed in, under "Connect your AI app": which provider to choose, and the link to the code. */
 	way: HTMLElement;
-	wayIntro: HTMLElement;
+	/** The headings "All your browsers" and "Only this browser": only with both ways shown. */
+	wayAll: HTMLElement;
+	wayThis: HTMLElement;
+	/** The code, with what belongs to it ("Fill in the code for me"). */
+	code: HTMLElement;
+	/** The line with the link that brings the code back while signed in, and its button. */
+	codeInstead: HTMLElement;
+	codeInsteadButton: HTMLElement;
 	codeIntro: HTMLElement;
 	pairingGroup: HTMLElement;
 	signInProblem: HTMLElement;
@@ -98,6 +111,8 @@ export function accountPanel(
 	/** Until when the sign-in buttons take no click: they came or moved. */
 	let until = 0;
 	let shownAs = "";
+	/** Signed in, the code was asked for with the link: shown until "Connect your AI app" closes. */
+	let codeAsked = false;
 	/** The member being renamed, if any. */
 	let renaming: string | undefined;
 	/** Renaming just started: its field takes the focus once. */
@@ -265,32 +280,42 @@ export function accountPanel(
 		const v = view;
 		const signedIn =
 			v !== undefined && (v.members !== undefined || v.account !== undefined);
-		// The two ways in, while connected to a relay that offers sign-in.
-		const way =
+		// Connected to a relay that offers sign-in.
+		const offers =
 			v !== undefined &&
 			v.connected &&
 			(v.providers.length > 0 || signedIn || v.pending !== undefined);
+		// Signed out: the sign-in's box, before "Connect your AI app" and
+		// only with it.
+		const signInBox = offers && !signedIn && options.pairingShown();
 		// A sign-in's problem by its buttons where they can be seen; else
 		// (not connected, "Connect your AI app" closed) in "Your browsers".
-		const problemByButtons =
-			v?.problem !== undefined && !signedIn && way && options.pairingShown();
+		const problemByButtons = v?.problem !== undefined && signInBox;
 		const problemInCard = v?.problem !== undefined && !problemByButtons;
 		// "Your browsers": only signed in, with a notice (removed, expired),
 		// or with a problem that cannot be shown by the buttons.
 		el.card.hidden =
 			v === undefined ||
 			(!signedIn && v.notice === undefined && !problemInCard);
-		el.way.hidden = !way;
-		setText(el.codeIntro, way ? CODE_INTRO.way : CODE_INTRO.alone);
-		const group = pairingGroupText(v);
-		el.pairingGroup.hidden = group === "";
+		el.signInBox.hidden = !signInBox;
+		// Signed in, the account is the way in: the code is put away until
+		// the link asks for it, and comes back put away the next time.
+		const group = offers ? pairingGroupText(v) : "";
+		const account = group !== "";
+		if (!account || !options.pairingShown()) codeAsked = false;
+		const both = account && codeAsked;
+		el.way.hidden = !account;
 		setText(el.pairingGroup, group);
+		el.code.hidden = account && !both;
+		el.codeInstead.hidden = !account || both;
+		el.wayAll.hidden = !both;
+		el.wayThis.hidden = !both;
+		setText(el.codeIntro, both ? CODE_INTRO.way : CODE_INTRO.alone);
 		if (v === undefined) {
 			el.signInProblem.hidden = true;
 			return;
 		}
 		const offered = v.providers.length > 0 && v.pending === undefined;
-		el.wayIntro.hidden = signedIn;
 		// Made again only when they change: a keyboard user's focus stays.
 		const providers = JSON.stringify(offered ? v.providers : []);
 		if (el.signIn.dataset["shown"] !== providers) {
@@ -386,6 +411,14 @@ export function accountPanel(
 	el.signOut.addEventListener("click", () => {
 		if (isUnavailable(el.signOut) || options.quiet()) return;
 		send({ type: "sign-out" });
+	});
+	// Shows a code and grants nothing: no wait. The link goes away with the
+	// click, so the focus moves to the heading the code is under.
+	el.codeInsteadButton.addEventListener("click", () => {
+		if (options.quiet()) return;
+		codeAsked = true;
+		redraw();
+		el.wayThis.focus();
 	});
 
 	return {

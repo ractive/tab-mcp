@@ -32,6 +32,7 @@ import {
 	alwaysAllowNote,
 	cardView,
 	confirms,
+	disconnectAllLabel,
 	disconnectAllNote,
 	ICON_AFTER,
 	introText,
@@ -377,6 +378,7 @@ function showConnection(s: PanelState): void {
 	// It asks first whenever it disconnects something: an AI app of this
 	// browser's, or one of the group's through this browser's sign-in.
 	const note = disconnectAllNote(s);
+	setText($("disconnect-all"), disconnectAllLabel(s));
 	if (note === "") disconnectAllArmed = false;
 	setText($("disconnect-all-note"), note);
 	$("disconnect-all-note").hidden = !disconnectAllArmed;
@@ -896,8 +898,13 @@ function showTarget(s: PanelState): void {
 const account = accountPanel(
 	{
 		card: $("account"),
-		way: $("pairing-sign-in"),
-		wayIntro: $("sign-in-intro"),
+		signInBox: $("sign-in-box"),
+		way: $("pairing-account"),
+		wayAll: $("way-all"),
+		wayThis: $("way-this"),
+		code: $("pairing-code"),
+		codeInstead: $("code-instead"),
+		codeInsteadButton: $("code-instead-button"),
 		codeIntro: $("code-intro"),
 		pairingGroup: $("pairing-group"),
 		signInProblem: $("sign-in-problem"),
@@ -1060,7 +1067,12 @@ function copy(
 
 function addApp(on: boolean): void {
 	addingApp = on;
-	if (state) showConnection(state);
+	if (!state) return;
+	showConnection(state);
+	// The sign-in's box comes and goes with "Connect your AI app", and its
+	// buttons wait after they came (ES 5).
+	account.show(state);
+	checkPositions();
 }
 
 $("connect").addEventListener("click", () => send({ type: "connect" }));

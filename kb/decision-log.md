@@ -6446,7 +6446,21 @@ had not decided, marked (open) where the owner may want otherwise.
   app's sign-in page.", the buttons, the line while it runs, its problem; signed in,
   "Signed in with <provider> as <name>. On your AI app's sign-in page, choose
   <provider>." in their place), then "Only this browser" ("Type this code on your AI
-  app's sign-in page:", the code, the fill-in switch). Without sign-in at the relay it is
+  app's sign-in page:", the code, the fill-in switch). Changed the same day (owner, 2026-11-29: "Either
+  you want to log in or you want to connect manually, but this is now a complete mix
+  and match"): the ways are kept apart. Signed out, the sign-in is a box of its own,
+  "Sign in for all your browsers" ("Optional. An AI app you connect then reaches every
+  browser signed in with the same account, without a code.", the buttons, the line
+  while it runs, its problem), before "Connect your AI app", which shows the code as
+  without sign-in; the box shows only with "Connect your AI app". Signed in, the box
+  is gone and "Connect your AI app" shows "On your AI app's sign-in page, choose
+  <provider> and sign in as <name>." in place of the code, and a link "Connect an AI
+  app to only this browser" brings the code back, both then under the two headings,
+  until "Connect your AI app" closes; without the link, an AI app for one browser
+  alone would need a sign-out first. Signed in, "Disconnect all apps" reads
+  "Disconnect all apps and sign out" (owner: "I pressed disconnect all AI apps, and
+  then I was also signed out"): it replaces the browser's secret, which is the only
+  way to cut the group's AI apps off from this browser alone. Without sign-in at the relay it is
   as before, without the headings. "Your browsers" keeps the rest (who is signed in,
   the members, the join notice, the group's AI apps, Sign out), shows only signed in or
   with a notice, and is the card right under "AI access", above "AI apps work in"; its

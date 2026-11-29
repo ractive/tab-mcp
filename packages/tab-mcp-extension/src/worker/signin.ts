@@ -984,12 +984,12 @@ export class SignIn {
 	async #announce(labels: string[]): Promise<void> {
 		const names = labels.map(quoted).join(", ");
 		const one = labels.length === 1;
-		this.#notice = `${names} signed in with your account and joined your browsers. If you did not sign ${one ? "it" : "them"} in, remove ${one ? "it" : "them"} below.`;
+		this.#notice = `${names} signed in with your account and joined your browsers. If this was not you, remove ${one ? "it" : "them"} below.`;
 		await this.#kv.set({ [NOTICE]: this.#notice });
 		this.#host.notify(
 			`${JOINED_PREFIX}${crypto.randomUUID()}`,
 			one ? "A browser joined your browsers" : "Browsers joined your browsers",
-			`${names} signed in with your account. If you did not sign ${one ? "it" : "them"} in, remove ${one ? "it" : "them"} in the tab-mcp panel.`,
+			`${names} signed in with your account. If this was not you, remove ${one ? "it" : "them"} in the tab-mcp panel.`,
 		);
 	}
 

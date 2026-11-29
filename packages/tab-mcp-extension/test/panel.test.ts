@@ -17,6 +17,7 @@ import {
 	CONFIRM_DELAY_MS,
 	cardView,
 	confirms,
+	disconnectAllLabel,
 	disconnectAllNote,
 	ICON_AFTER,
 	introText,
@@ -131,6 +132,11 @@ describe("the AI access card", () => {
 			members: [],
 		} satisfies PanelState["signIn"];
 		expect(disconnectAllNote(base)).toBe("");
+		// The button's own words: signed in, it also signs out.
+		expect(disconnectAllLabel(base)).toBe("Disconnect all apps");
+		expect(disconnectAllLabel({ ...base, signIn: signedIn })).toBe(
+			"Disconnect all apps and sign out",
+		);
 		expect(disconnectAllNote({ ...base, grants: [claude] })).toBe(
 			"This disconnects every AI app connected to this browser; each has to connect again with a new code. Click again to do it.",
 		);
@@ -528,8 +534,10 @@ describe("the tab card's texts", () => {
 				[...doc.querySelectorAll("h2, h3, h4")].map((h) => h.textContent),
 			).toEqual([
 				"AI access",
+				// Signed out, where the relay offers sign-in (DEC-233).
+				"Sign in for all your browsers",
 				"Connect your AI app",
-				// The two ways in, where the relay offers sign-in (DEC-233).
+				// Signed in, with the code asked for: the two ways in.
 				"All your browsers",
 				"Only this browser",
 				// Signed in: right under AI access.

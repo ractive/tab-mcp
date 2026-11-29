@@ -1393,7 +1393,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			"the join notice",
 		);
 		expect(panel.state()?.signIn?.notice).toBe(
-			"“Firefox on Linux” signed in with your account and joined your browsers. If you did not sign it in, remove it below.",
+			"“Firefox on Linux” signed in with your account and joined your browsers. If this was not you, remove it below.",
 		);
 		expect(
 			fake.notifications.filter((id) => id.startsWith("joined:")).length,
