@@ -108,7 +108,7 @@ export interface SessionMessage {
 		unknown?: true;
 	};
 }
-/** The URL to open for a sign-in (`identity.launchWebAuthFlow`), single use. */
+/** The URL to open for a sign-in, in a normal tab; single use. */
 export interface SignInUrlMessage {
 	type: "signin.url";
 	provider: string;
@@ -340,7 +340,7 @@ export interface HelloMessage {
 export interface SignInStartMessage {
 	type: "signin.start";
 	provider: string;
-	/** `identity.getRedirectURL()`: where the relay sends the browser at the end. */
+	/** The extension's own sign-in page, exactly `<the session's origin>/signin.html`: where the relay sends the tab at the end. */
 	redirectUrl: string;
 	/** The member's label in the group, e.g. "Chrome on macOS". */
 	label?: string;

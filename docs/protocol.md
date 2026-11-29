@@ -178,9 +178,9 @@ as by a relay without sign-in.
 | Type | Dir | Fields | Meaning |
 |---|---|---|---|
 | `session` | R→T | `signIn: {providers, member?, unknown?}` | `providers`: the providers this relay offers, in the order to show them, each `{id, name}` (`google` "Google", `microsoft` "Microsoft", `github` "GitHub"). `member`: this browser's member id while it is signed in; a `group` message follows the `session`. Without `member` the browser is not signed in, and the extension forgets a sign-in it kept (another browser removed it while it was offline, or it expired). `unknown: true` instead: the relay could not read its sign-in (a store failure, logged as `store.error`); it counts as signed out until it connects again, and the extension keeps its sign-in. A `hello` with `revokeAll` ("Disconnect all apps", after which the page uses a new secret) also ends the address's sign-in: its binding is deleted, and its group no longer lists it (relays 0.14 on). |
-| `signin.start` | T→R | `provider`, `redirectUrl`, `label?` | Start a sign-in. `redirectUrl` is the extension's `identity.getRedirectURL()` without a path, and must be its own: `https://<extension id>.chromiumapp.org/` for a page of `chrome-extension://<extension id>` (Chrome, Edge), `https://<40 hex digits>.extensions.allizom.org/` for a page of `moz-extension://` (Firefox). `label` (1-64 characters, cleaned of invisible characters) names the browser in its group, e.g. "Chrome on macOS"; default "Browser". A new `signin.start` ends the session's open sign-in. Answered with `signin.url` or `signin.failed`. |
-| `signin.url` | R→T | `provider`, `url`, `expiresAt` | The URL to open with `identity.launchWebAuthFlow` (interactive): the relay's own, `https://<relay>/signin?flow=…`. It works once, until `expiresAt` (10 minutes). |
-| `signin.complete` | T→R | `code` | The completion code from the redirect URL that ended `launchWebAuthFlow` (`redirectUrl?signin=<code>`). Only now does the relay bind: the code must come from a sign-in this same session started, be unused and at most 2 minutes old. Any use spends it. Answered with `signin.done`, or `signin.failed` (`code_refused`, `group_full`, `store_unavailable`). |
+| `signin.start` | T→R | `provider`, `redirectUrl`, `label?` | Start a sign-in. `redirectUrl` is the extension's own sign-in page, exactly `<the session's origin>/signin.html`: `chrome-extension://<extension id>/signin.html` (Chrome, Edge) or `moz-extension://<installation id>/signin.html` (Firefox). The sign-in runs in a normal tab and ends there (relay 0.14 on; not `identity.launchWebAuthFlow`, whose window has no password manager, none of the user's sessions and no address bar). `label` (1-64 characters, cleaned of invisible characters) names the browser in its group, e.g. "Chrome on macOS"; default "Browser". A new `signin.start` ends the session's open sign-in. Answered with `signin.url` or `signin.failed`. |
+| `signin.url` | R→T | `provider`, `url`, `expiresAt` | The URL to open in a normal tab: the relay's own, `https://<relay>/signin?flow=…`. It works once, until `expiresAt` (10 minutes). |
+| `signin.complete` | T→R | `code` | The completion code that the extension's sign-in page got (`redirectUrl?signin=<code>`). Only now does the relay bind: the code must come from a sign-in this same session started, be unused and at most 2 minutes old. Any use spends it. Answered with `signin.done`, or `signin.failed` (`code_refused`, `group_full`, `store_unavailable`). |
 | `signin.done` | R→T | `provider`, `displayName`, `kind?`, `member` | The browser is signed in. `displayName` is what to show as "Signed in as …": Google's `email`, Microsoft's `preferred_username`, GitHub's login. `kind`, for Microsoft only: `personal` (the token's `tid` is the consumer tenant `9188040d-6c67-4c5b-b112-36a304b66dad`) or `work` (work or school). One address can name both a personal account and a work account; they are two accounts and two groups, with the same `displayName`, so a tab shows the kind beside the name. The relay keeps neither and sends them only here; the tab keeps them if it wants to show them later. `member` is this browser's member id. A `group` message follows. |
 | `signin.failed` | R→T | `provider?`, `reason`, `message` | The sign-in did not happen. `reason`: `not_offered` (no such provider here), `bad_redirect` (the redirect URL is not the extension's, or the page is no extension), `rate_limited`, `busy` (too many sign-ins open on the relay), `provider_unavailable` (its metadata cannot be fetched), `code_refused` (a `signin.complete` whose code is unknown, used, expired or another session's), `group_full` (the account has 16 browsers), `store_unavailable`. `message` is a fixed text per reason. A binding the browser had stays. What goes wrong between the relay's URL and the redirect back is not sent here: it comes back in the redirect URL (below). |
 | `signin.out` | T→R | none | Sign out: the binding ends. Answered with `signin.ended` `signed_out` (also when the browser was not signed in), or `error` `store_unavailable` with `for: "signin.out"`, the binding then kept. |
@@ -199,7 +199,7 @@ budget of its own ([Group grants](#group-grants)).
 **The flow.** The relay is the only OAuth client at the providers.
 
 1. The extension sends `signin.start`; the relay answers `signin.url`.
-2. The extension opens the URL with `identity.launchWebAuthFlow`. The relay sets a
+2. The extension opens the URL in a normal tab. The relay sets a
    cookie for this sign-in (`HttpOnly`, `SameSite=Lax`, at most 10 minutes) and sends
    the browser to the provider: OpenID Connect for Google (scopes `openid email`) and
    Microsoft (the multi-tenant `common` endpoint, scopes `openid profile`), OAuth 2.0
@@ -231,16 +231,20 @@ budget of its own ([Group grants](#group-grants)).
    `error_description` or `error_codes`; relay 0.14 on, DEC-232), `unchecked` (the code
    or the account did not check out), `session_gone` (the session that started the sign-in is gone, or another
    session of its address replaced it; nothing is redeemed then), `cancelled` (Cancel
-   on the relay's page). Either URL ends `launchWebAuthFlow`. The provider's own
+   on the relay's page). Either URL loads the extension's sign-in page in the tab. The provider's own
    description is never passed on; a tab shows its own text for each reason.
 5. The extension sends `signin.complete` with the code. The relay binds the session's
    address id to the account and sends `signin.done` and `group`.
 
-The redirect URLs (`*.chromiumapp.org`, `*.extensions.allizom.org`) are never loaded:
-the browser hands such a URL to the `launchWebAuthFlow` of the extension that started
-it, and only that extension sees the code. So someone who gets another person to open
-their sign-in link and finish it gets nothing unless that person also hands them the
-code: it stays in that person's address bar, the stranger's session is never told,
+The redirect URL is the page of the extension whose session started the sign-in: the
+page hands the code to its extension, which uses it at once (it accepts a code only for
+a sign-in it started, in the tab it opened for it) and takes it out of the address bar.
+So someone who gets another person to open their sign-in link and finish it gets
+nothing unless that person also hands them the code: if that person has the same
+store's build of the extension (one id for every installation of it), the tab lands on
+their own extension's page, which ignores a sign-in it did not start; otherwise
+(another store's build, no extension, Firefox's per-installation ids) on a page that
+does not load, the code in its address bar. The stranger's session is never told,
 nothing is bound, and the display name never leaves the relay. Whoever has the code and
 holds the session that started the sign-in can complete it within its 2 minutes: then
 their browser joins the person's group. That is why the relay's page warns where the

@@ -1123,10 +1123,14 @@ to the group reaches (A17).
   open their link (sent as "sign in to tab-mcp") and to finish the provider's sign-in
   gets nothing from it unless the user also hands them the code: the relay binds only
   when the extension hands back the
-  completion code of the redirect URL (`signin.complete`), and that URL
-  (`*.chromiumapp.org`, `*.extensions.allizom.org`) is never loaded by a browser; only
-  the `launchWebAuthFlow` that the extension started sees it. In the user's browser the
-  code stays in the address bar of a page that does not load. The stranger's session is
+  completion code of the redirect URL (`signin.complete`), and that URL is the sign-in
+  page of the stranger's own extension installation (`<its origin>/signin.html`). If the
+  user has the same store's build (every installation of one store's build has its id),
+  it is the user's own extension's page, which accepts a code only for a sign-in it
+  started in the tab it opened for it, ignores this one and takes the code out of the
+  address bar; otherwise (the other store's build, no extension, Firefox's
+  per-installation ids) the page does not load, and the code stays in its address bar.
+  The stranger's session is
   told nothing, nothing is bound, and the user's display name never leaves the relay.
   A code works once, for 2 minutes, and only for the session whose sign-in made it.
   Besides, a link that someone else has already opened is refused, and a sign-in that
@@ -1155,16 +1159,20 @@ to the group reaches (A17).
   or the template, is refused. GitHub has no ID token: the code is exchanged with the
   relay's secret and PKCE, and the access token is used once for `GET /user` and
   dropped.
-- **The redirect URL.** The relay sends the browser back only to the extension's own
-  redirect URL: for a Chrome or Edge page `https://<its id>.chromiumapp.org/`, for a
-  Firefox page `https://<40 hex digits>.extensions.allizom.org/` (Firefox's
-  per-installation origin does not show which one is the extension's own, so any
-  extension's is accepted there). The URL carries the completion code (`signin=`) or a
-  reason (`signin_error=`) and nothing else; the display name goes to the session over
-  its WebSocket, after `signin.complete`. On Firefox another extension's redirect URL is
-  accepted, but that extension's `launchWebAuthFlow` did not start this sign-in, so the
-  URL ends in no extension's hands and its code is useless to the session's holder
-  unless they get it some other way.
+- **The redirect URL.** The sign-in runs in a normal tab (owner, 2026-11-29: the
+  `launchWebAuthFlow` window has no password manager, none of the user's sessions and
+  no address bar, so users would type passwords where they cannot see the site). The
+  relay sends the tab back only to the sign-in page of the session's own origin,
+  exactly `<origin>/signin.html` (`chrome-extension://<id>`, `moz-extension://<id>`).
+  The URL carries the completion code (`signin=`) or a reason (`signin_error=`) and
+  nothing else; the display name goes to the session over its WebSocket, after
+  `signin.complete`. The page is reachable from web pages (a web-accessible resource),
+  so a page can open it with a code of its own choosing: the extension accepts a code
+  only while a sign-in it started is open and only from the tab it opened for it, and a
+  code works only for the session whose sign-in made it. Left over, plainly: a
+  web-accessible page at a store build's fixed id lets any website find out whether
+  that build is installed (a signal for picking whom to send a lure); the extension
+  narrows which pages may load it as far as the redirect allows.
 - **Who can sign in.** Only sessions of the configured apps, only from an extension's
   origin, and only when the session asks for it in `hello`. A Firefox extension's app
   cannot be reserved (`moz-extension://*`, A11, A13), so any Firefox extension can name

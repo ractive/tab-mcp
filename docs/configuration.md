@@ -295,8 +295,9 @@ TAB_MCP_SIGN_IN_GITHUB_CLIENT_SECRET=…
 (The two client ids are the hosted relay's; yours are your own.)
 
 - **Which pages may sign in.** Only sessions of the apps in `TAB_MCP_SIGN_IN_APPS`, and
-  only from a browser extension's page, which the relay recognises by its origin and
-  its redirect URL (`https://<id>.chromiumapp.org/`, `https://<hash>.extensions.allizom.org/`).
+  only from a browser extension's page, which the relay recognises by its origin
+  (`chrome-extension://…`, `moz-extension://…`); the sign-in ends on that extension's
+  own page `<origin>/signin.html`.
   A session must also ask for it in its `hello` ([protocol](protocol.md#browser-sign-in));
   older extensions do not, and get exactly what they got before. Reserve the Chrome
   extension's app for its origins with `TAB_MCP_SITES` (`apps`), as for any app. A

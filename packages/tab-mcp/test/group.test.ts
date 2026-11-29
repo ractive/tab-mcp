@@ -51,7 +51,7 @@ import { type FakeProviders, startFakeProviders } from "./signin-fixture.ts";
 
 const CHROME_ID = "abcdefghijklmnopabcdefghijklmnop";
 const CHROME = `chrome-extension://${CHROME_ID}`;
-const CHROME_REDIRECT = `https://${CHROME_ID}.chromiumapp.org/`;
+const CHROME_REDIRECT = `${CHROME}/signin.html`;
 const APP = "tab-mcp-extension";
 const REDIRECT = "http://127.0.0.1:4567/callback";
 

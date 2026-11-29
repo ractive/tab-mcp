@@ -9,6 +9,18 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
+## Unreleased
+
+### Changed
+
+- Browser sign-in (DEC-231) runs in a normal tab, not in `identity.launchWebAuthFlow`'s
+  window, which has no password manager, none of the user's sessions at the provider and
+  no address bar: `signin.start`'s `redirectUrl` must be the extension's own sign-in page,
+  exactly `<the session's origin>/signin.html` (`chrome-extension://<id>/signin.html`,
+  `moz-extension://<id>/signin.html`); the `chromiumapp.org` and `allizom.org` addresses
+  are refused. The relay's page for another network lets Cancel's redirect go back to
+  that page. No extension released so far signs in, so nothing breaks.
+
 ## [0.14.0-rc.1][relay-0.14.0-rc.1] - 2026-11-29
 
 ### Added
