@@ -823,18 +823,49 @@ describe("signing in with GitHub", () => {
 });
 
 describe("flows: single use, short-lived, bound to their session and browser", () => {
-	test("the relay's URL works once; the callback works once", async () => {
+	test("the relay's URL works twice (Firefox opens it twice); the callback works once", async () => {
 		const ctx = start();
 		const tab = await extension(ctx);
 		const url = await beginSignIn(tab, "google");
 		const browser = new Browser();
+		expect((await browser.get(url)).status).toBe(302);
 		const visit = await browser.get(url);
-		expect((await browser.get(url)).status).toBe(400);
+		expect(visit.status).toBe(302);
+		const third = await browser.get(url);
+		expect(third.status).toBe(400);
+		expect(third.text).toContain("expired or was already used");
+		expect(
+			ctx.logs.events("signin.opened").map((event) => event["opens"]),
+		).toEqual([1, 2]);
 		const back = await browser.get(visit.location);
 		const code = completionCode((await browser.get(back.location)).location);
 		const replay = await browser.get(back.location);
 		expect(replay.status).toBe(400);
 		expect(replay.text).toContain("expired or was already used");
+		tab.send({ type: "signin.complete", code });
+		await tab.next("signin.done");
+	});
+
+	test("Firefox: launchWebAuthFlow's own request opens the URL first, its window then signs in with a cookie of its own", async () => {
+		const ctx = start();
+		const tab = await extension(ctx);
+		const url = await beginSignIn(tab, "google");
+		// checkRedirected: a request of its own, with its own cookies.
+		const probe = new Browser();
+		const probed = await probe.get(url);
+		expect(probed.status).toBe(302);
+		// openOAuthWindow: the sign-in window loads the URL again.
+		const window = new Browser();
+		const visit = await window.get(url);
+		expect(visit.status).toBe(302);
+		// The window's cookie replaced the probe's.
+		const [name] = [...window.cookies.keys()];
+		expect(name).toBeDefined();
+		expect(window.cookies.get(name ?? "")).not.toBe(
+			probe.cookies.get(name ?? ""),
+		);
+		const back = await window.get(visit.location);
+		const code = completionCode((await window.get(back.location)).location);
 		tab.send({ type: "signin.complete", code });
 		await tab.next("signin.done");
 	});
@@ -1455,6 +1486,17 @@ describe("review of PR 257: a link opened on another network", () => {
 	const field = (html: string, name: string) =>
 		new RegExp(`name="${name}" value="([^"]+)"`).exec(html)?.[1] ?? "";
 
+	test("a second opening only from the network that opened the link first", async () => {
+		const ctx = startBehindProxy();
+		const tab = await extension(ctx);
+		const url = await beginSignIn(tab, "google");
+		expect((await openFrom(url, "127.0.0.1")).status).toBe(302);
+		const elsewhere = await openFrom(url, "203.0.113.9");
+		expect(elsewhere.status).toBe(400);
+		expect(elsewhere.text).toContain("expired or was already used");
+		expect((await openFrom(url, "127.0.0.1")).status).toBe(302);
+	});
+
 	test("the same network goes straight to the provider", async () => {
 		const ctx = startBehindProxy();
 		const tab = await extension(ctx);
@@ -1575,14 +1617,25 @@ describe("review of PR 257: a link opened on another network", () => {
 				)
 			).status,
 		).toBe(403);
-		// A GET of the link again does not get past it either.
+		// A GET of the link again (Firefox's second opening) shows the page
+		// again, with a new token: it does not get past it either, and the
+		// first page's token no longer counts.
+		const again = await openFrom(url, "203.0.113.9", browser);
+		expect(again.status).toBe(200);
+		const renewed = field(again.text, "proceed");
+		expect(renewed).not.toBe(proceed);
+		expect(
+			(await post(ctx, { flow, proceed, action: "continue" }, browser)).status,
+		).toBe(400);
 		expect((await openFrom(url, "203.0.113.9", browser)).status).toBe(400);
 		// The right form still works once.
 		expect(
-			(await post(ctx, { flow, proceed, action: "continue" }, browser)).status,
+			(await post(ctx, { flow, proceed: renewed, action: "continue" }, browser))
+				.status,
 		).toBe(303);
 		expect(
-			(await post(ctx, { flow, proceed, action: "continue" }, browser)).status,
+			(await post(ctx, { flow, proceed: renewed, action: "continue" }, browser))
+				.status,
 		).toBe(400);
 	});
 });

@@ -9,6 +9,16 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
+## Unreleased
+
+### Fixed
+
+- Browser sign-in in Firefox (DEC-231): the relay's sign-in URL may be opened twice, the
+  second time only from the network that opened it first, and each opening sets a new
+  cookie. Firefox's `identity.launchWebAuthFlow` loads the URL in a request of its own
+  before it opens the sign-in window, so the window found the link used and the sign-in
+  could not be finished.
+
 ## [0.14.0-rc.1][relay-0.14.0-rc.1] - 2026-11-29
 
 ### Added

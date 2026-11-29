@@ -5989,8 +5989,8 @@ owner had not decided, marked (open) where the owner may want otherwise.
   today's protocol byte for byte, and the relay does not read its binding (owner,
   2026-11-26: older extensions must work as today). A capability name is versioned
   (`signin.v1`); an incompatible change gets a new name.
-- **The flow.** `signin.start` → `signin.url`: the relay's own single-use URL
-  (`/signin?flow=`, 10 minutes), which sets a cookie of its own per flow and redirects
+- **The flow.** `signin.start` → `signin.url`: the relay's own URL (`/signin?flow=`,
+  10 minutes; twice, see "Firefox opens the link twice" below), which sets a cookie of its own per flow and redirects
   to the provider; the callback is `/authorize/callback`, a browser flow's `state`
   starts with `browser.<provider>.` (identity binding's states have no dot; PR 3's AI
   app sign-in will take another prefix). Callback: the cookie must match (else an error
@@ -6086,6 +6086,17 @@ owner had not decided, marked (open) where the owner may want otherwise.
   session is told `signin.ended` `removed` and the message gets `unknown_id`); and a
   session's binding is read again once it is connected, so a browser removed while its
   `hello` was answered is told so and is not counted online.
+
+- **Firefox opens the link twice** (2026-11-29, the owner's first sign-in in Firefox on
+  0.14.0-rc.1 ended on "The sign-in cannot be finished"): Firefox's
+  `identity.launchWebAuthFlow` first loads the URL in a request of its own
+  (`checkRedirected` in its ext-identity.js) and opens the sign-in window only when that
+  request does not end at the redirect URL; the window then loads the URL again, which
+  the single-use link refused. The link now works twice, the second time only from the
+  network that opened it first; each opening sets a new cookie (and, on another network,
+  shows the page with a new token), so the sign-in goes on in the browser that opened it
+  last. What it gives up: a link someone else opened once is no longer refused, which
+  the completion code and the page for another network still cover.
 
 ## DEC-232: AI apps connected to a group, and where their calls go
 

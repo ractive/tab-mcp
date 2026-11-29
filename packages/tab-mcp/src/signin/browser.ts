@@ -64,6 +64,14 @@ const MAX_FLOWS = 10_000;
  * browser needs one; a few allow several profiles behind one address.
  */
 const MAX_UNVISITED_PER_NETWORK = 3;
+/**
+ * How often the relay's URL may be opened: twice. Firefox's
+ * `identity.launchWebAuthFlow` first loads the URL in a request of its own
+ * (`checkRedirected` in its ext-identity.js) and opens the sign-in window
+ * only when that request does not end at the redirect URL, which then loads
+ * the URL again. Chrome opens it once.
+ */
+const MAX_OPENS = 2;
 /** The interstitial's form body is two short fields. */
 const MAX_FORM_BYTES = 1024;
 /** How long the extension has to hand back the completion code. */
@@ -146,8 +154,12 @@ interface Flow {
 	redirectUrl: string;
 	label: string;
 	expiresAt: number;
-	/** The cookie set when the browser opened the relay's URL (the flow is visited). */
+	/** The cookie set when the browser last opened the relay's URL (the flow is visited). */
 	cookie?: string;
+	/** How often the relay's URL was opened (at most `MAX_OPENS`). */
+	opens?: number;
+	/** The network that opened the relay's URL first; a second opening must come from it. */
+	openedFrom?: string;
 	/**
 	 * The interstitial's single-use token, while it waits for Continue: the
 	 * link was opened from another network than the session's.
@@ -1103,8 +1115,10 @@ export class BrowserSignIn {
 	}
 
 	/**
-	 * GET `/signin?flow=`: the URL the extension opened. Once only: it sets
-	 * the flow's cookie. Opened from the network of the session that asked
+	 * GET `/signin?flow=`: the URL the extension opened. It sets the flow's
+	 * cookie; a second opening (Firefox's, `MAX_OPENS`), only from the network
+	 * that opened it first, sets a new one in its place, so the sign-in goes on
+	 * in the browser that opened it last. Opened from the network of the session that asked
 	 * for it, it sends the browser on to the provider. From another network
 	 * it first shows a page that says who asked and warns, with Continue and
 	 * Cancel (`proceed`): someone may have sent the user their own link.
@@ -1121,14 +1135,22 @@ export class BrowserSignIn {
 		const token = new URL(req.url).searchParams.get("flow") ?? "";
 		const state = this.#starts.get(token);
 		const flow = state === undefined ? undefined : this.#flows.get(state);
-		if (flow === undefined || flow.cookie !== undefined) {
+		if (
+			flow === undefined ||
+			(flow.opens ?? 0) >= MAX_OPENS ||
+			(flow.openedFrom !== undefined && flow.openedFrom !== network)
+		) {
 			return this.#page(
 				400,
 				"This sign-in link has expired or was already used. Start the sign-in again in your browser extension.",
 			);
 		}
+		if (flow.cookie === undefined) {
+			this.#visited(flow);
+			flow.openedFrom = network;
+		}
+		flow.opens = (flow.opens ?? 0) + 1;
 		flow.cookie = randomBase64url(16);
-		this.#visited(flow);
 		const secure = this.#host.publicUrl().startsWith("https:");
 		const maxAge = Math.max(1, Math.ceil((flow.expiresAt - Date.now()) / 1000));
 		const cookie = `${cookieName(flow, secure)}=${flow.cookie}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
@@ -1136,6 +1158,7 @@ export class BrowserSignIn {
 		this.#host.logger.info("signin.opened", {
 			address: shortAddress(flow.addressId),
 			network: same ? "same" : "different",
+			opens: flow.opens,
 		});
 		if (same) {
 			return new Response(null, {
