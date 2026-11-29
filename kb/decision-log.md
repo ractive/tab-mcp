@@ -6006,8 +6006,9 @@ owner had not decided, marked (open) where the owner may want otherwise.
   if the code belongs to a flow that same session started, is unused (any use spends
   it) and in time, then sends `signin.done` (display name, and for Microsoft `kind`).
   Else `signin.failed` `code_refused`. A user who finishes a stranger's link lands on
-  the stranger's installation's page: in Chrome and Edge their own extension's, which
-  ignores a sign-in it did not start; in Firefox a page that does not load. The
+  the stranger's installation's page: with the same store's build installed their own
+  extension's, which ignores a sign-in it did not start; otherwise (the other store's
+  build, none, Firefox) a page that does not load. The
   stranger's session never gets the code, nothing is bound, and the display name never
   leaves the relay. The cookie check stays as well.
   The stranger gets nothing unless the user also hands over the code (the address
@@ -6097,7 +6098,9 @@ owner had not decided, marked (open) where the owner may want otherwise.
   (also stricter on Firefox: the installation's own, no longer any extension's). The
   page is web-accessible, so a web page can open it with a code: the extension accepts
   one only while a sign-in it started is open and only from the tab it opened for it,
-  takes it out of the address bar, and a code works only for its own session. The
+  takes it out of the address bar, and a code works only for its own session. Its cost
+  (review of PR 263): a web-accessible page at a store build's fixed id lets websites
+  detect the extension; its `matches` are as narrow as the redirect allows. The
   interstitial's `form-action` names the extension's origin, so Cancel's redirect back
   is allowed. The extension needs no `identity` permission.
 

@@ -1124,12 +1124,13 @@ to the group reaches (A17).
   gets nothing from it unless the user also hands them the code: the relay binds only
   when the extension hands back the
   completion code of the redirect URL (`signin.complete`), and that URL is the sign-in
-  page of the stranger's own extension installation (`<its origin>/signin.html`). In
-  Chrome and Edge, where every installation has the store's id, it is the user's own
-  extension's page, which accepts a code only for a sign-in it started in the tab it
-  opened for it, ignores this one and takes the code out of the address bar; in Firefox
-  the stranger's installation id names no extension in the user's browser, and the
-  code stays in the address bar of a page that does not load. The stranger's session is
+  page of the stranger's own extension installation (`<its origin>/signin.html`). If the
+  user has the same store's build (every installation of one store's build has its id),
+  it is the user's own extension's page, which accepts a code only for a sign-in it
+  started in the tab it opened for it, ignores this one and takes the code out of the
+  address bar; otherwise (the other store's build, no extension, Firefox's
+  per-installation ids) the page does not load, and the code stays in its address bar.
+  The stranger's session is
   told nothing, nothing is bound, and the user's display name never leaves the relay.
   A code works once, for 2 minutes, and only for the session whose sign-in made it.
   Besides, a link that someone else has already opened is refused, and a sign-in that
@@ -1168,7 +1169,10 @@ to the group reaches (A17).
   `signin.complete`. The page is reachable from web pages (a web-accessible resource),
   so a page can open it with a code of its own choosing: the extension accepts a code
   only while a sign-in it started is open and only from the tab it opened for it, and a
-  code works only for the session whose sign-in made it.
+  code works only for the session whose sign-in made it. Left over, plainly: a
+  web-accessible page at a store build's fixed id lets any website find out whether
+  that build is installed (a signal for picking whom to send a lure); the extension
+  narrows which pages may load it as far as the redirect allows.
 - **Who can sign in.** Only sessions of the configured apps, only from an extension's
   origin, and only when the session asks for it in `hello`. A Firefox extension's app
   cannot be reserved (`moz-extension://*`, A11, A13), so any Firefox extension can name

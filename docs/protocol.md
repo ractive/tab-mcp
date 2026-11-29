@@ -240,10 +240,11 @@ The redirect URL is the page of the extension whose session started the sign-in:
 page hands the code to its extension, which uses it at once (it accepts a code only for
 a sign-in it started, in the tab it opened for it) and takes it out of the address bar.
 So someone who gets another person to open their sign-in link and finish it gets
-nothing unless that person also hands them the code: in Chrome and Edge the tab lands
-on that person's own extension (one id for every installation), which ignores a
-sign-in it did not start; in Firefox on a page of the stranger's installation, which
-does not load there, the code in its address bar. The stranger's session is never told,
+nothing unless that person also hands them the code: if that person has the same
+store's build of the extension (one id for every installation of it), the tab lands on
+their own extension's page, which ignores a sign-in it did not start; otherwise
+(another store's build, no extension, Firefox's per-installation ids) on a page that
+does not load, the code in its address bar. The stranger's session is never told,
 nothing is bound, and the display name never leaves the relay. Whoever has the code and
 holds the session that started the sign-in can complete it within its 2 minutes: then
 their browser joins the person's group. That is why the relay's page warns where the

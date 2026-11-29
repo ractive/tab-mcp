@@ -12,10 +12,11 @@
  * which that page hands to its extension, and the extension back over its
  * own session (`signin.complete`); only then does the relay bind the
  * session's address id to the account and tell it who signed in. A user who
- * finishes someone else's link lands on the other session's page: in Chrome
- * their own extension's (one id for every installation), which ignores a
- * sign-in it did not start; in Firefox a page that does not load. The other
- * session never gets the code, and nothing is bound.
+ * finishes someone else's link lands on the other session's page: with the
+ * same store's build installed (one id for every installation of it) their
+ * own extension's, which ignores a sign-in it did not start; otherwise
+ * (another store's build, none, Firefox) a page that does not load. The
+ * other session never gets the code, and nothing is bound.
  *
  * Every browser bound to the same account is a member of one group. The
  * group's state goes to every member's session when it changes and when a
