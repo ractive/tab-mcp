@@ -103,7 +103,8 @@ export const ACCOUNT_VIEW = `(() => {
 		buttons: document.getElementById("sign-in").hidden ? [] : [...document.querySelectorAll("#sign-in button")].map((b) => b.dataset.provider),
 		pending: shown("sign-in-pending"),
 		signedIn: shown("signed-in"),
-		problem: shown("account-problem"),
+		// A sign-in's problem by its buttons (under Connect your AI app), the group's in Your browsers.
+		problem: shown("sign-in-problem") ?? shown("account-problem"),
 		notice: shown("account-notice-box") === null ? null : document.getElementById("account-notice").textContent,
 		members: [...document.querySelectorAll("#members li")].map((li) => li.querySelector(".app")?.textContent ?? li.textContent),
 		signOut: !document.getElementById("sign-out").hidden,

@@ -222,8 +222,9 @@ describe.skipIf(chrome === undefined)(
 
 		test("the panel offers the relay's providers, in its order", async () => {
 			const shown = await untilView(a, relay, (v) => v.buttons.length > 0);
+			// Under Connect your AI app; Your browsers shows only signed in.
 			expect(shown).toMatchObject({
-				card: true,
+				card: false,
 				buttons: ["google", "github"],
 				signedIn: null,
 				members: [],
@@ -236,6 +237,7 @@ describe.skipIf(chrome === undefined)(
 			await clickSignIn(a, "google");
 			const shown = await untilView(a, relay, (v) => v.members.length > 0);
 			expect(shown).toMatchObject({
+				card: true,
 				buttons: [],
 				pending: null,
 				signedIn: SIGNED_IN,

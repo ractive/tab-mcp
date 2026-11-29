@@ -1525,11 +1525,23 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			{ tab: shop.tab },
 		);
 		// "Unpin" clicked, once it takes clicks: the pin goes, calls go to
-		// the tab in front.
-		await stack.panel.waitFor(
-			`document.getElementById("pin").getAttribute("aria-disabled") !== "true"`,
-		);
-		await stack.panel.eval(`document.getElementById("pin").click()`);
+		// the tab in front. A state that moves the button between the wait
+		// and the click makes it wait again and drop the click: clicked once
+		// more then (seen once in nine runs).
+		for (let attempt = 0; ; attempt++) {
+			await stack.panel.waitFor(takesClicks("#pin"));
+			await stack.panel.eval(`document.getElementById("pin").click()`);
+			const unpinned = await stack.panel
+				.waitFor(
+					`document.getElementById("pin").getAttribute("aria-label") === "Pin this tab"`,
+					3_000,
+				)
+				.then(
+					() => true,
+					() => false,
+				);
+			if (unpinned || attempt === 2) break;
+		}
 		await stack.panel.waitFor(
 			`document.getElementById("pin").getAttribute("aria-label") === "Pin this tab" && document.getElementById("go-pinned").hidden && document.getElementById("pin-instead").hidden && document.getElementById("front-other").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(OTHER).host)}`,
 		);
