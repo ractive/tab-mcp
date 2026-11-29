@@ -1486,15 +1486,67 @@ describe("review of PR 257: a link opened on another network", () => {
 	const field = (html: string, name: string) =>
 		new RegExp(`name="${name}" value="([^"]+)"`).exec(html)?.[1] ?? "";
 
-	test("a second opening only from the network that opened the link first", async () => {
+	test("a second opening from another network (IPv4, then IPv6) gets the page; Continue goes on", async () => {
 		const ctx = startBehindProxy();
 		const tab = await extension(ctx);
 		const url = await beginSignIn(tab, "google");
-		expect((await openFrom(url, "127.0.0.1")).status).toBe(302);
-		const elsewhere = await openFrom(url, "203.0.113.9");
-		expect(elsewhere.status).toBe(400);
-		expect(elsewhere.text).toContain("expired or was already used");
-		expect((await openFrom(url, "127.0.0.1")).status).toBe(302);
+		const browser = new Browser();
+		expect((await openFrom(url, "127.0.0.1", browser)).status).toBe(302);
+		const page = await openFrom(url, "2001:db8:1:2::7", browser);
+		expect(page.status).toBe(200);
+		const answer = await post(
+			ctx,
+			{
+				flow: field(page.text, "flow"),
+				proceed: field(page.text, "proceed"),
+				action: "continue",
+			},
+			browser,
+			"2001:db8:1:2::7",
+		);
+		expect(answer.status).toBe(303);
+		const back = await browser.get(answer.location);
+		const done = await browser.get(back.location);
+		tab.send({ type: "signin.complete", code: completionCode(done.location) });
+		await tab.next("signin.done");
+	});
+
+	test("a second opening from the session's network after a page needs no Continue", async () => {
+		const ctx = startBehindProxy();
+		const tab = await extension(ctx);
+		const url = await beginSignIn(tab, "google");
+		const browser = new Browser();
+		expect((await openFrom(url, "203.0.113.9", browser)).status).toBe(200);
+		const visit = await openFrom(url, "127.0.0.1", browser);
+		expect(visit.status).toBe(302);
+		const back = await browser.get(visit.location);
+		const done = await browser.get(back.location);
+		tab.send({ type: "signin.complete", code: completionCode(done.location) });
+		await tab.next("signin.done");
+	});
+
+	test("after Continue the link is not opened again, and the sign-in still finishes", async () => {
+		const ctx = startBehindProxy();
+		const tab = await extension(ctx);
+		const url = await beginSignIn(tab, "google");
+		const browser = new Browser();
+		const page = await openFrom(url, "203.0.113.9", browser);
+		const answer = await post(
+			ctx,
+			{
+				flow: field(page.text, "flow"),
+				proceed: field(page.text, "proceed"),
+				action: "continue",
+			},
+			browser,
+		);
+		expect(answer.status).toBe(303);
+		// Back or a reload: refused, and nothing of the flow changes.
+		expect((await openFrom(url, "203.0.113.9", browser)).status).toBe(400);
+		const back = await browser.get(answer.location);
+		const done = await browser.get(back.location);
+		tab.send({ type: "signin.complete", code: completionCode(done.location) });
+		await tab.next("signin.done");
 	});
 
 	test("the same network goes straight to the provider", async () => {

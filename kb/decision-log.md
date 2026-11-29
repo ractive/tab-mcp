@@ -6092,10 +6092,13 @@ owner had not decided, marked (open) where the owner may want otherwise.
   `identity.launchWebAuthFlow` first loads the URL in a request of its own
   (`checkRedirected` in its ext-identity.js) and opens the sign-in window only when that
   request does not end at the redirect URL; the window then loads the URL again, which
-  the single-use link refused. The link now works twice, the second time only from the
-  network that opened it first; each opening sets a new cookie (and, on another network,
-  shows the page with a new token), so the sign-in goes on in the browser that opened it
-  last. What it gives up: a link someone else opened once is no longer refused, which
+  the single-use link refused. The link now works twice, never after the page's
+  Continue; each opening sets a new cookie and is checked by its own network (another
+  network than the session's gets the page, with a new token; the session's network goes
+  straight on and needs no Continue), so the sign-in goes on in the browser that opened it
+  last. Not "only from the network that opened it first" (review of PR 262): Firefox's
+  two requests may come over IPv4 and IPv6. The views per network allow four per
+  sign-in (120, one a second). What it gives up: a link someone else opened once is no longer refused, which
   the completion code and the page for another network still cover.
 
 ## DEC-232: AI apps connected to a group, and where their calls go

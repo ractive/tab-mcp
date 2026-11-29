@@ -1119,8 +1119,9 @@ to the group reaches (A17).
   protection of the account (a second factor, Conditional Access for work accounts) is
   what stands in front of it.
 - **Someone else's sign-in link.** The relay's URL from `signin.url` works twice (Firefox
-  loads it once before its sign-in window does), the second time only from the network
-  that opened it first, for 10 minutes, and belongs to the session that asked for it. Someone who gets a user to
+  loads it once before its sign-in window does), never after the page's Continue, for 10
+  minutes, and belongs to the session that asked for it. Each opening is checked by its
+  own network. Someone who gets a user to
   open their link (sent as "sign in to tab-mcp") and to finish the provider's sign-in
   gets nothing from it unless the user also hands them the code: the relay binds only
   when the extension hands back the
@@ -1130,7 +1131,7 @@ to the group reaches (A17).
   code stays in the address bar of a page that does not load. The stranger's session is
   told nothing, nothing is bound, and the user's display name never leaves the relay.
   A code works once, for 2 minutes, and only for the session whose sign-in made it.
-  Besides, a link that was opened twice, or once from another network, is refused, and a
+  Besides, a link that was opened twice, or once past the page's Continue, is refused, and a
   sign-in that comes back in another browser than the one that opened the link last (its
   cookie missing) ends on an error page.
   The stranger's way in is then to get the user to send them the address they land on

@@ -158,8 +158,8 @@ interface Flow {
 	cookie?: string;
 	/** How often the relay's URL was opened (at most `MAX_OPENS`). */
 	opens?: number;
-	/** The network that opened the relay's URL first; a second opening must come from it. */
-	openedFrom?: string;
+	/** The interstitial's Continue was accepted: the URL is not opened again. */
+	continued?: boolean;
 	/**
 	 * The interstitial's single-use token, while it waits for Continue: the
 	 * link was opened from another network than the session's.
@@ -295,11 +295,12 @@ export class BrowserSignIn {
 		onLimited: (key) => this.#limited("signin_starts", key),
 	});
 	/**
-	 * Views of the relay's sign-in URL and its callback per network: two per
-	 * sign-in, so 30 sign-ins at once, then one every two seconds.
+	 * Views of the relay's sign-in URL, its page's Continue and its callback
+	 * per network: at most four per sign-in (Firefox opens the URL twice), so
+	 * 30 sign-ins at once, then one a second.
 	 */
 	readonly #viewsPerNetwork = new RateLimiter({
-		capacity: 60,
+		capacity: 120,
 		refillPerSecond: 1,
 		onLimited: (key) => this.#limited("signin_views", key),
 	});
@@ -1116,9 +1117,11 @@ export class BrowserSignIn {
 
 	/**
 	 * GET `/signin?flow=`: the URL the extension opened. It sets the flow's
-	 * cookie; a second opening (Firefox's, `MAX_OPENS`), only from the network
-	 * that opened it first, sets a new one in its place, so the sign-in goes on
-	 * in the browser that opened it last. Opened from the network of the session that asked
+	 * cookie; a second opening (Firefox's, `MAX_OPENS`) sets a new one in its
+	 * place, so the sign-in goes on in the browser that opened it last, and is
+	 * checked as the first: by its own network (Firefox's two requests may
+	 * come over IPv4 and IPv6). Once Continue was accepted, it is refused.
+	 * Opened from the network of the session that asked
 	 * for it, it sends the browser on to the provider. From another network
 	 * it first shows a page that says who asked and warns, with Continue and
 	 * Cancel (`proceed`): someone may have sent the user their own link.
@@ -1138,17 +1141,14 @@ export class BrowserSignIn {
 		if (
 			flow === undefined ||
 			(flow.opens ?? 0) >= MAX_OPENS ||
-			(flow.openedFrom !== undefined && flow.openedFrom !== network)
+			flow.continued === true
 		) {
 			return this.#page(
 				400,
 				"This sign-in link has expired or was already used. Start the sign-in again in your browser extension.",
 			);
 		}
-		if (flow.cookie === undefined) {
-			this.#visited(flow);
-			flow.openedFrom = network;
-		}
+		if (flow.cookie === undefined) this.#visited(flow);
 		flow.opens = (flow.opens ?? 0) + 1;
 		flow.cookie = randomBase64url(16);
 		const secure = this.#host.publicUrl().startsWith("https:");
@@ -1161,6 +1161,9 @@ export class BrowserSignIn {
 			opens: flow.opens,
 		});
 		if (same) {
+			// A page shown to a first opening from another network needs no
+			// Continue any more: this one came from the session's network.
+			delete flow.proceed;
 			return new Response(null, {
 				status: 302,
 				headers: {
@@ -1241,6 +1244,7 @@ export class BrowserSignIn {
 			);
 		}
 		delete flow.proceed; // single use
+		flow.continued = true;
 		if (form.get("action") !== "continue") {
 			this.#dropFlow(flow.state);
 			this.#host.logger.info("signin.failed", {

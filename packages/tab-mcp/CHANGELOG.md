@@ -13,9 +13,9 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 
 ### Fixed
 
-- Browser sign-in in Firefox (DEC-231): the relay's sign-in URL may be opened twice, the
-  second time only from the network that opened it first, and each opening sets a new
-  cookie. Firefox's `identity.launchWebAuthFlow` loads the URL in a request of its own
+- Browser sign-in in Firefox (DEC-231): the relay's sign-in URL may be opened twice
+  (not after the page's Continue), each opening sets a new cookie and is checked by its
+  own network. Firefox's `identity.launchWebAuthFlow` loads the URL in a request of its own
   before it opens the sign-in window, so the window found the link used and the sign-in
   could not be finished.
 
