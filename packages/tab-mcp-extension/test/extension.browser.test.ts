@@ -41,6 +41,7 @@ import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
 import { build } from "../scripts/build.ts";
 import { LOAD_TIMEOUT_MS } from "../src/worker/navigation.ts";
+import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
 import {
 	Browser,
 	chromeMajor,
@@ -72,6 +73,8 @@ for (const [loads, timeout] of [
 
 const SITE = "https://site.test";
 const OTHER = "https://other.test";
+/** A plain http site, not a loopback one: the sign-in page is not for it. */
+const PLAIN = "http://plain.test";
 /** Same site as SITE, another origin. */
 const SUBDOMAIN = "https://www.site.test";
 
@@ -100,8 +103,16 @@ function libraryBundle(): Promise<Uint8Array> {
 }
 
 async function serve(url: string): Promise<Served> {
-	const { origin, pathname } = new URL(url);
+	const { origin, pathname, searchParams } = new URL(url);
 	const name = pathname.slice(1);
+	// A web page's redirect, as the relay's at the end of a sign-in (DEC-233),
+	// and one of a plain http site.
+	if ((origin === SITE || origin === PLAIN) && name === "redirect")
+		return {
+			status: 302,
+			headers: { location: searchParams.get("to") ?? "" },
+			body: "",
+		};
 	if (origin === SITE && name === "library.js")
 		return {
 			status: 200,
@@ -1364,6 +1375,45 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			90_000,
 		);
 	}, 190_000);
+
+	test("an https page's redirect reaches the sign-in page, a plain http site's does not, nor the panel's; the page takes the code out of its address and, without a sign-in of its tab, finishes nothing (DEC-233)", async () => {
+		const origin = `chrome-extension://${stack.browser.extensionId}`;
+		await tab.goto(
+			`${SITE}/redirect?to=${encodeURIComponent(`${origin}/signin.html?signin=forged`)}`,
+		);
+		expect(
+			await tab
+				.waitFor<string>(
+					`!document.getElementById("signin-problem")?.hidden && document.getElementById("signin-problem").textContent`,
+				)
+				.catch(async (error: unknown) => {
+					const now = await tab.eval<string>(
+						"location.href + ' ' + document.body?.innerText",
+					);
+					throw new Error(`${String(error)}; the tab: ${now}`);
+				}),
+		).toBe(NO_SIGN_IN_HERE);
+		expect(await tab.eval<string>("location.href")).toBe(
+			`${origin}/signin.html`,
+		);
+		// Not for a plain http site (only https and the loopback hosts a relay
+		// may use): Chrome refuses its redirect.
+		await tab
+			.goto(
+				`${PLAIN}/redirect?to=${encodeURIComponent(`${origin}/signin.html?signin=forged`)}`,
+			)
+			.catch(() => {});
+		expect(await tab.eval<string>("location.href")).not.toStartWith(origin);
+		// Not web accessible: Chrome refuses the redirect.
+		await tab
+			.goto(
+				`${SITE}/redirect?to=${encodeURIComponent(`${origin}/sidepanel/index.html`)}`,
+			)
+			.catch(() => {});
+		expect(await tab.eval<string>("location.href")).not.toBe(
+			`${origin}/sidepanel/index.html`,
+		);
+	});
 
 	test("a page that replaces document.modelContext fools only itself", async () => {
 		await tab.goto(`${SITE}/forged.html`);

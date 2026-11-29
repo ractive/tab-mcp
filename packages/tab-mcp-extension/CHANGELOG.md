@@ -50,8 +50,12 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Sign-in at the relay, and your browsers as one group** (DEC-233, with relay 0.14:
   DEC-231, DEC-232). Where the relay offers it, the panel has a card "Your browsers"
   with "Sign in with Google / Microsoft / GitHub" (only the providers the relay offers).
-  The sign-in runs in a window of the browser (`identity.launchWebAuthFlow`) at the
-  relay's own address; the relay is the only one that talks to the provider. Every
+  The sign-in runs in a normal tab, opened in front at the relay's own address, where
+  the browser's password manager and the user's sessions at the provider work; the relay
+  is the only one that talks to the provider. It ends on the extension's own page,
+  which hands the one-time code to the extension, says "Signed in. You can close this
+  tab." and closes, back to the tab the sign-in started from; closing the tab before
+  that cancels the sign-in. Every
   browser signed in with the same account is one group: an AI app that signs in with
   that account on the sign-in page connects once for all of them, instead of with a
   code in each. Signed in, the card shows "Signed in as …" (for Microsoft with
@@ -76,9 +80,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   title), so that calls go to the browser in use; while a tab is pinned it hears nothing
   of it. Working in a particular browser is the AI app's, per conversation: it passes a
   `tab` id from `list_tabs` with every call.
-- **The `identity` permission**, for `identity.launchWebAuthFlow` alone (not
-  `identity.email`: the extension reads no account of the browser). Chrome lists no
-  warning for it, so an update does not ask for a new consent there.
+- **A web-accessible page, `signin.html`**, the end of a sign-in: the relay's redirect
+  must reach it after the provider's pages, so it is open to https sites and the
+  loopback hosts a relay may use (a site can tell the Chrome build is installed). Opened in any other tab than the sign-in's, it only says
+  that there is no sign-in to finish. No new permission.
 
 Without a relay that offers sign-in (an older or a self-hosted one) nothing of this
 shows, and codes work as before. Signed in or not, codes keep working.

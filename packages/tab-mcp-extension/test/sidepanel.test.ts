@@ -1321,7 +1321,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		);
 		expect(panel.$("#sign-in")?.hidden).toBe(true);
 		expect(panel.$("#sign-in-pending")?.textContent).toBe(
-			"Signing in with Microsoft… Finish it in the window that opened.",
+			"Signing in with Microsoft… Finish it in the tab that opened.",
 		);
 		expect(panel.$("#sign-in-pending")?.getAttribute("role")).toBe("status");
 		// The buttons came back: they wait again.

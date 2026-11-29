@@ -18,6 +18,7 @@ import {
 	isPanelSender,
 	type PanelCommand,
 	parseCommand,
+	signInPageTab,
 	startProblem,
 } from "../src/protocol.ts";
 import {
@@ -97,6 +98,72 @@ describe("who may send what", () => {
 			),
 		).toBe(false);
 		expect(isPanelSender({ id: ID }, ID)).toBe(false);
+	});
+
+	test("the sign-in page's message only from this extension's signin.html, in a tab's top frame (DEC-233)", () => {
+		const origin = `chrome-extension://${ID}`;
+		const page = `${origin}/signin.html`;
+		const message = { type: "signin-return", search: "?signin=c" };
+		const from = (sender: Record<string, unknown>, m: unknown = message) =>
+			signInPageTab(m, sender, ID, origin);
+		expect(from({ id: ID, url: page, tab: { id: 7 }, frameId: 0 })).toBe(7);
+		// The query already taken out, or still there.
+		expect(
+			from({ id: ID, url: `${page}?signin=c`, tab: { id: 7 }, frameId: 0 }),
+		).toBe(7);
+		// A content script of a web page, even one at a lookalike path.
+		expect(
+			from({
+				id: ID,
+				url: "https://evil.example/signin.html",
+				tab: { id: 7 },
+				frameId: 0,
+			}),
+		).toBeUndefined();
+		// Another page of this extension, another extension, in a frame, not in a tab.
+		expect(
+			from({
+				id: ID,
+				url: `${origin}/sidepanel/index.html`,
+				tab: { id: 7 },
+				frameId: 0,
+			}),
+		).toBeUndefined();
+		expect(
+			from({ id: "other", url: page, tab: { id: 7 }, frameId: 0 }),
+		).toBeUndefined();
+		expect(
+			from({ id: ID, url: page, tab: { id: 7 }, frameId: 3 }),
+		).toBeUndefined();
+		expect(from({ id: ID, url: page, frameId: 0 })).toBeUndefined();
+		// Another message, or no query.
+		expect(
+			from(
+				{ id: ID, url: page, tab: { id: 7 }, frameId: 0 },
+				{ type: "handshake" },
+			),
+		).toBeUndefined();
+		expect(
+			from(
+				{ id: ID, url: page, tab: { id: 7 }, frameId: 0 },
+				{ type: "signin-return" },
+			),
+		).toBeUndefined();
+		// Firefox: the installation's UUID is the origin.
+		const firefox = "moz-extension://3f9a6c2e-1b7d-4e8a-9c5f-2d4b6a8e0c1f";
+		expect(
+			signInPageTab(
+				message,
+				{
+					id: "tab-mcp@ractive.ch",
+					url: `${firefox}/signin.html`,
+					tab: { id: 2 },
+					frameId: 0,
+				},
+				"tab-mcp@ractive.ch",
+				firefox,
+			),
+		).toBe(2);
 	});
 
 	test("in Firefox the panel's origin is the installation's moz-extension:// UUID, not the id", () => {

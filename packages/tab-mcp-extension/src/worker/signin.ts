@@ -7,10 +7,15 @@
  * only to a session whose `hello` named `signin.v1`, and a relay that does
  * not offer it (an older or a self-hosted one) gets nothing new from here.
  *
- * The sign-in runs in `identity.launchWebAuthFlow` at the relay's own URL,
- * the relay being the only OAuth client at the providers; the code the
- * flow's last address carries (`?signin=`) goes back over the WebSocket of
- * the session that started it, and only then is the browser bound.
+ * The sign-in runs in a normal tab at the relay's own URL (not
+ * `identity.launchWebAuthFlow`, whose window has no password manager, none
+ * of the user's sessions at the provider and no address bar), the relay
+ * being the only OAuth client at the providers. The relay ends it at the
+ * extension's own page, `signin.html` (`signin-page.ts`), with the
+ * completion code (`?signin=`) or why not (`?signin_error=`); the page hands
+ * it to the worker, which takes it only from the tab it opened while that
+ * sign-in is under way, and sends the code back over the WebSocket of the
+ * session that started it. Only then is the browser bound.
  *
  * What the extension keeps (in the worker's IndexedDB, `kv.ts`): the
  * provider, the name to show ("Signed in as …") and, for Microsoft, whether
@@ -87,19 +92,49 @@ export interface SignInView {
 	notice?: string;
 }
 
-/** `identity.launchWebAuthFlow` and its redirect address. */
-export interface AuthFlow {
-	/** `identity.getRedirectURL()`: `https://<id>.chromiumapp.org/`, Firefox `https://<hash>.extensions.allizom.org/`. */
-	redirectUrl(): string;
-	/** The flow, interactive, from `url`; resolves with the address it ended at. */
-	launch(url: string): Promise<string | undefined>;
+/** The tab a sign-in runs in, and where the user was when it started. */
+export interface SignInTab {
+	id: number;
+	/** The tab in front of the window it opened in, before it opened. */
+	from?: { tabId: number; windowId: number };
 }
+
+/** The sign-in's tab and the page the relay sends it back to. */
+export interface SignInTabs {
+	/** `runtime.getURL("signin.html")`: `chrome-extension://<id>/signin.html`, Firefox `moz-extension://<uuid>/signin.html`. */
+	redirectUrl(): string;
+	/** Open `url` in a new tab in front, in window `windowId` (the panel's) or the last focused one. */
+	open(url: string, windowId?: number): Promise<SignInTab>;
+	/** The sign-in finished: close its tab, and bring the user back to the tab it started from. */
+	close(tab: SignInTab): void;
+}
+
+/** What the sign-in page shows. */
+export interface SignInPageAnswer {
+	ok: boolean;
+	text: string;
+}
+
+/** What the sign-in page says when no sign-in of this tab is under way. */
+export const NO_SIGN_IN_HERE =
+	"There is no sign-in to finish here. Start it in the tab-mcp panel.";
+
+/** What the sign-in page says once this browser is signed in. */
+export const SIGNED_IN_PAGE = "Signed in. You can close this tab.";
+
+/** The session ended while the sign-in ran. */
+const CONNECTION_LOST =
+	"The connection to the relay was lost during the sign-in. Sign in again.";
+
+/** A sign-in whose tab was closed before the relay sent it back. */
+export const TAB_CLOSED =
+	"The sign-in tab was closed before the sign-in finished.";
 
 /** What the sign-in needs from the connection and the browser. */
 export interface SignInHost {
 	/** Send a message on the session now; `false` when not connected. */
 	send(message: { type: string } & Record<string, unknown>): boolean;
-	auth: AuthFlow;
+	tabs: SignInTabs;
 	/** The label a new member gets: "Chrome on macOS". */
 	label(): Promise<string>;
 	/** The relay's own origin (`https://relay.example`), which the sign-in URL must have. */
@@ -365,6 +400,21 @@ export class SignIn {
 	#flow = 0;
 	/** This start's `signin.url` came: one per start. */
 	#urlTaken = false;
+	/**
+	 * The tab of the sign-in under way (of flow `flow`): `returned` once the
+	 * relay sent it back to the extension's page, `answer` the page waiting
+	 * for the relay's `signin.done` or `signin.failed`.
+	 */
+	#tab:
+		| {
+				flow: number;
+				tab: SignInTab;
+				returned: boolean;
+				answer?: (answer: SignInPageAnswer) => void;
+		  }
+		| undefined;
+	/** The window of the panel the sign-in started from: its tab opens there. */
+	#window: number | undefined;
 	/** Messages to the relay, one after the other: the account's writes keep their order. */
 	#queue: Promise<unknown> = Promise.resolve();
 
@@ -430,12 +480,7 @@ export class SignIn {
 				return;
 			case "signin.failed": {
 				const provider = this.#pending?.name ?? "the provider";
-				this.#pending = undefined;
-				this.#problem = failedText(
-					str(m["reason"]) ? m["reason"] : "",
-					provider,
-				);
-				this.#host.changed();
+				this.#fail(failedText(str(m["reason"]) ? m["reason"] : "", provider));
 				return;
 			}
 			case "signin.ended":
@@ -469,6 +514,10 @@ export class SignIn {
 		this.#member = undefined;
 		this.#pending = undefined;
 		this.#flow++;
+		// Its sign-in can no longer finish: the page that waits says so; the
+		// tab stays (the user may be reading the provider's page).
+		this.#answer({ ok: false, text: CONNECTION_LOST });
+		this.#tab = undefined;
 		this.#groupWait?.resolve();
 		this.#groupWait = undefined;
 		// A kept sign-in: the setting is loaded again from what is known.
@@ -522,21 +571,30 @@ export class SignIn {
 
 	// --- Signing in and out ---
 
-	/** "Sign in with <provider>": the relay's URL, then the browser's flow. */
-	async start(provider: string): Promise<void> {
+	/**
+	 * "Sign in with <provider>" (from the panel of window `windowId`): the
+	 * relay's URL, then a tab there, in front of that window.
+	 */
+	async start(provider: string, windowId?: number): Promise<void> {
 		const offered = this.#providers?.find((p) => p.id === provider);
 		if (offered === undefined || this.#member !== undefined) return;
 		this.#problem = undefined;
 		this.#notice = undefined;
 		void this.#kv.remove(NOTICE).catch(() => {});
+		// One under way is replaced: its tab closes (the relay ends its
+		// link at the new start).
+		const old = this.#tab;
+		this.#tab = undefined;
+		if (old !== undefined) this.#host.tabs.close({ id: old.tab.id });
 		this.#pending = offered;
 		this.#urlTaken = false;
 		this.#flow++;
+		this.#window = windowId;
 		this.#host.changed();
 		const sent = this.#host.send({
 			type: "signin.start",
 			provider,
-			redirectUrl: this.#host.auth.redirectUrl(),
+			redirectUrl: this.#host.tabs.redirectUrl(),
 			label: await this.#host.label(),
 		});
 		if (!sent) {
@@ -570,53 +628,87 @@ export class SignIn {
 			return;
 		}
 		const flow = this.#flow;
-		const redirect = this.#host.auth.redirectUrl();
-		this.#host.auth.launch(start.href).then(
-			(back) => {
-				if (flow !== this.#flow) return;
-				this.#returned(back, redirect, provider);
+		this.#host.tabs.open(start.href, this.#window).then(
+			(tab) => {
+				if (flow !== this.#flow) {
+					// Replaced or ended meanwhile: its tab can do nothing.
+					this.#host.tabs.close({ id: tab.id });
+					return;
+				}
+				this.#tab = { flow, tab, returned: false };
 			},
 			() => {
 				if (flow !== this.#flow) return;
-				this.#fail(
-					"The sign-in window was closed before the sign-in finished.",
-				);
+				this.#fail("The sign-in tab could not be opened. Try again.");
 			},
 		);
 	}
 
-	/** The address the flow ended at: the code to complete with, or why not. */
-	#returned(
-		back: string | undefined,
-		redirect: string,
-		provider: Provider,
-	): void {
-		let url: URL;
-		try {
-			url = new URL(back ?? "");
-		} catch {
-			this.#fail("The sign-in did not finish. Try again.");
-			return;
+	/**
+	 * The extension's sign-in page in tab `tabId` (its sender checked: this
+	 * extension's `signin.html`) with its address's query: the code to
+	 * complete with, or why not. Taken only from the tab of the sign-in under
+	 * way, once; any other page (a web page can open it, with a code of its
+	 * own) changes nothing. Resolves with what the page shows: for a code,
+	 * once the relay answered it.
+	 */
+	pageReturned(tabId: number, search: string): Promise<SignInPageAnswer> {
+		const current = this.#tab;
+		const provider = this.#pending;
+		if (
+			current === undefined ||
+			current.returned ||
+			current.flow !== this.#flow ||
+			current.tab.id !== tabId ||
+			provider === undefined
+		)
+			return Promise.resolve({ ok: false, text: NO_SIGN_IN_HERE });
+		current.returned = true;
+		const params = new URLSearchParams(search);
+		const code = params.get("signin");
+		const error = params.get("signin_error");
+		if (code === null || code === "" || error !== null) {
+			const text = redirectErrorText(error ?? "", provider, params);
+			this.#fail(text);
+			return Promise.resolve({ ok: false, text });
 		}
-		if (url.origin !== new URL(redirect).origin) {
-			this.#fail("The sign-in did not finish. Try again.");
-			return;
-		}
-		const code = url.searchParams.get("signin");
-		const error = url.searchParams.get("signin_error");
-		if (code !== null && code !== "" && error === null) {
-			if (!this.#host.send({ type: "signin.complete", code }))
-				this.#fail(
-					"The connection to the relay was lost during the sign-in. Sign in again.",
-				);
-			return;
-		}
-		this.#fail(redirectErrorText(error ?? "", provider, url.searchParams));
+		const answered = new Promise<SignInPageAnswer>((resolve) => {
+			current.answer = resolve;
+		});
+		if (!this.#host.send({ type: "signin.complete", code }))
+			this.#fail(CONNECTION_LOST);
+		return answered;
 	}
 
+	/** A tab closed: the sign-in's own, before it came back, cancels it. */
+	tabClosed(tabId: number): void {
+		const current = this.#tab;
+		if (current === undefined || current.tab.id !== tabId) return;
+		this.#tab = undefined;
+		// Sent back already: the relay's answer still signs in.
+		if (current.returned || current.flow !== this.#flow) return;
+		this.#fail(TAB_CLOSED);
+	}
+
+	/** The page waiting for the relay's answer to its code hears it. */
+	#answer(answer: SignInPageAnswer): void {
+		const current = this.#tab;
+		if (current?.answer === undefined) return;
+		current.answer(answer);
+		delete current.answer;
+	}
+
+	/**
+	 * The sign-in ended without signing in: the panel says why, and so does
+	 * the page that waits for the relay's answer. Its tab stays open (the
+	 * user reads it there) and counts for nothing any more.
+	 */
 	#fail(problem: string): void {
 		this.#pending = undefined;
 		this.#problem = problem;
+		this.#answer({ ok: false, text: problem });
+		this.#tab = undefined;
+		this.#flow++;
 		this.#host.changed();
 	}
 
@@ -640,6 +732,13 @@ export class SignIn {
 		this.#member = member;
 		this.#pending = undefined;
 		this.#problem = undefined;
+		// The tab it ran in closes, and the user is back where it started.
+		const done = this.#tab;
+		this.#tab = undefined;
+		if (done !== undefined) {
+			done.answer?.({ ok: true, text: SIGNED_IN_PAGE });
+			this.#host.tabs.close(done.tab);
+		}
 		// The members there now are not news: only those that come later.
 		this.#known = undefined;
 		this.#group = undefined;

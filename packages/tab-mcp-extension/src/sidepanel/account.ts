@@ -282,7 +282,7 @@ export function accountPanel(
 			el.pending,
 			v.pending === undefined
 				? ""
-				: `Signing in with ${v.pending}… Finish it in the window that opened.`,
+				: `Signing in with ${v.pending}… Finish it in the tab that opened.`,
 		);
 		el.signedIn.hidden = !signedIn;
 		setText(el.signedIn, signedIn ? signedInText(v) : "");

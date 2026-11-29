@@ -172,16 +172,16 @@ privacy policy applies.
 ## Signing in at the relay
 
 Only where the relay offers it, and only after the user clicks "Sign in with Google",
-"Microsoft" or "GitHub" in the panel. The extension opens a sign-in window
-(`identity.launchWebAuthFlow`, the reason for the `identity` permission; not
-`identity.email`, so the extension reads no account of the browser) at the relay's own
-address, which sends the window on to the provider. What the user does there is between
+"Microsoft" or "GitHub" in the panel. The extension opens a normal tab at the relay's
+own address, which sends the tab on to the provider (the extension reads no account of
+the browser). What the user does there is between
 the user and the provider, under the provider's privacy policy, as for any site's
 "Sign in with …"; the extension sees none of it. The relay asks the provider only for
 what identifies the account (Google: `openid email`; Microsoft: `openid profile`;
-GitHub: no scope, its public profile). The window ends at an address of the extension's
-own that is never loaded; the extension reads the one-time code in it and sends it back
-to the relay over its connection, and only then is the browser signed in.
+GitHub: no scope, its public profile). The relay sends the tab back to a page of the
+extension's own, which takes the one-time code out of its address at once (it stays in
+no history) and hands it to the extension, which sends it back to the relay over its
+connection; only then is the browser signed in, and the tab closes.
 
 What goes to the relay for it, beyond the connection itself: a name for this browser
 ("Chrome on macOS" by default, or what the user renames it to), shown to the account's

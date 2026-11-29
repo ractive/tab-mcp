@@ -6175,7 +6175,7 @@ had not decided, marked (open) where the owner may want otherwise.
   `signin_error=admin_approval` for it (PR 258, commit 54bbb8c; before, only
   `provider_error`). The extension says "Your organisation's administrator has to approve
   tab-mcp relay first." for `signin_error=admin_approval` or an `AADSTS65001`,
-  `AADSTS90094` or `AADSTS90095` anywhere in the address the window ended at; for a
+  `AADSTS90094` or `AADSTS90095` anywhere in the query the sign-in page came back with; for a
   Microsoft `provider_error` without either it adds that this may be the reason.
 - **What it says** is its own text for every reason of `signin.failed` and of the
   redirect, never the relay's or the provider's code. "Signed in as <name> with
@@ -6197,8 +6197,50 @@ had not decided, marked (open) where the owner may want otherwise.
   is sent while the group's focus is this browser already.
 - **The sign-in buttons wait** 750 ms after they came or moved, in the disabled look,
   and ignore a click in the quiet after the questions' dialog (ES 5, DEC-228): a sign-in
-  lets the group's AI apps reach this browser. The flow opens only an address of the
-  relay's own origin; another `signin.url` is refused and said so.
+  lets the group's AI apps reach this browser. The sign-in's tab opens only an address
+  of the relay's own origin; another `signin.url` is refused and said so.
+- **The sign-in runs in a normal tab** (owner, 2026-11-29; the first version used
+  `identity.launchWebAuthFlow`): that window is a container of its own in Chrome, where
+  the user's password manager does not run, their sessions at Google, Microsoft or
+  GitHub do not count and there is no address bar, and Firefox's loads the address
+  first in a hidden request, which spent the relay's single-use link. Now `signin.start`
+  names `runtime.getURL("signin.html")` as `redirectUrl` (`chrome-extension://<id>/signin.html`,
+  `moz-extension://<uuid>/signin.html`; the relay takes only `<session origin>/signin.html`),
+  and the relay's URL opens in a new tab in front, in the window of the panel the user
+  clicked in. The relay ends the sign-in there with `?signin=` or `?signin_error=`. The
+  page takes the query out of its address at once (`history.replaceState`) and hands it
+  to the worker, which takes it only while a sign-in it started waits for its tab, only
+  from that tab (`sender.tab.id`) and only from the extension's own `signin.html` in the
+  top frame; once. Any other page (a web page can open it, with a code of its own) says
+  "There is no sign-in to finish here. Start it in the tab-mcp panel." and changes
+  nothing. With a code, the page shows "Finishing the sign-in…" until the relay answers:
+  "Signed in. You can close this tab.", then the worker closes the tab and brings the
+  tab and window the sign-in started from to the front; refused, the reason in the
+  panel's words, in the page and the panel, and the tab stays open. Closed before the
+  relay sent it back, the sign-in ends as "The sign-in tab was closed before the sign-in
+  finished."; closed after, the relay's answer still signs in. A new sign-in while one
+  waits closes the old one's tab (the relay ends its link at the new `signin.start`)
+  rather than reusing it: the old tab may be on the provider's page with a half-filled
+  form, and a new tab gives the new tab id one check. A lost connection leaves the tab
+  open and its page (if it waits) says so.
+  `signin.html` is the extension's only web-accessible resource, at its static address
+  (no `use_dynamic_url`), for `https://*/*` and the loopback hosts a relay may use over
+  plain http (`http://localhost/*`, `http://127.0.0.1/*`, `http://[::1]/*`); no other
+  http site, no `file:` page (review of PR 263, 2026-11-29: narrowed from `<all_urls>`).
+  Tried in Chrome for Testing 156 and Firefox 160 with the chains of a sign-in (the
+  provider's page navigating or posting, then the relay's 302; the relay's Cancel form
+  posting, then its 303; a chain of 302s from the tab's first load): Chrome checks the
+  navigation's initiator against `matches` (with none, the address that redirects),
+  Firefox the initiator and the address that redirects. Only the relay's origin in
+  `matches` fails the provider's chain in both (Chrome's error page, Firefox's
+  about:blank); only the provider's fails the relay's Cancel in both, and everything in
+  Firefox. A static list of the hosted relay and the three providers' sign-in origins
+  would work for the hosted relay alone: not for a self-hosted or loopback relay (the
+  user's setting), and, not tried, perhaps not behind a company's own sign-in that posts
+  back to the provider. So any https site can still tell the Chrome build is installed
+  by loading the page (its id is the store's); Firefox's address has the installation's
+  random UUID. Only `use_dynamic_url` would end that, which needs a relay that takes a
+  redirect address other than its session's origin (open).
 - **What is kept**: the provider, the name and the kind in IndexedDB, forgotten at
   sign-out, at `signin.ended`, at a session of a relay that offers no sign-in, and when
   the relay changes. A session that offers sign-in but names no member for this browser
@@ -6216,8 +6258,9 @@ had not decided, marked (open) where the owner may want otherwise.
 - **The group's AI apps count as connected**: for the state line and the icon ("on"),
   the names pages with the tab-mcp library are told (they reach those pages too) and the
   names in "Recent calls".
-- **Permissions and stores**: `identity` (for `launchWebAuthFlow` alone; Chrome lists no
-  warning for it). The Chrome Web Store's data usage declares personally identifiable
+- **Permissions and stores**: no new permission: tabs are opened and closed without the
+  `tabs` permission, and `identity` (the first version's, for `launchWebAuthFlow`) is
+  gone; `signin.html` is web accessible. The Chrome Web Store's data usage declares personally identifiable
   and authentication information for the sign-in (the name the extension keeps, the
   one-time code), conservatively (open: the owner decides the boxes; the developer keeps
   neither). The ractive.ch privacy page and the store texts follow PRIVACY.md.

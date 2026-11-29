@@ -420,24 +420,32 @@ extension names `signin.v1` in its `hello` (the client library's `relayMessages`
 relay that does not know it answers as before. Codes keep working, signed in or not.
 
 - **Sign in** with Google, Microsoft or GitHub (the buttons are the providers the relay
-  offers, in its order). The sign-in runs in a window of the browser
-  (`identity.launchWebAuthFlow`, interactive) at the relay's own address; the relay is
-  the only OAuth client at the providers, and the window ends at the extension's own
-  redirect address (`https://<id>.chromiumapp.org/`, Firefox
-  `https://<hash>.extensions.allizom.org/`), which is never loaded: the browser hands it
-  to the extension, which sends the one-time code in it back to the relay over its
-  connection (`signin.complete`). Only then is this browser bound to the account. An
+  offers, in its order). The sign-in runs in a normal tab, opened in front of the
+  panel's window at the relay's own address (not `identity.launchWebAuthFlow`, whose
+  window has no password manager, none of your sessions at the provider and no address
+  bar); the relay is the only OAuth client at the providers. It ends at the extension's
+  own page, `signin.html` (`chrome-extension://<id>/signin.html`, Firefox
+  `moz-extension://<uuid>/signin.html`, the `redirectUrl` of `signin.start`), with
+  `?signin=<code>` or `?signin_error=<reason>`. The page takes the query out of its
+  address at once and hands it to the worker, which takes it only from the tab it
+  opened while that sign-in waits, once, and sends the one-time code back to the relay
+  over its connection (`signin.complete`). Only then is this browser bound to the
+  account. The page says "Signed in. You can close this tab." and the tab closes, back
+  to the tab you started from; a failure stays in the page and the panel. Closing the
+  tab before it came back cancels the sign-in; a new sign-in closes the tab of the one
+  before. Opened any other way (a site can open it: it is web accessible, for the
+  relay's redirect), the page says there is no sign-in to finish and does nothing. An
   address that is not the relay's own is not opened. While AI access is off, there is
   nothing to sign in with: the buttons come with the connection. Like the switches that
   allow something, they take no click for 750 ms after they came or moved (ES 5,
   DEC-228): signing in lets the group's AI apps reach this browser.
-- **What it says when it fails**, in its own words, never the provider's code: the window
+- **What it says when it fails**, in its own words, never the provider's code: the tab
   closed, cancelled or refused at the provider, the relay busy or out of reach, the
   account's browsers full (16), the code too late. A Microsoft work or school account
   whose company lets no user consent to the app: "Your organisation's administrator has
   to approve tab-mcp relay first." when the relay or the provider's answer says so
   (`signin_error=admin_approval`, or an `AADSTS65001`, `AADSTS90094` or `AADSTS90095` in
-  the address the window ended at; the relay sends `admin_approval` for it from PR 258's
+  the query the sign-in page came back with; the relay sends `admin_approval` for it from PR 258's
   review on); for a Microsoft `provider_error` without either the panel adds that this
   may be the reason.
 - **Signed in**: "Signed in as <name> with <provider>", for Microsoft with "(personal
@@ -496,11 +504,14 @@ relay that does not know it answers as before. Codes keep working, signed in or 
 | `notifications` | Ask before a tool that is not read-only runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session` alone: the pinned tab's id, for one browser session (DEC-230). Nothing goes into `storage.local` or `sync`. |
-| `identity` | `identity.launchWebAuthFlow` alone: the window of a sign-in at the relay (DEC-233). Not `identity.email`: the extension reads no account of the browser. |
 | `http://*/*`, `https://*/*` (optional) | Only after "Give access to all sites": read every tab of an http(s) site without a click. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. |
 
 The manifest sets `"incognito": "not_allowed"`: Incognito tabs are never offered to an AI
-app.
+app. Its only web-accessible resource is `signin.html`, for `https://*/*` and the
+loopback hosts a relay may use over plain http (`localhost`, `127.0.0.1`, `[::1]`): the
+relay's redirect at the end of a sign-in comes after the provider's pages, and the
+browsers check the page that started the navigation (Firefox also the relay's), so
+neither the relay's origin nor the providers' alone will do. At its static address; no `identity` permission (the sign-in runs in a normal tab, DEC-233).
 
 The relay address, whether AI access is on, the tools allowed per site, the secret by
 which the relay knows this installation, the connected AI apps as the relay last listed

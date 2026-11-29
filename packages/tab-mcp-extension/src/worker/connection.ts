@@ -43,6 +43,7 @@ import {
 	type PanelState,
 	parseCommand,
 	SERVER_NAME,
+	SIGN_IN_PAGE,
 	type TabView,
 	type TargetView,
 	type WorkerMessage,
@@ -113,6 +114,8 @@ import {
 	SIGN_IN_CAPABILITY,
 	SignIn,
 	type SignInHost,
+	type SignInPageAnswer,
+	type SignInTab,
 	type StoredSignIn,
 } from "./signin.ts";
 import { tabTools } from "./tab-tools.ts";
@@ -143,6 +146,49 @@ interface Panel {
 	argsSent: Set<string>;
 	/** Its "Recent calls" is open: it gets the calls' changes (DEC-226). */
 	calls: boolean;
+}
+
+/**
+ * A sign-in's tab (DEC-233): a normal tab in front, in the window of the
+ * panel it started from (or the last focused one), and that window's tab in
+ * front before it, to come back to.
+ */
+async function openSignInTab(
+	url: string,
+	windowId?: number,
+): Promise<SignInTab> {
+	const window =
+		windowId ??
+		(await chrome.windows
+			.getLastFocused({ windowTypes: ["normal"] })
+			.then((w) => w.id)
+			.catch(() => undefined));
+	const [front] =
+		window === undefined
+			? []
+			: await chrome.tabs
+					.query({ active: true, windowId: window })
+					.catch(() => []);
+	const tab = await chrome.tabs
+		.create({
+			url,
+			active: true,
+			...(window === undefined ? {} : { windowId: window }),
+		})
+		// That window closed meanwhile: the last focused one.
+		.catch(() => chrome.tabs.create({ url, active: true }));
+	if (tab?.id === undefined) throw new Error("no tab");
+	return front?.id !== undefined && front.windowId === tab.windowId
+		? { id: tab.id, from: { tabId: front.id, windowId: front.windowId } }
+		: { id: tab.id };
+}
+
+/** The sign-in finished: its tab closes, and the user is back at the tab it started from. */
+async function closeSignInTab(tab: SignInTab): Promise<void> {
+	await chrome.tabs.remove(tab.id).catch(() => {});
+	if (tab.from === undefined) return;
+	await chrome.tabs.update(tab.from.tabId, { active: true });
+	await chrome.windows.update(tab.from.windowId, { focused: true });
 }
 
 /** The extension's icon for the AI app's connector list (a PNG `data:` URI). */
@@ -1070,7 +1116,7 @@ export class Connection {
 				await this.#targets.unpin();
 				return;
 			case "sign-in":
-				await this.#signIn.start(command.provider);
+				await this.#signIn.start(command.provider, panel.windowId);
 				return;
 			case "sign-out":
 				this.#signIn.signOut();
@@ -1345,8 +1391,18 @@ export class Connection {
 			);
 	}
 
+	/**
+	 * The extension's sign-in page (`signin.html`) in tab `tabId`, its
+	 * sender checked, with its address's query: what it shows.
+	 */
+	signInPage(tabId: number, search: string): Promise<SignInPageAnswer> {
+		return this.#signIn.pageReturned(tabId, search);
+	}
+
 	/** A tab closed: what was kept for its pairing page, and for its WebMCP, goes. */
 	tabClosed(tabId: number): void {
+		// The sign-in's tab, before it finished: the sign-in is cancelled.
+		this.#signIn.tabClosed(tabId);
 		this.#late.closed(tabId);
 		this.#unasked.tabClosed(tabId);
 		this.#quietFails.delete(tabId);
@@ -1385,10 +1441,10 @@ export class Connection {
 	#signInHost(): SignInHost {
 		return {
 			send: (message) => this.#relaySend?.(message) === true,
-			auth: {
-				redirectUrl: () => chrome.identity.getRedirectURL(),
-				launch: (url) =>
-					chrome.identity.launchWebAuthFlow({ url, interactive: true }),
+			tabs: {
+				redirectUrl: () => chrome.runtime.getURL(SIGN_IN_PAGE),
+				open: (url, windowId) => openSignInTab(url, windowId),
+				close: (tab) => void closeSignInTab(tab).catch(() => {}),
 			},
 			label: async () => {
 				const { os } = await chrome.runtime.getPlatformInfo();

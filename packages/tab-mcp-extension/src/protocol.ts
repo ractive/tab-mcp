@@ -401,6 +401,54 @@ export function isPanelSender(
 }
 
 /**
+ * The extension's sign-in page (DEC-233): where the relay sends the sign-in's
+ * tab back, `runtime.getURL(SIGN_IN_PAGE)`, its only redirect address. Web
+ * accessible, so that the relay's redirect may reach it.
+ */
+export const SIGN_IN_PAGE = "signin.html";
+
+/** What the sign-in page sends the worker: its address's query, as it came. */
+export interface SignInReturn {
+	type: "signin-return";
+	search: string;
+}
+
+/**
+ * The sign-in page's message, from the extension's own `signin.html` in the
+ * top frame of a tab (`origin`: the extension's pages' origin, as for
+ * `isPanelSender`): the tab's id, or `undefined` for anything else. A web
+ * page may open the page in a tab of its own, with a code of its own: the
+ * worker takes it only from the tab its sign-in runs in.
+ */
+export function signInPageTab(
+	message: unknown,
+	sender: Sender,
+	extensionId: string,
+	origin: string,
+): number | undefined {
+	if (
+		sender.id !== extensionId ||
+		sender.frameId !== 0 ||
+		typeof message !== "object" ||
+		message === null ||
+		(message as { type?: unknown }).type !== "signin-return" ||
+		typeof (message as { search?: unknown }).search !== "string"
+	)
+		return undefined;
+	const tab = sender.tab as { id?: unknown } | undefined;
+	if (typeof tab?.id !== "number") return undefined;
+	try {
+		const url = new URL(sender.url ?? "");
+		return `${url.protocol}//${url.host}` === origin &&
+			url.pathname === `/${SIGN_IN_PAGE}`
+			? tab.id
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * A one-off message (`runtime.sendMessage`) the service worker acts on: only
  * a content script's `webmcp-changed`, from a tab. Everything else, from
  * anyone, is ignored: commands come only over the panel's port.

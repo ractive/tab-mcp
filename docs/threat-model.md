@@ -887,16 +887,26 @@ like any other, `chrome-extension://<id>` (A11).
   which a relay must allow on its own.
 - **Signing in at the relay (DEC-233; the relay's side is A16 and A17 from relay 0.14
   on).** What the extension adds to the relay's checks:
-  - The sign-in window (`identity.launchWebAuthFlow`) opens only an address of the relay
-    in use (its origin, as configured); another one in `signin.url` is refused. The
-    window's end, the extension's redirect address, is never loaded: only the extension
-    that started the flow sees it, and it sends the one-time code back only on its own
-    connection to the relay, never to a page or to the panel. A flow that a newer one or
-    a closed connection replaced counts for nothing.
+  - The sign-in runs in a normal tab, which opens only an address of the relay in use (its
+    origin, as configured); another one in `signin.url` is refused. The relay ends it at
+    the extension's own page, `signin.html` (the only redirect address it takes, at the
+    session's origin), which takes the code out of its address at once and hands it to
+    the extension's worker. The worker takes it only from the tab it opened, while that
+    sign-in waits, once, and sends the one-time code back only on its own connection to
+    the relay, never to a page or to the panel. The page is web accessible (the relay's
+    redirect has to reach it after the provider's pages: https sites and the loopback
+    hosts a relay may use), so such a site can open it with a code of its own: from any
+    other tab, or with no sign-in under way, it changes nothing, and a code not made for
+    this session is refused by the relay in any case. A sign-in that a newer one or a
+    closed connection replaced counts for nothing. Being web accessible also lets an
+    https site tell that the Chrome build is installed (its id is the store's); Firefox's
+    address carries the installation's random UUID. A narrower list does not work for
+    every relay: the browsers check the page that started the navigation (the
+    provider's), Firefox also the relay's, and the relay is the user's to choose.
   - Signing in grants: from then on the group's AI apps reach this browser. So the
     buttons take no click for 750 ms after they came or moved, as "Always allow" and
-    "Pin" (ES 5, DEC-228), and the provider's own sign-in follows in a window of
-    its own.
+    "Pin" (ES 5, DEC-228), and the provider's own sign-in follows in a tab of its own,
+    with the address bar showing where the user signs in.
   - A browser that joins the group is announced in every panel and with a notification,
     also one that joined while this browser was off (the extension keeps the member ids it
     saw): the user's way to notice an account taken over at the provider, or a stranger who

@@ -12,13 +12,17 @@ import {
 	ADMIN_APPROVAL,
 	browserName,
 	failedText,
+	NO_SIGN_IN_HERE,
 	osName,
 	parseGroup,
 	parseSessionSignIn,
 	redirectErrorText,
+	SIGNED_IN_PAGE,
 	SignIn,
 	type SignInHost,
+	type SignInTab,
 	settingOf,
+	TAB_CLOSED,
 } from "../src/worker/signin.ts";
 
 const SELF = "m_self000000000000";
@@ -186,9 +190,10 @@ describe("a browser that joined the group", () => {
 				sent.push(m);
 				return true;
 			},
-			auth: {
-				redirectUrl: () => "https://x.chromiumapp.org/",
-				launch: async () => undefined,
+			tabs: {
+				redirectUrl: () => "chrome-extension://x/signin.html",
+				open: async () => ({ id: 9 }),
+				close: () => {},
 			},
 			label: async () => "Chrome on macOS",
 			relayOrigin: () => "https://relay.example",
@@ -263,5 +268,263 @@ describe("a browser that joined the group", () => {
 		await settle();
 		expect(signIn.group).toBeUndefined();
 		expect(notified).toEqual([]);
+	});
+});
+
+describe("the sign-in's tab (DEC-233)", () => {
+	const PAGE = "chrome-extension://x/signin.html";
+	const RELAY = "https://relay.example";
+	const PROVIDERS = [
+		{ id: "google", name: "Google" },
+		{ id: "microsoft", name: "Microsoft" },
+	];
+
+	/** A sign-in connected to a relay that offers it, and the tabs it opened and closed. */
+	function setup() {
+		const sent: Record<string, unknown>[] = [];
+		const opened: { url: string; windowId?: number; id: number }[] = [];
+		const closed: SignInTab[] = [];
+		let next = 100;
+		let changes = 0;
+		const h: SignInHost = {
+			send: (m) => {
+				sent.push(m);
+				return true;
+			},
+			tabs: {
+				redirectUrl: () => PAGE,
+				open: async (url, windowId) => {
+					const id = next++;
+					opened.push({
+						url,
+						id,
+						...(windowId === undefined ? {} : { windowId }),
+					});
+					return { id, from: { tabId: 1, windowId: windowId ?? 1 } };
+				},
+				close: (tab) => void closed.push(tab),
+			},
+			label: async () => "Chrome on macOS",
+			relayOrigin: () => RELAY,
+			notify: () => {},
+			changed: () => void changes++,
+			targetsChanged: () => {},
+			targetShown: () => {},
+			focusedHere: async () => false,
+		};
+		const signIn = new SignIn(memoryKv(), h);
+		signIn.receive({ type: "session", signIn: { providers: PROVIDERS } });
+		const of = (type: string) => sent.filter((m) => m["type"] === type);
+		/** "Sign in with Google" in window 3, and the relay's URL: the tab's id. */
+		const begin = async (provider = "google", flow = "f") => {
+			const starts = of("signin.start").length;
+			await signIn.start(provider, 3);
+			expect(of("signin.start").length).toBe(starts + 1);
+			const tabs = opened.length;
+			signIn.receive({
+				type: "signin.url",
+				provider,
+				url: `${RELAY}/signin?flow=${flow}`,
+			});
+			await Bun.sleep(1);
+			expect(opened.length).toBe(tabs + 1);
+			return opened.at(-1)?.id as number;
+		};
+		return { signIn, sent, of, opened, closed, begin, changes: () => changes };
+	}
+
+	test("the relay's URL opens a tab in the panel's window; the page of that tab hands the code over; signed in, the tab closes and the user is back", async () => {
+		const { signIn, of, opened, closed, begin } = setup();
+		const tab = await begin();
+		expect(of("signin.start")[0]).toEqual({
+			type: "signin.start",
+			provider: "google",
+			redirectUrl: PAGE,
+			label: "Chrome on macOS",
+		});
+		expect(opened).toEqual([
+			{ url: `${RELAY}/signin?flow=f`, windowId: 3, id: tab },
+		]);
+		expect(signIn.view()?.pending).toBe("Google");
+		const answer = signIn.pageReturned(tab, "?signin=code-1");
+		expect(of("signin.complete")).toEqual([
+			{ type: "signin.complete", code: "code-1" },
+		]);
+		// The page waits for the relay's answer.
+		let shown: unknown;
+		void answer.then((a) => {
+			shown = a;
+		});
+		await Bun.sleep(1);
+		expect(shown).toBeUndefined();
+		expect(closed).toEqual([]);
+		signIn.receive({
+			type: "signin.done",
+			provider: "google",
+			displayName: "ada@example.ch",
+			member: SELF,
+		});
+		expect(await answer).toEqual({ ok: true, text: SIGNED_IN_PAGE });
+		await Bun.sleep(1);
+		expect(closed).toEqual([{ id: tab, from: { tabId: 1, windowId: 3 } }]);
+		expect(signIn.view()?.account?.displayName).toBe("ada@example.ch");
+	});
+
+	test("a page in another tab, without a sign-in, or a second time changes nothing and says there is no sign-in to finish", async () => {
+		const { signIn, of, begin } = setup();
+		// No sign-in under way: a web page opened it with a code of its own.
+		expect(await signIn.pageReturned(5, "?signin=forged")).toEqual({
+			ok: false,
+			text: NO_SIGN_IN_HERE,
+		});
+		const tab = await begin();
+		// Another tab than the sign-in's.
+		expect(await signIn.pageReturned(tab + 1, "?signin=forged")).toEqual({
+			ok: false,
+			text: NO_SIGN_IN_HERE,
+		});
+		expect(of("signin.complete")).toEqual([]);
+		expect(signIn.view()?.pending).toBe("Google");
+		void signIn.pageReturned(tab, "?signin=code-1");
+		// Once: a reload, or a redirect again, is nothing.
+		expect(await signIn.pageReturned(tab, "?signin=code-2")).toEqual({
+			ok: false,
+			text: NO_SIGN_IN_HERE,
+		});
+		expect(of("signin.complete")).toEqual([
+			{ type: "signin.complete", code: "code-1" },
+		]);
+	});
+
+	test("an error in the page's address: the panel and the page say why, the tab stays open", async () => {
+		const { signIn, of, closed, begin } = setup();
+		const tab = await begin("microsoft");
+		const answer = await signIn.pageReturned(
+			tab,
+			"?signin_error=admin_approval",
+		);
+		expect(answer).toEqual({ ok: false, text: ADMIN_APPROVAL });
+		expect(signIn.view()?.problem).toBe(ADMIN_APPROVAL);
+		expect(signIn.view()?.pending).toBeUndefined();
+		expect(of("signin.complete")).toEqual([]);
+		expect(closed).toEqual([]);
+		// No code and no error: did not finish.
+		const again = await begin();
+		expect(await signIn.pageReturned(again, "")).toEqual({
+			ok: false,
+			text: "The sign-in did not finish. Try again.",
+		});
+	});
+
+	test("the relay refuses the code, or the connection goes, while the page waits: the page says why", async () => {
+		const { signIn, begin } = setup();
+		const tab = await begin();
+		const refused = signIn.pageReturned(tab, "?signin=code-1");
+		signIn.receive({
+			type: "signin.failed",
+			provider: "google",
+			reason: "group_full",
+		});
+		expect(await refused).toEqual({
+			ok: false,
+			text: failedText("group_full", "Google"),
+		});
+		const other = await begin();
+		const lost = signIn.pageReturned(other, "?signin=code-2");
+		signIn.disconnected();
+		expect(await lost).toEqual({
+			ok: false,
+			text: "The connection to the relay was lost during the sign-in. Sign in again.",
+		});
+	});
+
+	test("the tab closed before the relay sent it back: cancelled in the panel; closed after, the sign-in still finishes", async () => {
+		const { signIn, begin, closed } = setup();
+		const tab = await begin();
+		signIn.tabClosed(tab + 7);
+		expect(signIn.view()?.pending).toBe("Google");
+		signIn.tabClosed(tab);
+		expect(signIn.view()?.pending).toBeUndefined();
+		expect(signIn.view()?.problem).toBe(TAB_CLOSED);
+		expect(await signIn.pageReturned(tab, "?signin=late")).toEqual({
+			ok: false,
+			text: NO_SIGN_IN_HERE,
+		});
+		const second = await begin();
+		const answer = signIn.pageReturned(second, "?signin=code-1");
+		signIn.tabClosed(second);
+		expect(signIn.view()?.problem).toBeUndefined();
+		signIn.receive({
+			type: "signin.done",
+			provider: "google",
+			displayName: "ada@example.ch",
+			member: SELF,
+		});
+		await Bun.sleep(1);
+		expect(signIn.view()?.account?.displayName).toBe("ada@example.ch");
+		// Its page went with the tab, and there is no tab to close.
+		expect(closed).toEqual([]);
+		void answer;
+	});
+
+	test("a new sign-in replaces the one under way: its tab closes, and its page and its closing count for nothing", async () => {
+		const { signIn, of, begin, closed } = setup();
+		const first = await begin("google", "a");
+		const second = await begin("microsoft", "b");
+		expect(closed).toEqual([{ id: first }]);
+		// The old tab's closing does not cancel the new sign-in.
+		signIn.tabClosed(first);
+		expect(signIn.view()?.pending).toBe("Microsoft");
+		expect(await signIn.pageReturned(first, "?signin=old")).toEqual({
+			ok: false,
+			text: NO_SIGN_IN_HERE,
+		});
+		void signIn.pageReturned(second, "?signin=new");
+		expect(of("signin.complete")).toEqual([
+			{ type: "signin.complete", code: "new" },
+		]);
+	});
+
+	test("a tab that opens after its sign-in was replaced closes at once", async () => {
+		const sent: Record<string, unknown>[] = [];
+		const closed: SignInTab[] = [];
+		let open: (tab: SignInTab) => void = () => {};
+		const h: SignInHost = {
+			send: (m) => {
+				sent.push(m);
+				return true;
+			},
+			tabs: {
+				redirectUrl: () => PAGE,
+				open: () =>
+					new Promise<SignInTab>((resolve) => {
+						open = resolve;
+					}),
+				close: (tab) => void closed.push(tab),
+			},
+			label: async () => "Chrome on macOS",
+			relayOrigin: () => RELAY,
+			notify: () => {},
+			changed: () => {},
+			targetsChanged: () => {},
+			targetShown: () => {},
+			focusedHere: async () => false,
+		};
+		const signIn = new SignIn(memoryKv(), h);
+		signIn.receive({ type: "session", signIn: { providers: PROVIDERS } });
+		await signIn.start("google");
+		signIn.receive({
+			type: "signin.url",
+			provider: "google",
+			url: `${RELAY}/signin?flow=a`,
+		});
+		await signIn.start("google");
+		open({ id: 40 });
+		await Bun.sleep(1);
+		expect(closed).toEqual([{ id: 40 }]);
+		expect(await signIn.pageReturned(40, "?signin=x")).toEqual({
+			ok: false,
+			text: NO_SIGN_IN_HERE,
+		});
 	});
 });

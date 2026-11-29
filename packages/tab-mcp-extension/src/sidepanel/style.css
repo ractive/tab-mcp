@@ -561,6 +561,12 @@ main {
 	display: block;
 }
 
+/* The sign-in page (DEC-233): one sheet in a tab, not the panel's width. */
+main.signin-page {
+	max-width: 32rem;
+	margin: 10vh auto 0;
+}
+
 /* On paper: space, and a rule between them. */
 main > .card,
 .settings {

@@ -67,11 +67,23 @@ describe("manifest", () => {
 		expect(manifest["permissions"]).toEqual([
 			"activeTab",
 			"alarms",
-			"identity",
 			"notifications",
 			"scripting",
 			"sidePanel",
 			"storage",
+		]);
+		// The sign-in page alone, for the relay's redirect from any site, at
+		// its static address (DEC-233).
+		expect(manifest["web_accessible_resources"]).toEqual([
+			{
+				resources: ["signin.html"],
+				matches: [
+					"https://*/*",
+					"http://localhost/*",
+					"http://127.0.0.1/*",
+					"http://[::1]/*",
+				],
+			},
 		]);
 	});
 

@@ -67,10 +67,10 @@ interface Fake {
 	noWebmcp?: boolean;
 	/** The content script id the tab shows when probed ("doc-1", the page read, by default). */
 	shownDocument?: string;
-	/** `identity.launchWebAuthFlow`: the address the flow ends at (DEC-233). */
-	authFlow?: (url: string) => Promise<string | undefined>;
-	/** The URLs `launchWebAuthFlow` was opened at. */
-	authUrls?: string[];
+	/** The tabs `tabs.create` opened (a sign-in's, DEC-233): their URLs and ids. */
+	created?: { url: string; id: number; active?: boolean; windowId?: number }[];
+	/** A tab `tabs.create` opened: what its page does (the relay sending it back). */
+	onCreated?: (tabId: number, url: string) => void;
 	/** What `sidePanel.open` was asked to open. */
 	panelOpens?: unknown[];
 	/** The notifications cleared, by id. */
@@ -113,15 +113,6 @@ function fakeChrome(fake: Fake) {
 			getManifest: () => ({ version: "1.0.0" }),
 			getPlatformInfo: async () => ({ os: "mac" }),
 		},
-		identity: {
-			getRedirectURL: () => `https://${ID}.chromiumapp.org/`,
-			launchWebAuthFlow: async ({ url }: { url: string }) => {
-				fake.authUrls ??= [];
-				fake.authUrls.push(url);
-				if (fake.authFlow === undefined) throw new Error("no flow");
-				return fake.authFlow(url);
-			},
-		},
 		windows: {
 			WINDOW_ID_NONE: -1,
 			getLastFocused: async () => ({ id: 1, focused: fake.focused }),
@@ -136,6 +127,18 @@ function fakeChrome(fake: Fake) {
 				const all = [tab, ...(fake.moreTabs ?? [])];
 				const front = all.find((t) => t.id === fake.front);
 				return query?.active && front !== undefined ? [front] : all;
+			},
+			create: async (options: {
+				url: string;
+				active?: boolean;
+				windowId?: number;
+			}) => {
+				fake.created ??= [];
+				const id = 200 + fake.created.length;
+				fake.created.push({ ...options, id });
+				// Its page later: the relay and the provider first.
+				setTimeout(() => fake.onCreated?.(id, options.url), 1);
+				return { id, windowId: options.windowId ?? 1 };
 			},
 			get: async (id: number) => {
 				if (fake.closed?.has(id)) throw new Error(`No tab with id: ${id}.`);
@@ -1061,22 +1064,24 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
-	test("Sign in: the relay's URL in launchWebAuthFlow, the code back over the socket; signed in with its kind, kept only in the extension", async () => {
-		const { panel, receive, socket, kv, fake, stop } = await signedIn({
+	test("Sign in: the relay's URL in a tab, the code from the extension's page back over the socket; signed in with its kind, kept only in the extension; the tab closes", async () => {
+		const { c, panel, receive, socket, kv, fake, stop } = await signedIn({
 			providers: PROVIDERS,
 		});
 		expect(panel.state()?.signIn).toMatchObject({
 			providers: PROVIDERS,
 			connected: true,
 		});
-		fake.authFlow = async () =>
-			`https://${ID}.chromiumapp.org/?signin=completion-code`;
+		// The relay sends the tab back to the extension's page.
+		const pages: Promise<unknown>[] = [];
+		fake.onCreated = (id) =>
+			void pages.push(c.signInPage(id, "?signin=completion-code"));
 		receive({ type: "sign-in", provider: "microsoft" });
 		await until(() => socket.of("signin.start").length === 1, "the start");
 		expect(socket.of("signin.start")[0]).toEqual({
 			type: "signin.start",
 			provider: "microsoft",
-			redirectUrl: `https://${ID}.chromiumapp.org/`,
+			redirectUrl: `chrome-extension://${ID}/signin.html`,
 			label: "Chrome on macOS",
 		});
 		expect(panel.state()?.signIn?.pending).toBe("Microsoft");
@@ -1091,7 +1096,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			() => panel.state()?.signIn?.problem !== undefined,
 			"the refusal",
 		);
-		expect(fake.authUrls ?? []).toEqual([]);
+		expect(fake.created ?? []).toEqual([]);
 		receive({ type: "sign-in", provider: "microsoft" });
 		await until(() => socket.of("signin.start").length === 2, "again");
 		socket.deliver({
@@ -1101,7 +1106,10 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			expiresAt: "",
 		});
 		await until(() => socket.of("signin.complete").length === 1, "complete");
-		expect(fake.authUrls).toEqual([`${RELAY}/signin?flow=abc`]);
+		// A normal tab in front, in the window the user is in.
+		expect(fake.created).toEqual([
+			{ url: `${RELAY}/signin?flow=abc`, active: true, windowId: 1, id: 200 },
+		]);
 		expect(socket.of("signin.complete")[0]).toEqual({
 			type: "signin.complete",
 			code: "completion-code",
@@ -1130,6 +1138,22 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			],
 		});
 		expect(panel.state()?.signIn?.pending).toBeUndefined();
+		// The page said so, its tab closed, and the tab the user was in is in front.
+		expect(await pages[0]).toEqual({
+			ok: true,
+			text: "Signed in. You can close this tab.",
+		});
+		await until(
+			() => fake.calls.some((x) => x.startsWith("windows.update")),
+			"back",
+		);
+		expect(
+			fake.calls.filter((x) => /^(tabs|windows)\.(remove|update)/.test(x)),
+		).toEqual([
+			"tabs.remove [200]",
+			'tabs.update [1,{"active":true}]',
+			'windows.update [1,{"focused":true}]',
+		]);
 		expect(kv.data.get("signInAccount")).toEqual({
 			provider: "microsoft",
 			providerName: "Microsoft",
@@ -1141,12 +1165,12 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
-	test("a sign-in that comes back without a code: the reason in the panel's words; a Microsoft admin approval as such; a closed window", async () => {
-		const { panel, receive, socket, fake, stop } = await signedIn({
+	test("a sign-in that comes back without a code: the reason in the panel's words; a Microsoft admin approval as such; its tab closed", async () => {
+		const { c, panel, receive, socket, fake, stop } = await signedIn({
 			providers: PROVIDERS,
 		});
-		const back = async (address: string, provider = "microsoft") => {
-			fake.authFlow = async () => address;
+		const back = async (search: string, provider = "microsoft") => {
+			fake.onCreated = (id) => void c.signInPage(id, search);
 			const starts = socket.of("signin.start").length;
 			receive({ type: "sign-in", provider });
 			await until(() => socket.of("signin.start").length > starts, "start");
@@ -1164,29 +1188,27 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			);
 			return panel.state()?.signIn?.problem;
 		};
-		const redirect = `https://${ID}.chromiumapp.org/`;
-		expect(await back(`${redirect}?signin_error=provider_error`)).toBe(
+		expect(await back("?signin_error=provider_error")).toBe(
 			"Microsoft did not sign you in: cancelled or refused. With a work or school account, your organisation's administrator may have to approve tab-mcp relay first.",
 		);
 		expect(
 			await back(
-				`${redirect}?signin_error=provider_error&error_description=AADSTS90094%3A+Admin+consent+is+required`,
+				"?signin_error=provider_error&error_description=AADSTS90094%3A+Admin+consent+is+required",
 			),
 		).toBe(
 			"Your organisation's administrator has to approve tab-mcp relay first.",
 		);
-		expect(await back(`${redirect}?signin_error=admin_approval`)).toBe(
+		expect(await back("?signin_error=admin_approval")).toBe(
 			"Your organisation's administrator has to approve tab-mcp relay first.",
 		);
-		expect(
-			await back(`${redirect}?signin_error=provider_error`, "google"),
-		).toBe("Google did not sign you in: cancelled or refused.");
-		expect(await back(`${redirect}?signin_error=cancelled`)).toBe(
+		expect(await back("?signin_error=provider_error", "google")).toBe(
+			"Google did not sign you in: cancelled or refused.",
+		);
+		expect(await back("?signin_error=cancelled")).toBe(
 			"The sign-in was cancelled.",
 		);
-		fake.authFlow = async () => {
-			throw new Error("The user did not approve access.");
-		};
+		// The user closes the tab before the relay sent it back.
+		fake.onCreated = (id) => c.tabClosed(id);
 		receive({ type: "sign-in", provider: "google" });
 		await until(() => socket.of("signin.start").length === 6, "start");
 		socket.deliver({
@@ -1197,7 +1219,8 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		});
 		await until(
 			() =>
-				panel.state()?.signIn?.problem?.includes("window was closed") === true,
+				panel.state()?.signIn?.problem ===
+				"The sign-in tab was closed before the sign-in finished.",
 			"closed",
 		);
 		// The relay's own refusal, in the panel's words.
@@ -1519,10 +1542,10 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 	});
 
 	test("review 3: one signin.url per start; a malformed one or another provider's ends the sign-in with a reason", async () => {
-		const { panel, receive, socket, fake, stop } = await signedIn({
+		const { c, panel, receive, socket, fake, stop } = await signedIn({
 			providers: PROVIDERS,
 		});
-		fake.authFlow = async () => `https://${ID}.chromiumapp.org/?signin=code-1`;
+		fake.onCreated = (id) => void c.signInPage(id, "?signin=code-1");
 		const start = async (n: number) => {
 			receive({ type: "sign-in", provider: "google" });
 			await until(() => socket.of("signin.start").length === n, "start");
@@ -1549,7 +1572,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			});
 		await until(() => socket.of("signin.complete").length === 1, "complete");
 		await Bun.sleep(20);
-		expect(fake.authUrls).toEqual([`${RELAY}/signin?flow=b`]);
+		expect(fake.created?.map((t) => t.url)).toEqual([`${RELAY}/signin?flow=b`]);
 		expect(socket.of("signin.complete").length).toBe(1);
 		await stop();
 	});

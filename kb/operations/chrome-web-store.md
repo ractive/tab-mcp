@@ -342,8 +342,15 @@ registered, and opening pages in that tab.
 | `notifications` | Ask the user before a tool that is not read-only runs, or the tab goes to another site, while the side panel is not in front ("Allow once"; closing it declines). |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session` only: the id of the tab the user (or the AI app, with the user's setting) pinned as the one AI apps work in, for the current browser session. Nothing is stored in `storage.local` or `storage.sync`; every other setting is in the extension's IndexedDB. |
-| `identity` | `identity.launchWebAuthFlow` only, after the user clicks "Sign in with Google", "Microsoft" or "GitHub" in the side panel: the sign-in window at the tab-mcp relay, which signs the browser in with that account so that the user's browsers signed in with it form one group, and an AI app connects once for all of them (DEC-233). The window ends at the extension's own redirect address, from which it takes a one-time code back to the relay. Not `identity.email` or `getAuthToken`: the extension reads no Google account of the browser. |
 | `http://*/*`, `https://*/*` (optional) | Asked for only when the user clicks "Give access to all sites": read every http(s) tab's WebMCP tools without a click on the icon. Or only the relay's site, when the user turns on the "Fill in the code for me" switch (off by default): on the relay's pairing page, read the AI app's name and host and the request's id from the form and, after the user allows it (or, for an AI app's host the user chose "Always allow" for, with a notification instead of a question), fill in the extension's pairing code and submit the form. |
+
+**No `identity` permission** (DEC-233): the sign-in at the relay ("Sign in
+with Google", "Microsoft" or "GitHub" in the side panel) runs in a normal tab, which the
+extension opens and closes without the `tabs` permission. Its last page is the
+extension's own `signin.html`, the only web-accessible resource (for https sites and
+the loopback hosts a relay may use: the relay's redirect comes after the provider's
+pages, and Chrome checks the page that started the navigation), from which the extension takes a
+one-time code back to the relay; opened in any other tab, it does nothing.
 
 **Remote code:** No. All code is in the package. The extension lists and calls only the
 tools a page registered itself through the browser's WebMCP API; the relay connection
@@ -367,7 +374,7 @@ sends.
     after the user signs in at the relay (DEC-233): the account's e-mail address or user
     name, which the relay passes from the provider once and the extension keeps locally
     to show "Signed in as …"; the relay keeps only a hash of the provider's stable
-    account id. The sign-in's one-time code goes from the sign-in window back to the
+    account id. The sign-in's one-time code goes from the extension's sign-in page back to the
     relay. (Declared conservatively, the owner's choice in DEC-233: the name is not
     stored by the developer, the code is single-use.)
 - Not collected: health, financial, personal communications, location, user activity

@@ -420,8 +420,12 @@ did, by connecting the extension.
   build's key is kept out of the public repository, so nobody else can load an extension
   with the id the hosted relay allows; the Chrome Web Store keeps its own key.
 - **Signing in at the relay (DEC-233; the relay's side: DEC-231, DEC-232).** The
-  sign-in window (`identity.launchWebAuthFlow`) opens only an address of the relay in
-  use; the one-time code at its end goes back only over the extension's own connection.
+  sign-in's tab (a normal tab, not `identity.launchWebAuthFlow`) opens only an address of
+  the relay in use; the one-time code at its end comes to the extension's own
+  `signin.html` and goes back only over the extension's own connection, taken only from
+  the tab of a sign-in the extension started. The page is web accessible (https sites and loopback hosts), so such a site can
+  open it with a code of its own: from another tab, or with no sign-in under way, it
+  changes nothing.
   Signing in grants (the group's AI apps reach this browser from then on), so its
   buttons wait 750 ms after they came or moved (ES 5). A browser that joins the group is
   announced in every panel and with a notification, also one that joined while this
