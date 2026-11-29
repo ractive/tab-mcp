@@ -575,6 +575,8 @@ export class SignIn {
 		const was = this.active;
 		const signIn = parseSessionSignIn(m["signIn"]);
 		this.#connected = true;
+		// A new connection: a sign-in problem of the one before no longer applies.
+		this.#problem = undefined;
 		this.#providers = signIn?.providers;
 		this.#member = signIn?.member;
 		this.#group = undefined;
@@ -1061,7 +1063,14 @@ export class SignIn {
 	/** What the panel shows; `undefined` where the relay offers no sign-in. */
 	view(): SignInView | undefined {
 		const account = this.#account;
-		if (this.#providers === undefined && account === undefined)
+		// A problem or a notice is shown while not connected too: a sign-in
+		// the lost connection ended says so then, not at the next connect.
+		if (
+			this.#providers === undefined &&
+			account === undefined &&
+			this.#problem === undefined &&
+			this.#notice === undefined
+		)
 			return undefined;
 		const connected = this.#connected;
 		const group = connected ? this.group : undefined;

@@ -535,9 +535,15 @@ describe("the sign-in's tab (DEC-233)", () => {
 		const { signIn, of, begin } = setup();
 		const tab = await begin();
 		signIn.disconnected();
-		expect(signIn.view()).toBeUndefined();
+		// Said while not connected, not at the next connect.
+		expect(signIn.view()).toEqual({
+			providers: [],
+			connected: false,
+			problem: CONNECTION_LOST,
+		});
+		// A new connection: it no longer applies.
 		signIn.receive({ type: "session", signIn: { providers: PROVIDERS } });
-		expect(signIn.view()?.problem).toBe(CONNECTION_LOST);
+		expect(signIn.view()?.problem).toBeUndefined();
 		expect(signIn.view()?.pending).toBeUndefined();
 		expect(await signIn.pageReturned(tab, "?signin=code-1")).toEqual({
 			ok: false,

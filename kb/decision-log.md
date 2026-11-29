@@ -6485,6 +6485,22 @@ had not decided, marked (open) where the owner may want otherwise.
     held every click that checked the dialog's quiet, the pin's too, while the pin
     shows no wait for it. That wait now holds only the tools' switches; the dialog's
     quiet still holds them all.
+  - Review of the panel's changes (2026-11-29): "Disconnect all apps" asks first
+    whenever it disconnects something: an AI app of this browser's, or, signed in
+    (also with no AI app at all), this browser's place in the group, which it leaves
+    with the old secret; the note says so ("This signs this browser out of the group
+    of your browsers: …"). With "Your browsers" above "AI apps work in", its changes
+    of height (a browser joined, a notice, a rename) move the tools' switches: they
+    wait when their list moved with the same tab shown, looked at after every state
+    and after the panel's own changes (an armed button, a rename, "+ Connect another
+    AI app"), as the pin and "Pin this tab instead" do for their places (looked at
+    then too). "Sign out" acts on one click and sits under the members: it waits
+    after it came or moved. The two-click buttons (Remove, Disconnect) keep their
+    armed state by browser or app, not by row: a row that takes an armed one's place
+    is not armed. A sign-in's problem that cannot be shown by the buttons (not
+    connected, or "Connect your AI app" closed) shows in "Your browsers", which shows
+    for it; the worker says it while not connected too, and forgets it at the next
+    connection.
   - "AI apps work in": the browser is said in the line under the title (above); the
     note at the card's end says only what that line does not: nothing pinned, "Pin it
     with the icon before the title to keep AI apps in this tab."; pinned, "Until you

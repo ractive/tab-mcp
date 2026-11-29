@@ -17,6 +17,7 @@ import {
 	CONFIRM_DELAY_MS,
 	cardView,
 	confirms,
+	disconnectAllNote,
 	ICON_AFTER,
 	introText,
 	noAccessText,
@@ -120,6 +121,28 @@ describe("the AI access card", () => {
 			cardView({ ...base, status: "on", grants: [claude], signIn }, false)
 				.stateText,
 		).toBe("Connected · Claude, ChatGPT");
+	});
+
+	test("Disconnect all apps asks first whenever it disconnects something: this browser's AI apps, or its sign-in (DEC-233)", () => {
+		const signedIn = {
+			providers: [],
+			connected: true,
+			account: { providerName: "Google", displayName: "ada@example.ch" },
+			members: [],
+		} satisfies PanelState["signIn"];
+		expect(disconnectAllNote(base)).toBe("");
+		expect(disconnectAllNote({ ...base, grants: [claude] })).toBe(
+			"This disconnects every AI app connected to this browser; each has to connect again with a new code. Click again to do it.",
+		);
+		// Signed in with no AI app at all: a click still signs it out.
+		expect(disconnectAllNote({ ...base, signIn: signedIn })).toBe(
+			"This signs this browser out of the group of your browsers: the AI apps connected to all of them no longer reach it. Click again to do it.",
+		);
+		expect(
+			disconnectAllNote({ ...base, grants: [claude], signIn: signedIn }),
+		).toBe(
+			"This disconnects every AI app connected to this browser; each has to connect again with a new code. It also signs this browser out of the group of your browsers: the AI apps connected to all of them no longer reach it. Click again to do it.",
+		);
 	});
 
 	test("the first look says what the extension does and names the relay (EQ 7)", () => {

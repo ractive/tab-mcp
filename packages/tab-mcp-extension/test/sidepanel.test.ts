@@ -1260,6 +1260,42 @@ describe("the Firefox build's panel", () => {
 	});
 });
 
+describe("Disconnect all apps (DEC-233)", () => {
+	test("asks first with only AI apps of the group, and says this browser leaves the group", async () => {
+		const panel = await openPanel();
+		panel.show({
+			...stateWith([]),
+			status: "on",
+			grants: [],
+			signIn: {
+				providers: [],
+				connected: true,
+				account: { providerName: "Google", displayName: "ada@example.ch" },
+				members: [
+					{
+						id: "m_self000000000000",
+						label: "Chrome on macOS",
+						online: true,
+						self: true,
+					},
+				],
+				grants: [{ grantId: "g_group", name: "ChatGPT", host: "chatgpt.com" }],
+			},
+		});
+		// Connected through the group: "Connect your AI app" opens by its link.
+		panel.$<HTMLButtonElement>("#add-app")?.click();
+		panel.take();
+		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
+		expect(panel.take()).toEqual([]);
+		expect(panel.$("#disconnect-all-note")?.hidden).toBe(false);
+		expect(panel.$("#disconnect-all-note")?.textContent).toBe(
+			"This signs this browser out of the group of your browsers: the AI apps connected to all of them no longer reach it. Click again to do it.",
+		);
+		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
+		expect(panel.take()).toEqual([{ type: "disconnect-all" }]);
+	});
+});
+
 describe("Copy in the pairing box", () => {
 	test("Copied is said by the button, the status line unseen; a refused Copy shows its hint, then hides it again", async () => {
 		const panel = await openPanel();
@@ -1407,21 +1443,37 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		);
 		expect(panel.$("#sign-in-pending")?.getAttribute("role")).toBe("status");
 		// The buttons came back: they wait again.
+		const admin =
+			"Your organisation's administrator has to approve tab-mcp relay first.";
+		const failed = withSignIn({ providers, connected: true, problem: admin });
+		// With "Connect your AI app" open: by the buttons, not in Your browsers.
+		panel.show({ ...failed, status: "waiting", grants: [], pairing: true });
+		expect(disabled(microsoft())).toBe("true");
+		expect(panel.$("#pairing")?.hidden).toBe(false);
+		expect(panel.$("#account")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-problem")?.textContent).toBe(admin);
+		expect(panel.$("#sign-in-problem")?.getAttribute("role")).toBe("alert");
+		// Where the buttons cannot be seen ("Connect your AI app" closed, or
+		// not connected): in Your browsers, which shows for it.
+		panel.show(failed);
+		expect(panel.$("#pairing")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-problem")?.hidden).toBe(true);
+		expect(panel.$("#account")?.hidden).toBe(false);
+		expect(panel.$("#account-problem")?.textContent).toBe(admin);
+		expect(panel.$("#signed-in")?.hidden).toBe(true);
+		expect(panel.$("#account-off")?.hidden).toBe(true);
 		panel.show(
 			withSignIn({
-				providers,
-				connected: true,
+				providers: [],
+				connected: false,
 				problem:
-					"Your organisation's administrator has to approve tab-mcp relay first.",
+					"The connection to the relay was lost during the sign-in. Sign in again.",
 			}),
 		);
-		expect(disabled(microsoft())).toBe("true");
-		// By the buttons, not in Your browsers.
-		expect(panel.$("#account-problem")?.hidden).toBe(true);
-		expect(panel.$("#sign-in-problem")?.textContent).toBe(
-			"Your organisation's administrator has to approve tab-mcp relay first.",
+		expect(panel.$("#account")?.hidden).toBe(false);
+		expect(panel.$("#account-problem")?.textContent).toContain(
+			"The connection to the relay was lost",
 		);
-		expect(panel.$("#sign-in-problem")?.getAttribute("role")).toBe("alert");
 	});
 
 	test("an AI app connected by code: the sign-in is behind + Connect another AI app; Your browsers shows only signed in or with a notice", async () => {
@@ -1495,6 +1547,12 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		);
 		expect(panel.$("#members b")).toBeNull();
 		panel.take();
+		// It came: it waits a moment, as the buttons that act on one click do.
+		expect(disabled(panel.$("#sign-out"))).toBe("true");
+		panel.$<HTMLButtonElement>("#sign-out")?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(panel.$("#sign-out"))).toBeNull();
 		panel.$<HTMLButtonElement>("#sign-out")?.click();
 		expect(panel.take()).toEqual([{ type: "sign-out" }]);
 	});
@@ -1692,6 +1750,68 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#pin-state")?.textContent).toBe(
 			"Follows the tab in front, in Chrome · work.",
 		);
+	});
+
+	test("the tools' switches wait when their list moved under the pointer with the same tab (a browser joined above them); a switch's own click does not move it", async () => {
+		const panel = await openPanel();
+		// happy-dom lays nothing out: the list's place is given.
+		let top = 400;
+		const list = panel.$("#tools");
+		if (list === null) throw new Error("no tool list");
+		Object.defineProperty(list, "offsetTop", { get: () => top });
+		const tools = [tool("place_order")];
+		const state = { ...signedIn(), tab: stateWith(tools).tab } as PanelState;
+		panel.show(state);
+		panel.later(WAIT_MS);
+		const toggle = () => panel.$<HTMLInputElement>(switchOf("place_order"));
+		expect(disabled(toggle())).toBeNull();
+		// The same state again, nothing moved: no wait.
+		panel.show(state);
+		expect(disabled(toggle())).toBeNull();
+		// A browser joined: the notice above pushes the list down.
+		top = 470;
+		panel.show({
+			...state,
+			signIn: { ...signedIn().signIn, notice: "“Firefox on Linux” joined." },
+		} as PanelState);
+		expect(disabled(toggle())).toBe("true");
+		panel.take();
+		toggle()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(toggle())).toBeNull();
+		toggle()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "set-allowed", origin: SITE, name: "place_order", on: true },
+		]);
+	});
+
+	test("an armed Remove stays with its browser when the list changes, and a new row is not armed", async () => {
+		const panel = await openPanel();
+		panel.show(signedIn());
+		panel.later(WAIT_MS);
+		const remove = (id: string) =>
+			panel.$<HTMLButtonElement>(`button[data-remove="${id}"]`);
+		remove(OTHER)?.click();
+		expect(remove(OTHER)?.textContent).toBe("Remove? Click again");
+		const NEW = "m_new0000000000000";
+		const base = signedIn();
+		panel.show({
+			...base,
+			signIn: {
+				...base.signIn,
+				members: [
+					{ id: NEW, label: "Edge on Windows", online: true, self: false },
+					...(base.signIn?.members ?? []),
+				],
+			},
+		} as PanelState);
+		expect(remove(NEW)?.textContent).toBe("Remove");
+		expect(remove(OTHER)?.textContent).toBe("Remove? Click again");
+		panel.take();
+		// A click on the row that took the armed one's place arms it, no more.
+		remove(NEW)?.click();
+		expect(panel.take()).toEqual([]);
 	});
 
 	test("Firefox: the card speaks of no other browser than the ones it lists", async () => {

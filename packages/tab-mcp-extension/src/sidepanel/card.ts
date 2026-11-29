@@ -79,6 +79,31 @@ export function cardView(state: PanelState, adding: boolean): CardView {
 	};
 }
 
+/**
+ * What "Disconnect all apps" asks before it acts, "" when it acts at once:
+ * it replaces this browser's secret, so every AI app connected to it has to
+ * connect again, and, signed in (DEC-233), this browser leaves the group of
+ * its account, which the AI apps connected to all of them reached it through.
+ */
+export function disconnectAllNote(state: PanelState): string {
+	const own = state.grants.length > 0;
+	const signIn = state.signIn;
+	const signedIn =
+		signIn !== undefined &&
+		(signIn.members !== undefined || signIn.account !== undefined);
+	if (!own && !signedIn && (signIn?.grants?.length ?? 0) === 0) return "";
+	const parts = [
+		own
+			? "This disconnects every AI app connected to this browser; each has to connect again with a new code."
+			: "",
+		signedIn
+			? `${own ? "It also signs" : "This signs"} this browser out of the group of your browsers: the AI apps connected to all of them no longer reach it.`
+			: "",
+		"Click again to do it.",
+	];
+	return parts.filter((p) => p !== "").join(" ");
+}
+
 /** What the extension does, with the relay's host, for a first look (EQ 7). */
 export function introText(relay: string): string {
 	let host = relay;

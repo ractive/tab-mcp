@@ -32,6 +32,7 @@ import {
 	alwaysAllowNote,
 	cardView,
 	confirms,
+	disconnectAllNote,
 	ICON_AFTER,
 	introText,
 	libraryNotes,
@@ -373,9 +374,16 @@ function showConnection(s: PanelState): void {
 	// As the relay sends it (`XXXX-XXXX`, DEC-196): grouped already.
 	setText($("code"), code ?? CODE_PLACEHOLDER);
 	($("copy-code") as HTMLButtonElement).disabled = code === undefined;
-	if (s.grants.length === 0) disconnectAllArmed = false;
+	// It asks first whenever it disconnects something: an AI app of this
+	// browser's, or one of the group's through this browser's sign-in.
+	const note = disconnectAllNote(s);
+	if (note === "") disconnectAllArmed = false;
+	setText($("disconnect-all-note"), note);
 	$("disconnect-all-note").hidden = !disconnectAllArmed;
 	$("disconnect-all").toggleAttribute("data-armed", disconnectAllArmed);
+	// Drawn outside a state (an armed Disconnect, "+ Connect another AI app"):
+	// what is below may have moved.
+	checkPositions();
 }
 
 // --- Questions ---
@@ -906,7 +914,12 @@ const account = accountPanel(
 		signOut: $("sign-out"),
 	},
 	(command) => send(command),
-	{ quiet, waitMs: ALLOW_DELAY_MS },
+	{
+		quiet,
+		waitMs: ALLOW_DELAY_MS,
+		pairingShown: () => !$("pairing").hidden,
+		resized: () => checkPositions(),
+	},
 );
 
 /** The "Fill in the code for me" switch under "Connect your AI app" (DEC-203, DEC-210). */
@@ -935,14 +948,57 @@ function show(s: PanelState): void {
 	const relayChanged = state?.relay !== s.relay;
 	state = s;
 	if (relayChanged) ($("relay") as HTMLInputElement).value = s.relay;
-	showConnection(s);
-	showCallCount();
-	showFillNotice(s);
-	fill.show(s);
-	account.show(s);
-	showQuestions(s.questions, s.expired);
-	showTab(s);
-	showTarget(s);
+	showing = true;
+	try {
+		showConnection(s);
+		showCallCount();
+		showFillNotice(s);
+		fill.show(s);
+		account.show(s);
+		showQuestions(s.questions, s.expired);
+		showTab(s);
+		showTarget(s);
+	} finally {
+		showing = false;
+	}
+	checkPositions();
+}
+
+/** A state is being drawn: what moved is looked at once it is all drawn. */
+let showing = false;
+/** Where the tool list was: the tab shown, the list's and its head's places. */
+let toolsAt: { tab: number | undefined; at: string } | undefined;
+
+/**
+ * What moved under the pointer, after a state or a change of the panel's
+ * own (an armed button's longer label, a rename's field, "Your browsers"
+ * above the card): the tools' switches wait when their list moved with the
+ * same tab shown (the cards above it change height by themselves: a browser
+ * joined, a notice came), as the pin and "Pin this tab instead" do for
+ * their own places (`showTarget`). A list that came, or the tab's other
+ * list, waits in `showTab`; a switch's own click moves nothing.
+ */
+function checkPositions(): void {
+	if (showing || state === undefined) return;
+	showTarget(state);
+	const list = $("tools");
+	const now =
+		list.children.length === 0
+			? undefined
+			: {
+					tab: shownTab,
+					at: JSON.stringify([list.offsetTop, $("tools-head").offsetTop]),
+				};
+	if (
+		now !== undefined &&
+		toolsAt !== undefined &&
+		now.tab === toolsAt.tab &&
+		now.at !== toolsAt.at
+	) {
+		movedUntil = Date.now() + ALLOW_DELAY_MS;
+		arm();
+	}
+	toolsAt = now;
 }
 
 // --- Controls ---
@@ -1039,10 +1095,15 @@ $("add-app").addEventListener("click", () => addApp(true));
 $("pair-done").addEventListener("click", () => addApp(false));
 
 $("disconnect-all").addEventListener("click", () => {
-	if ((state?.grants.length ?? 0) > 0 && !disconnectAllArmed) {
+	if (
+		state !== undefined &&
+		disconnectAllNote(state) !== "" &&
+		!disconnectAllArmed
+	) {
 		disconnectAllArmed = true;
 		$("disconnect-all-note").hidden = false;
 		$("disconnect-all").toggleAttribute("data-armed", true);
+		checkPositions();
 		return;
 	}
 	disconnectAllArmed = false;

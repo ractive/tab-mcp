@@ -85,7 +85,14 @@ const ARMED_MS = 4000;
 export function accountPanel(
 	el: AccountElements,
 	send: (command: PanelCommand) => void,
-	options: { quiet: () => boolean; waitMs: number },
+	options: {
+		quiet: () => boolean;
+		waitMs: number;
+		/** "Connect your AI app" is open: the sign-in's buttons, and its problem by them, can be seen. */
+		pairingShown: () => boolean;
+		/** Something here changed its height outside a state (an armed button, a rename): the panel checks what moved. */
+		resized?: () => void;
+	},
 ) {
 	let view: SignInView | undefined;
 	/** Until when the sign-in buttons take no click: they came or moved. */
@@ -108,17 +115,17 @@ export function accountPanel(
 				at: Date.now(),
 				timer: setTimeout(() => {
 					armed.delete(key);
-					draw();
+					redraw();
 				}, ARMED_MS),
 			});
-			draw();
+			redraw();
 			return false;
 		}
 		// The second click of a double click confirms nothing.
 		if (!confirms(was.at, Date.now())) return false;
 		clearTimeout(was.timer);
 		armed.delete(key);
-		draw();
+		redraw();
 		return true;
 	}
 
@@ -176,7 +183,7 @@ export function accountPanel(
 			save.textContent = "Save";
 			const cancel = button("Cancel", {}, () => {
 				renaming = undefined;
-				draw();
+				redraw();
 			});
 			form.append(input, save, cancel);
 			form.addEventListener("submit", (event) => {
@@ -185,7 +192,7 @@ export function accountPanel(
 				if (label !== "" && label !== member.label)
 					send({ type: "rename-member", member: member.id, label });
 				renaming = undefined;
-				draw();
+				redraw();
 			});
 			li.append(form);
 			if (focusRename) {
@@ -221,7 +228,7 @@ export function accountPanel(
 				button("Rename", { rename: member.id }, () => {
 					renaming = member.id;
 					focusRename = true;
-					draw();
+					redraw();
 				}),
 			);
 			if (!member.self) {
@@ -243,18 +250,36 @@ export function accountPanel(
 		return li;
 	}
 
+	/** Drawn again outside a state (an armed button, a rename): the panel checks what moved. */
+	function redraw(): void {
+		draw();
+		options.resized?.();
+	}
+
+	/** Until when "Sign out" takes no click: it came or moved (a member came or went above it). */
+	let signOutUntil = 0;
+	let signOutAt = "";
+
 	/** Draw `view` again: after a state, a click that armed something, a rename. */
 	function draw(): void {
 		const v = view;
 		const signedIn =
 			v !== undefined && (v.members !== undefined || v.account !== undefined);
-		// "Your browsers": only signed in, or with a notice (removed, expired).
-		el.card.hidden = v === undefined || (!signedIn && v.notice === undefined);
 		// The two ways in, while connected to a relay that offers sign-in.
 		const way =
 			v !== undefined &&
 			v.connected &&
 			(v.providers.length > 0 || signedIn || v.pending !== undefined);
+		// A sign-in's problem by its buttons where they can be seen; else
+		// (not connected, "Connect your AI app" closed) in "Your browsers".
+		const problemByButtons =
+			v?.problem !== undefined && !signedIn && way && options.pairingShown();
+		const problemInCard = v?.problem !== undefined && !problemByButtons;
+		// "Your browsers": only signed in, with a notice (removed, expired),
+		// or with a problem that cannot be shown by the buttons.
+		el.card.hidden =
+			v === undefined ||
+			(!signedIn && v.notice === undefined && !problemInCard);
 		el.way.hidden = !way;
 		setText(el.codeIntro, way ? CODE_INTRO.way : CODE_INTRO.alone);
 		const group = pairingGroupText(v);
@@ -284,13 +309,10 @@ export function accountPanel(
 		setText(el.signedIn, signedIn ? signedInText(v) : "");
 		el.noticeBox.hidden = v.notice === undefined;
 		setText(el.notice, v.notice ?? "");
-		// A sign-in's problem by its buttons; the group's in its card.
-		const problemHere = v.problem !== undefined && signedIn;
-		el.problem.hidden = !problemHere;
-		setText(el.problem, problemHere ? (v.problem ?? "") : "");
-		const signInProblem = v.problem !== undefined && !signedIn;
-		el.signInProblem.hidden = !signInProblem;
-		setText(el.signInProblem, signInProblem ? (v.problem ?? "") : "");
+		el.problem.hidden = !problemInCard;
+		setText(el.problem, problemInCard ? (v.problem ?? "") : "");
+		el.signInProblem.hidden = !problemByButtons;
+		setText(el.signInProblem, problemByButtons ? (v.problem ?? "") : "");
 		// The rows are made anew: a keyboard user's focus goes back to the
 		// same button of the same row.
 		const focused =
@@ -336,8 +358,17 @@ export function accountPanel(
 					? "Removing a browser signs it out: AI apps connected to all your browsers no longer reach it. It can sign in again, which is announced here."
 					: `Every browser signed in with this account, up to ${v.maxMembers ?? 16}. Rename gives one a name you know it by.`,
 		);
-		el.off.hidden = v.connected;
+		el.off.hidden = v.connected || !signedIn;
 		el.signOut.hidden = !v.connected || v.members === undefined;
+		// One click signs out: after it came or moved under the pointer (a
+		// browser joined or left above it, the notice came or went), it waits
+		// as the other buttons that act at once (ES 5).
+		const signOutIs = JSON.stringify([el.signOut.hidden, el.signOut.offsetTop]);
+		if (signOutIs !== signOutAt) {
+			signOutAt = signOutIs;
+			if (!el.signOut.hidden) signOutUntil = Date.now() + options.waitMs;
+		}
+		setAvailable(el.signOut, Date.now() >= signOutUntil);
 		if (focused !== undefined) {
 			const [key, value] = focused;
 			const attribute = `data-${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
@@ -352,7 +383,10 @@ export function accountPanel(
 	el.noticeOk.addEventListener("click", () =>
 		send({ type: "dismiss-sign-in-notice" }),
 	);
-	el.signOut.addEventListener("click", () => send({ type: "sign-out" }));
+	el.signOut.addEventListener("click", () => {
+		if (isUnavailable(el.signOut) || options.quiet()) return;
+		send({ type: "sign-out" });
+	});
 
 	return {
 		show(s: PanelState): void {
@@ -372,8 +406,9 @@ export function accountPanel(
 		arm(now: number, movedUntil: number): void {
 			for (const b of el.signIn.querySelectorAll<HTMLElement>("button"))
 				setAvailable(b, now >= Math.max(movedUntil, until));
+			setAvailable(el.signOut, now >= signOutUntil);
 		},
 		/** Until when the buttons wait (the panel's timer looks again till then). */
-		until: () => until,
+		until: () => Math.max(until, signOutUntil),
 	};
 }
