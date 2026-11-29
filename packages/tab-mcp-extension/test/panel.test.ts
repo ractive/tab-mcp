@@ -513,7 +513,9 @@ describe("the tab card's texts", () => {
 				"This page offers no WebMCP tools.",
 			);
 			// The chat in a tab of this profile (EQ 2).
-			expect(text("pairing")).toContain("outside this Chrome profile");
+			expect(text("pairing")).toContain(
+				"If you chat in a tab of this Chrome, that chat is the tab in front, and the AI app sees its own chat instead of your page. Or pin the tab it should work in.",
+			);
 			// The look (DEC-160, DEC-161): the main actions are ink ("strong"),
 			// none is "primary" (amber in Overmark); nothing is in a tooltip
 			// alone; the line for the "Always allow" switches is there to be filled.

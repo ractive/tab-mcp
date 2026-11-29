@@ -270,8 +270,9 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   the relay. While no AI app is connected, a line under the heading says what the
   extension does and names the relay. With no AI app connected yet ("On · no AI app
   connected yet"), the panel shows "Connect your AI app": the address for your AI app and a pairing
-  code at once, with a note to use the AI app outside this Chrome profile (a chat in a
-  tab of the same profile becomes the tab in front while you type in it). The address
+  code at once, with a note to open the AI app somewhere else (a chat in a tab of the
+  same profile is the tab in front while you type in it, so the AI app would see its
+  own chat), or to pin the tab it should work in. The address
   is `<relay>/s/tab-mcp-extension/mcp`, the same for everyone who has the extension;
   the code (8 letters, `XXXX-XXXX`) pairs the AI app with this installation.
   "How do I add it?" under the address says how to add it in Claude, ChatGPT, Claude Code

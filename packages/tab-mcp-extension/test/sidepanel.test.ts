@@ -1407,7 +1407,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Sign in for all your browsers",
 		);
 		expect(panel.$("#sign-in-intro")?.textContent).toBe(
-			"Optional. An AI app you connect then reaches every browser signed in with the same account, without a code.",
+			"Optional. Sign in with the same account in each of your browsers. Your AI app then connects once and works in all of them, without a code.",
 		);
 		expect(panel.$("#code-intro")?.textContent).toBe(
 			"When your AI app opens the sign-in page, type this code there:",

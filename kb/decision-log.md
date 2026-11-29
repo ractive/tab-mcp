@@ -6449,8 +6449,8 @@ had not decided, marked (open) where the owner may want otherwise.
   app's sign-in page:", the code, the fill-in switch). Changed the same day (owner, 2026-11-29: "Either
   you want to log in or you want to connect manually, but this is now a complete mix
   and match"): the ways are kept apart. Signed out, the sign-in is a box of its own,
-  "Sign in for all your browsers" ("Optional. An AI app you connect then reaches every
-  browser signed in with the same account, without a code.", the buttons, the line
+  "Sign in for all your browsers" ("Optional. Sign in with the same account in each of your browsers. Your AI
+  app then connects once and works in all of them, without a code.", the buttons, the line
   while it runs, its problem), before "Connect your AI app", which shows the code as
   without sign-in; the box shows only with "Connect your AI app". Signed in, the box
   is gone and "Connect your AI app" shows "On your AI app's sign-in page, choose
