@@ -1005,6 +1005,90 @@ button.copy {
 	margin: 0 0 var(--s1);
 }
 
+/*
+ * Where AI apps work (DEC-230). The card's title with the pin button before
+ * it, on one line; the button is an icon of fixed size, so pinning moves
+ * nothing below. The card's last part, under a rule, so that its changes
+ * move nothing that allows something: what the button does, and with a tab
+ * pinned the tab the user is on, with "Pin this tab instead".
+ */
+.tab-line {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--s2);
+}
+
+.tab-line .tab-title {
+	min-width: 0;
+	padding-top: 3px;
+	overflow-wrap: anywhere;
+}
+
+/* The pinned tab's title, while another tab is in front: it goes there. */
+button.tab-title-link {
+	min-height: 0;
+	font-weight: 600;
+}
+
+.target {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--s2);
+	margin-top: var(--s3);
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
+}
+
+.front-other {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--s2);
+}
+
+.front-line {
+	overflow-wrap: anywhere;
+}
+
+/*
+ * The pin toggle: an icon in the text's colour, a crossed-out pin while
+ * nothing is pinned and a filled pin while the tab is (owner, 2026-11-29),
+ * so the state is never a colour alone; the line under the title says it in
+ * words. The stroke through the pin cuts a gap into it (the mask), as the
+ * common "no pin" icon does.
+ */
+button.pin {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	min-height: 26px;
+	padding: 0;
+}
+
+.pin-icon {
+	flex: none;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+button.pin[aria-pressed="false"] .pin-shape {
+	mask: url(#pin-cut);
+}
+
+button.pin[aria-pressed="true"] .pin-head {
+	fill: currentColor;
+}
+
+button.pin[aria-pressed="true"] .pin-slash {
+	display: none;
+}
+
 /* Host access: what it is, then its button. */
 .host-access {
 	display: flex;

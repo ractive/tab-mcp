@@ -53,6 +53,7 @@ import {
 	updateCountdowns,
 } from "./question.ts";
 import { copyText, SELECTED, setupSteps } from "./setup.ts";
+import { cardSubject, targetShown } from "./target.ts";
 
 /** How long the panel must be visible and focused before Allow counts. */
 const ALLOW_DELAY_MS = 750;
@@ -77,7 +78,8 @@ function setText(element: HTMLElement, text: string): void {
  * own in it. Only when it changes, as `setText`: the line is a live region.
  */
 function setAccessText(element: HTMLElement, text: string): void {
-	const at = text.indexOf(ICON_AFTER);
+	// Also inside a sentence ("… and click the tab-mcp icon there …").
+	const at = text.toLowerCase().indexOf(ICON_AFTER.toLowerCase());
 	if (at < 0) {
 		setText(element, text);
 		return;
@@ -559,13 +561,19 @@ function arm(): void {
 		"input.always-allow, #allow-tools",
 	))
 		setAvailable(control, now >= movedUntil);
+	setAvailable($("pin"), pinPossible && now >= Math.max(movedUntil, pinUntil));
+	setAvailable($("pin-instead"), now >= Math.max(movedUntil, insteadUntil));
 	// The quiet after the dialog, for the end-to-end tests: no look.
 	document.body.toggleAttribute("data-quiet", now < quietUntil);
 }
 
 setInterval(() => {
 	const now = Date.now();
-	if (cards.size > 0 || now < Math.max(movedUntil, quietUntil) + 200) arm();
+	if (
+		cards.size > 0 ||
+		now < Math.max(movedUntil, quietUntil, pinUntil, insteadUntil) + 200
+	)
+		arm();
 }, 100);
 for (const type of ["focus", "blur", "visibilitychange"])
 	window.addEventListener(type, arm);
@@ -576,7 +584,7 @@ function sendVisible(): void {
 }
 document.addEventListener("visibilitychange", sendVisible);
 
-// --- The tab in front ---
+// --- The tab AI apps work in ---
 
 function badge(text: string, kind = ""): HTMLElement {
 	const span = document.createElement("span");
@@ -661,12 +669,28 @@ function toolItem(
 function showTab(s: PanelState): void {
 	$("host-access").hidden = s.allSites;
 	$("allowed-all").hidden = !s.allSites;
+	// The tab AI apps work in (DEC-230): the pinned tab, else the tab in front.
 	const tab = s.tab;
-	setText($("tab-title"), tab?.title ?? "–");
+	const shown = targetShown(tab, s.target);
+	// The pinned tab while another is in front: its title goes there.
+	setText($("tab-title-text"), shown.goPinned ? "" : shown.title);
+	$("tab-title-text").hidden = shown.goPinned;
+	setText($("go-pinned"), shown.goPinned ? shown.title : "");
+	$("go-pinned").hidden = !shown.goPinned;
+	// What the notices call the tab: "This page", or "The pinned tab" while
+	// it is not the one in front (`cardSubject`, the one place).
+	const subject = cardSubject(s.target);
+	for (const part of document.querySelectorAll<HTMLElement>(
+		"#tab-card [data-subject]",
+	))
+		setText(
+			part,
+			part.dataset["subject"] === "start" ? subject.Subject : subject.subject,
+		);
 	setText($("tab-host"), tab?.host ?? "");
 	const count = tab?.webmcp?.tools ?? 0;
 	$("tab-badges").replaceChildren(
-		...(tab === undefined
+		...(tab === undefined || tab.closed
 			? []
 			: tab.webmcp === undefined
 				? [badge("Not readable")]
@@ -679,12 +703,12 @@ function showTab(s: PanelState): void {
 	setAccessText(
 		$("tab-access"),
 		tab?.noAccess !== undefined
-			? noAccessText(tab.noAccess, s.allSites)
+			? noAccessText(tab.noAccess, s.allSites, subject.pinnedElsewhere)
 			: (tab?.access ?? ""),
 	);
 	// A page with the client library (DEC-207): one quiet line, and one
 	// that says so when an app is connected to it both ways.
-	const library = libraryNotes(tab, s.grants);
+	const library = libraryNotes(tab, s.grants, subject.subject);
 	$("tab-library").hidden = !library.builtIn;
 	setText($("tab-both"), library.both ?? "");
 	$("tab-both").hidden = library.both === undefined;
@@ -743,6 +767,66 @@ function showTab(s: PanelState): void {
 			?.focus();
 }
 
+// --- Where AI apps work (DEC-230) ---
+
+/**
+ * Until when "Pin" takes no click: after the tab it would pin changed (the
+ * user switched tabs, or another tab was unpinned) or the button moved (the
+ * card above it changed), a click meant for what was there must not pin
+ * this tab (ES 5). Not when the user's own click turned it, "Pin" to
+ * "Unpin" and back on the same tab: that would flicker. Waiting, it has
+ * the unavailable look.
+ */
+let pinUntil = 0;
+/** The tab "Pin" would pin or the pinned tab, whether it can act, and where it sat. */
+let pinAt = "";
+/** "Pin this tab" can pin the tab shown, or "Unpin" can unpin. */
+let pinPossible = false;
+/** The same for "Pin this tab instead": it waits after it came, the tab or the pin changed. */
+let insteadUntil = 0;
+let insteadAt = "";
+
+function showTarget(s: PanelState): void {
+	const shown = targetShown(s.tab, s.target);
+	setText($("pin-note"), shown.note);
+	$("front-other").hidden = shown.frontLine === undefined;
+	setText($("front-line"), shown.frontLine ?? "");
+	const pin = $("pin");
+	pin.setAttribute("aria-pressed", String(shown.pinned));
+	// Named for what a click does (owner, 2026-11-28); the line under the
+	// title says the state, so nothing is in the tooltip alone.
+	if (pin.getAttribute("aria-label") !== shown.pinLabel) {
+		pin.setAttribute("aria-label", shown.pinLabel);
+		pin.title = shown.pinLabel;
+	}
+	setText($("pin-state"), shown.stateLine);
+	pinPossible = shown.pinned || shown.canPin;
+	const now = Date.now();
+	const at = JSON.stringify([
+		s.target?.pinned?.tabId ?? s.tab?.tabId,
+		pinPossible,
+		pin.offsetTop,
+	]);
+	if (at !== pinAt) {
+		pinAt = at;
+		if (shown.canPin) pinUntil = now + ALLOW_DELAY_MS;
+	}
+	setAvailable(pin, pinPossible && now >= Math.max(movedUntil, pinUntil));
+	const instead = $("pin-instead");
+	instead.hidden = !shown.instead;
+	const insteadIs = JSON.stringify([
+		shown.instead,
+		s.target?.pinned?.tabId,
+		s.target?.front?.tabId,
+		instead.offsetTop,
+	]);
+	if (insteadIs !== insteadAt) {
+		insteadAt = insteadIs;
+		if (shown.instead) insteadUntil = now + ALLOW_DELAY_MS;
+	}
+	setAvailable(instead, now >= Math.max(movedUntil, insteadUntil));
+}
+
 /** The "Fill in the code for me" switch under "Connect your AI app" (DEC-203, DEC-210). */
 const fill = fillPanel(
 	{
@@ -775,6 +859,7 @@ function show(s: PanelState): void {
 	fill.show(s);
 	showQuestions(s.questions, s.expired);
 	showTab(s);
+	showTarget(s);
 }
 
 // --- Controls ---
@@ -904,6 +989,31 @@ $("allow-tools").addEventListener("click", (event) => {
 		names: view.names,
 		on: view.on,
 	});
+});
+
+// The pin toggle: "Pin this tab" pins the tab shown, "Unpin" unpins. During
+// the wait after it moved or the tab changed, and where it cannot pin, a
+// click does nothing.
+$("pin").addEventListener("click", () => {
+	if (isUnavailable($("pin")) || quiet() || state === undefined) return;
+	const shown = targetShown(state.tab, state.target);
+	const tabId = state.tab?.tabId;
+	if (shown.pinned) send({ type: "unpin" });
+	else if (shown.canPin && tabId !== undefined) send({ type: "pin", tabId });
+});
+
+// The pinned tab's title, while another tab is in front: the worker brings
+// the pinned tab to the front (it acts only on the pin it has then).
+$("go-pinned").addEventListener("click", () => {
+	if (quiet() || state?.target?.pinned === undefined) return;
+	send({ type: "show-pinned" });
+});
+
+$("pin-instead").addEventListener("click", () => {
+	// The tab in front, not the pinned one the card shows.
+	const tabId = state?.target?.front?.tabId;
+	if (isUnavailable($("pin-instead")) || quiet() || tabId === undefined) return;
+	send({ type: "pin", tabId });
 });
 
 $("allow-all").addEventListener("click", () => {

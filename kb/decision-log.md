@@ -5969,6 +5969,140 @@ another tab; for 750 ms the switches were flat and grey (DEC-160), which reads a
   the disabled look as before (DEC-160: flat, no opacity), so a click that did nothing
   there is explained.
 
+## DEC-230: Where a call goes in one browser: a pinned tab, or with nothing pinned the tab in front; list_tabs only names tabs the extension may read
+
+2026-11-26, iteration 53, its first pull request: the extension alone, a browser without
+sign-in (the owner decided a mode, `list_tabs`, `use_tab` and the `tab` argument in
+DEC-229; the rest here follows from it). 2026-11-28, the owner, after trying the build:
+the mode goes. "AI apps work in: a pinned tab" under Settings next to "Work here" in the
+card was confusing (two names for one thing, and a mode that pinned by itself at the
+next call); the panel speaks of pinning only, with one toggle.
+
+- **No mode, a pin or none:** either a tab is pinned, and calls without `tab` go there
+  wherever the user is, or nothing is pinned, and they go to the tab in front (exactly
+  the behaviour before). Nothing pins by itself: no call and no `page_<name>` call pins
+  a tab. The user pins with "Pin this tab" or "Pin this tab instead" in the panel and
+  unpins with "Unpin"; an AI app pins with `use_tab` (DEC-229) and cannot unpin. A `page_<name>`
+  tool offered from a tab that is not the pinned one does not run (another tab was
+  pinned after it was offered).
+- **A pinned tab that was closed** (or moved out of a normal window) fails every call
+  without `tab` with that reason and the hint to call `list_tabs`; the pin stays until a
+  tab is pinned again or the user unpins, so a second call does not land in the tab in
+  front either. `webmcp_tools` without `tab` answers empty with that reason, as for any
+  tab it cannot read.
+- **The `tab` argument** (a string, an id from `list_tabs`; the browser's tab id in
+  decimal now, `<member>:<tab>` for a group later) on `page_info`, `webmcp_tools`,
+  `webmcp_call`, `navigate`, `go_back`, `go_forward` and `reload` always wins and never
+  moves the pin. `webmcp_tools` and `webmcp_call` for a tab whose tools are not offered
+  read that tab for the one call and keep the offered `page_<name>` tools those of the
+  target. Every rule of a call holds for the tab it goes to: the questions, "Always
+  allow" per site, the vouch and the claim, the navigation questions, the limits. A
+  navigation checks after its question that the tab is still the call's (the target, or
+  the one `tab` named), as it checked the tab in front before (DEC-121). `webmcp_tools`
+  names its tab as `tab`, the string `list_tabs` gives and `tab` takes, not as a
+  number `tabId` (found in the owner's testing, 2026-11-28).
+- **What `list_tabs` gives (privacy):** only tabs of normal windows the extension may
+  read, the rule of `page_info`: the browser shows the extension an address only for a
+  tab it has host access to or the user clicked its icon on (no `tabs` permission), and
+  of those only http(s) pages that are not the add-on store's (`mayList`, the one place
+  of the rule). For each, the id, title, address (cut to 200 and 2048 characters, at
+  most 100 tabs), whether it is in front and whether it is pinned; and a note: "Calls
+  without a tab argument go to the pinned tab (pinned), wherever the user is." or
+  "Nothing is pinned: calls without a tab argument go to the tab in front (inFront)."
+  (no `mode` field). Of every other tab only the count, without title or address: an
+  AI app learns no more about the user's other tabs than that they exist. With access
+  to all sites `list_tabs` gives the titles and addresses of every http(s) tab; that is
+  what access to all sites means, and the privacy policy says it.
+- **A guessed id says nothing:** a `tab` argument or `use_tab` naming a tab that
+  `list_tabs` would not list gets word for word the answer to an id of no open tab
+  ("No tab 2 is open: it was closed, or the id is not one list_tabs gave. …"). Before,
+  `page_info` with the id of a Firefox browser page answered "Firefox does not let
+  extensions read this tab (a browser page)", which told an AI app that the tab exists
+  and what it is, against the promise of `list_tabs` (found in the owner's testing,
+  2026-11-28). A call without `tab` to the user's own tab in front keeps its specific
+  message (why the extension may not read it, what to do).
+- **Where it is kept:** behind a `TargetStore` that the relay's group record can
+  replace later: the pin (a tab id, nothing of its page) in `chrome.storage.session`
+  (`pinnedTab`), which the browser empties with every browser session (Chrome; Firefox
+  from 115, the extension needs 140), so after a browser start nothing is pinned. The
+  browser's tab ids start anew then, and an old pin could name another tab;
+  `runtime.onStartup` would not do (it does not come when the extension was off at the
+  start, and a call could come before it). Nothing of it is in IndexedDB. This takes
+  the `storage` permission, which the extension did not have before (ext/review-fixes):
+  only for `session`, at its default access level (no content script), and nothing is
+  read from `local` or `sync`. A unit test holds it to `worker/targets.ts`. (Review of
+  PR 255; the owner accepted the permission, 2026-11-26: Chrome and Firefox show no
+  install warning for it, so updates stay silent.)
+- **A named tab stays the call's:** `webmcp_call` with a `tab` argument looks its tool
+  up again after the question in that tab (in the offered tools only while they are
+  still that tab's), so another tab coming to the front or being pinned meanwhile does
+  not stop it; without `tab` the call stays for the target, and a change stops it, as
+  before (review of PR 255).
+- **No reads for a pinned tab on a tab switch:** with a tab pinned, a tab switch, a
+  window's focus or a load in the tab in front reads the pinned tab's tools no more
+  (each read is a moment for Chromium issue 585631961, DEC-177); its own load and
+  toolchange do. The panels show the pinned tab then, so they read no tools of the tab
+  in front either, only its address and title for the line naming it (review of PR 255;
+  the owner, 2026-11-28).
+- **The question names the tab:** a question (a page tool's or a navigation's) for a
+  tab that is not the tab in front says "In another tab: <its title>", with "(pinned)"
+  for the pinned tab; its notification says "in another tab", and the short line for
+  screen readers too. Two tabs of one site are so not taken for each other (review of
+  PR 255).
+- **The panel shows the tab AI apps work in** (the owner, 2026-11-28, after trying it:
+  with Hobby Shop pinned and allbirds.ch in front, the card "Tab in front" listed
+  allbirds.ch's 12 tools and their "Always allow" switches, while the line saying calls
+  go to Hobby Shop sat far below; a user could allow a tool thinking it was for the tab
+  the AI works in). The second card is the target's: the tab in front while nothing is
+  pinned, the pinned tab while one is (the tab `Targets.forCall()` gives, whose tools the
+  bridge already offers as `page_<name>`), with its title, host, badges, the notices
+  (cannot read the tab, no WebMCP, no tools) and its tools and switches. Its heading is
+  "AI apps work in" (the owner kept it over "connected", which the panel uses for an AI
+  app's pairing), the pin toggle before the title. A pinned tab that was closed:
+  "<title> (closed)" (the title the worker last showed; "The pinned tab (closed)" after
+  the worker stopped), no tools, no badge. With a tab pinned and another in front, the
+  card ends with "You are on <host, else title>." and, where `list_tabs` would list that
+  tab, "Pin this tab instead". The waits of DEC-228 are keyed on the tab the card shows:
+  unseen after it changed (a pin, an unpin, a tab switch with nothing pinned), the
+  unavailable look after the same tab's list changed; a tab switch while a tab is
+  pinned changes nothing in them.
+- **The toggle** (owner, 2026-11-28 night, after trying it: "Pin" / "Pinned" beside the
+  heading read as a state and sat apart from the tab it pins): an icon button before the
+  card's title (`aria-pressed`, a pin as inline SVG in the text's colour, outlined while
+  nothing is pinned, filled while the tab is), named for the action, not the state, as
+  VS Code's and Chrome's extensions menu's pins are: "Pin this tab" or "Unpin", as its
+  accessible name and its tooltip (`title`, the panel's one tooltip). No words on it;
+  the line under the title says what the state means, "Follows the tab in front." or
+  "Stays when you switch tabs.", so nothing is said in the tooltip alone and the state
+  is never a colour alone. "Pin this tab" is unavailable (`aria-disabled`, the panel's unavailable
+  look, no opacity, DEC-160) while the extension may not read the tab shown, whose
+  reason the card already gives. What the toggle does is a line at the card's end
+  (`role="status"`, so a screen reader hears a pin or an unpin). "Pin this tab" and "Pin
+  this tab instead" pin only the tab the panel offers (the worker checks the id against its own
+  view), and like the switches they take no click for 750 ms after they came, the tab
+  they would pin changed or they moved (ES 5); not after the user's own click turned
+  the toggle on the same tab, which would flicker. The panel's commands are
+  `pin {tabId}`, `unpin` and `show-pinned`, checked as the others are. Settings has no
+  such setting any more.
+- **Which tab the notices mean** (owner, 2026-11-28 night): while the card shows a
+  pinned tab that is not in front, its notices say "The pinned tab …" ("The pinned tab
+  offers no WebMCP tools.", no WebMCP, WebMCP given late, built-in library), and where
+  the extension may not read it: "Go to the pinned tab and click the tab-mcp icon there,
+  …", since a click on the icon in the tab in front would not help; otherwise "This
+  page …" as before. One function (`cardSubject`) decides it.
+- **The title goes to the pinned tab** (owner, 2026-11-28 night): while a tab is pinned
+  and another is in front, the card's title is a button styled as a link (accessible
+  name "Go to the pinned tab", the title as its text). The panel sends `show-pinned`;
+  the worker brings the tab pinned then to the front and focuses its window
+  (`tabs.update`, `windows.update`, no permission, also in Firefox). Not a link while
+  nothing is pinned, while the pinned tab is closed, or with the pin in another
+  browser (DEC-233). No wait: it grants nothing.
+- **Pages with the client library** are told `whileInFront: false`: an AI app can reach
+  a tab that is not in front whether or not one is pinned (a `tab` argument), so "while
+  this tab is in front" would no longer be true. The client library is unchanged (it
+  reads the flag).
+- **Not here:** sign-in and groups (the relay's part of iteration 53).
+
 ## DEC-231: a browser's sign-in and its group at the relay
 
 2026-11-26, iteration 53, second pull request (the relay; DEC-229 decided the feature).
