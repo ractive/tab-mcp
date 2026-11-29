@@ -1,0 +1,523 @@
+/**
+ * A gallery of the side panel's states, for a review of its look: the real
+ * built panel (its index.html, style.css and bundled main.ts, the store
+ * build's) in Chrome for Testing, as wide as the side panel and as tall as
+ * the panel's content, light and dark. A stub of the few `chrome` APIs the
+ * panel uses stands in for the worker: it hands the panel each state as the
+ * worker's port would (and "Recent calls" its rows, a question its
+ * arguments), and some states then click in the panel (Rename, Remove, the
+ * questions' dialog comes by itself). One PNG per state and scheme,
+ * `NN-<state>-light.png` and `-dark.png`.
+ *
+ *   bun scripts/panel-gallery.ts [--out <dir>] [--only <name-part>]
+ *
+ * Writes to `out/gallery/` by default (git-ignored). Holds the browser lock,
+ * as the browser tests and scripts/screenshots.ts do.
+ */
+
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { holdBrowserLock } from "../../../test/browser-lock.ts";
+import type {
+	CallView,
+	PanelState,
+	QuestionSummary,
+	QuestionView,
+	SignInView,
+	TabView,
+	ToolView,
+} from "../src/protocol.ts";
+import { Browser, findChromeForTesting, type Page } from "../test/browser.ts";
+import { build } from "./build.ts";
+
+const { values } = parseArgs({
+	options: { out: { type: "string" }, only: { type: "string" } },
+});
+const ROOT = join(import.meta.dir, "..");
+const OUT = resolve(values.out ?? join(ROOT, "out/gallery"));
+
+/** Chrome's side panel by default; the narrow ones for the busiest state. */
+const WIDTH = 360;
+/** Chrome's narrowest side panel. */
+const CHROME_MIN = 320;
+/** Firefox's narrowest sidebar. */
+const FIREFOX_MIN = 200;
+
+const ORIGIN = "https://panel.test";
+const RELAY = "https://tab-mcp.ractive.ch";
+const ADDRESS = `${RELAY}/s/Zk3vQ9xR2mT8wLp4nB7cYd/mcp`;
+const NOW = Date.now();
+
+/** The stand-in for the worker and Chrome, run before the panel's module. */
+const STUB = `(() => {
+	let deliver = () => {};
+	const sent = [];
+	window.__gallery = { calls: [], ready: false, sent };
+	const port = {
+		postMessage(m) {
+			sent.push(m);
+			if (m && m.type === "calls" && m.open)
+				setTimeout(() => deliver({ type: "calls", calls: window.__gallery.calls }), 0);
+		},
+		onMessage: { addListener(l) { deliver = l; window.__gallery.ready = true; } },
+		onDisconnect: { addListener() {} },
+		disconnect() {},
+	};
+	window.__gallery.post = (m) => deliver(m);
+	const event = { addListener() {}, removeListener() {} };
+	window.chrome = {
+		windows: { getCurrent: async () => ({ id: 1 }) },
+		runtime: { id: "gallery", connect: () => port, getURL: (p) => "${ORIGIN}/" + p },
+		permissions: { contains: async () => true, request: async () => false, remove: async () => true, onAdded: event, onRemoved: event },
+		sidePanel: { open: async () => {} },
+	};
+})();`;
+
+// --- The states ---------------------------------------------------------------
+
+const tool = (
+	name: string,
+	readOnly: boolean,
+	allowed = false,
+	title?: string,
+): ToolView => ({
+	name,
+	readOnly,
+	allowed,
+	...(title ? { title } : {}),
+});
+
+const SHOP_TOOLS = [
+	tool("search_products", true, false, "Search products"),
+	tool("get_cart", true),
+	tool("add_to_cart", false, true, "Add to cart"),
+	tool("place_order", false, false, "Place the order"),
+];
+
+const shopTab = (tools = SHOP_TOOLS): TabView => ({
+	tabId: 7,
+	title: "Wool socks, 3 pairs – Example Shop",
+	host: "shop.example",
+	origin: "https://shop.example",
+	access: "",
+	webmcp: { available: true, tools: tools.length },
+	tools,
+	canAllow: true,
+});
+
+const CLAUDE = { grantId: "g_claude", name: "Claude", host: "claude.ai" };
+const CHATGPT = { grantId: "g_chatgpt", name: "ChatGPT", host: "chatgpt.com" };
+const PROVIDERS = [
+	{ id: "google", name: "Google" },
+	{ id: "microsoft", name: "Microsoft" },
+	{ id: "github", name: "GitHub" },
+];
+const SELF = "m_self000000000000";
+const WORK = "m_work000000000000";
+const LAPTOP = "m_laptop0000000000";
+
+function base(more: Partial<PanelState> = {}): PanelState {
+	return {
+		relay: RELAY,
+		status: "on",
+		address: ADDRESS,
+		grants: [CLAUDE],
+		pairing: false,
+		calling: false,
+		recentCalls: 4,
+		allSites: true,
+		questions: [],
+		expired: [],
+		tab: shopTab(),
+		...more,
+	};
+}
+
+const pairingOpen = (more: Partial<PanelState> = {}): PanelState =>
+	base({
+		status: "waiting",
+		grants: [],
+		pairing: true,
+		code: "4H7K-92QX",
+		recentCalls: 0,
+		...more,
+	});
+
+const signedIn = (more: Partial<SignInView> = {}): SignInView => ({
+	providers: [],
+	connected: true,
+	account: { providerName: "Google", displayName: "ada.lovelace@gmail.com" },
+	members: [
+		{ id: SELF, label: "Chrome on macOS", online: true, self: true },
+		{ id: WORK, label: "Chrome · work", online: true, self: false },
+		{ id: LAPTOP, label: "Firefox on Linux", online: false, self: false },
+	],
+	maxMembers: 16,
+	grants: [CHATGPT],
+	...more,
+});
+
+const BUSY = base({
+	signIn: signedIn({
+		notice:
+			"“Firefox on Linux” signed in with your account and joined your browsers. If you did not sign it in, remove it below.",
+	}),
+	target: { browser: { label: "Chrome on macOS", self: true } },
+});
+
+const question = (q: Partial<QuestionView>): QuestionView => ({
+	id: "q1",
+	app: "Claude",
+	host: "claude.ai",
+	tool: "place_order",
+	title: "Place the order",
+	origin: "https://shop.example",
+	args: JSON.stringify({ items: [{ sku: "SOCK-3", qty: 1 }], express: true }),
+	site: true,
+	expiresAt: NOW + 55_000,
+	...q,
+});
+
+/** A question as the state lists it: its arguments come in `question-args`. */
+const summary = ({ args: _, ...q }: QuestionView): QuestionSummary => q;
+
+const CALLS: CallView[] = [
+	{
+		id: 4,
+		at: NOW - 20_000,
+		app: "Claude",
+		host: "claude.ai",
+		tool: "place_order",
+		site: "https://shop.example",
+		args: '{"items":[{"sku":"SOCK-3","qty":1}],"express":true}',
+		state: "declined",
+	},
+	{
+		id: 3,
+		at: NOW - 60_000,
+		app: "Claude",
+		host: "claude.ai",
+		tool: "add_to_cart",
+		site: "https://shop.example",
+		args: '{"sku":"SOCK-3","qty":1}',
+		state: "ok",
+		allowed: "always",
+	},
+	{
+		id: 2,
+		at: NOW - 90_000,
+		app: "ChatGPT",
+		host: "chatgpt.com",
+		tool: "search_products",
+		site: "https://shop.example",
+		args: '{"query":"wool socks"}',
+		state: "ok",
+	},
+	{
+		id: 1,
+		at: NOW - 120_000,
+		app: "Claude",
+		host: "claude.ai",
+		tool: "page_info",
+		args: "{}",
+		state: "failed",
+		error: "The page did not answer in 5 s.",
+	},
+];
+
+interface Shot {
+	name: string;
+	state: PanelState;
+	/** What runs in the panel after the state came (clicks). */
+	click?: string;
+	/** A question's arguments, before the state (`question-args`). */
+	args?: { id: string; args: string }[];
+	widths?: number[];
+}
+
+const SHOTS: Shot[] = [
+	{
+		name: "off-first-run",
+		state: base({
+			status: "off",
+			grants: [],
+			recentCalls: 0,
+			allSites: false,
+			tab: shopTab(),
+		}),
+	},
+	{ name: "pairing-no-sign-in", state: pairingOpen() },
+	{
+		name: "pairing-sign-in-signed-out",
+		state: pairingOpen({ signIn: { providers: PROVIDERS, connected: true } }),
+	},
+	{
+		name: "sign-in-pending",
+		state: pairingOpen({
+			signIn: { providers: PROVIDERS, connected: true, pending: "Google" },
+		}),
+	},
+	{
+		name: "sign-in-failed",
+		state: pairingOpen({
+			signIn: {
+				providers: PROVIDERS,
+				connected: true,
+				problem: "Google did not sign you in: cancelled or refused.",
+			},
+		}),
+	},
+	{
+		name: "signed-in-pairing-open",
+		state: pairingOpen({
+			signIn: signedIn({ grants: [] }),
+			target: { browser: { label: "Chrome on macOS", self: true } },
+		}),
+	},
+	{ name: "signed-in-busy", state: BUSY },
+	{
+		name: "renaming-member",
+		state: BUSY,
+		click: `document.querySelector('[data-rename="${WORK}"]').click()`,
+	},
+	{
+		name: "remove-armed",
+		state: BUSY,
+		click: `document.querySelector('[data-remove="${WORK}"]').click()`,
+	},
+	{
+		name: "pinned-with-tools",
+		state: base({ target: { pinned: { tabId: 7 } } }),
+	},
+	{
+		name: "pinned-not-in-front",
+		state: base({
+			target: {
+				pinned: { tabId: 7 },
+				front: { tabId: 9, name: "news.example", canPin: true },
+			},
+		}),
+	},
+	{
+		name: "pin-in-another-browser",
+		state: base({
+			signIn: signedIn(),
+			tab: {
+				title: "A tab in Chrome · work",
+				host: "",
+				access: "",
+				tools: [],
+				canAllow: false,
+			},
+			target: {
+				elsewhere: true,
+				front: { tabId: 9, name: "shop.example", canPin: true },
+				browser: { label: "Chrome · work", self: false },
+			},
+		}),
+	},
+	{
+		name: "page-without-tools",
+		state: base({
+			tab: {
+				...shopTab([]),
+				title: "Example News",
+				host: "news.example",
+				origin: "https://news.example",
+				webmcp: { available: true, tools: 0 },
+			},
+		}),
+	},
+	{
+		name: "tab-not-readable",
+		state: base({
+			allSites: false,
+			tab: {
+				tabId: 9,
+				title: "Example News",
+				host: "news.example",
+				access: "",
+				noAccess: "no-grant",
+				tools: [],
+				canAllow: false,
+			},
+		}),
+	},
+	{
+		name: "question-tool",
+		args: [{ id: "q1", args: question({}).args }],
+		state: base({
+			calling: true,
+			questions: [summary(question({}))],
+		}),
+	},
+	{
+		name: "question-fill-in",
+		args: [{ id: "q2", args: "{}" }],
+		state: pairingOpen({
+			fillCode: true,
+			questions: [
+				summary(
+					question({
+						id: "q2",
+						tool: "",
+						title: "",
+						origin: "",
+						pairing: { name: "Claude" },
+						args: "{}",
+					}),
+				),
+			],
+		}),
+	},
+	{
+		name: "recent-calls-open",
+		state: base(),
+		click: `document.querySelector("#calls summary").click()`,
+	},
+	{
+		name: "relay-problem",
+		state: base({
+			status: "retrying",
+			problem:
+				"The relay tab-mcp.ractive.ch cannot be reached. tab-mcp keeps trying.",
+		}),
+	},
+	{
+		name: "replaced",
+		state: base({ status: "off", replaced: { sibling: false } }),
+	},
+	{
+		name: "signed-in-busy-narrow",
+		state: BUSY,
+		widths: [CHROME_MIN, FIREFOX_MIN],
+	},
+];
+
+// --- Rendering ----------------------------------------------------------------
+
+await holdBrowserLock({ filter: "panel-gallery.ts" });
+const binary = findChromeForTesting();
+if (binary === undefined)
+	throw new Error(
+		"no Chrome for Testing: see the README's commands, or set CHROME_PATH",
+	);
+
+const dir = mkdtempSync(join(tmpdir(), "tab-mcp-gallery-"));
+const outdir = join(dir, "dist");
+await build({ outdir, store: true });
+const panelHtml = (
+	await Bun.file(join(outdir, "sidepanel/index.html")).text()
+).replace("<script", '<script src="./gallery-stub.js"></script><script');
+
+async function serve(url: string) {
+	const { origin, pathname } = new URL(url);
+	if (origin !== ORIGIN) return { status: 404, body: "not found" };
+	if (pathname === "/sidepanel/index.html")
+		return {
+			status: 200,
+			headers: { "content-type": "text/html; charset=utf-8" },
+			body: panelHtml,
+		};
+	if (pathname === "/sidepanel/gallery-stub.js")
+		return {
+			status: 200,
+			headers: { "content-type": "text/javascript; charset=utf-8" },
+			body: STUB,
+		};
+	const file = Bun.file(join(outdir, pathname.slice(1)));
+	if (!(await file.exists())) return { status: 404, body: "not found" };
+	const type = pathname.endsWith(".css")
+		? "text/css"
+		: pathname.endsWith(".js")
+			? "text/javascript"
+			: pathname.endsWith(".png")
+				? "image/png"
+				: "application/octet-stream";
+	return {
+		status: 200,
+		headers: { "content-type": type },
+		body: new Uint8Array(await file.arrayBuffer()),
+	};
+}
+
+async function render(
+	page: Page,
+	shot: Shot,
+	width: number,
+	scheme: "light" | "dark",
+): Promise<Uint8Array> {
+	const metrics = (height: number) =>
+		page.send("Emulation.setDeviceMetricsOverride", {
+			width,
+			height,
+			deviceScaleFactor: 2,
+			mobile: false,
+		});
+	await metrics(900);
+	await page.send("Emulation.setEmulatedMedia", {
+		features: [{ name: "prefers-color-scheme", value: scheme }],
+	});
+	await page.goto(`${ORIGIN}/sidepanel/index.html`);
+	await page.waitFor("window.__gallery?.ready === true");
+	for (const a of shot.args ?? [])
+		await page.eval(
+			`window.__gallery.post(${JSON.stringify({ type: "question-args", ...a })})`,
+		);
+	await page.eval(`window.__gallery.calls = ${JSON.stringify(CALLS)}`);
+	// A question's time left as the worker would give it now: 55 s.
+	const state = {
+		...shot.state,
+		questions: shot.state.questions.map((q) => ({
+			...q,
+			expiresAt: Date.now() + 55_000,
+		})),
+	};
+	await page.eval(
+		`window.__gallery.post(${JSON.stringify({ type: "state", state })})`,
+	);
+	// Past the panel's waits (750 ms): its buttons in the look they take clicks in.
+	await Bun.sleep(900);
+	if (shot.click !== undefined) {
+		await page.eval(shot.click);
+		await Bun.sleep(300);
+	}
+	const height = await page.eval<number>(
+		"Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)",
+	);
+	await metrics(Math.min(Math.max(height, 400), 6000));
+	await Bun.sleep(200);
+	const { data } = (await page.send("Page.captureScreenshot", {
+		format: "png",
+	})) as { data: string };
+	return Buffer.from(data, "base64");
+}
+
+mkdirSync(OUT, { recursive: true });
+const browser = await Browser.launch(binary, { serve });
+const written: string[] = [];
+try {
+	for (const [i, shot] of SHOTS.entries()) {
+		if (values.only !== undefined && !shot.name.includes(values.only)) continue;
+		const number = String(i + 1).padStart(2, "0");
+		for (const width of shot.widths ?? [WIDTH])
+			for (const scheme of ["light", "dark"] as const) {
+				const page = await browser.newPage("about:blank");
+				try {
+					const png = await render(page, shot, width, scheme);
+					const suffix = shot.widths ? `-${width}` : "";
+					const name = `${number}-${shot.name}${suffix}-${scheme}.png`;
+					await Bun.write(join(OUT, name), png);
+					written.push(name);
+				} finally {
+					await page.close();
+				}
+			}
+	}
+} finally {
+	await browser.close();
+	rmSync(dir, { recursive: true, force: true });
+}
+console.log(`${written.length} pictures in ${OUT}:\n${written.join("\n")}`);
