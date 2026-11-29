@@ -6103,6 +6103,260 @@ next call); the panel speaks of pinning only, with one toggle.
   reads the flag).
 - **Not here:** sign-in and groups (the relay's part of iteration 53).
 
+## DEC-231: a browser's sign-in and its group at the relay
+
+2026-11-26, iteration 53, second pull request (the relay; DEC-229 decided the feature).
+What the plan left open or did not say, decided here; the conservative choice where the
+owner had not decided, marked (open) where the owner may want otherwise.
+
+- **Settings.** `TAB_MCP_SIGN_IN_APPS` (app ids, for the extension
+  `tab-mcp-extension,tab-mcp-extension-firefox`) and, per provider,
+  `TAB_MCP_SIGN_IN_{GOOGLE,MICROSOFT,GITHUB}_CLIENT_ID` and `_CLIENT_SECRET`, both or
+  neither. Apps without a provider, providers without an app, a client id without its
+  secret, all stop the relay at start (as every wrong setting does). Per app, not per
+  site: Firefox's extension origins cannot be listed (DEC-189). Identity binding's
+  `TAB_MCP_OIDC_*` stay as they are; the hosted relay sets Google's client in both.
+- **Who may sign in.** A session of a listed app, whose `hello` names `signin.v1` in the
+  new `capabilities` list, from an extension origin: the redirect URL must be the
+  extension's own sign-in page, exactly `<origin>/signin.html` (see "In a normal tab"
+  below). Every other session gets
+  today's protocol byte for byte, and the relay does not read its binding (owner,
+  2026-11-26: older extensions must work as today). A capability name is versioned
+  (`signin.v1`); an incompatible change gets a new name.
+- **The flow.** `signin.start` → `signin.url`: the relay's own single-use URL
+  (`/signin?flow=`, 10 minutes), which sets a cookie of its own per flow and redirects
+  to the provider; the callback is `/authorize/callback`, a browser flow's `state`
+  starts with `browser.<provider>.` (identity binding's states have no dot; PR 3's AI
+  app sign-in will take another prefix). Callback: the cookie must match (else an error
+  page, not the redirect: the browser that comes back may be a victim's), the session
+  must still hold its address (else nothing is redeemed), then the code is redeemed and
+  the account checked, but nothing is bound and nothing goes to the session. The browser
+  goes to `redirectUrl?signin=<completion code>` (random, single use, 2 minutes, for
+  that flow and session) or `redirectUrl?signin_error=<reason>` (`provider_error`,
+  `unchecked`, `session_gone`).
+- **Bound only when the extension completes it** (coordinator for the owner,
+  2026-11-26; this replaces the open "confirmation page" item of the first version).
+  The extension sends `signin.complete {code}` over its WebSocket; the relay binds only
+  if the code belongs to a flow that same session started, is unused (any use spends
+  it) and in time, then sends `signin.done` (display name, and for Microsoft `kind`).
+  Else `signin.failed` `code_refused`. A user who finishes a stranger's link lands on
+  the stranger's installation's page: with the same store's build installed their own
+  extension's, which ignores a sign-in it did not start; otherwise (the other store's
+  build, none, Firefox) a page that does not load. The
+  stranger's session never gets the code, nothing is bound, and the display name never
+  leaves the relay. The cookie check stays as well.
+  The stranger gets nothing unless the user also hands over the code (the address
+  they land on); then the stranger's session completes it within the 2 minutes and
+  joins the group.
+- **A page where the networks differ** (review of PR 257, coordinator's decision). The
+  relay compares the network of the request that opens `/signin?flow=` with the
+  session's (`networkKey`, as the limits use: an IPv4 address, an IPv6 /56). The same:
+  straight to the provider. Different: a relay page (no script, the pages' CSP) that
+  names the browser's label and the app, says "Only continue if you started this
+  yourself in the tab-mcp panel of that browser." and warns never to paste or send the
+  address one lands on afterwards to anyone. Continue is `POST /signin` with the page's
+  single-use token, the flow's cookie and this origin (a link alone cannot pass it);
+  Cancel ends the flow and goes to `redirectUrl?signin_error=cancelled`. The callback's
+  network is logged too (`signin.checked` `network`); `signin.done` and `group` carry
+  nothing more. Remaining risk, plainly: a user who continues past the page and sends
+  the code lets the stranger in; on the same network (one office, one household) there
+  is no page.
+- **Providers.** Google and Microsoft share identity binding's ID token checks (`redeemIdToken`, factored out of
+  `oidc.ts`); `prompt=select_account` everywhere, so a browser can choose another
+  account. Google's issuer is accepted with or without `https://`, as Google documents.
+  GitHub supports PKCE S256 for OAuth Apps (its docs, read 2026-11-26), so the flow uses
+  it; `allow_signup=false`; the token is used for one `GET /user` and dropped (not
+  revoked at GitHub).
+- **The key.** SHA-256 over `tab-mcp sign-in`, the provider and the stable id, one per
+  line: Google `iss` (the configured issuer) and `sub`, Microsoft `tid` and `oid` (both
+  GUIDs; the issuer must be `…/{tid}/v2.0` with the token's `tid`), GitHub the numeric
+  `id`. Not keyed, accepted (owner, 2026-11-26): the relay has no secret of its own, and
+  no new required secret is added for this. Consequence, in the threat model (A16):
+  whoever has a copy of the store can check it against GitHub's public user ids and so
+  learn which public GitHub accounts signed in (not which browser: the address id is a
+  hash too); Google's and Microsoft's ids are not public. An optional key setting can
+  come later; changing the hash then ends every binding, which no backwards
+  compatibility needs to save.
+- **The group.** Every live binding with the same key; at most 16 (the plan's proposal,
+  adopted), checked atomically in the store's `putBinding`, the 17th refused with
+  `group_full`. Member ids are random (`m_…`), labels come from `signin.start` (default
+  "Browser"), cleaned like AI app names. Any member renames or removes any member
+  (`member.rename`, `member.remove`); removing oneself is signing out. A browser that
+  signs in again with the same account keeps its member id and label and gets 90 days
+  from then; with another account it moves to that group. The group's state (`group`:
+  members with label, online, sign-in time; `self`; `expiresAt`; `maxMembers`) goes to
+  every online member on every change, a member's connect and disconnect included. No
+  mode, pin or tabs yet (PR 3 adds fields; tabs ignore unknown ones).
+- **Lifetime.** 90 days from the sign-in, the plan's proposal adopted, for DEC-062's
+  reason: it bounds a lost or forgotten browser to a quarter. Not a setting (a test hook
+  shortens it). The relay's sweep tells an online member whose 90 days are over
+  (`signin.ended` `expired`) and drops its binding. A signed-in session counts as used: it is not closed as unpaired after 10
+  minutes (DEC-097), since its group needs it online.
+- **The display name** is sent once, in `signin.done`, and neither stored nor logged; on
+  a reconnect the extension shows what it kept. No e-mail address is ever stored.
+- **Microsoft's kind** (owner's setup, plan commit d3668b1): one address can name a
+  personal account (an alias on outlook.com) and a work account of an Entra tenant with
+  that domain: two accounts (`tid`+`oid`), two groups, the same `preferred_username`.
+  `signin.done` carries `kind`: `personal` when the token's `tid` is the consumer tenant
+  `9188040d-6c67-4c5b-b112-36a304b66dad`, else `work` (work or school). Only there, like
+  the name: the store keeps no kind, and the group state has none (the extension keeps
+  it with the name).
+- **Limits** (A8's style): starts per session 5, then one per 30 s; per network 20,
+  then one per 30 s; one open flow per session (a new start replaces it), at most 3 not
+  yet opened per network, and a flow nobody opened ends with its session (review of PR
+  257: filling the 10 000 in all takes opening each link), 10 000 in all;
+  views of the sign-in URL and its callback per network 60, then one a second (two per
+  sign-in); 16 members; the session's control budget as for every message.
+- **Store.** Optional binding methods on `TokenStore` (all five or none, conformance
+  tests); a relay with sign-in refuses to start with a store without them rather than
+  keeping bindings in memory. SQLite schema 7 adds a `bindings` table; `min_reader_version`
+  stays 6, since an older relay leaves the table alone. The step to 4 (cutting used
+  refresh tokens) now runs only for files before 4, so this step touches no token row.
+- **Store failures.** A binding that cannot be read at `hello` leaves the session signed
+  out until it connects again (logged); one that cannot be written fails the sign-in
+  (`store_unavailable`); a sign-out, rename or removal that cannot be written is refused
+  with `store_unavailable` and changes nothing.
+- **Rename and remove check the store** (review of PR 257): each first reads the
+  sender's own binding, which must still be the member the session holds (else the
+  session is told `signin.ended` `removed` and the message gets `unknown_id`); and a
+  session's binding is read again once it is connected, so a browser removed while its
+  `hello` was answered is told so and is not counted online.
+
+- **In a normal tab, not `launchWebAuthFlow`** (owner, 2026-11-29, after the first sign-ins
+  on 0.14.0-rc.1): Chrome's `launchWebAuthFlow` window is a container of its own
+  (Chromium issues 40081593, 41427764): the user's password manager extension does not
+  run there, their sessions at Google, Microsoft and GitHub do not count, and it has no
+  address bar; Firefox's first loads the URL in a request of its own, which spent the
+  single-use link. The extension now opens the relay's URL in a normal tab, and the
+  relay sends the tab back to the extension's own page, exactly `<origin>/signin.html`
+  (also stricter on Firefox: the installation's own, no longer any extension's). The
+  page is web-accessible, so a web page can open it with a code: the extension accepts
+  one only while a sign-in it started is open and only from the tab it opened for it,
+  takes it out of the address bar, and a code works only for its own session. Its cost
+  (review of PR 263): a web-accessible page at a store build's fixed id lets websites
+  detect the extension; its `matches` are as narrow as the redirect allows. The
+  interstitial's `form-action` names the extension's origin, so Cancel's redirect back
+  is allowed. The extension needs no `identity` permission.
+
+## DEC-232: AI apps connected to a group, and where their calls go
+
+2026-11-26, iteration 53, third pull request (the relay; DEC-229 decided the feature,
+DEC-230 the extension's tab ids, DEC-231 the groups). What the plan left open or did not
+say, decided here; the conservative choice where the owner had not decided, marked
+(open) where the owner may want otherwise.
+
+- **Pairing by sign-in.** The pairing page of an app in `TAB_MCP_SIGN_IN_APPS` (the
+  plan's proposal: only the extension's app ids) offers one "Sign in with …" button per
+  provider beside the code field; providers whose discovery fails are left out of the
+  page. The flow's `state` starts with `account.<provider>.`; it shares the callback,
+  the visit cookie, the CSRF token and the guess limit (charged, given back when it
+  pairs) with identity binding's sign-in. It pairs when the group has at least one live
+  binding, online or not (proposed in the brief, adopted): the page says so beside the
+  buttons ("also those that are not open now"); without one it says how to sign in a
+  browser first (403). A code still pairs with one browser.
+- **The grant.** The token record gets `group` (the binding's group key) and the address
+  id `group:<key>`, which no page can have (base32 has no colon). So `listGrants`,
+  `revoke`, tombstones, reuse detection and `/revoke` need nothing new, and a store that
+  drops `group` fails closed (no page at that address). SQLite schema 8: `tokens.group_key`.
+  `min_reader_version` stays 6 (coordinator for the owner,
+  2026-11-26, review of PR 258; the first version raised it to 8): an older relay reading
+  a group token sees the address id `group:<key>`, which no page has, and answers "not
+  open"; a group grant it refreshes loses its group and then reaches no browser, also
+  after the upgrade again. So a rollback works without the backup; group grants just stop
+  until their AI apps sign in again.
+- **Only the extension's own tools' `tab`** (review of PR 258). The relay reads and
+  rewrites the `tab` argument only of `page_info`, `webmcp_tools`, `webmcp_call`,
+  `navigate`, `go_back`, `go_forward`, `reload` and `use_tab`; any other tool's arguments,
+  a `page_<name>` tool's (the web page's own schema) above all, pass unread and the call
+  goes by the pin and focus rules.
+- **Text, not a parsed copy** (review of PR 258). The `tab` value is spliced into the
+  request text where it stands; the answered-by item and the `_meta` key are inserted
+  into the response text before the closing brackets. No body passes through
+  JSON.parse and JSON.stringify, which would round integers above 2^53 and turn 1e400
+  into null. A body of an unexpected shape passes unchanged.
+- **A grant listing that fails** (review of PR 258) does not hold back the `group`
+  message: it goes with the grants of the last announcement, or none; only a failed
+  `listBindings` suppresses it.
+- **Microsoft's admin approval** (coordinator, for the extension's PR 4). A Microsoft
+  refusal whose `error_description` (on the callback or from the token endpoint) or
+  `error_codes` names AADSTS65001, AADSTS90094 or AADSTS90095 is a reason of its own:
+  a browser's sign-in redirects with `signin_error=admin_approval` (else
+  `provider_error` or `unchecked`, as before), and the pairing page says "This
+  account's organisation requires an administrator to approve tab-mcp relay first."
+  (403). Only the codes are read; the provider's text is never sent on or logged.
+- **Where a call goes.** `tab` `<member>:<tab>` first (the member taken off, also in an
+  `mcp-param-tab` header); else the pin's member; else the member whose window had the
+  focus last, else the one that came online last, and the result says so. Nothing pins
+  by itself. Tool name, `tab` and the result are all the relay reads.
+- **Who holds the pin** (the brief's preference). The relay tells the members the pin in
+  `group` (`pin: {member, tab}`) and does not add `tab` to calls: the pinned member sends
+  calls without `tab`, `page_<name>` tools included, to its pinned tab, and answers a
+  closed pinned tab itself.
+- **`use_tab`** with `<member>:<tab>` pins for the group only once the member's result is
+  no error (the extension pins only a tab it may read), replacing a pin in another
+  member.
+- **Pinned or not, no mode** (owner, 2026-11-28, after trying PR 255: the mode "the
+  tab in front" / "a pinned tab" next to "Work here" was confusing). The first version
+  had a group mode `front`/`pinned` kept in the store (`getGroupMode`/`setGroupMode`, a
+  `groups` table) and a `group.mode` message; they are gone, unreleased. A tab is
+  pinned, in one browser of the group, or nothing is and calls go to the tab in front of
+  the browser used last. `group.pin {tab}` pins a tab of the sending member (the panel's
+  "Pin" and "Pin this tab instead"), `group.unpin` (a message of its own rather than a
+  `group.pin` without a tab, so each message has one meaning) unpins for the whole
+  group, from any member. One pin per group stays (owner, 2026-11-28): one default for
+  calls without `tab`; working in a particular browser is per conversation, the AI app
+  passing a `tab` id from `list_tabs` with every call, which the joined list's note
+  says. The pin is in memory only (the brief: "in memory is fine for the pin"): after
+  a restart nothing is pinned and calls go to the tab in front; nothing of it is in the
+  token store, so the store's binding methods stay DEC-231's five.
+- **No silent fallback.** A `tab` or pin naming an offline member fails with the reason
+  and the `list_tabs` hint after the usual wait for that member (`TAB_MCP_PAGE_WAIT_S`);
+  a pin to a member removed from the group fails too (the pin is kept, not dropped:
+  dropping it would move calls without anyone choosing it). Only a call with nothing
+  pinned falls back.
+- **Who answered.** A last text in a tool result's `content`, "Answered by the browser
+  “<label>” (its tabs are <member>:<id> in list_tabs).", plus `_meta
+  ["ch.ractive.tab-mcp/answeredBy"]` on every result (`tools/list` and `server/discover`
+  get only `_meta`: they have no content the model reads). `structuredContent` stays the
+  member's, so an output schema holds. JSON-RPC errors pass unchanged. In a stream only
+  the response's event is rewritten.
+- **`list_tabs`.** Fanned out to every online member with the AI app's grant, 15 s each
+  (below the keep-alive interval), joined as `{tabs, browsers, more?, note}` with
+  every member listed (offline, busy, no answer: `error`); the members' own `pinned`
+  flags are replaced by the relay's pin, their `inFront` kept per browser; 100 tabs per
+  member, 256 KiB of tabs in all. Fan-out is bounded by the group's 16 members.
+- **`focus`.** No fields, only from a signed-in member, ignored while a tab is pinned; stamped
+  with a strictly increasing relay clock. Not counted against the control budget (a
+  user switching windows fast must not get 4008): a budget of its own, 20, then two a
+  second, dropped past it. `group.focus` names the member calls go to now, the fallback
+  included, and is announced when it changes.
+- **The group's grants** ride in `group.grants` (as `session.grants`); there is no
+  `grant.added`/`grant.removed` for them. `group.grant.revoke` (a new message rather
+  than a second meaning for `grant.revoke`) revokes for the whole group and ends the
+  requests in flight on every member. Signing out or removing members leaves the group's
+  grants: the group lives while one browser is signed in.
+- **Protocol gating.** No new capability name: every new field and message is for
+  `signin.v1` sessions only, and the extension of this iteration may require this relay
+  (owner, 2026-11-26). Page grants, also of signed-in browsers, pass byte for byte.
+- **Second review of PR 258 and PR 259** (2026-11-28). A revoked group grant ends its
+  requests on every session that has one, also on a browser that left the group since
+  (signed out, removed, expired), whose listen stream would otherwise run on. `list_tabs`
+  skips a member whose message limit its body exceeds, listed with "The request is too
+  large for it.". The event stream splitter scans only what is new in each piece. The
+  expiry sweep of group grants goes on past a group whose grants cannot be listed,
+  skips grants no longer the group's after its read, and reports each once. A member
+  that left the group is no longer the browser used last. A `hello` with `revokeAll`
+  ("Disconnect all apps", after which the page replaces its secret) deletes the
+  address's binding, and its group hears of it: else the group kept a member that never
+  came back, for up to 90 days, one of its 16 places. `session.signIn.unknown` says the
+  relay could not read the binding (a store failure): without `member` and `unknown`,
+  the browser is not signed in, and the extension forgets a kept sign-in (DEC-233).
+- **Known limits** (open). A listen stream stays on the member it was opened on; when
+  the target moves to another member the AI app's tool list is stale until it lists
+  again (no `notifications/tools/list_changed` from the relay). Labels come from the
+  last announcement; a member that just joined may be named "Browser" for one call.
+  At most 64 requests per group wait for a member.
+
 ## DEC-234: "This page offers no WebMCP tools" is a framed note (owner)
 
 2026-11-26. The owner asked for the hint to be more prominent. It was one muted 12 px

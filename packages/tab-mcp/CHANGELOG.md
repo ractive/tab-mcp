@@ -9,6 +9,61 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
+## [0.14.0-rc.2][relay-0.14.0-rc.2] - 2026-11-29
+
+### Added
+
+- Browser sign-in (DEC-231): the tab-mcp browser extension can sign in at the relay with
+  Google, Microsoft (personal and work accounts) or GitHub, and every browser signed in
+  with one account is a member of that account's group (at most 16). The relay sends the
+  group's members, their labels and who is online to every member; any member can rename
+  or remove any member. A sign-in lasts 90 days. The sign-in runs in a normal tab (not
+  in `identity.launchWebAuthFlow`'s window, which has no password manager, none of the
+  user's sessions at the provider and no address bar) and ends on the extension's own
+  page: `signin.start`'s `redirectUrl` must be exactly
+  `<the session's origin>/signin.html`. The relay binds a browser only when the
+  extension itself hands back the completion code of that redirect
+  (`signin.complete`), so someone else's sign-in link finished in another person's
+  browser binds nothing unless they also send its code on; a link opened from another
+  network than its browser's first shows a page that warns, with Continue and Cancel.
+  For Microsoft the relay says whether the account is personal or
+  work (`kind`): one address can name both. The relay keeps a hash of the account,
+  never the e-mail address or the user name. Settings: `TAB_MCP_SIGN_IN_APPS` and
+  `TAB_MCP_SIGN_IN_{GOOGLE,MICROSOFT,GITHUB}_CLIENT_ID` and `_CLIENT_SECRET`; every
+  provider uses the callback `<public URL>/authorize/callback`, which identity binding
+  keeps using unchanged. New in the protocol: `hello.capabilities`, `session.signIn`, and
+  the `signin.*`, `group` and `member.*` messages, only for a session that names
+  `signin.v1` in its `hello`. Every other session, every extension released so far
+  among them, gets exactly the answers it got before.
+- Group grants (DEC-232): on the pairing page of those apps an AI app's user can sign in
+  with the same providers instead of typing a code, and the AI app is connected to every
+  browser signed in with that account, also those not open then. The relay sends each
+  call to one of them: the tab a `tab` argument names (`<member>:<tab>`, the member taken
+  off before the call reaches it), the group's pinned tab, or the tab in front of the
+  browser whose window had the focus last (else the one online last, and the result says
+  so). `list_tabs` goes to every browser online and comes back joined; `use_tab` pins for
+  the group. A pinned or named browser that is offline fails the call with the reason,
+  never a silent move. Every result names the browser that answered (a last text, and
+  `_meta["ch.ractive.tab-mcp/answeredBy"]`). New in the protocol, for `signin.v1`
+  sessions only: `group` gains `pin`, `focus` and `grants`; the tab sends
+  `group.pin`, `group.unpin`, `focus` (window focus, no URL, only while nothing is
+  pinned) and `group.grant.revoke`. `session.signIn` gains `unknown` (the relay could
+  not read the browser's sign-in), and a `hello` with `revokeAll` ("Disconnect all
+  apps") ends the address's sign-in. A revoked group grant ends its requests also on a
+  browser that left the group. Page grants pass byte for byte as before.
+- The token store has optional binding methods (`putBinding`, `getBinding`,
+  `listBindings`, `renameBinding`, `deleteBinding`), with conformance tests; a relay with sign-in refuses
+  to start with a store that lacks them. A token record may carry `group` (a group
+  grant), which a store must keep.
+
+### Changed
+
+- The SQLite store is at schema 8: a `bindings` table and the tokens' `group_key`. The tokens stay as they are, and relays from schema 6 on (since the fixed
+  address, DEC-196) can still open the file. After such a rollback, group grants stop:
+  the older relay answers their requests as for a page that is not open, and a group
+  grant it refreshes loses its group for good. Their AI apps then sign in again on the
+  pairing page; page grants are not affected.
+
 ## [0.13.3][relay-0.13.3] - 2026-11-23
 
 ### Changed
@@ -773,6 +828,7 @@ CI-signed tarball (no GitHub release, no Docker image). It runs on Bun 1.4.3 or 
 - `/healthz` with the version, and JSON-line logs that never contain request or response
   bodies.
 
+[relay-0.14.0-rc.2]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.14.0-rc.2
 [relay-0.13.3]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.3
 [relay-0.13.2]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.2
 [relay-0.13.1]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.1
