@@ -38,12 +38,19 @@ const { values } = parseArgs({
 const ROOT = join(import.meta.dir, "..");
 const OUT = resolve(values.out ?? join(ROOT, "out/gallery"));
 
-/** Chrome's side panel by default; the narrow ones for the busiest state. */
+/**
+ * Chrome's and Edge's side panel, which is never narrower: Chromium's
+ * `SidePanelEntry::kSidePanelDefaultContentWidth` (360), the minimum.
+ */
 const WIDTH = 360;
-/** Chrome's narrowest side panel. */
-const CHROME_MIN = 320;
-/** Firefox's narrowest sidebar. */
-const FIREFOX_MIN = 200;
+/**
+ * Firefox's narrowest sidebar, its content as measured in Firefox 160:
+ * 194 px with the new sidebar (`sidebar.revamp`, the default; its
+ * `min-width` is `--size-layout-small`, 200 px), 162 px with the classic
+ * one (`min-width: 14em` at 12 px).
+ */
+const FIREFOX_MIN = 194;
+const FIREFOX_CLASSIC_MIN = 162;
 
 const ORIGIN = "https://panel.test";
 const RELAY = "https://tab-mcp.ractive.ch";
@@ -392,7 +399,7 @@ const SHOTS: Shot[] = [
 	{
 		name: "signed-in-busy-narrow",
 		state: BUSY,
-		widths: [CHROME_MIN, FIREFOX_MIN],
+		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],
 	},
 ];
 

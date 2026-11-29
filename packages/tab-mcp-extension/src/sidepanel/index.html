@@ -42,7 +42,6 @@
 		<div id="pairing" class="pairing" hidden>
 			<h3>Connect your AI app</h3>
 			<p>Add this address to your AI app:</p>
-			<p id="pairing-profile" class="muted small">Use the AI app outside this Chrome profile (its desktop app, another browser or another profile): a chat open in a tab here becomes the tab in front while you type in it.</p>
 			<div class="address">
 				<code id="address"></code>
 				<button id="copy" type="button" class="quiet small copy" aria-label="Copy address">Copy</button>
@@ -53,6 +52,7 @@
 				<p><a id="setup-guide" href="https://ractive.ch/tab-mcp/connect/" target="_blank" rel="noopener">Step by step, and what to do when it fails</a></p>
 			</details>
 			<p id="copy-status" class="muted small" role="status"></p>
+			<p id="pairing-profile" class="muted small">Use the AI app outside this Chrome profile (its desktop app, another browser or another profile): a chat open in a tab here becomes the tab in front while you type in it.</p>
 			<!-- Where the relay offers sign-in (DEC-233): the two ways in, under a heading each. -->
 			<div id="pairing-sign-in" class="pairing-way" hidden>
 				<h4>All your browsers</h4>
@@ -101,8 +101,6 @@
 		<p id="account-problem" class="problem" role="alert" hidden></p>
 		<ul id="members" class="grants members" aria-label="Your browsers"></ul>
 		<p id="members-note" class="muted small" hidden></p>
-		<h3 id="group-grants-heading" hidden>AI apps connected to all your browsers</h3>
-		<ul id="group-grants" class="grants" aria-labelledby="group-grants-heading"></ul>
 		<p id="account-off" class="muted small" hidden>Turn on AI access to see your browsers and to sign out.</p>
 		<div class="buttons">
 			<button id="sign-out" type="button" class="quiet" hidden>Sign out</button>
@@ -118,8 +116,6 @@
 			<p id="tab-title" class="tab-title"><span id="tab-title-text">–</span><button id="go-pinned" type="button" class="link tab-title-link" aria-label="Go to the pinned tab" hidden></button></p>
 		</div>
 		<p id="pin-state" class="muted small"></p>
-		<!-- Signed in (DEC-233): the browser of the group calls go to. -->
-		<p id="tab-browser" class="muted small" hidden></p>
 		<p id="tab-host" class="muted"></p>
 		<p id="tab-badges" class="badges"></p>
 		<p id="tab-access" class="tab-access" role="status"></p>

@@ -212,24 +212,36 @@ function syncPairing(on: boolean): void {
 	send({ type: "pair", on });
 }
 
-function disconnectButton(grant: PanelState["grants"][number]): HTMLElement {
+/**
+ * An AI app's Disconnect; `group`: one connected to all the browsers signed
+ * in with this account (DEC-233), which it disconnects from all of them.
+ */
+function disconnectButton(
+	grant: PanelState["grants"][number],
+	group = false,
+): HTMLElement {
 	const button = document.createElement("button");
 	button.type = "button";
 	// An outlined button: plain grey text read as a state ("disconnected").
 	button.className = "small";
-	const armed = disconnectArmed.has(grant.grantId);
-	button.textContent = armed ? "Disconnect? Click again" : "Disconnect";
+	const key = group ? `group:${grant.grantId}` : grant.grantId;
+	const armed = disconnectArmed.has(key);
+	button.textContent = armed
+		? group
+			? "Disconnect from all? Click again"
+			: "Disconnect? Click again"
+		: "Disconnect";
 	// Armed, it is another button to the eye too (DEC-160).
 	button.toggleAttribute("data-armed", armed);
-	button.dataset["grant"] = grant.grantId;
+	button.dataset["grant"] = key;
 	button.addEventListener("click", () => {
-		const armed = disconnectArmed.get(grant.grantId);
+		const armed = disconnectArmed.get(key);
 		if (armed === undefined) {
 			// Asks first: the app has to be added and paired again after.
-			disconnectArmed.set(grant.grantId, {
+			disconnectArmed.set(key, {
 				at: Date.now(),
 				timer: setTimeout(() => {
-					disconnectArmed.delete(grant.grantId);
+					disconnectArmed.delete(key);
 					if (state) showConnection(state);
 				}, 4000),
 			});
@@ -237,8 +249,12 @@ function disconnectButton(grant: PanelState["grants"][number]): HTMLElement {
 			// The second click of a double click confirms nothing.
 			if (!confirms(armed.at, Date.now())) return;
 			clearTimeout(armed.timer);
-			disconnectArmed.delete(grant.grantId);
-			send({ type: "revoke", grantId: grant.grantId });
+			disconnectArmed.delete(key);
+			send(
+				group
+					? { type: "revoke-group-grant", grantId: grant.grantId }
+					: { type: "revoke", grantId: grant.grantId },
+			);
 		}
 		if (state) showConnection(state);
 	});
@@ -287,8 +303,14 @@ function showConnection(s: PanelState): void {
 		document.activeElement.closest("#grants") !== null
 			? document.activeElement.dataset["grant"]
 			: undefined;
+	// One list: the AI apps connected to this browser, then those connected
+	// to all the browsers of its account (DEC-233), marked so.
+	const listed = [
+		...s.grants.map((grant) => ({ grant, group: false })),
+		...(s.signIn?.grants ?? []).map((grant) => ({ grant, group: true })),
+	];
 	$("grants").replaceChildren(
-		...s.grants.map((grant) => {
+		...listed.map(({ grant, group }) => {
 			const li = document.createElement("li");
 			// The row says the state (a green dot: connected); the button acts.
 			const app = document.createElement("span");
@@ -302,15 +324,21 @@ function showConnection(s: PanelState): void {
 			name.className = "app-name";
 			name.textContent = grant.name || grant.host;
 			app.append(dot, name);
-			if (grant.name) {
+			const where = [
+				grant.name ? grant.host : "",
+				group ? "all your browsers" : "",
+			]
+				.filter((t) => t !== "")
+				.join(" · ");
+			if (where !== "") {
 				const host = document.createElement("span");
 				host.className = "host";
-				host.textContent = grant.host;
+				host.textContent = where;
 				app.append(" ", host);
 			}
 			// Disconnect goes through the relay: only while connected (EQ 8).
 			li.append(app);
-			if (view.disconnect) li.append(disconnectButton(grant));
+			if (view.disconnect) li.append(disconnectButton(grant, group));
 			return li;
 		}),
 	);
@@ -689,8 +717,6 @@ function showTab(s: PanelState): void {
 	$("tab-title-text").hidden = shown.goPinned;
 	setText($("go-pinned"), shown.goPinned ? shown.title : "");
 	$("go-pinned").hidden = !shown.goPinned;
-	$("tab-browser").hidden = shown.browserLine === undefined;
-	setText($("tab-browser"), shown.browserLine ?? "");
 	// What the notices call the tab: "This page", or "The pinned tab" while
 	// it is not the one in front (`cardSubject`, the one place).
 	const subject = cardSubject(s.target);
@@ -859,8 +885,6 @@ const account = accountPanel(
 		problem: $("account-problem"),
 		members: $("members"),
 		membersNote: $("members-note"),
-		grantsHeading: $("group-grants-heading"),
-		grants: $("group-grants"),
 		off: $("account-off"),
 		signOut: $("sign-out"),
 	},

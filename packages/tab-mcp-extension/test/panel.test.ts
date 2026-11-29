@@ -98,6 +98,30 @@ describe("the AI access card", () => {
 		).toMatchObject({ disconnect: true, grantsNote: "" });
 	});
 
+	test("an AI app connected to all the browsers of the account counts as connected (DEC-233)", () => {
+		const chatgpt = { grantId: "g2", name: "ChatGPT", host: "chatgpt.com" };
+		const signIn = {
+			providers: [],
+			connected: true,
+			grants: [chatgpt],
+		} satisfies PanelState["signIn"];
+		// Only that one: the state line names it, no first look, no code.
+		expect(
+			cardView({ ...base, status: "on", signIn, address: ADDRESS }, false),
+		).toMatchObject({
+			stateText: "Connected · ChatGPT",
+			stateShown: false,
+			pairing: false,
+			addApp: true,
+			intro: false,
+		});
+		// With one connected to this browser: both, this browser's first.
+		expect(
+			cardView({ ...base, status: "on", grants: [claude], signIn }, false)
+				.stateText,
+		).toBe("Connected · Claude, ChatGPT");
+	});
+
 	test("the first look says what the extension does and names the relay (EQ 7)", () => {
 		expect(introText("https://relay.example:8443")).toBe(
 			"Lets an AI app outside this browser use the tab in front: read it, navigate it and call the page's WebMCP tools. AI access connects to the relay relay.example:8443.",
@@ -487,7 +511,6 @@ describe("the tab card's texts", () => {
 				"Only this browser",
 				// Signed in: right under AI access.
 				"Your browsers",
-				"AI apps connected to all your browsers",
 				"AI apps work in",
 				"Tools",
 			]);

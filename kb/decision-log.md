@@ -6405,11 +6405,13 @@ had not decided, marked (open) where the owner may want otherwise.
   titles of pinned tabs. No tools, switches,
   badges or access buttons (only the browser that holds the tab shows them); then "You
   are on <host>." with "Pin this tab instead" where the tab may be pinned, which moves
-  the group's pin here. Otherwise, signed in, a line under the card's title names the
-  browser: "This browser", or, with nothing pinned and another browser used last, "Calls
-  go to the tab in front of <label>, the browser you used last." (open: the card still
-  shows this browser's tab in front then), and the card's note adds "The pin is the
-  same in all your browsers."
+  the group's pin here. Otherwise, signed in, the line under the card's title names the
+  browser (owner's review of the panel, 2026-11-29; the first version had a line of its
+  own, "This browser"): nothing pinned, "Follows the tab in front, in this browser." or,
+  another browser used last, "Follows the tab in front, in <label>." (open: the card
+  still shows this browser's tab in front then); pinned in this browser, "Stays when
+  you switch tabs, in this browser."; and the card's note adds "The pin is the same in
+  all your browsers."
 - **Focus**: only while nothing is pinned: on `windows.onFocusChanged` with a window
   (not `WINDOW_ID_NONE`), once per session after the first `group` if a window of this
   browser has the focus, and when the pin goes (from this panel's "Unpin" or another
@@ -6452,6 +6454,45 @@ had not decided, marked (open) where the owner may want otherwise.
   sign-in is behind "+ Connect another AI app", which opens it: no line of its own, as
   connecting the browsers is connecting an AI app once more (coordinator's call; open:
   the owner may want it more visible).
+- **The panel after the owner's review of its pictures** (2026-11-29,
+  `scripts/panel-gallery.ts`):
+  - "Connect your AI app": the address right after "Add this address to your AI app:",
+    the note on using the AI app outside this profile after "How do I add it?"; a
+    line with nothing to say takes no space (what a Copy said, the host, badges and
+    access line of a tab in another browser; a live region is kept out of the flow
+    instead of hidden), so the box moves a line when a Copy speaks. The two headings
+    have a rule above each, in small capitals, a level below "Connect your AI app".
+    The provider buttons are one row of equal buttons named by the provider alone
+    ("Google"; their accessible name "Sign in with Google"), wrapping where three do
+    not fit. Signed in, the line in their place is the instruction "On your AI app's
+    sign-in page, choose <provider> and sign in as <name>." (Microsoft with the
+    account's kind); "Signed in as …" is said only in "Your browsers".
+  - One list of the AI apps that reach this browser: the group's AI apps are in the
+    AI access card's list, after this browser's, each with "· all your browsers";
+    their Disconnect ends it for all the browsers and asks "Disconnect from all? Click
+    again". They count as connected for the state line ("Connected · Claude,
+    ChatGPT"), the first look and "+ Connect another AI app". "Your browsers" holds who
+    is signed in, the notices, the members, their note and Sign out.
+  - A member's row is the same in every row: the dot and the name, under them the
+    state small ("this browser · online", "online", "not online"), the buttons at the
+    end, under the name where both do not fit; rows of AI apps and tools wrap the same
+    way instead of cutting names into letters.
+  - "AI apps work in": the browser is said in the line under the title (above); the
+    note at the card's end says only what that line does not: nothing pinned, "Pin it
+    with the icon before the title to keep AI apps in this tab."; pinned, "Until you
+    unpin it or pin another tab. An AI app can pin a tab too."; pinned in another
+    browser, "Until you unpin it or pin another tab. Unpin unpins it in all your
+    browsers."
+  - The narrowest widths, from the browsers' sources and measured: Chrome's and Edge's
+    side panel are never narrower than 360 px (Chromium's
+    `SidePanelEntry::kSidePanelDefaultContentWidth`, the minimum in `side_panel.cc`;
+    Edge's own figure not found, its PWA sidebar's is 376); Firefox's sidebar shows
+    the extension in 194 px at its narrowest (Firefox 160, the new sidebar, `min-width:
+    var(--size-layout-small)`, 200 px) and in 162 px with the classic one (`min-width:
+    14em` at 12 px, `sidebar.revamp` off and older versions). Below 240 px the cards
+    have less space at their edges; at 162 px only an address that has no place to
+    break (an e-mail address) breaks inside, and the relay's field takes a row of its
+    own, Save under it.
 - **The label**: "<browser> on <system>" (Chrome, Edge by its user agent's `Edg/`, the
   rest of Chromium as Chrome, Firefox; `runtime.getPlatformInfo().os`), sent with
   `signin.start`. Rename in the row (a field, Save, Cancel), any member. Remove only
@@ -6535,8 +6576,9 @@ had not decided, marked (open) where the owner may want otherwise.
   first version sent `signin.out` first, which did nothing while not connected and was
   cut off by the take-back's close while connected.
 - **The group's AI apps count as connected**: for the state line and the icon ("on"),
-  the names pages with the tab-mcp library are told (they reach those pages too) and the
-  names in "Recent calls".
+  the names pages with the tab-mcp library are told (they reach those pages too), the
+  names in "Recent calls", and in the panel the first look and "+ Connect another AI
+  app" (they are listed with this browser's AI apps).
 - **Permissions and stores**: no new permission: tabs are opened and closed without the
   `tabs` permission, and `identity` (the first version's, for `launchWebAuthFlow`) is
   gone; `signin.html` is web accessible. The Chrome Web Store's data usage declares personally identifiable

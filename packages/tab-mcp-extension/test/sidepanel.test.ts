@@ -1024,7 +1024,10 @@ describe("where AI apps work (DEC-230)", () => {
 			"Follows the tab in front.",
 		);
 		expect(pin()?.getAttribute("aria-describedby")).toBe("pin-state");
-		expect(panel.$("#pin-note")?.textContent).toContain("Nothing is pinned");
+		// What the line above does not say: how to pin.
+		expect(panel.$("#pin-note")?.textContent).toBe(
+			"Pin it with the icon before the title to keep AI apps in this tab.",
+		);
 		expect(panel.$("#pin-note")?.getAttribute("role")).toBe("status");
 		panel.show(at({ pinned: { tabId: 5 } }));
 		expect(pin()?.getAttribute("aria-pressed")).toBe("true");
@@ -1033,7 +1036,9 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(panel.$("#pin-state")?.textContent).toBe(
 			"Stays when you switch tabs.",
 		);
-		expect(panel.$("#pin-note")?.textContent).toContain("until you unpin it");
+		expect(panel.$("#pin-note")?.textContent).toBe(
+			"Until you unpin it or pin another tab. An AI app can pin a tab too.",
+		);
 	});
 
 	test("the pinned tab's title, with another tab in front, goes to it; the notices then name the pinned tab, not this page", async () => {
@@ -1295,7 +1300,9 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#code-intro")?.textContent).toBe(
 			"When your AI app opens the sign-in page, type this code there:",
 		);
-		expect(panel.$("#tab-browser")?.hidden).toBe(true);
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Follows the tab in front.",
+		);
 	});
 
 	test("the buttons of the providers offered, in their order; they wait after they came, then send the sign-in", async () => {
@@ -1321,7 +1328,17 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			(e) => e.id || e.textContent,
 		);
 		expect(order).toEqual(["All your browsers", "Only this browser", "code"]);
+		// The providers' names; the line above says "Sign in here".
 		expect(texts(panel, "#sign-in button")).toEqual([
+			"Google",
+			"Microsoft",
+			"GitHub",
+		]);
+		expect(
+			[...panel.doc.querySelectorAll("#sign-in button")].map((b) =>
+				b.getAttribute("aria-label"),
+			),
+		).toEqual([
 			"Sign in with Google",
 			"Sign in with Microsoft",
 			"Sign in with GitHub",
@@ -1489,14 +1506,17 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		panel.later(WAIT_MS);
 		remove()?.click();
 		expect(panel.take()).toEqual([{ type: "remove-member", member: OTHER }]);
-		expect(texts(panel, "#group-grants .app")).toEqual(["Claude claude.ai"]);
-		expect(panel.$("#group-grants-heading")?.textContent).toBe(
-			"AI apps connected to all your browsers",
-		);
+		// The group's AI apps are in AI access's list, after this browser's,
+		// marked; Your browsers lists none.
+		expect(texts(panel, "#grants .app")).toEqual([
+			"Claude claude.ai",
+			"Claude claude.ai · all your browsers",
+		]);
+		expect(panel.$("#account")?.textContent).not.toContain("claude.ai");
 		const disconnect = () =>
-			panel.$<HTMLButtonElement>('button[data-group-grant="g_group"]');
+			panel.$<HTMLButtonElement>('#grants button[data-grant="group:g_group"]');
 		disconnect()?.click();
-		expect(disconnect()?.textContent).toBe("Disconnect? Click again");
+		expect(disconnect()?.textContent).toBe("Disconnect from all? Click again");
 		panel.later(WAIT_MS);
 		disconnect()?.click();
 		expect(panel.take()).toEqual([
@@ -1556,7 +1576,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		});
 		expect(panel.$("#pairing-group")?.hidden).toBe(false);
 		expect(panel.$("#pairing-group")?.textContent).toBe(
-			"Signed in with Microsoft as ada@example.ch (work or school account). On your AI app's sign-in page, choose Microsoft.",
+			"On your AI app's sign-in page, choose Microsoft and sign in as ada@example.ch (work or school account).",
 		);
 		// In place of the buttons and their intro; both headings stay.
 		expect(panel.$("#sign-in")?.hidden).toBe(true);
@@ -1574,8 +1594,10 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		).toBe("ai-heading");
 		expect(panel.$("#tab-heading")?.textContent).toBe("AI apps work in");
 		expect(panel.$("#tab-title")?.textContent).toBe("A tab in Chrome · work");
-		// The title names the browser: no second line for it.
-		expect(panel.$("#tab-browser")?.hidden).toBe(true);
+		// The title names the browser: the line under it does not.
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Stays when you switch tabs.",
+		);
 		// The button before it, filled: Unpin unpins for the group.
 		expect(panel.$(".tab-line")?.firstElementChild?.id).toBe("pin");
 		expect(panel.$("#pin")?.getAttribute("aria-pressed")).toBe("true");
@@ -1612,7 +1634,9 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			},
 			target: { browser: { label: "Chrome on macOS", self: true } },
 		});
-		expect(panel.$("#tab-browser")?.textContent).toBe("This browser");
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Follows the tab in front, in this browser.",
+		);
 		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Pin this tab");
 		expect(panel.$("#pin-note")?.textContent).toContain(
 			"The pin is the same in all your browsers.",
@@ -1622,8 +1646,8 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			...signedIn(),
 			target: { browser: { label: "Chrome · work", self: false } },
 		});
-		expect(panel.$("#tab-browser")?.textContent).toBe(
-			"Calls go to the tab in front of Chrome · work, the browser you used last.",
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Follows the tab in front, in Chrome · work.",
 		);
 	});
 

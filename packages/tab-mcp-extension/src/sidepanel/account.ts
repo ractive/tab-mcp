@@ -5,9 +5,10 @@
  * which provider to choose on the AI app's sign-in page), and "Only this
  * browser", the code. "Your browsers", a card of its own, shows only while
  * signed in (or with a notice): "Signed in as …", the group's members with
- * Rename and Remove (asked in the panel first, no `confirm()`), the AI apps
- * connected to all of them with Disconnect, a notice when a browser joined,
- * and Sign out. The worker does the rest (`worker/signin.ts`).
+ * Rename and Remove (asked in the panel first, no `confirm()`), a notice
+ * when a browser joined, and Sign out. The AI apps connected to all of them
+ * are in the AI access card's list, with the others (main.ts). The worker
+ * does the rest (`worker/signin.ts`).
  *
  * A sign-in grants something: an AI app connected to the group reaches this
  * browser from then on. So its buttons take no click for a moment after
@@ -15,12 +16,7 @@
  * the panel's `arm()` calls `arm` here.
  */
 
-import type {
-	GrantView,
-	PanelCommand,
-	PanelState,
-	SignInView,
-} from "../protocol.ts";
+import type { PanelCommand, PanelState, SignInView } from "../protocol.ts";
 import type { AccountKind } from "../worker/signin.ts";
 import { confirms } from "./card.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
@@ -41,11 +37,15 @@ export function signedInText(view: SignInView): string {
 	return `Signed in as ${account.displayName} with ${account.providerName}${kindText(account.kind)}`;
 }
 
-/** The line in "Connect your AI app" while signed in, in place of the buttons. */
+/**
+ * The line in "Connect your AI app" while signed in, in place of the
+ * buttons: what to do on the AI app's sign-in page ("Signed in as …" is
+ * "Your browsers"'s).
+ */
 export function pairingGroupText(view: SignInView | undefined): string {
 	const account = view?.account;
 	if (account === undefined || view?.members === undefined) return "";
-	return `Signed in with ${account.providerName} as ${account.displayName}${kindText(account.kind)}. On your AI app's sign-in page, choose ${account.providerName}.`;
+	return `On your AI app's sign-in page, choose ${account.providerName} and sign in as ${account.displayName}${kindText(account.kind)}.`;
 }
 
 /** What comes before the code: with the two ways in, and without (a relay that offers no sign-in). */
@@ -71,8 +71,6 @@ export interface AccountElements {
 	problem: HTMLElement;
 	members: HTMLElement;
 	membersNote: HTMLElement;
-	grantsHeading: HTMLElement;
-	grants: HTMLElement;
 	off: HTMLElement;
 	signOut: HTMLElement;
 }
@@ -141,8 +139,9 @@ export function accountPanel(
 
 	function signInButtons(providers: SignInView["providers"]): HTMLElement[] {
 		return providers.map((p) => {
+			// The provider's name alone: the line above says "Sign in here".
 			const b = button(
-				`Sign in with ${p.name}`,
+				p.name,
 				{ provider: p.id },
 				() => {
 					// During the wait after they came or moved, the click does nothing.
@@ -151,6 +150,7 @@ export function accountPanel(
 				},
 				"",
 			);
+			b.setAttribute("aria-label", `Sign in with ${p.name}`);
 			setAvailable(b, Date.now() >= until);
 			return b;
 		});
@@ -194,8 +194,10 @@ export function accountPanel(
 			}
 			return li;
 		}
+		// Two lines, the same in every row: the dot and the name, then the
+		// state, small; the buttons at the end, under it where they do not fit.
 		const who = document.createElement("span");
-		who.className = "app";
+		who.className = "app member";
 		const dot = document.createElement("span");
 		dot.className = member.online ? "dot on" : "dot";
 		dot.setAttribute("aria-hidden", "true");
@@ -237,41 +239,6 @@ export function accountPanel(
 				actions.append(remove);
 			}
 			li.append(actions);
-		}
-		return li;
-	}
-
-	function grantRow(grant: GrantView, connected: boolean): HTMLElement {
-		const li = document.createElement("li");
-		const app = document.createElement("span");
-		app.className = "app";
-		const dot = document.createElement("span");
-		dot.className = connected ? "dot on" : "dot";
-		dot.setAttribute("aria-hidden", "true");
-		const name = document.createElement("span");
-		name.className = "app-name";
-		name.textContent = grant.name || grant.host;
-		app.append(dot, name);
-		if (grant.name) {
-			const host = document.createElement("span");
-			host.className = "host";
-			host.textContent = grant.host;
-			app.append(" ", host);
-		}
-		li.append(app);
-		if (connected) {
-			const key = `grant:${grant.grantId}`;
-			const isArmed = armed.has(key);
-			const disconnect = button(
-				isArmed ? "Disconnect? Click again" : "Disconnect",
-				{ groupGrant: grant.grantId },
-				() => {
-					if (arm(key))
-						send({ type: "revoke-group-grant", grantId: grant.grantId });
-				},
-			);
-			disconnect.toggleAttribute("data-armed", isArmed);
-			li.append(disconnect);
 		}
 		return li;
 	}
@@ -369,9 +336,6 @@ export function accountPanel(
 					? "Removing a browser signs it out: AI apps connected to all your browsers no longer reach it. It can sign in again, which is announced here."
 					: `Every browser signed in with this account, up to ${v.maxMembers ?? 16}. Rename gives one a name you know it by.`,
 		);
-		const grants = v.grants ?? [];
-		el.grantsHeading.hidden = grants.length === 0;
-		el.grants.replaceChildren(...grants.map((g) => grantRow(g, v.connected)));
 		el.off.hidden = v.connected;
 		el.signOut.hidden = !v.connected || v.members === undefined;
 		if (focused !== undefined) {

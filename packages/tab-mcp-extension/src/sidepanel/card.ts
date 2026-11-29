@@ -49,9 +49,11 @@ export interface CardView {
 /** The card for `state`; `adding`: the user asked to add another app. */
 export function cardView(state: PanelState, adding: boolean): CardView {
 	const connected = state.status === "waiting" || state.status === "on";
-	const paired = state.grants.length > 0;
+	// The AI apps connected to all the browsers of the account count too (DEC-233).
+	const grants = [...state.grants, ...(state.signIn?.grants ?? [])];
+	const paired = grants.length > 0;
 	const pairing = connected && (!paired || adding);
-	const names = state.grants.map((g) => g.name || g.host);
+	const names = grants.map((g) => g.name || g.host);
 	return {
 		stateText:
 			state.status === "on"

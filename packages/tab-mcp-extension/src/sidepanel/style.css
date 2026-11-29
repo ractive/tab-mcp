@@ -280,7 +280,13 @@ input:is([type="text"], [type="url"]) {
 
 .field {
 	display: flex;
+	flex-wrap: wrap;
 	gap: var(--s2);
+}
+
+/* The relay's address keeps a useful width: Save goes under it where both do not fit. */
+.field input {
+	flex: 1 1 10em;
 }
 
 .switch,
@@ -561,6 +567,20 @@ main {
 	display: block;
 }
 
+/*
+ * An empty line takes no space (the card's gap neither): the host, the
+ * badges and the access line of a tab in another browser, what a Copy
+ * said once it is gone. A live region stays out of the flow instead of
+ * hidden, so that what it says later is still read out.
+ */
+main p:empty {
+	display: none;
+}
+
+main p:is([role="status"], [role="alert"]):empty:not([hidden]) {
+	display: block;
+	position: absolute;
+}
 /* The sign-in page (DEC-233): one sheet in a tab, not the panel's width. */
 main.signin-page {
 	max-width: 32rem;
@@ -785,6 +805,7 @@ html:has(#questions[open]) {
 
 .grants li {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--s2);
@@ -799,16 +820,33 @@ html:has(#questions[open]) {
 
 .grants li button {
 	flex: none;
+	margin-left: auto;
 }
 
-/* A paired app: its dot (green while connected), its name, its host. */
+/*
+ * A paired app: its dot (green while connected), its name, its host. It
+ * keeps a width of its own: where it and the row's buttons do not fit,
+ * the buttons go under it, the name is not cut into letters.
+ */
 .grants .app {
 	display: inline-flex;
+	flex: 1 1 8em;
 	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 0 6px;
 	min-width: 0;
 	font-weight: 600;
+}
+
+/* A member of the group: the dot and the name, under them its state. */
+.grants .app.member {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	align-items: baseline;
+}
+
+.grants .app.member .host {
+	grid-column: 2;
 }
 
 .grants .host {
@@ -846,10 +884,21 @@ html:has(#questions[open]) {
 }
 
 .pairing h4 {
-	margin: var(--s2) 0 0;
-	font-size: 12px;
+	margin: var(--s1) 0 0;
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
+	font-size: 11px;
 	line-height: 16px;
-	font-weight: 600;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--ink-2);
+}
+
+/* The providers in one row of equal buttons, wrapping where three do not fit. */
+.sign-in {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(6.5em, 1fr));
 }
 
 .address,
@@ -885,11 +934,6 @@ html:has(#questions[open]) {
 button.copy {
 	min-width: 5em;
 	flex: none;
-}
-
-/* What a Copy did: one line kept for it, so the box does not move when it speaks. */
-#copy-status {
-	min-height: 17px;
 }
 
 /* "How do I add it?": per AI app its steps, each command with its own Copy. */
@@ -984,6 +1028,7 @@ button.copy {
 
 .tools li {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--s2);
@@ -995,7 +1040,12 @@ button.copy {
 	border-bottom: 1px solid var(--rule);
 }
 
+.tools li > :not(.name):last-child {
+	margin-left: auto;
+}
+
 .tools .name {
+	flex: 1 1 8em;
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
@@ -1265,6 +1315,7 @@ button.pin[aria-pressed="true"] .pin-slash {
 	display: inline-flex;
 	flex: none;
 	gap: var(--s1);
+	margin-left: auto;
 }
 
 /* Renaming a member: the field takes the row. */
@@ -1313,6 +1364,21 @@ html [hidden] {
 }
 
 /* --- motion, forced colours --------------------------------------------------- */
+
+/*
+ * The narrowest sidebars (Firefox's: 162 px with its classic sidebar, 194
+ * px with the new one): less space at the edges, for the text.
+ */
+@media (max-width: 240px) {
+	main > .card,
+	.settings {
+		padding-inline: var(--s3);
+	}
+
+	.pairing {
+		padding: var(--s2);
+	}
+}
 
 @media (prefers-reduced-motion: reduce) {
 	button,

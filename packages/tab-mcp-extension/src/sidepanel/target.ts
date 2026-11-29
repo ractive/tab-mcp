@@ -6,8 +6,9 @@
  * means ("Follows the tab in front." / "Stays when you switch tabs.");
  * with a tab pinned and another in front, the title goes to the pinned
  * tab, and the card ends with the tab the user is on and "Pin this tab
- * instead". Signed in (DEC-233), a line names the browser of the group
- * calls go to, and with the group's pin in another browser the card shows
+ * instead". Signed in (DEC-233), the line under the title names the
+ * browser of the group calls go to, and with the group's pin in another
+ * browser the card shows
  * none of this browser's tabs ("A tab in <browser>", the button filled,
  * "Unpin" unpinning for the group, no link): that browser alone shows the
  * tab's tools and switches. The state is said in text, never in a tooltip
@@ -20,8 +21,6 @@ import type { TabView, TargetView } from "../protocol.ts";
 export interface TargetShown {
 	/** The card's tab, by its title: "(closed)" after a pinned tab that was closed. */
 	title: string;
-	/** Signed in: the browser calls go to, under the title (not when the title names it); else `undefined`. */
-	browserLine?: string;
 	/** The group's pin is in another browser: no tab of this one, no tools. */
 	elsewhere: boolean;
 	/** A tab is pinned: the icon is a filled pin (crossed out while not) and the button pressed. */
@@ -30,7 +29,7 @@ export interface TargetShown {
 	canPin: boolean;
 	/** The button's name and tooltip: the action, not the state. */
 	pinLabel: "Pin this tab" | "Unpin";
-	/** The muted line under the title: what the state means. */
+	/** The muted line under the title: what the state means; signed in, in which browser. */
 	stateLine: string;
 	/** The title is a button that brings the pinned tab to the front. */
 	goPinned: boolean;
@@ -38,7 +37,7 @@ export interface TargetShown {
 	frontLine?: string;
 	/** "Pin this tab instead" is there: that tab in front may be pinned. */
 	instead: boolean;
-	/** What the button does, at the card's end. */
+	/** At the card's end: what the line under the title does not say (how to pin, until when). */
 	note: string;
 }
 
@@ -52,6 +51,20 @@ const readable = (
 export const FOLLOWS = "Follows the tab in front.";
 /** The line under the title while a tab is pinned. */
 export const STAYS = "Stays when you switch tabs.";
+
+/**
+ * The line under the title, signed in (DEC-233): in which browser of the
+ * group. Nothing pinned, the tab in front of this browser or of the one
+ * used last; pinned in this browser, this one. (The group's pin in another
+ * browser: the title names it.)
+ */
+function stateLine(pinned: boolean, browser: TargetView["browser"]): string {
+	if (browser === undefined) return pinned ? STAYS : FOLLOWS;
+	if (pinned) return "Stays when you switch tabs, in this browser.";
+	return browser.self
+		? "Follows the tab in front, in this browser."
+		: `Follows the tab in front, in ${browser.label}.`;
+}
 
 export function targetShown(
 	tab: TabView | undefined,
@@ -67,23 +80,16 @@ export function targetShown(
 		const canPin = readable(tab);
 		return {
 			title,
-			...(browser === undefined
-				? {}
-				: {
-						browserLine: browser.self
-							? "This browser"
-							: `Calls go to the tab in front of ${browser.label}, the browser you used last.`,
-					}),
 			elsewhere: false,
 			pinned: false,
 			canPin,
 			pinLabel: "Pin this tab",
-			stateLine: FOLLOWS,
+			stateLine: stateLine(false, browser),
 			goPinned: false,
 			instead: false,
 			note: canPin
-				? `Nothing is pinned: AI apps work in the tab in front, and follow it when you switch tabs. The pin before the title keeps them in this tab.${group}`
-				: `Nothing is pinned: AI apps work in the tab in front. This one can be pinned once tab-mcp may read it.${group}`,
+				? `Pin it with the icon before the title to keep AI apps in this tab.${group}`
+				: `This tab can be pinned once tab-mcp may read it.${group}`,
 		};
 	}
 	const front = target?.front;
@@ -107,21 +113,20 @@ export function targetShown(
 			stateLine: STAYS,
 			goPinned: false,
 			...frontPart,
-			note: "Pinned in another of your browsers: AI apps work in that tab wherever you are, until you unpin it or pin another tab. Unpin unpins it in all your browsers.",
+			note: "Until you unpin it or pin another tab. Unpin unpins it in all your browsers.",
 		};
 	return {
 		title: pinned.closed ? `${title} (closed)` : title,
-		...(browser === undefined ? {} : { browserLine: "This browser" }),
 		elsewhere: false,
 		pinned: true,
 		canPin: false,
 		pinLabel: "Unpin",
-		stateLine: STAYS,
+		stateLine: stateLine(true, browser),
 		goPinned: !pinned.closed && front !== undefined,
 		...frontPart,
 		note: pinned.closed
 			? `The pinned tab was closed: AI apps' calls fail until you unpin it or pin another tab.${group}`
-			: `Pinned: AI apps work in this tab wherever you are, until you unpin it or pin another tab. An AI app can pin a tab too.${group}`,
+			: `Until you unpin it or pin another tab. An AI app can pin a tab too.${group}`,
 	};
 }
 

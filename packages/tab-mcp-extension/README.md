@@ -475,8 +475,9 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   notification opens the panel in the window used last; a worker's start leaves it. If you did not sign it in, remove it, and look after your account
   at the provider.
 - **AI apps connected to all your browsers**: an AI app that signs in on the relay's
-  sign-in page with the same account gets one grant for the group, listed here, each with
-  Disconnect (`group.grant.revoke`, for the whole group). "Connect your AI app" says,
+  sign-in page with the same account gets one grant for the group, listed under "AI
+  access" after this browser's AI apps, marked "all your browsers", each with Disconnect
+  (`group.grant.revoke`, for the whole group). "Connect your AI app" says,
   while this browser is signed in, which provider to choose on the AI app's sign-in
   page. They count as connected AI apps (the state line, the
   icon, and the pages with the tab-mcp library are told their names).
@@ -492,8 +493,9 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   them), the pin button filled ("Unpin" unpins for the whole group), no link to the tab,
   and "You are on
   <host>." with "Pin this tab instead", which moves the group's pin here. Signed in, a
-  line under the card's title names the browser otherwise too ("This browser"; with
-  nothing pinned and another browser used last, "Calls go to the tab in front of …").
+  line under the card's title names the browser otherwise too ("Follows the tab in
+  front, in this browser."; with nothing pinned and another browser used last, "Follows
+  the tab in front, in <browser>.").
   While nothing is pinned the relay picks the browser whose window had the focus last:
   this browser tells it when one of its windows gains the focus (`focus`, no address, no
   title, no tab), once after connecting if one has it, and when the pin goes; while a tab

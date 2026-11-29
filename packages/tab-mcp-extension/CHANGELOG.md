@@ -63,7 +63,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   code in each. Signed in, the card shows "Signed in as …" (for Microsoft with
   "(personal account)" or "(work or school account)"), the browsers of the group (online
   or not, "this browser"), each with Rename and, but this one, Remove (a second click
-  does it), the AI apps connected to all of them with Disconnect, and Sign out. A browser
+  does it), and Sign out; the AI apps connected to all of them are listed with this
+  browser's in "AI access", marked "all your browsers", with Disconnect. A browser
   that joins is announced with a notice (kept until OK) and a notification (a click opens
   the panel). A browser removed or expired while it was off forgets its sign-in at its
   next connect and says so; "Disconnect all apps" ends the sign-in too. A Microsoft work account
@@ -77,7 +78,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   nothing here (a call without `tab` fails with that reason); the card then shows no tab
   of this browser, only "A tab in <browser>" ("A tab in Chrome · work": the relay carries
   no titles), no tools or switches, and "You are on <host>." with "Pin this tab instead". Signed in, a
-  line under the card's title names the browser ("This browser"). While nothing is
+  line under the card's title names the browser ("Follows the tab in front, in this
+  browser."). While nothing is
   pinned the relay hears when a window of this browser gains the focus (no address, no
   title), so that calls go to the browser in use; while a tab is pinned it hears nothing
   of it. Working in a particular browser is the AI app's, per conversation: it passes a
