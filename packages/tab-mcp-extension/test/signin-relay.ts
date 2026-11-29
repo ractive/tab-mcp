@@ -1,0 +1,128 @@
+/**
+ * A relay with browser sign-in (DEC-231) for the extension's sign-in
+ * end-to-end tests (extension-signin.browser.test.ts,
+ * firefox-signin-*.browser.test.ts): a real relay of this repository in the
+ * test process, on 127.0.0.1, with the relay's own fakes of Google,
+ * Microsoft and GitHub (packages/tab-mcp/test/signin-fixture.ts) as its
+ * providers. The extension signs in there as a person would: the panel's
+ * button, a normal tab at the relay's `/signin`, the provider, the relay's
+ * callback and the extension's own `signin.html`.
+ */
+
+import { createLogger } from "../../tab-mcp/src/log.ts";
+import { createTestRelay, type Relay } from "../../tab-mcp/src/relay.ts";
+import { MemoryTokenStore } from "../../tab-mcp/src/store/memory.ts";
+import {
+	type FakeProviders,
+	startFakeProviders,
+} from "../../tab-mcp/test/signin-fixture.ts";
+
+export interface SignInRelay {
+	relay: Relay;
+	/** For the panel's relay setting: `http://127.0.0.1:<port>`. */
+	url: string;
+	fakes: FakeProviders;
+	/** The relay's log lines (info and up), for a failure's message. */
+	logs: string[];
+	/** The fakes as they started: what a test changed goes. */
+	reset(): void;
+	stop(): Promise<void>;
+}
+
+export async function startSignInRelay(): Promise<SignInRelay> {
+	const fakes = await startFakeProviders();
+	const logs: string[] = [];
+	const relay = createTestRelay(
+		{
+			development: true,
+			port: 0,
+			host: "127.0.0.1",
+			allowedOrigins: "*",
+			store: new MemoryTokenStore(),
+			logger: createLogger("info", (line) => {
+				logs.push(line);
+				if (logs.length > 200) logs.shift();
+			}),
+			signIn: {
+				apps: ["tab-mcp-extension", "tab-mcp-extension-firefox"],
+				providers: {
+					google: fakes.clients.google,
+					github: fakes.clients.github,
+				},
+			},
+		},
+		{ signInEndpoints: fakes.endpoints },
+	);
+	const google = { ...fakes.google };
+	const github = { ...fakes.github };
+	return {
+		relay,
+		url: relay.url,
+		fakes,
+		logs,
+		reset() {
+			fakes.deny = undefined;
+			fakes.denyDescription = undefined;
+			fakes.hold = undefined;
+			fakes.tamper = undefined;
+			fakes.tokenError = undefined;
+			fakes.githubTokenError = undefined;
+			fakes.google = { ...google };
+			fakes.github = { ...github };
+		},
+		async stop() {
+			await relay.stop();
+			await fakes.stop();
+		},
+	};
+}
+
+/** A promise and what settles it: `fakes.hold` until the test lets go. */
+export function gate(): { promise: Promise<void>; open: () => void } {
+	let open = () => {};
+	const promise = new Promise<void>((resolve) => {
+		open = resolve;
+	});
+	return { promise, open };
+}
+
+/** The sign-in page's answer, once it shows one: `{ ok, text }`. */
+export const PAGE_ANSWER = `(() => {
+	const status = document.getElementById("signin-status");
+	const problem = document.getElementById("signin-problem");
+	if (!status || !problem) return false;
+	if (!problem.hidden) return { ok: false, text: problem.textContent };
+	return status.textContent !== "Finishing the sign-in…" && { ok: true, text: status.textContent };
+})()`;
+
+/** What the panel's "Your browsers" card shows, for the assertions. */
+export const ACCOUNT_VIEW = `(() => {
+	const shown = (id) => { const e = document.getElementById(id); return e && !e.hidden ? e.textContent : null; };
+	return {
+		card: !document.getElementById("account").hidden,
+		buttons: document.getElementById("sign-in").hidden ? [] : [...document.querySelectorAll("#sign-in button")].map((b) => b.dataset.provider),
+		pending: shown("sign-in-pending"),
+		signedIn: shown("signed-in"),
+		problem: shown("account-problem"),
+		notice: shown("account-notice-box") === null ? null : document.getElementById("account-notice").textContent,
+		members: [...document.querySelectorAll("#members li")].map((li) => li.querySelector(".app")?.textContent ?? li.textContent),
+		signOut: !document.getElementById("sign-out").hidden,
+	};
+})()`;
+
+export interface AccountView {
+	card: boolean;
+	buttons: string[];
+	pending: string | null;
+	signedIn: string | null;
+	problem: string | null;
+	notice: string | null;
+	members: string[];
+	signOut: boolean;
+}
+
+/** The sign-in button of `provider`, once it takes clicks (its wait is over). */
+export const signInButton = (provider: string) =>
+	`#sign-in button[data-provider="${provider}"]`;
+export const READY = (selector: string) =>
+	`(() => { const b = document.querySelector(${JSON.stringify(selector)}); return b !== null && b.getAttribute("aria-disabled") !== "true" && !document.body.hasAttribute("data-quiet"); })()`;
