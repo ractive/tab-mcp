@@ -51,17 +51,35 @@ export interface TargetShown {
 /** A host as two of them are compared: no "www." in front. */
 const site = (host: string): string => host.replace(/^www\./, "");
 
+/** A connected AI app, as far as the card needs it. */
+export interface ConnectedApp {
+	name: string;
+	host: string;
+}
+
+/**
+ * AI apps that are not a website although their verified host is one:
+ * Claude Code runs in a terminal, and its client id is on claude.ai. By the
+ * app's own name, all the panel knows of an app of the account besides the
+ * host (owner, 2026-11-30: with Claude Code connected, claude.ai was called
+ * "your AI app's own website").
+ */
+const NOT_A_WEBSITE: ReadonlySet<string> = new Set(["Claude Code"]);
+
 /**
  * The tab is on the website of one of `apps`: the same host as the app's
- * verified one (claude.ai, chatgpt.com), no list of AI apps to keep. Only
- * where the extension may see the tab's address (else `host` is "").
+ * verified one (claude.ai, chatgpt.com), no list of AI app sites to keep.
+ * Only where the extension may see the tab's address (else `host` is "").
  */
 function onAppSite(
 	tab: TabView | undefined,
-	apps: readonly { host: string }[],
+	apps: readonly ConnectedApp[],
 ): boolean {
 	const host = site(tab?.host ?? "");
-	return host !== "" && apps.some((a) => site(a.host) === host);
+	return (
+		host !== "" &&
+		apps.some((a) => !NOT_A_WEBSITE.has(a.name) && site(a.host) === host)
+	);
 }
 
 /** The extension may read the tab: its tools could be read, or it has none. */
@@ -93,7 +111,7 @@ function stateLine(pinned: boolean, browser: TargetView["browser"]): string {
 export function targetShown(
 	tab: TabView | undefined,
 	target: TargetView | undefined,
-	apps: readonly { host: string }[] = [],
+	apps: readonly ConnectedApp[] = [],
 ): TargetShown {
 	const title = tab === undefined ? "–" : tab.title;
 	const pinned = target?.pinned;
@@ -116,9 +134,9 @@ export function targetShown(
 			goPinned: false,
 			instead: false,
 			// On the AI app's own website the notice says which tab to pin:
-			// not this one.
+			// not this one, and nothing is left to say here.
 			note: ownSite
-				? group.trim()
+				? ""
 				: canPin
 					? `To keep AI apps in this tab, click the pin next to its title.${group}`
 					: `You can pin this tab once tab-mcp may read it.${group}`,

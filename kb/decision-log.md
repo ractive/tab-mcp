@@ -6676,3 +6676,8 @@ page that can be read but offers nothing.
   the AI app's own tab, and a list of the other tabs would be empty without access to
   all sites. Not shown where the extension may not see the tab's address, while a tab
   is pinned, or while another browser of the account has the tab AI apps work in.
+  Not for Claude Code either (the owner's Firefox showed it with only Claude Code
+  connected): its client id is on claude.ai, and it runs in a terminal. It is left out
+  by its own name, the one exception (`NOT_A_WEBSITE`): an app of the account comes
+  with name and host only. A rule without names would need the relay to say whether
+  the app returns to its own site or to this computer (its redirect address).

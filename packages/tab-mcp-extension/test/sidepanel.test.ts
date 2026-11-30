@@ -1109,8 +1109,24 @@ describe("where AI apps work (DEC-230)", () => {
 		// A site of an AI app that is not connected: any page, no notice.
 		panel.show(on("chatgpt.com"));
 		expect(own()?.hidden).toBe(true);
+		// Claude Code has claude.ai's host and is no website: it runs in a
+		// terminal, and claude.ai is a page like any other to it.
+		const code = { grantId: "g3", name: "Claude Code", host: "claude.ai" };
+		panel.show(on("claude.ai", undefined, { grants: [code] }));
+		expect(own()?.hidden).toBe(true);
+		expect(panel.$("#pin-note")?.textContent).toBe(
+			"To keep AI apps in this tab, click the pin next to its title.",
+		);
+		// With Claude connected too, it is Claude's.
+		panel.show(
+			on("claude.ai", undefined, {
+				grants: [code, { grantId: "g1", name: "Claude", host: "claude.ai" }],
+			}),
+		);
+		expect(own()?.hidden).toBe(false);
 		// An app connected to all the browsers of the account counts too;
-		// signed in, the card's end keeps what it says about the account.
+		// the card's end is not there either: a line about the shared pin
+		// alone would stand under a rule.
 		const account: Partial<PanelState> = {
 			signIn: {
 				connected: true,
@@ -1126,10 +1142,8 @@ describe("where AI apps work (DEC-230)", () => {
 		const self = { browser: { label: "Chrome on macOS", self: true } };
 		panel.show(on("chatgpt.com", self, account));
 		expect(own()?.hidden).toBe(false);
-		expect(panel.$("#pin-note")?.textContent).toBe(
-			"All your browsers share one pin.",
-		);
-		expect(panel.$("#target")?.hidden).toBe(false);
+		expect(panel.$("#pin-note")?.textContent).toBe("");
+		expect(panel.$("#target")?.hidden).toBe(true);
 		// Another browser of the account has the tab AI apps work in: this
 		// one's tab in front is not theirs.
 		panel.show(

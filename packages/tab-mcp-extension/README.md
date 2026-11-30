@@ -94,7 +94,8 @@ card shows a note under the host, "This is your AI app's own website." and "Here
 only its own chat. Go to the tab it should work in and click the pin next to its
 title."; the notes about a page without tools and the line at the card's end that says
 how to pin this tab are then left out. It shows only where the extension may see the
-tab's address. Like the switches that allow something, "Pin this tab" and "Pin
+tab's address, and not for Claude Code, which has claude.ai's host and runs in a
+terminal. Like the switches that allow something, "Pin this tab" and "Pin
 this tab instead" take no click for 750 ms after they came, the tab they would pin changed or they
 moved; not after your own click turned the toggle on the same tab. The tool switches wait
 as before (DEC-228), keyed on the tab the card shows: unseen after it changed (a pin, an
