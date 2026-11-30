@@ -370,6 +370,7 @@ test("each Firefox browser file is the pull requests' smoke or the full run's, b
 	expect((await browserTestFiles(ROOT)).filter(fullOnly).sort()).toEqual([
 		"packages/tab-mcp-extension/test/firefox-fill-full.browser.test.ts",
 		"packages/tab-mcp-extension/test/firefox-full.browser.test.ts",
+		"packages/tab-mcp-extension/test/firefox-signin-full.browser.test.ts",
 	]);
 	// The canary is in the pull requests' set: a pin bump meets it in the
 	// required check.
@@ -414,6 +415,7 @@ test("a filter narrows test:browser to the files whose name contains it", async 
 		"packages/tab-mcp-extension/test/firefox-fill-smoke.browser.test.ts",
 	]);
 	expect(await browserTestFiles(ROOT, ["extension"])).toEqual([
+		"packages/tab-mcp-extension/test/extension-signin.browser.test.ts",
 		"packages/tab-mcp-extension/test/extension.browser.test.ts",
 	]);
 });

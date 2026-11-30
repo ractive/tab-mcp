@@ -62,6 +62,28 @@ test("the Firefox build: an event page, a sidebar, the add-on id", async () => {
 	});
 	expect(manifest["side_panel"]).toBeUndefined();
 	expect(manifest["permissions"]).not.toContain("sidePanel");
+	// The sign-in runs in a tab (DEC-233): no `identity`, the page web accessible.
+	expect(manifest["permissions"]).not.toContain("identity");
+	expect(manifest["web_accessible_resources"]).toEqual([
+		{
+			resources: ["signin.html"],
+			matches: [
+				"https://*/*",
+				"http://localhost/*",
+				"http://127.0.0.1/*",
+				"http://[::1]/*",
+			],
+		},
+	]);
+	// The page and what it loads are in the build.
+	const page = await Bun.file(join(outdir, "signin.html")).text();
+	const loaded = [...page.matchAll(/(?:src|href)="\.\/([^"]+)"/g)].map(
+		(m) => m[1] as string,
+	);
+	expect(loaded.some((name) => name.endsWith(".js"))).toBe(true);
+	expect(loaded.some((name) => name.endsWith(".css"))).toBe(true);
+	for (const name of loaded)
+		expect(await Bun.file(join(outdir, name)).exists()).toBe(true);
 	expect(manifest["key"]).toBeUndefined();
 	expect(manifest["host_permissions"]).toBeUndefined();
 	expect(
@@ -226,6 +248,7 @@ test("the store zip lists the store build's files, without source maps", async (
 	expect(names).toContain("manifest.json");
 	expect(names).toContain("background.js");
 	expect(names).toContain("sidepanel/index.html");
+	expect(names).toContain("signin.html");
 	expect(names).toContain("LICENSES.txt");
 	expect(names.filter((name) => name.endsWith(".map"))).toEqual([]);
 	// The zipped manifest is the store build's: no key, no host access.

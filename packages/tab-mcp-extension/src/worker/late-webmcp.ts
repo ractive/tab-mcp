@@ -9,7 +9,7 @@
  * Once per document (the content script's id): a page whose own polyfill
  * makes the extension's step aside costs one try, not one per read. And,
  * for the panel, whether WebMCP is on its way to the tab, so that it does
- * not say "This page has no WebMCP" in between.
+ * not say "This page cannot offer tools" in between.
  */
 
 import type { ExtensionState, PageTools } from "../messages.ts";

@@ -8,11 +8,12 @@
  * another tab by itself. A call's `tab` argument (an id from list_tabs)
  * always wins and leaves the pin as it is.
  *
- * The pin lives behind `TargetStore`: for now in the browser session's
- * storage (`sessionTargetStore`); later the relay's record of a signed-in
- * group. Tab ids are the browser's, as decimal strings; a group's will
- * carry a member before them (`<member>:<tab>`), which the relay takes off
- * before the call reaches the extension.
+ * The pin lives behind `TargetStore`: in the browser session's storage
+ * (`sessionTargetStore`), or, while the browser is signed in at the relay,
+ * the group's pin there (`signin.ts`, DEC-233), which can be in another
+ * member. Tab ids are the browser's, as decimal strings; a group's carry a
+ * member before them (`<member>:<tab>`), which the relay takes off before
+ * the call reaches the extension.
  */
 
 import { mayList, type TargetTab } from "../tabs.ts";
@@ -21,6 +22,11 @@ import { mayList, type TargetTab } from "../tabs.ts";
 export interface TargetSetting {
 	/** The pinned tab's id. */
 	pin?: number;
+	/**
+	 * The group's pin is in another browser of the signed-in group (DEC-233):
+	 * calls without `tab` are that browser's, none runs here. No `pin` then.
+	 */
+	elsewhere?: true;
 }
 
 /** Where the setting is kept. */
@@ -105,6 +111,9 @@ export interface TargetChrome {
 export const LIST_TABS_HINT =
 	"Call list_tabs for the tabs you may use, then pass tab with the call, or use_tab to pin one.";
 
+/** What a call without `tab` says here while the pin is in another browser of the group. */
+export const PINNED_ELSEWHERE = `The pinned tab is in another of the user's browsers; nothing was done in a tab of this one. ${LIST_TABS_HINT}`;
+
 /** The id of tab `id` as list_tabs gives it, and as the `tab` argument takes it. */
 export const tabArgument = (id: number): string => String(id);
 
@@ -156,7 +165,8 @@ export class Targets {
 	 */
 	async forCall(tab?: string): Promise<TargetTab> {
 		if (tab !== undefined) return this.#named(tab);
-		const { pin } = await this.setting();
+		const { pin, elsewhere } = await this.setting();
+		if (elsewhere) throw new Error(PINNED_ELSEWHERE);
 		if (pin !== undefined) return this.#pinned(pin);
 		return this.#chrome.front();
 	}
@@ -167,7 +177,8 @@ export class Targets {
 	 * follow the tab in front); with a tab pinned only in that tab.
 	 */
 	async callIn(id: number): Promise<boolean> {
-		const { pin } = await this.setting();
+		const { pin, elsewhere } = await this.setting();
+		if (elsewhere) return false;
 		return pin === undefined || pin === id;
 	}
 
@@ -176,11 +187,27 @@ export class Targets {
 		return this.#serial(() => this.#save({ pin: id }));
 	}
 
-	/** The panel's "Pinned", clicked: nothing pinned, calls go to the tab in front. */
+	/**
+	 * The panel's "Unpin", clicked: nothing pinned, calls go to the tab in
+	 * front; signed in, also a pin in another browser of the group.
+	 */
 	unpin(): Promise<void> {
 		return this.#serial(async () => {
-			if ((await this.setting()).pin === undefined) return;
+			const { pin, elsewhere } = await this.setting();
+			if (pin === undefined && !elsewhere) return;
 			await this.#save({});
+		});
+	}
+
+	/**
+	 * The store's setting changed without this class (the group's pin at the
+	 * relay, or the store itself, at a sign-in or out): loaded again at the
+	 * next use, after what runs now.
+	 */
+	reload(): Promise<void> {
+		return this.#serial(async () => {
+			this.#setting = undefined;
+			this.#changed();
 		});
 	}
 

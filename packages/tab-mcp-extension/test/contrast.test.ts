@@ -228,14 +228,16 @@ const all = rules(css);
 const plain = all.filter((r) => r.media === "");
 const FORCED = "@media (forced-colors: active)";
 const REDUCED = "@media (prefers-reduced-motion: reduce)";
+/** The narrowest sidebars (Firefox's): less space at the edges. */
+const NARROW = "@media (max-width: 240px)";
 const forced = all.filter((r) => r.media === FORCED);
 const isTokenBlock = (r: Rule) => r.selector === ":root";
 
 describe("the style sheet's rules", () => {
-	test("it parses: the token blocks, the three media queries, and rules", () => {
+	test("it parses: the token blocks, the four media queries, and rules", () => {
 		expect(all.filter(isTokenBlock).map((r) => r.media)).toEqual(["", DARK]);
 		expect([...new Set(all.map((r) => r.media))].sort()).toEqual(
-			["", DARK, FORCED, REDUCED].sort(),
+			["", DARK, FORCED, NARROW, REDUCED].sort(),
 		);
 		expect(plain.length).toBeGreaterThan(80);
 	});
@@ -248,7 +250,12 @@ describe("the style sheet's rules", () => {
 		});
 		// (0, 1, 1). A rule that shows something has at most one class or
 		// attribute and one element, or is on something that is never hidden.
-		const NEVER_HIDDEN = [".grants .app", ".setup .command", ".tools .why"];
+		const NEVER_HIDDEN = [
+			".grants .app",
+			".grants .app.stacked",
+			".setup .command",
+			".tools .why",
+		];
 		const heavier = plain
 			.filter((r) => /(^|[;\s])display:\s*(?!none)\S/.test(r.body))
 			.flatMap((r) => selectors(r.selector))

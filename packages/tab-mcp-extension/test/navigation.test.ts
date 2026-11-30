@@ -907,7 +907,7 @@ describe("the navigation question", () => {
 			title: "Allow opening evil.test?",
 			message:
 				"Claude (claude.ai) wants to take the tab to https://evil.test/login",
-			contextMessage: "From shop.test · Closing this is Don't allow",
+			contextMessage: "From shop.test · Closing this means Don't allow",
 			buttons: ["Allow once"],
 		});
 	});
@@ -1027,11 +1027,11 @@ describe("the navigation question", () => {
 			);
 			// The time left (EQ 13).
 			expect(card.querySelector(".countdown")?.textContent).toBe(
-				"48 s left to answer; no answer is Don't allow.",
+				"48 s left to answer. No answer means Don't allow.",
 			);
 			updateCountdowns(card, 59_100);
 			expect(card.querySelector(".countdown")?.textContent).toBe(
-				"1 s left to answer; no answer is Don't allow.",
+				"1 s left to answer. No answer means Don't allow.",
 			);
 			// Unavailable until the panel has been in front long enough, but
 			// not `disabled`: a focused button keeps its focus (EQ 11).

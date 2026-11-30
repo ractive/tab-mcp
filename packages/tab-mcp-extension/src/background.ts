@@ -25,6 +25,8 @@ import {
 	isHandshakeAsk,
 	isPanelSender,
 	PANEL_PORT,
+	type SignInReturn,
+	signInPageTab,
 } from "./protocol.ts";
 import { ALL_SITES, injectInto, isSitePage, SITE_MATCHES } from "./tabs.ts";
 import { ALARM, Connection } from "./worker/connection.ts";
@@ -202,14 +204,33 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
 		withConnection((c) => c.pageChanged(id, tab.active));
 });
 chrome.windows.onFocusChanged.addListener(frontChanged);
+// Signed in, while nothing is pinned: the relay hears which browser is
+// in use, nothing more (DEC-233).
+chrome.windows.onFocusChanged.addListener((windowId) =>
+	withConnection((c) => c.windowFocused(windowId)),
+);
 
 // Content scripts may say only this: the page's tools changed (`toolchange`)
 // (it counts in an active tab or the pinned one), or the page announced the
 // client library and asks what
-// the extension tells such a page (DEC-207). Commands come only over the
-// side panel's port.
+// the extension tells such a page (DEC-207). The extension's sign-in page
+// hands over how the relay sent it back (DEC-233). Commands come only over
+// the side panel's port.
 chrome.runtime.onMessage.addListener(
 	(message: unknown, sender, sendResponse: (state: unknown) => void) => {
+		const signInTab = signInPageTab(
+			message,
+			sender,
+			chrome.runtime.id,
+			chrome.runtime.getURL("/").replace(/\/$/, ""),
+		);
+		if (signInTab !== undefined) {
+			const { search } = message as SignInReturn;
+			void ready()
+				.then((connection) => connection.signInPage(signInTab, search))
+				.then(sendResponse, () => sendResponse(undefined));
+			return true; // answers asynchronously
+		}
 		if (isHandshakeAsk(message, sender, chrome.runtime.id)) {
 			void ready().then(
 				(connection) => sendResponse(connection.handshakeState()),

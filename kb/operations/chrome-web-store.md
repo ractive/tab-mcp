@@ -344,6 +344,14 @@ registered, and opening pages in that tab.
 | `storage` | `storage.session` only: the id of the tab the user (or the AI app, with the user's setting) pinned as the one AI apps work in, for the current browser session. Nothing is stored in `storage.local` or `storage.sync`; every other setting is in the extension's IndexedDB. |
 | `http://*/*`, `https://*/*` (optional) | Asked for only when the user clicks "Give access to all sites": read every http(s) tab's WebMCP tools without a click on the icon. Or only the relay's site, when the user turns on the "Fill in the code for me" switch (off by default): on the relay's pairing page, read the AI app's name and host and the request's id from the form and, after the user allows it (or, for an AI app's host the user chose "Always allow" for, with a notification instead of a question), fill in the extension's pairing code and submit the form. |
 
+**No `identity` permission** (DEC-233): the sign-in at the relay ("Sign in
+with Google", "Microsoft" or "GitHub" in the side panel) runs in a normal tab, which the
+extension opens and closes without the `tabs` permission. Its last page is the
+extension's own `signin.html`, the only web-accessible resource (for https sites and
+the loopback hosts a relay may use: the relay's redirect comes after the provider's
+pages, and Chrome checks the page that started the navigation), from which the extension takes a
+one-time code back to the relay; opened in any other tab, it does nothing.
+
 **Remote code:** No. All code is in the package. The extension lists and calls only the
 tools a page registered itself through the browser's WebMCP API; the relay connection
 carries data (MCP requests and results), never code, and no tool runs code an AI app
@@ -362,14 +370,25 @@ sends.
     before or after is on the same origin; that stays in the browser.
   - **Website content:** the page's WebMCP tools (names, descriptions, schemas), and the
     arguments and results of the calls the AI app makes and the user allows.
-- Not collected: personally identifiable information, health, financial, authentication
-  information, personal communications, location, user activity (clicks, keystrokes).
+  - **Personally identifiable information** and **authentication information**, only
+    after the user signs in at the relay (DEC-233): the account's e-mail address or user
+    name, which the relay passes from the provider once and the extension keeps locally
+    to show "Signed in as …"; the relay keeps only a hash of the provider's stable
+    account id. The sign-in's one-time code goes from the extension's sign-in page back to the
+    relay. (Declared conservatively, the owner's choice in DEC-233: the name is not
+    stored by the developer, the code is single-use.)
+- Not collected: health, financial, personal communications, location, user activity
+  (clicks, keystrokes).
 - Stored locally only (IndexedDB): the relay address, whether AI access is on, a random
   secret per relay that identifies this installation to it, the connected AI apps as the
   relay last listed them (grant id, name, verified host), the tools allowed per site,
-  where AI apps work (the tab in front, or a pinned tab and its id), and
-  with "Fill in the code for me" on its relay and the hosts chosen for "Always allow"
-  (PRIVACY.md has the full list). Transmitted only to the
+  where AI apps work (the tab in front, or a pinned tab and its id),
+  with "Fill in the code for me" on its relay and the hosts chosen for "Always allow",
+  and, signed in, the provider, the account's name to show, for Microsoft its kind, and
+  the relay's ids of the group's browsers (PRIVACY.md has the full list). Signed in, the
+  relay also gets the browser's name ("Chrome on macOS" or the user's), the id of a tab
+  the user pins for the group and that they unpin, and, while nothing is pinned, that a
+  window of the browser gained the focus (nothing of the page). Transmitted only to the
   relay the user chose (by default tab-mcp.ractive.ch, run by the developer) and the AI
   app the user connected, only while AI access is on; and, inside the browser, to a page
   that uses the tab-mcp client library, only while AI access is on: the extension's

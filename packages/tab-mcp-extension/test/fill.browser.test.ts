@@ -272,7 +272,7 @@ describe.skipIf(chrome === undefined)(
 					`!document.getElementById("fill").hidden && document.getElementById("fill-text").textContent`,
 				),
 			).toBe(
-				`While this is on, tab-mcp asks you and fills in the code when an AI app opens the sign-in page of ${host} in this Chrome profile.`,
+				`When on: if an AI app opens the sign-in page of ${host} in this browser, tab-mcp asks you, then fills in the code.`,
 			);
 			expect(await fillSwitch(stack)).toEqual([true, false, "false"]);
 			// Off: the relay's page has no script of it, and asks nothing.
@@ -327,7 +327,7 @@ describe.skipIf(chrome === undefined)(
 					expect(card).toContain(
 						`Connect ${CLIENT_NAME} (${host}) to the tab-mcp browser extension?`,
 					);
-					expect(card).toContain(`AI app at (verified) ${host}`);
+					expect(card).toContain(`AI app's site (verified) ${host}`);
 					// localhost does not qualify for "Always allow" (DEC-213).
 					expect(await questionButtons(stack)).toEqual([
 						"Don't allow",

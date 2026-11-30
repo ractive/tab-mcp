@@ -204,7 +204,7 @@ button.strong:hover:not(:disabled, [aria-disabled="true"]) {
 	background: color-mix(in srgb, var(--strong) 84%, var(--paper));
 }
 
-/* A quiet one is its words: Copy, Disconnect all apps, Remove access to all sites. */
+/* A quiet one is its words: Copy, Disconnect all AI apps, Remove access to all sites. */
 button.quiet,
 button.link {
 	min-height: 24px;
@@ -224,7 +224,7 @@ button.link:hover:not(:disabled, [aria-disabled="true"]) {
 }
 
 /*
- * The first click was taken and the next one acts (Disconnect, Disconnect all apps
+ * The first click was taken and the next one acts (Disconnect, Disconnect all AI apps
  * with apps paired): the one filled in red, so the second click is meant.
  */
 button[data-armed],
@@ -280,7 +280,13 @@ input:is([type="text"], [type="url"]) {
 
 .field {
 	display: flex;
+	flex-wrap: wrap;
 	gap: var(--s2);
+}
+
+/* The relay's address keeps a useful width: Save goes under it where both do not fit. */
+.field input {
+	flex: 1 1 10em;
 }
 
 .switch,
@@ -561,6 +567,26 @@ main {
 	display: block;
 }
 
+/*
+ * An empty line takes no space (the card's gap neither): the host, the
+ * badges and the access line of a tab in another browser, what a Copy
+ * said once it is gone. A live region stays out of the flow instead of
+ * hidden, so that what it says later is still read out.
+ */
+main p:empty {
+	display: none;
+}
+
+main p:is([role="status"], [role="alert"]):empty:not([hidden]) {
+	display: block;
+	position: absolute;
+}
+/* The sign-in page (DEC-233): one sheet in a tab, not the panel's width. */
+main.signin-page {
+	max-width: 32rem;
+	margin: 10vh auto 0;
+}
+
 /* On paper: space, and a rule between them. */
 main > .card,
 .settings {
@@ -779,6 +805,7 @@ html:has(#questions[open]) {
 
 .grants li {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--s2);
@@ -793,16 +820,36 @@ html:has(#questions[open]) {
 
 .grants li button {
 	flex: none;
+	margin-left: auto;
 }
 
-/* A paired app: its dot (green while connected), its name, its host. */
+/*
+ * A paired app: its dot (green while connected), its name, its host. It
+ * keeps a width of its own: where it and the row's buttons do not fit,
+ * the buttons go under it, the name is not cut into letters.
+ */
 .grants .app {
 	display: inline-flex;
+	flex: 1 1 8em;
 	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 0 6px;
 	min-width: 0;
 	font-weight: 600;
+}
+
+/*
+ * An AI app or a member of the group, every row alike: the dot and the
+ * name, under them the host or the state, small.
+ */
+.grants .app.stacked {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	align-items: baseline;
+}
+
+.grants .app.stacked .host {
+	grid-column: 2;
 }
 
 .grants .host {
@@ -827,6 +874,34 @@ html:has(#questions[open]) {
 	font-size: 13px;
 	line-height: 19px;
 	color: var(--ink);
+}
+
+/*
+ * Where the relay offers sign-in (DEC-233): "All your browsers" and "Only
+ * this browser", the two ways in, each under its heading, with space above.
+ */
+.pairing-way {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+}
+
+.pairing h4 {
+	margin: var(--s1) 0 0;
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
+	font-size: 11px;
+	line-height: 16px;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--ink-2);
+}
+
+/* The providers in one row of equal buttons, wrapping where three do not fit. */
+.sign-in {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(6.5em, 1fr));
 }
 
 .address,
@@ -858,15 +933,37 @@ html:has(#questions[open]) {
 	white-space: nowrap;
 }
 
-/* "Copy" and "Copied" take the same width: nothing beside them moves. */
+/*
+ * Copy: a button with the copy icon alone, as the pin (owner, 2026-11-29);
+ * its tooltip and name say what it copies. Copied, a check takes the
+ * icon's place in the same square: nothing beside it moves.
+ */
 button.copy {
-	min-width: 5em;
+	display: inline-flex;
 	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	min-height: 26px;
+	padding: 0;
 }
 
-/* What a Copy did: one line kept for it, so the box does not move when it speaks. */
-#copy-status {
-	min-height: 17px;
+.copy-icon {
+	flex: none;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+button.copy:not([data-copied]) .copy-done,
+button.copy[data-copied] .copy-shape {
+	display: none;
+}
+
+.copy-done {
+	stroke: var(--ok);
 }
 
 /* "How do I add it?": per AI app its steps, each command with its own Copy. */
@@ -959,8 +1056,10 @@ button.copy {
 	display: none;
 }
 
-.tools li {
+/* The rows, not the fields a row's "Details" lists. */
+.tools > li {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--s2);
@@ -968,11 +1067,84 @@ button.copy {
 	border-top: 1px solid var(--rule);
 }
 
-.tools li:last-child {
+.tools > li:last-child {
 	border-bottom: 1px solid var(--rule);
 }
 
+/* At the row's end: the badge or the switch, then "Details". */
+.tool-side {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--s2);
+	margin-left: auto;
+}
+
+/* "Details": a button with an "i" alone, as Copy is one with its icon. */
+button.info {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	min-height: 26px;
+	padding: 0;
+}
+
+.info-icon {
+	flex: none;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+/* Open: the "i" in ink on the wash, so the state is not the block alone. */
+button.info[aria-expanded="true"] {
+	background: var(--wash);
+}
+
+/* The block "Details" opens: under the row, as wide as it. */
+.tool-details {
+	display: flex;
+	flex: 1 1 100%;
+	flex-direction: column;
+	gap: var(--s1);
+	min-width: 0;
+	margin-bottom: var(--s1);
+	padding-left: var(--s2);
+	border-left: 2px solid var(--rule);
+	font-size: 12px;
+	line-height: 17px;
+	overflow-wrap: anywhere;
+}
+
+/* The page's description: its own line breaks, and no longer than a screen's part. */
+.tool-description {
+	max-height: 14em;
+	overflow-y: auto;
+	white-space: pre-wrap;
+}
+
+.tool-input {
+	font-weight: 600;
+}
+
+.tool-fields {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s1);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.field-text {
+	display: block;
+}
+
 .tools .name {
+	flex: 1 1 8em;
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
@@ -1098,7 +1270,7 @@ button.pin[aria-pressed="true"] .pin-slash {
 }
 
 /*
- * "Recent calls" (DEC-226): a folding sheet as "How do I add it?", the calls
+ * "Recent activity" (DEC-226): a folding sheet as "How do I add it?", the calls
  * in rows between rules as the AI apps are. Each row: the tool (monospace)
  * and the time, how it went, the AI app and the site, the arguments on one
  * line (cut with an ellipsis; a longer one unfolds to the whole, wrapped,
@@ -1206,6 +1378,57 @@ button.pin[aria-pressed="true"] .pin-slash {
 	overflow-wrap: anywhere;
 }
 
+/* --- your browsers (DEC-233) -------------------------------------------------- */
+
+.signed-in {
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+/* A browser joined, or this one's sign-in ended: the warning's tint, until OK. */
+.notice {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s2);
+	padding: var(--s2) var(--s3);
+	border: 1px solid var(--warn-edge);
+	border-radius: var(--r-card);
+	background: var(--warn-bg);
+	color: var(--ink);
+}
+
+.notice p {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+/* Its button keeps its width beside a long text ("OK" broke into two lines). */
+.notice button {
+	flex: none;
+	white-space: nowrap;
+}
+
+/* A member's Rename and Remove, side by side at the row's end. */
+.member-buttons {
+	display: inline-flex;
+	flex: none;
+	gap: var(--s1);
+	margin-left: auto;
+}
+
+/* Renaming a member: the field takes the row. */
+.member-rename {
+	display: flex;
+	flex: 1;
+	gap: var(--s1);
+}
+
+.member-rename input {
+	flex: 1;
+	min-width: 0;
+}
+
 /* --- settings ----------------------------------------------------------------- */
 
 .settings summary {
@@ -1240,6 +1463,21 @@ html [hidden] {
 }
 
 /* --- motion, forced colours --------------------------------------------------- */
+
+/*
+ * The narrowest sidebars (Firefox's: 162 px with its classic sidebar, 194
+ * px with the new one): less space at the edges, for the text.
+ */
+@media (max-width: 240px) {
+	main > .card,
+	.settings {
+		padding-inline: var(--s3);
+	}
+
+	.pairing {
+		padding: var(--s2);
+	}
+}
 
 @media (prefers-reduced-motion: reduce) {
 	button,

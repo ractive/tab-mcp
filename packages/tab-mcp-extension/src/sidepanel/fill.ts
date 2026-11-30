@@ -25,11 +25,11 @@ export interface FillView {
 
 /** What the panel says for a relay address that gives no pattern. */
 export const NO_PATTERN =
-	"tab-mcp cannot fill in the code for this relay's address: type the code instead.";
+	"tab-mcp cannot fill in the code with this server address (“Relay” in Settings). Type the code yourself.";
 
 /** What the panel says when the browser would not ask for the relay's site. */
 export const NOT_ASKED =
-	"tab-mcp could not ask for access to the relay's site: type the code instead.";
+	"tab-mcp could not ask for access to the sign-in page's site. Type the code yourself.";
 
 /**
  * The view for relay `relay`: filling in `on` or not, its site `granted` or
@@ -48,12 +48,12 @@ export function fillView(
 	if (origin === undefined || fillAccess(relay) === undefined)
 		return { text: NO_PATTERN, shown: on, checked: on };
 	const host = new URL(origin).host;
-	const does = `While this is on, tab-mcp asks you and fills in the code when an AI app opens the sign-in page of ${host} in this ${BROWSER} profile.`;
+	const does = `When on: if an AI app opens the sign-in page of ${host} in this browser, tab-mcp asks you, then fills in the code.`;
 	if (granted) return { text: does, shown: true, checked: on };
 	// On, but the site was taken away: the worker turns it off (`lost`).
 	const why =
 		on || lost
-			? `tab-mcp no longer has access to ${host}, so this went off. `
+			? `tab-mcp no longer has access to ${host}, so this was turned off. `
 			: "";
 	return {
 		text: `${why}${does} ${BROWSER} asks you for access to that site when you turn it on.`,

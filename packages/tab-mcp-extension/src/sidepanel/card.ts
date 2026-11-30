@@ -14,7 +14,7 @@ const STATUS_TEXT: Record<PanelState["status"], string> = {
 	off: "AI access is off",
 	connecting: "Connecting…",
 	retrying: "Connection lost · reconnecting…",
-	waiting: "On · no AI app connected yet",
+	waiting: "Ready · no AI app connected yet",
 	on: "Connected",
 };
 
@@ -49,15 +49,17 @@ export interface CardView {
 /** The card for `state`; `adding`: the user asked to add another app. */
 export function cardView(state: PanelState, adding: boolean): CardView {
 	const connected = state.status === "waiting" || state.status === "on";
-	const paired = state.grants.length > 0;
+	// The AI apps connected to all the browsers of the account count too (DEC-233).
+	const grants = [...state.grants, ...(state.signIn?.grants ?? [])];
+	const paired = grants.length > 0;
 	const pairing = connected && (!paired || adding);
-	const names = state.grants.map((g) => g.name || g.host);
+	const names = grants.map((g) => g.name || g.host);
 	return {
 		stateText:
 			state.status === "on"
 				? `Connected · ${names.join(", ")}`
 				: state.status === "off" && paired
-					? "AI access is off · your AI apps stay connected for next time"
+					? "AI access is off · your AI apps are kept for next time"
 					: STATUS_TEXT[state.status],
 		stateShown: !(state.status === "on" && paired),
 		switchOn: state.status !== "off",
@@ -73,8 +75,46 @@ export function cardView(state: PanelState, adding: boolean): CardView {
 				? ""
 				: state.status === "off"
 					? "Turn on AI access to disconnect an AI app."
-					: "An AI app can be disconnected once the connection is back.",
+					: "You can disconnect an AI app once the connection is back.",
 	};
+}
+
+const isSignedIn = (state: PanelState): boolean =>
+	state.signIn !== undefined &&
+	(state.signIn.members !== undefined || state.signIn.account !== undefined);
+
+/**
+ * The button's own words: signed in it also signs this browser out, and
+ * says so before the first click (owner, 2026-11-29: "I pressed disconnect
+ * all AI apps, and then I was also signed out").
+ */
+export function disconnectAllLabel(state: PanelState): string {
+	return isSignedIn(state)
+		? "Disconnect all AI apps and sign out"
+		: "Disconnect all AI apps";
+}
+
+/**
+ * What "Disconnect all AI apps" asks before it acts, "" when it acts at once:
+ * it replaces this browser's secret, so every AI app connected to it has to
+ * connect again, and, signed in (DEC-233), this browser leaves the group of
+ * its account, which the AI apps connected to all of them reached it through.
+ */
+export function disconnectAllNote(state: PanelState): string {
+	const own = state.grants.length > 0;
+	const signIn = state.signIn;
+	const signedIn = isSignedIn(state);
+	if (!own && !signedIn && (signIn?.grants?.length ?? 0) === 0) return "";
+	const parts = [
+		own
+			? "This disconnects every AI app connected to this browser. Each one has to be connected again with a new code."
+			: "",
+		signedIn
+			? `${own ? "It also signs" : "This signs"} this browser out: the AI apps connected to all your browsers can no longer reach this one.`
+			: "",
+		"Click again to confirm.",
+	];
+	return parts.filter((p) => p !== "").join(" ");
 }
 
 /** What the extension does, with the relay's host, for a first look (EQ 7). */
@@ -85,7 +125,7 @@ export function introText(relay: string): string {
 	} catch {
 		// Shown as it is.
 	}
-	return `Lets an AI app outside this browser use the tab in front: read it, navigate it and call the page's WebMCP tools. AI access connects to the relay ${host}.`;
+	return `Lets an AI app such as Claude or ChatGPT work with a page in this browser: see which page it is, navigate it and use its tools. The connection goes through the tab-mcp server at ${host}.`;
 }
 
 /**
@@ -131,7 +171,7 @@ export function noAccessText(
 		case "web-store":
 			return STORE_TEXT;
 		case "not-site":
-			return "tab-mcp reads only pages of http(s) sites.";
+			return "tab-mcp can only read web pages (http or https).";
 	}
 }
 
@@ -181,7 +221,7 @@ export function libraryNotes(
 	const one = names.length === 1;
 	return {
 		builtIn: true,
-		both: `${listOf(names)} ${one ? "is" : "are"} also connected to ${subject} directly, so ${one ? "it sees" : "they see"} the page's tools twice, once through each. Disconnect ${one ? "it" : "them"} in one of the two: above in this panel, or on the page.`,
+		both: `${listOf(names)} ${one ? "is" : "are"} also connected to ${subject} directly, so ${one ? "it sees" : "they see"} the page's tools twice. Disconnect ${one ? "it" : "them"} in one place: above in this panel, or on the page.`,
 	};
 }
 
@@ -259,7 +299,7 @@ export const ALWAYS_ALLOW_ALL = "Always allow all";
  * list, for everyone, not a tooltip on each switch (DEC-160).
  */
 export const alwaysAllowNote = (site: string): string =>
-	`Always allow, on: the tool runs without asking on ${site}, for every connected AI app. Off: it asks you before each call.`;
+	`Always allow, on: the tool runs on ${site} without asking you, for every connected AI app. Off: tab-mcp asks you each time.`;
 
 /**
  * "Always allow all" for the tools listed now on a site whose tools can be

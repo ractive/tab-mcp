@@ -236,7 +236,7 @@ const allowOf = (id: string) =>
 	`[data-question="${id}"] button[data-answer="allow"]`;
 const disabled = (e: Element | null) => e?.getAttribute("aria-disabled");
 
-describe("Recent calls (DEC-226)", () => {
+describe("Recent activity (DEC-226)", () => {
 	const call = (id: number, more: Partial<CallView> = {}): CallView => ({
 		id,
 		at: Date.UTC(2026, 10, 24, 9, 30, id),
@@ -307,7 +307,7 @@ describe("Recent calls (DEC-226)", () => {
 		expect(rows()).toEqual([
 			[
 				`page_place_order${time(2)}`,
-				"Declined by you",
+				"Not allowed by you",
 				"Claude claude.ai · on shop.example",
 				'{"item":"tea"}',
 			],
@@ -575,6 +575,209 @@ describe("a tool's Always allow switch", () => {
 	});
 });
 
+describe("a tool's Details", () => {
+	const infoOf = (name: string) => `button.info[data-details="${name}"]`;
+	/** The tab of `SITE` with tab id 5, as the worker says it. */
+	const shown = (tools: ToolView[], tabId = 5): PanelState => {
+		const s = stateWith(tools);
+		return { ...s, ...(s.tab ? { tab: { ...s.tab, tabId } } : {}) };
+	};
+	const DETAILS = {
+		description: "Search the documentation.\nSecond line.",
+		input: [
+			{
+				name: "query",
+				type: "text",
+				required: true,
+				description: "What to search for.",
+			},
+			{ name: "limit", type: "whole number", required: false, description: "" },
+		],
+	};
+
+	test("every row ends with a button with an icon alone, named Details with a tooltip; a click asks the worker and opens the block under the row", async () => {
+		const panel = await openPanel();
+		panel.show(
+			shown([
+				{
+					name: "search_docs",
+					title: "Search",
+					readOnly: true,
+					allowed: false,
+				},
+				tool("place_order"),
+			]),
+		);
+		panel.take();
+		const info = () => panel.$<HTMLButtonElement>(infoOf("search_docs"));
+		// After the badge or the switch, at the row's end.
+		expect(info()?.parentElement?.className).toBe("tool-side");
+		expect(info()?.previousElementSibling?.textContent).toBe("only reads");
+		expect(
+			panel.$(infoOf("place_order"))?.previousElementSibling?.className,
+		).toBe("allow-switch");
+		expect(info()?.textContent).toBe("");
+		expect(info()?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+			"true",
+		);
+		expect(info()?.getAttribute("aria-label")).toBe("Details: Search");
+		expect(info()?.title).toBe("Details");
+		expect(info()?.getAttribute("aria-expanded")).toBe("false");
+		expect(panel.$(".tool-details")).toBeNull();
+
+		info()?.focus();
+		info()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "tool-details", tabId: 5, name: "search_docs" },
+		]);
+		// The list is drawn anew: the button is open and keeps the focus.
+		expect(info()?.getAttribute("aria-expanded")).toBe("true");
+		expect(panel.doc.activeElement).toBe(info());
+		const block = () => panel.$(".tool-details");
+		expect(info()?.getAttribute("aria-controls")).toBe(block()?.id ?? "x");
+		expect(block()?.parentElement).toBe(info()?.closest("li") ?? null);
+		expect(block()?.textContent).toBe("Loading…");
+
+		// The worker's answer: the description with its line breaks, then
+		// each field with its type and whether the tool needs it.
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "search_docs",
+			details: DETAILS,
+		});
+		expect(block()?.querySelector(".tool-description")?.textContent).toBe(
+			DETAILS.description,
+		);
+		expect(block()?.querySelector(".tool-input")?.textContent).toBe("Input");
+		expect(
+			[...(block()?.querySelectorAll(".tool-fields li") ?? [])].map(
+				(li) => li.textContent,
+			),
+		).toEqual([
+			"query text · requiredWhat to search for.",
+			"limit whole number · optional",
+		]);
+		// A state draws the list anew: open as before, nothing asked again.
+		panel.show(
+			shown([
+				{
+					name: "search_docs",
+					title: "Search",
+					readOnly: true,
+					allowed: false,
+				},
+				tool("place_order", true),
+			]),
+		);
+		expect(block()?.querySelector(".tool-description")).not.toBeNull();
+		expect(panel.take()).toEqual([]);
+
+		// A second click closes it; opened again, it is asked again.
+		info()?.click();
+		expect(block()).toBeNull();
+		expect(info()?.getAttribute("aria-expanded")).toBe("false");
+		expect(info()?.hasAttribute("aria-controls")).toBe(false);
+		info()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "tool-details", tabId: 5, name: "search_docs" },
+		]);
+		expect(block()?.textContent).toBe("Loading…");
+	});
+
+	test("what the block says without a description, without input, for a tool that is not offered, and when the worker has none", async () => {
+		const panel = await openPanel();
+		panel.show(shown([tool("a"), tool("b"), tool("c"), tool("d")]));
+		for (const name of ["a", "b", "c", "d"])
+			panel.$<HTMLButtonElement>(infoOf(name))?.click();
+		const text = (name: string) =>
+			panel.$(infoOf(name))?.closest("li")?.querySelector(".tool-details")
+				?.textContent;
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "a",
+			details: { description: "", input: [] },
+		});
+		expect(text("a")).toBe("The page gives no description.Takes no input.");
+		// Not offered: its description, nothing about its input.
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "b",
+			details: { description: "Does b." },
+		});
+		expect(text("b")).toBe("Does b.");
+		// More fields than listed.
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "c",
+			details: {
+				description: "Does c.",
+				input: [{ name: "x", type: "text", required: false, description: "" }],
+				more: 3,
+			},
+		});
+		expect(text("c")).toBe("Does c.Inputx text · optionalAnd 3 more.");
+		// The worker has none (the page dropped the tool meanwhile).
+		panel.post({ type: "tool-details", tabId: 5, name: "d" });
+		expect(text("d")).toBe("No details: the page no longer offers this tool.");
+		// The page's text is text, never markup.
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "b",
+			details: { description: "<img src=x onerror=alert(1)>" },
+		});
+		expect(text("b")).toBe("<img src=x onerror=alert(1)>");
+		expect(panel.$(".tool-details img")).toBeNull();
+	});
+
+	test("another tab or site closes them; an answer for another tab, or for a tool that is closed or gone, changes nothing; a restarted worker is asked again", async () => {
+		const panel = await openPanel();
+		panel.show(shown([tool("a"), tool("b")]));
+		panel.$<HTMLButtonElement>(infoOf("a"))?.click();
+		panel.take();
+		// An answer for another tab's tool of the same name.
+		panel.post({
+			type: "tool-details",
+			tabId: 6,
+			name: "a",
+			details: { description: "Another tab's." },
+		});
+		expect(panel.$(".tool-details")?.textContent).toBe("Loading…");
+		// An answer for a tool whose block is closed.
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "b",
+			details: { description: "Does b." },
+		});
+		expect(panel.doc.querySelectorAll(".tool-details").length).toBe(1);
+		// The worker stopped before it answered: the new one is asked.
+		panel.drop();
+		setSystemTime(Date.now() + 300);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(panel.take()).toContainEqual({
+			type: "tool-details",
+			tabId: 5,
+			name: "a",
+		});
+		// The page dropped the tool: its block goes with its row.
+		panel.show(shown([tool("b")]));
+		expect(panel.$(".tool-details")).toBeNull();
+		panel.show(shown([tool("a"), tool("b")]));
+		expect(panel.$(".tool-details")).toBeNull();
+		// Another tab with a tool of the same name: closed there.
+		panel.$<HTMLButtonElement>(infoOf("a"))?.click();
+		expect(panel.$(".tool-details")).not.toBeNull();
+		panel.show(shown([tool("a"), tool("b")], 6));
+		expect(panel.$(".tool-details")).toBeNull();
+		expect(panel.$(infoOf("a"))?.getAttribute("aria-expanded")).toBe("false");
+	});
+});
+
 describe("Always allow all, a switch over the list", () => {
 	test("on allows the tools listed at the click; changed under the pointer it waits and allows nothing; off asks again", async () => {
 		const panel = await openPanel();
@@ -832,7 +1035,7 @@ describe("a tab the extension may not read (the owner's words, iteration 51)", (
 			icon,
 			button: "Give access to all sites",
 			shown: true,
-			note: "Or let it read every tab without a click. Chrome asks you first.",
+			note: "This lets tab-mcp read every tab without a click. Chrome asks you first.",
 			hint: null,
 		});
 		// The same state again leaves the line as it is (a live region).
@@ -854,7 +1057,7 @@ describe("a tab the extension may not read (the owner's words, iteration 51)", (
 			icon,
 			button: "Give access to all sites",
 			shown: true,
-			note: "Or let it read every page without a click. Firefox asks you first.",
+			note: "This lets tab-mcp read every page without a click. Firefox asks you first.",
 			hint: null,
 		});
 	});
@@ -1024,7 +1227,10 @@ describe("where AI apps work (DEC-230)", () => {
 			"Follows the tab in front.",
 		);
 		expect(pin()?.getAttribute("aria-describedby")).toBe("pin-state");
-		expect(panel.$("#pin-note")?.textContent).toContain("Nothing is pinned");
+		// What the line above does not say: how to pin.
+		expect(panel.$("#pin-note")?.textContent).toBe(
+			"To keep AI apps in this tab, click the pin next to its title.",
+		);
 		expect(panel.$("#pin-note")?.getAttribute("role")).toBe("status");
 		panel.show(at({ pinned: { tabId: 5 } }));
 		expect(pin()?.getAttribute("aria-pressed")).toBe("true");
@@ -1033,7 +1239,133 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(panel.$("#pin-state")?.textContent).toBe(
 			"Stays when you switch tabs.",
 		);
-		expect(panel.$("#pin-note")?.textContent).toContain("until you unpin it");
+		expect(panel.$("#pin-note")?.textContent).toBe(
+			"Pinned until you unpin it or pin another tab. An AI app can pin a tab too.",
+		);
+	});
+
+	test("the tab in front on a connected AI app's own website: a notice says which tab to pin, in place of the note at the card's end", async () => {
+		const panel = await openPanel();
+		const own = () => panel.$("#own-site");
+		/** The tab in front on `host`; Claude (claude.ai) is connected. */
+		const on = (
+			host: string,
+			target?: PanelState["target"],
+			more: Partial<PanelState> = {},
+		): PanelState => {
+			const s = at(target);
+			return {
+				...s,
+				...(s.tab ? { tab: { ...s.tab, title: "Claude", host } } : {}),
+				...more,
+			};
+		};
+		// Another site: no notice, and the card's end says how to pin.
+		panel.show(on("shop.example"));
+		expect(own()?.hidden).toBe(true);
+		expect(panel.$("#target")?.hidden).toBe(false);
+		// The connected AI app's website: the notice, a framed note with its
+		// first sentence in bold, right under the tab's host and badges.
+		panel.show(on("claude.ai"));
+		expect(own()?.hidden).toBe(false);
+		expect(own()?.className).toBe("tab-note");
+		expect(own()?.previousElementSibling?.id).toBe("tab-badges");
+		expect(own()?.querySelector("strong")?.textContent).toBe(
+			"This is your AI app's own website.",
+		);
+		expect(own()?.textContent).toContain(
+			"Here it sees only its own chat. Go to the tab it should work in and click the pin next to its title.",
+		);
+		// "To keep AI apps in this tab, click the pin" would say the
+		// opposite: the card's end has nothing to say and is not there.
+		expect(panel.$("#pin-note")?.textContent).toBe("");
+		expect(panel.$("#target")?.hidden).toBe(true);
+		// Nothing about the tools of a tab that is not the one to work in.
+		const noTools = (host: string): PanelState => {
+			const s = on(host);
+			return {
+				...s,
+				...(s.tab
+					? {
+							tab: {
+								...s.tab,
+								tools: [],
+								webmcp: { available: true, tools: 0 },
+							},
+						}
+					: {}),
+			};
+		};
+		panel.show(noTools("shop.example"));
+		expect(panel.$("#no-tools")?.hidden).toBe(false);
+		panel.show(noTools("claude.ai"));
+		expect(panel.$("#no-tools")?.hidden).toBe(true);
+		expect(own()?.hidden).toBe(false);
+		panel.show(on("claude.ai"));
+		// The pin itself still works: the choice stays the user's.
+		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Pin this tab");
+		// "www." in front is the same site; a site under it is not.
+		panel.show(on("www.claude.ai"));
+		expect(own()?.hidden).toBe(false);
+		panel.show(on("docs.claude.ai"));
+		expect(own()?.hidden).toBe(true);
+		// A site of an AI app that is not connected: any page, no notice.
+		panel.show(on("chatgpt.com"));
+		expect(own()?.hidden).toBe(true);
+		// Claude Code has claude.ai's host and is no website: it runs in a
+		// terminal, and claude.ai is a page like any other to it.
+		const code = { grantId: "g3", name: "Claude Code", host: "claude.ai" };
+		panel.show(on("claude.ai", undefined, { grants: [code] }));
+		expect(own()?.hidden).toBe(true);
+		expect(panel.$("#pin-note")?.textContent).toBe(
+			"To keep AI apps in this tab, click the pin next to its title.",
+		);
+		// With Claude connected too, it is Claude's.
+		panel.show(
+			on("claude.ai", undefined, {
+				grants: [code, { grantId: "g1", name: "Claude", host: "claude.ai" }],
+			}),
+		);
+		expect(own()?.hidden).toBe(false);
+		// An app connected to all the browsers of the account counts too;
+		// the card's end is not there either: a line about the shared pin
+		// alone would stand under a rule.
+		const account: Partial<PanelState> = {
+			signIn: {
+				connected: true,
+				providers: [],
+				account: {
+					providerName: "Microsoft",
+					displayName: "ada@example.ch",
+					kind: "work",
+				},
+				grants: [{ grantId: "g2", name: "ChatGPT", host: "chatgpt.com" }],
+			},
+		};
+		const self = { browser: { label: "Chrome on macOS", self: true } };
+		panel.show(on("chatgpt.com", self, account));
+		expect(own()?.hidden).toBe(false);
+		expect(panel.$("#pin-note")?.textContent).toBe("");
+		expect(panel.$("#target")?.hidden).toBe(true);
+		// Another browser of the account has the tab AI apps work in: this
+		// one's tab in front is not theirs.
+		panel.show(
+			on(
+				"chatgpt.com",
+				{ browser: { label: "Firefox on macOS", self: false } },
+				account,
+			),
+		);
+		expect(own()?.hidden).toBe(true);
+		// A tab pinned: AI apps work there. The pinned tab itself on the
+		// app's website was the user's own choice.
+		panel.show(on("claude.ai", { pinned: { tabId: 5 } }));
+		expect(own()?.hidden).toBe(true);
+		panel.show(on("shop.example", { pinned: { tabId: 7 }, front: shop }));
+		expect(own()?.hidden).toBe(true);
+		// A tab the extension may not read has no host to compare.
+		panel.show(on(""));
+		expect(own()?.hidden).toBe(true);
 	});
 
 	test("the pinned tab's title, with another tab in front, goes to it; the notices then name the pinned tab, not this page", async () => {
@@ -1048,7 +1380,7 @@ describe("where AI apps work (DEC-230)", () => {
 				? { tab: { ...none.tab, webmcp: { available: true, tools: 0 } } }
 				: {}),
 		} as PanelState);
-		expect(strong()).toBe("This page offers no WebMCP tools.");
+		expect(strong()).toBe("This page offers no tools.");
 		// The pinned tab, with another in front: "The pinned tab".
 		panel.show(
 			pinnedDocs(shop, { tools: [], webmcp: { available: true, tools: 0 } }),
@@ -1057,12 +1389,12 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(go()?.textContent).toBe("Docs");
 		expect(go()?.getAttribute("aria-label")).toBe("Go to the pinned tab");
 		expect(panel.$("#tab-title")?.textContent).toBe("Docs");
-		expect(strong()).toBe("The pinned tab offers no WebMCP tools.");
+		expect(strong()).toBe("The pinned tab offers no tools.");
 		panel.show(
 			pinnedDocs(shop, { tools: [], webmcp: { available: false, tools: 0 } }),
 		);
 		expect(panel.$("#no-webmcp")?.textContent).toStartWith(
-			"The pinned tab has no WebMCP.",
+			"The pinned tab cannot offer tools (it has no WebMCP).",
 		);
 		panel.show(
 			pinnedDocs(shop, {
@@ -1071,7 +1403,7 @@ describe("where AI apps work (DEC-230)", () => {
 			}),
 		);
 		expect(panel.$("#late-webmcp")?.textContent).toContain(
-			"tab-mcp gave the pinned tab WebMCP",
+			"The pinned tab offered no tools.",
 		);
 		expect(panel.$("#late-webmcp")?.textContent).toContain(
 			"then reload the pinned tab.",
@@ -1099,7 +1431,7 @@ describe("where AI apps work (DEC-230)", () => {
 			}),
 		);
 		expect(go()?.hidden).toBe(true);
-		expect(strong()).toBe("This page offers no WebMCP tools.");
+		expect(strong()).toBe("This page offers no tools.");
 	});
 
 	test("Pin waits after it came or the tab changed, then pins the tab shown; Pinned unpins at once, on the same tab Pin does not wait again", async () => {
@@ -1203,6 +1535,11 @@ describe("where AI apps work (DEC-230)", () => {
 		panel.take();
 		order()?.click();
 		expect(panel.take()).toEqual([]);
+		// Only the tools' switches wait so: Unpin, which looks ready, unpins
+		// (the click once dropped while it looked ready).
+		expect(disabled(panel.$("#pin"))).toBeNull();
+		panel.$<HTMLButtonElement>("#pin")?.click();
+		expect(panel.take()).toEqual([{ type: "unpin" }]);
 		panel.later(WAIT_MS);
 		// Another tab in front while pinned: the card's tab is the same, no wait.
 		panel.show({
@@ -1247,5 +1584,669 @@ describe("the Firefox build's panel", () => {
 		expect(html).toContain("tab-mcp-browser-extension-firefox");
 		expect(html).toContain("Click into the sidebar to answer.");
 		expect(html.toLowerCase()).not.toContain("for-chrome");
+	});
+});
+
+describe("Disconnect all AI apps (DEC-233)", () => {
+	test("asks first with only AI apps of the group, and says this browser leaves the group", async () => {
+		const panel = await openPanel();
+		panel.show({
+			...stateWith([]),
+			status: "on",
+			grants: [],
+			signIn: {
+				providers: [],
+				connected: true,
+				account: { providerName: "Google", displayName: "ada@example.ch" },
+				members: [
+					{
+						id: "m_self000000000000",
+						label: "Chrome on macOS",
+						online: true,
+						self: true,
+					},
+				],
+				grants: [{ grantId: "g_group", name: "ChatGPT", host: "chatgpt.com" }],
+			},
+		});
+		// Connected through the group: "Connect your AI app" opens by its link.
+		panel.$<HTMLButtonElement>("#add-app")?.click();
+		panel.take();
+		// Signed in, the button says what else it does (owner, 2026-11-29).
+		expect(panel.$("#disconnect-all")?.textContent).toBe(
+			"Disconnect all AI apps and sign out",
+		);
+		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
+		expect(panel.take()).toEqual([]);
+		expect(panel.$("#disconnect-all-note")?.hidden).toBe(false);
+		expect(panel.$("#disconnect-all-note")?.textContent).toBe(
+			"This signs this browser out: the AI apps connected to all your browsers can no longer reach this one. Click again to confirm.",
+		);
+		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
+		expect(panel.take()).toEqual([{ type: "disconnect-all" }]);
+	});
+});
+
+describe("Copy in the pairing box", () => {
+	test("Copied is said by the button, the status line unseen; a refused Copy shows its hint, then hides it again", async () => {
+		const panel = await openPanel();
+		panel.show({
+			...stateWith([]),
+			status: "waiting",
+			grants: [],
+			pairing: true,
+			address: "https://relay.example/s/abc/mcp",
+			code: "BCDF-GHJK",
+		});
+		let refuse = true;
+		Object.defineProperty(panel.doc.defaultView?.navigator, "clipboard", {
+			value: {
+				writeText: async () => {
+					if (refuse) throw new Error("Document is not focused.");
+				},
+			},
+			configurable: true,
+		});
+		const status = () => panel.$("#copy-status");
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		panel.$<HTMLButtonElement>("#copy")?.click();
+		await settle();
+		expect(status()?.textContent).toBe("Selected: copy it with Ctrl+C or ⌘C");
+		expect(status()?.className).toBe("muted small");
+		expect(panel.doc.getSelection()?.toString()).toBe(
+			"https://relay.example/s/abc/mcp",
+		);
+		refuse = false;
+		panel.$<HTMLButtonElement>("#copy-code")?.click();
+		await settle();
+		expect(panel.$("#copy-code")?.hasAttribute("data-copied")).toBe(true);
+		expect(panel.$("#copy-code")?.title).toBe("Copied code");
+		expect(panel.$("#copy-code svg.copy-icon")).not.toBeNull();
+		expect(status()?.textContent).toBe("Copied code");
+		expect(status()?.className).toBe("visually-hidden");
+	});
+});
+
+describe("your browsers: sign-in and the group (DEC-233)", () => {
+	const SELF = "m_self000000000000";
+	const OTHER = "m_other00000000000";
+	const providers = [
+		{ id: "google", name: "Google" },
+		{ id: "microsoft", name: "Microsoft" },
+		{ id: "github", name: "GitHub" },
+	];
+	const withSignIn = (signIn: PanelState["signIn"]): PanelState => ({
+		...stateWith([]),
+		...(signIn === undefined ? {} : { signIn }),
+	});
+	const signedIn = (
+		more: Partial<NonNullable<PanelState["signIn"]>> = {},
+	): PanelState =>
+		withSignIn({
+			providers: [],
+			connected: true,
+			account: {
+				providerName: "Microsoft",
+				displayName: "ada@example.ch",
+				kind: "work",
+			},
+			members: [
+				{ id: SELF, label: "Chrome on macOS", online: true, self: true },
+				{ id: OTHER, label: "work Chrome", online: false, self: false },
+			],
+			maxMembers: 16,
+			grants: [{ grantId: "g_group", name: "Claude", host: "claude.ai" }],
+			...more,
+		});
+	const texts = (
+		panel: Awaited<ReturnType<typeof openPanel>>,
+		selector: string,
+	) => [...panel.doc.querySelectorAll(selector)].map((e) => e.textContent);
+
+	test("a relay that offers no sign-in: nothing of it shows; Connect your AI app is as before, without the two headings", async () => {
+		const panel = await openPanel();
+		panel.show(stateWith([]));
+		expect(panel.$("#account")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
+		expect(panel.$("#pairing-account")?.hidden).toBe(true);
+		expect(panel.$("#code-intro")?.textContent).toBe(
+			"Your AI app then opens a sign-in page. Type this code there:",
+		);
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Follows the tab in front.",
+		);
+	});
+
+	test("the buttons of the providers offered, in their order; they wait after they came, then send the sign-in", async () => {
+		const panel = await openPanel();
+		panel.show({
+			...withSignIn({ providers, connected: true }),
+			status: "waiting",
+			grants: [],
+			pairing: true,
+		});
+		// The ways in are kept apart (owner, 2026-11-29): signed out, the
+		// sign-in is a box of its own before Connect your AI app, which
+		// shows the code as without sign-in. No Your browsers card.
+		expect(panel.$("#account")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-box")?.hidden).toBe(false);
+		expect(panel.$("#sign-in-box")?.nextElementSibling?.id).toBe("pairing");
+		expect(panel.$("#pairing #sign-in")).toBeNull();
+		expect(panel.$("#sign-in-box h3")?.textContent).toBe(
+			"Sign in for all your browsers",
+		);
+		expect(panel.$("#sign-in-intro")?.textContent).toBe(
+			"Optional. Sign in with the same account in each browser you use. Your AI app then connects once and works in all of them, without a code.",
+		);
+		expect(panel.$("#code-intro")?.textContent).toBe(
+			"Your AI app then opens a sign-in page. Type this code there:",
+		);
+		// Nothing of the account's way, and no heading over the code.
+		expect(
+			["#pairing-account", "#way-this", "#pairing-code"].map(
+				(id) => panel.$(id)?.hidden,
+			),
+		).toEqual([true, true, false]);
+		// The providers' names; the box's heading says "Sign in".
+		expect(texts(panel, "#sign-in button")).toEqual([
+			"Google",
+			"Microsoft",
+			"GitHub",
+		]);
+		expect(
+			[...panel.doc.querySelectorAll("#sign-in button")].map((b) =>
+				b.getAttribute("aria-label"),
+			),
+		).toEqual([
+			"Sign in with Google",
+			"Sign in with Microsoft",
+			"Sign in with GitHub",
+		]);
+		const microsoft = () =>
+			panel.$<HTMLButtonElement>('#sign-in button[data-provider="microsoft"]');
+		// Just came: a click meant for what was there signs nothing in.
+		expect(disabled(microsoft())).toBe("true");
+		panel.take();
+		microsoft()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(microsoft())).toBeNull();
+		microsoft()?.click();
+		expect(panel.take()).toEqual([{ type: "sign-in", provider: "microsoft" }]);
+		// Under way: no buttons, a short line.
+		panel.show(
+			withSignIn({ providers, connected: true, pending: "Microsoft" }),
+		);
+		expect(panel.$("#sign-in")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-pending")?.textContent).toBe(
+			"Signing in with Microsoft… Finish it in the tab that opened.",
+		);
+		expect(panel.$("#sign-in-pending")?.getAttribute("role")).toBe("status");
+		// The buttons came back: they wait again.
+		const admin =
+			"Your organisation's administrator has to approve the app “tab-mcp relay” first.";
+		const failed = withSignIn({ providers, connected: true, problem: admin });
+		// With "Connect your AI app" open: by the buttons, not in Your browsers.
+		panel.show({ ...failed, status: "waiting", grants: [], pairing: true });
+		expect(disabled(microsoft())).toBe("true");
+		expect(panel.$("#pairing")?.hidden).toBe(false);
+		expect(panel.$("#account")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-problem")?.textContent).toBe(admin);
+		expect(panel.$("#sign-in-problem")?.getAttribute("role")).toBe("alert");
+		// Where the buttons cannot be seen ("Connect your AI app" closed, or
+		// not connected): in Your browsers, which shows for it.
+		panel.show(failed);
+		expect(panel.$("#pairing")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-problem")?.hidden).toBe(true);
+		expect(panel.$("#account")?.hidden).toBe(false);
+		expect(panel.$("#account-problem")?.textContent).toBe(admin);
+		expect(panel.$("#signed-in")?.hidden).toBe(true);
+		expect(panel.$("#account-off")?.hidden).toBe(true);
+		panel.show(
+			withSignIn({
+				providers: [],
+				connected: false,
+				problem: "The connection was lost during the sign-in. Sign in again.",
+			}),
+		);
+		expect(panel.$("#account")?.hidden).toBe(false);
+		expect(panel.$("#account-problem")?.textContent).toContain(
+			"The connection was lost during the sign-in",
+		);
+	});
+
+	test("an AI app connected by code: the sign-in is behind + Connect another AI app; Your browsers shows only signed in or with a notice", async () => {
+		const panel = await openPanel();
+		panel.show(withSignIn({ providers, connected: true }));
+		expect(panel.$("#pairing")?.hidden).toBe(true);
+		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
+		expect(panel.$("#account")?.hidden).toBe(true);
+		expect(panel.$("#add-app")?.hidden).toBe(false);
+		panel.$<HTMLButtonElement>("#add-app")?.click();
+		expect(panel.$("#pairing")?.hidden).toBe(false);
+		expect(panel.$("#sign-in-box")?.hidden).toBe(false);
+		expect(texts(panel, "#sign-in button").length).toBe(3);
+		// Removed by another browser: the notice in Your browsers, the buttons by the code.
+		panel.show(
+			withSignIn({
+				providers,
+				connected: true,
+				notice:
+					"One of your other browsers removed this one. It is no longer signed in.",
+			}),
+		);
+		expect(panel.$("#account")?.hidden).toBe(false);
+		expect(panel.$("#account-notice-box")?.hidden).toBe(false);
+		expect(panel.$("#signed-in")?.hidden).toBe(true);
+		expect(panel.$("#sign-out")?.hidden).toBe(true);
+	});
+
+	test("signed in: the name with the provider and, for Microsoft, the kind; the browsers with this one marked", async () => {
+		const panel = await openPanel();
+		panel.show(signedIn());
+		expect(panel.$("#signed-in")?.textContent).toBe(
+			"Signed in as ada@example.ch with Microsoft (work or school account)",
+		);
+		panel.show(
+			signedIn({
+				account: {
+					providerName: "Microsoft",
+					displayName: "ada@outlook.com",
+					kind: "personal",
+				},
+			}),
+		);
+		expect(panel.$("#signed-in")?.textContent).toBe(
+			"Signed in as ada@outlook.com with Microsoft (personal account)",
+		);
+		panel.show(
+			signedIn({ account: { providerName: "GitHub", displayName: "ada" } }),
+		);
+		expect(panel.$("#signed-in")?.textContent).toBe(
+			"Signed in as ada with GitHub",
+		);
+		expect(panel.$("#sign-in")?.hidden).toBe(true);
+		expect(texts(panel, "#members .app")).toEqual([
+			"Chrome on macOS this browser · online",
+			"work Chrome not online",
+		]);
+		// This browser has no Remove: its own is Sign out.
+		expect(texts(panel, `#members li[data-member="${SELF}"] button`)).toEqual([
+			"Rename",
+		]);
+		expect(texts(panel, `#members li[data-member="${OTHER}"] button`)).toEqual([
+			"Rename",
+			"Remove",
+		]);
+		expect(panel.$("#sign-out")?.hidden).toBe(false);
+		// The labels are text, never markup.
+		panel.show(
+			signedIn({
+				members: [{ id: SELF, label: "<b>x</b>", online: true, self: true }],
+			}),
+		);
+		expect(panel.$("#members b")).toBeNull();
+		panel.take();
+		// It came: it waits a moment, as the buttons that act on one click do.
+		expect(disabled(panel.$("#sign-out"))).toBe("true");
+		panel.$<HTMLButtonElement>("#sign-out")?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(panel.$("#sign-out"))).toBeNull();
+		panel.$<HTMLButtonElement>("#sign-out")?.click();
+		expect(panel.take()).toEqual([{ type: "sign-out" }]);
+	});
+
+	test("Rename: a field in the row, Save sends the new name; Cancel sends nothing", async () => {
+		const panel = await openPanel();
+		panel.show(signedIn());
+		panel.$<HTMLButtonElement>(`button[data-rename="${OTHER}"]`)?.click();
+		const input = panel.$<HTMLInputElement>(
+			`#members li[data-member="${OTHER}"] input`,
+		);
+		expect(input?.value).toBe("work Chrome");
+		expect(input?.getAttribute("aria-label")).toBe("New name for work Chrome");
+		if (input === null) throw new Error("no field");
+		input.value = "  office Chrome ";
+		panel.take();
+		panel
+			.$<HTMLFormElement>(`#members li[data-member="${OTHER}"] form`)
+			?.dispatchEvent(
+				new (g["Event"] as typeof Event)("submit", { cancelable: true }),
+			);
+		expect(panel.take()).toEqual([
+			{ type: "rename-member", member: OTHER, label: "office Chrome" },
+		]);
+		expect(panel.$(`#members li[data-member="${OTHER}"] input`)).toBeNull();
+		panel.$<HTMLButtonElement>(`button[data-rename="${SELF}"]`)?.click();
+		const cancel = [
+			...panel.doc.querySelectorAll<HTMLButtonElement>(
+				`#members li[data-member="${SELF}"] button`,
+			),
+		].find((b) => b.textContent === "Cancel");
+		cancel?.click();
+		expect(panel.take()).toEqual([]);
+		expect(panel.$(`#members li[data-member="${SELF}"] input`)).toBeNull();
+	});
+
+	test("Remove and the group's Disconnect ask first, in the panel: a second click, not a double click", async () => {
+		const panel = await openPanel();
+		panel.show(signedIn());
+		const remove = () =>
+			panel.$<HTMLButtonElement>(`button[data-remove="${OTHER}"]`);
+		panel.take();
+		remove()?.click();
+		expect(remove()?.textContent).toBe("Remove? Click again");
+		expect(remove()?.hasAttribute("data-armed")).toBe(true);
+		expect(panel.$("#members-note")?.textContent).toContain(
+			"Removing a browser signs it out",
+		);
+		// A double click's second click does nothing.
+		remove()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		remove()?.click();
+		expect(panel.take()).toEqual([{ type: "remove-member", member: OTHER }]);
+		// The group's AI apps are in AI access's list, after this browser's,
+		// marked; Your browsers lists none.
+		expect(texts(panel, "#grants .app")).toEqual([
+			"Claude claude.ai",
+			"Claude claude.ai · all your browsers",
+		]);
+		expect(panel.$("#account")?.textContent).not.toContain("claude.ai");
+		const disconnect = () =>
+			panel.$<HTMLButtonElement>('#grants button[data-grant="group:g_group"]');
+		disconnect()?.click();
+		expect(disconnect()?.textContent).toBe("Disconnect from all? Click again");
+		panel.later(WAIT_MS);
+		disconnect()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "revoke-group-grant", grantId: "g_group" },
+		]);
+	});
+
+	test("a browser that joined: a notice with OK; AI access off: the name, and how to change it", async () => {
+		const panel = await openPanel();
+		panel.show(
+			signedIn({
+				notice:
+					"“Firefox on Linux” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
+			}),
+		);
+		expect(panel.$("#account-notice-box")?.hidden).toBe(false);
+		expect(panel.$("#account-notice")?.getAttribute("role")).toBe("status");
+		panel.take();
+		panel.$<HTMLButtonElement>("#account-notice-ok")?.click();
+		expect(panel.take()).toEqual([{ type: "dismiss-sign-in-notice" }]);
+		panel.show(
+			withSignIn({
+				providers: [],
+				connected: false,
+				account: { providerName: "Google", displayName: "ada@example.com" },
+			}),
+		);
+		expect(panel.$("#signed-in")?.textContent).toBe(
+			"Signed in as ada@example.com with Google",
+		);
+		expect(panel.$("#account-off")?.hidden).toBe(false);
+		expect(panel.$("#sign-out")?.hidden).toBe(true);
+		expect(panel.doc.querySelectorAll("#members li").length).toBe(0);
+	});
+
+	test("signed in, Connect your AI app shows one way in: the code is put away behind a link, and comes back put away (owner, 2026-11-29)", async () => {
+		const panel = await openPanel();
+		// Signed in, one way in at a time (owner, 2026-11-29): the code and
+		// both headings are put away, behind a link. With no AI app
+		// connected yet, so Connect your AI app is open.
+		const pairingState: PanelState = {
+			...signedIn({ grants: [] }),
+			status: "waiting",
+			grants: [],
+			pairing: true,
+			address: "https://relay.example/s/tab-mcp-extension/mcp",
+			code: "BCDF-GHJK",
+		};
+		panel.show(pairingState);
+		expect(panel.$("#pairing")?.hidden).toBe(false);
+		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
+		expect(panel.$("#pairing-account")?.hidden).toBe(false);
+		expect(panel.$("#code-intro")?.textContent).toBe(
+			"Your AI app then opens a sign-in page. Type this code there:",
+		);
+		const shown = () =>
+			["#way-all", "#way-this", "#pairing-code", "#code-instead"].map(
+				(id) => panel.$(id)?.hidden,
+			);
+		expect(shown()).toEqual([true, true, true, false]);
+		expect(panel.$("#code-instead")?.textContent).toBe(
+			"Connect an AI app to only this browser",
+		);
+		// The link brings them back, and the focus goes to the code's heading.
+		panel.$<HTMLButtonElement>("#code-instead-button")?.click();
+		expect(shown()).toEqual([false, false, false, true]);
+		expect(panel.doc.activeElement?.id).toBe("way-this");
+		expect(panel.$("#code-intro")?.textContent).toBe(
+			"Type this code on the sign-in page your AI app opens:",
+		);
+		// A state that comes meanwhile leaves them; closing Connect your AI
+		// app puts them away for the next time.
+		panel.show(pairingState);
+		expect(shown()).toEqual([false, false, false, true]);
+		panel.show({ ...pairingState, status: "off" });
+		expect(panel.$("#pairing")?.hidden).toBe(true);
+		panel.show(pairingState);
+		expect(shown()).toEqual([true, true, true, false]);
+	});
+
+	test("Connect your AI app says the AI app can sign in instead; the card names the browser, and with the pin in another one shows none of this one's tabs (owner, 2026-11-28)", async () => {
+		const panel = await openPanel();
+		panel.show({
+			...signedIn(),
+			status: "waiting",
+			grants: [],
+			pairing: true,
+			address: "https://relay.example/s/tab-mcp-extension/mcp",
+			code: "BCDF-GHJK",
+			tab: {
+				title: "A tab in Chrome · work",
+				host: "",
+				access: "",
+				tools: [],
+				canAllow: false,
+			},
+			target: {
+				elsewhere: true,
+				front: { tabId: 4, name: "shop.example", canPin: true },
+				browser: { label: "Chrome · work", self: false },
+			},
+		});
+		expect(panel.$("#pairing-account")?.hidden).toBe(false);
+		expect(panel.$("#pairing-group")?.textContent).toBe(
+			"On the sign-in page your AI app opens, choose Microsoft and sign in as ada@example.ch (work or school account).",
+		);
+		// Signed in: no sign-in box.
+		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
+		// Your browsers is the card right under AI access.
+		expect(panel.$("#account")?.hidden).toBe(false);
+		expect(
+			panel
+				.$("#account")
+				?.previousElementSibling?.getAttribute("aria-labelledby"),
+		).toBe("ai-heading");
+		expect(panel.$("#tab-heading")?.textContent).toBe("AI apps work in");
+		expect(panel.$("#tab-title")?.textContent).toBe("A tab in Chrome · work");
+		// The title names the browser: the line under it does not.
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Stays when you switch tabs.",
+		);
+		// The button before it, filled: Unpin unpins for the group.
+		expect(panel.$(".tab-line")?.firstElementChild?.id).toBe("pin");
+		expect(panel.$("#pin")?.getAttribute("aria-pressed")).toBe("true");
+		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Unpin");
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Stays when you switch tabs.",
+		);
+		// No link: the tab is in another browser.
+		expect(panel.$("#go-pinned")?.hidden).toBe(true);
+		expect(panel.$("#tab-title")?.textContent).toBe("A tab in Chrome · work");
+		// No tools, switches, badges or access of this browser's tabs.
+		expect(panel.$("#tab-badges")?.children.length).toBe(0);
+		expect(panel.$("#tools-head")?.hidden).toBe(true);
+		expect(panel.doc.querySelectorAll("#tools li").length).toBe(0);
+		expect(panel.$("#host-access")?.hidden).toBe(true);
+		expect(panel.$("#front-other")?.hidden).toBe(false);
+		expect(panel.$("#front-line")?.textContent).toBe(
+			"You are on shop.example.",
+		);
+		expect(panel.$("#pin-instead")?.hidden).toBe(false);
+		expect(panel.$("#pin-note")?.textContent).toContain(
+			"Unpin applies to all your browsers.",
+		);
+		panel.show({
+			...signedIn(),
+			tab: {
+				tabId: 1,
+				title: "Shop",
+				host: "shop.example",
+				access: "",
+				tools: [],
+				canAllow: false,
+				webmcp: { available: true, tools: 0 },
+			},
+			target: { browser: { label: "Chrome on macOS", self: true } },
+		});
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Follows the tab in front, in this browser.",
+		);
+		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Pin this tab");
+		expect(panel.$("#pin-note")?.textContent).toContain(
+			"All your browsers share one pin.",
+		);
+		// Nothing pinned and another browser used last: said so.
+		panel.show({
+			...signedIn(),
+			target: { browser: { label: "Chrome · work", self: false } },
+		});
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"Follows the tab in front, in Chrome · work.",
+		);
+	});
+
+	test("the tools' switches wait when their list moved under the pointer with the same tab (a browser joined above them); a switch's own click does not move it", async () => {
+		const panel = await openPanel();
+		// happy-dom lays nothing out: the list's place is given.
+		let top = 400;
+		const list = panel.$("#tools");
+		if (list === null) throw new Error("no tool list");
+		Object.defineProperty(list, "offsetTop", { get: () => top });
+		const tools = [tool("place_order")];
+		const state = { ...signedIn(), tab: stateWith(tools).tab } as PanelState;
+		panel.show(state);
+		panel.later(WAIT_MS);
+		const toggle = () => panel.$<HTMLInputElement>(switchOf("place_order"));
+		expect(disabled(toggle())).toBeNull();
+		// The same state again, nothing moved: no wait.
+		panel.show(state);
+		expect(disabled(toggle())).toBeNull();
+		// A browser joined: the notice above pushes the list down.
+		top = 470;
+		panel.show({
+			...state,
+			signIn: { ...signedIn().signIn, notice: "“Firefox on Linux” joined." },
+		} as PanelState);
+		expect(disabled(toggle())).toBe("true");
+		panel.take();
+		toggle()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(toggle())).toBeNull();
+		toggle()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "set-allowed", origin: SITE, name: "place_order", on: true },
+		]);
+	});
+
+	test("an armed Remove stays with its browser when the list changes, and a new row is not armed", async () => {
+		const panel = await openPanel();
+		panel.show(signedIn());
+		panel.later(WAIT_MS);
+		const remove = (id: string) =>
+			panel.$<HTMLButtonElement>(`button[data-remove="${id}"]`);
+		remove(OTHER)?.click();
+		expect(remove(OTHER)?.textContent).toBe("Remove? Click again");
+		const NEW = "m_new0000000000000";
+		const base = signedIn();
+		panel.show({
+			...base,
+			signIn: {
+				...base.signIn,
+				members: [
+					{ id: NEW, label: "Edge on Windows", online: true, self: false },
+					...(base.signIn?.members ?? []),
+				],
+			},
+		} as PanelState);
+		expect(remove(NEW)?.textContent).toBe("Remove");
+		expect(remove(OTHER)?.textContent).toBe("Remove? Click again");
+		panel.take();
+		// A click on the row that took the armed one's place arms it, no more.
+		remove(NEW)?.click();
+		expect(panel.take()).toEqual([]);
+	});
+
+	test("Firefox: the card speaks of no other browser than the ones it lists", async () => {
+		const panel = await openPanel({ firefox: true });
+		panel.show(withSignIn({ providers, connected: true }));
+		expect(panel.$("#account")?.innerHTML).not.toContain("Chrome");
+		expect(texts(panel, "#sign-in button").length).toBe(3);
+	});
+});
+
+describe("your browsers: a rename while states come (review 2, DEC-233)", () => {
+	const SELF = "m_self000000000000";
+	const OTHER = "m_other00000000000";
+	const state = (online: boolean): PanelState => ({
+		...stateWith([]),
+		signIn: {
+			providers: [],
+			connected: true,
+			account: { providerName: "Google", displayName: "ada@example.com" },
+			members: [
+				{ id: SELF, label: "Chrome on macOS", online: true, self: true },
+				{ id: OTHER, label: "work Chrome", online, self: false },
+			],
+			maxMembers: 16,
+			grants: [],
+		},
+	});
+
+	test("the field keeps what was typed, its selection and its focus; it takes the focus only when renaming starts", async () => {
+		const panel = await openPanel();
+		panel.show(state(false));
+		panel.$<HTMLButtonElement>(`button[data-rename="${OTHER}"]`)?.click();
+		await Promise.resolve();
+		const field = panel.$<HTMLInputElement>(
+			`#members li[data-member="${OTHER}"] input`,
+		);
+		if (field === null) throw new Error("no field");
+		expect(panel.doc.activeElement).toBe(field);
+		field.value = "office Chr";
+		field.setSelectionRange(2, 6);
+		// Another browser comes online meanwhile: the row is not made anew.
+		panel.show(state(true));
+		await Promise.resolve();
+		const after = panel.$<HTMLInputElement>(
+			`#members li[data-member="${OTHER}"] input`,
+		);
+		expect(after).toBe(field);
+		expect(after?.value).toBe("office Chr");
+		expect(panel.doc.activeElement).toBe(field);
+		expect([after?.selectionStart, after?.selectionEnd]).toEqual([2, 6]);
+		// Focus elsewhere: a later state does not take it back to the field.
+		panel.$<HTMLButtonElement>("#sign-out")?.focus();
+		panel.show(state(false));
+		await Promise.resolve();
+		expect(panel.doc.activeElement).not.toBe(field);
+		expect(field.value).toBe("office Chr");
 	});
 });

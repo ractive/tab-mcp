@@ -529,7 +529,7 @@ export interface BridgeOptions {
 	/** Asks the user; without it, every tool that is not read-only is refused. */
 	confirm?: Confirm;
 	/**
-	 * More of the call whose `execute` got `signal`, for "Recent calls"
+	 * More of the call whose `execute` got `signal`, for "Recent activity"
 	 * (DEC-226): the site it runs on, that the page did not answer in time.
 	 */
 	note?: (

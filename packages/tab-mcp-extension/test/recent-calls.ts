@@ -1,5 +1,5 @@
 /**
- * "Recent calls" (DEC-226) in a real panel, the same check in Chrome and in
+ * "Recent activity" (DEC-226) in a real panel, the same check in Chrome and in
  * Firefox: after an AI app's read-only call and one the user declined, the
  * opened section lists both, newest first, with how each went, the AI app,
  * the site and the arguments.
@@ -42,7 +42,7 @@ export async function listsTheCalls(
 	await open();
 	const done = (rows: Row[]) =>
 		rows[0]?.tool === "page_place_order" &&
-		rows[0]?.outcome === "Declined by you" &&
+		rows[0]?.outcome === "Not allowed by you" &&
 		rows[1]?.tool === "page_get_greeting" &&
 		rows[1]?.outcome === "Ran";
 	const end = Date.now() + 10_000;
@@ -65,5 +65,5 @@ export async function listsTheCalls(
 		else expect(row?.who).toEndWith(` · on ${host}`);
 	expect(
 		await panel<string>(`document.getElementById("calls-summary").textContent`),
-	).toBe(`Recent calls (${rows.length})`);
+	).toBe(`Recent activity (${rows.length})`);
 }

@@ -62,8 +62,10 @@ const cut = (text: string, max: number) =>
 
 /** Where a call without `tab` goes, as `list_tabs` says it. */
 function whereCallsGo(
-	pin: "none" | "listed" | "closed" | "not-readable",
+	pin: "none" | "listed" | "closed" | "not-readable" | "elsewhere",
 ): string {
+	if (pin === "elsewhere")
+		return "Calls without a tab argument go to a tab pinned in another of the user's browsers, not to these tabs: pass tab to work in one of them, or use_tab to pin it.";
 	if (pin === "none")
 		return "Nothing is pinned: calls without a tab argument go to the tab in front (inFront).";
 	if (pin === "closed")
@@ -94,8 +96,9 @@ export function tabTools(
 				]);
 				const readable = all.filter((tab) => mayList(tab.url));
 				const { pin } = setting;
-				const pinState =
-					pin === undefined
+				const pinState = setting.elsewhere
+					? "elsewhere"
+					: pin === undefined
 						? "none"
 						: readable.some((tab) => tab.id === pin)
 							? "listed"

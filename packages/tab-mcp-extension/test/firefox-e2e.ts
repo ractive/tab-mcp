@@ -90,7 +90,14 @@ export function serve() {
 		port: 0,
 		hostname: "127.0.0.1",
 		async fetch(request) {
-			const name = new URL(request.url).pathname.slice(1);
+			const { pathname, searchParams } = new URL(request.url);
+			const name = pathname.slice(1);
+			// A web page's redirect, as the relay's at the end of a sign-in (DEC-233).
+			if (name === "redirect")
+				return new Response(null, {
+					status: 302,
+					headers: { location: searchParams.get("to") ?? "" },
+				});
 			if (name === "library.js")
 				return new Response(await libraryBundle(), {
 					headers: { "content-type": "text/javascript; charset=utf-8" },

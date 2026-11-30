@@ -18,6 +18,7 @@ import {
 	isPanelSender,
 	type PanelCommand,
 	parseCommand,
+	signInPageTab,
 	startProblem,
 } from "../src/protocol.ts";
 import {
@@ -73,6 +74,7 @@ const COMMANDS: PanelCommand[] = [
 		on: true,
 	},
 	{ type: "answer", id: "q", answer: "allow" },
+	{ type: "tool-details", tabId: 5, name: "search_docs" },
 ];
 
 describe("who may send what", () => {
@@ -97,6 +99,72 @@ describe("who may send what", () => {
 			),
 		).toBe(false);
 		expect(isPanelSender({ id: ID }, ID)).toBe(false);
+	});
+
+	test("the sign-in page's message only from this extension's signin.html, in a tab's top frame (DEC-233)", () => {
+		const origin = `chrome-extension://${ID}`;
+		const page = `${origin}/signin.html`;
+		const message = { type: "signin-return", search: "?signin=c" };
+		const from = (sender: Record<string, unknown>, m: unknown = message) =>
+			signInPageTab(m, sender, ID, origin);
+		expect(from({ id: ID, url: page, tab: { id: 7 }, frameId: 0 })).toBe(7);
+		// The query already taken out, or still there.
+		expect(
+			from({ id: ID, url: `${page}?signin=c`, tab: { id: 7 }, frameId: 0 }),
+		).toBe(7);
+		// A content script of a web page, even one at a lookalike path.
+		expect(
+			from({
+				id: ID,
+				url: "https://evil.example/signin.html",
+				tab: { id: 7 },
+				frameId: 0,
+			}),
+		).toBeUndefined();
+		// Another page of this extension, another extension, in a frame, not in a tab.
+		expect(
+			from({
+				id: ID,
+				url: `${origin}/sidepanel/index.html`,
+				tab: { id: 7 },
+				frameId: 0,
+			}),
+		).toBeUndefined();
+		expect(
+			from({ id: "other", url: page, tab: { id: 7 }, frameId: 0 }),
+		).toBeUndefined();
+		expect(
+			from({ id: ID, url: page, tab: { id: 7 }, frameId: 3 }),
+		).toBeUndefined();
+		expect(from({ id: ID, url: page, frameId: 0 })).toBeUndefined();
+		// Another message, or no query.
+		expect(
+			from(
+				{ id: ID, url: page, tab: { id: 7 }, frameId: 0 },
+				{ type: "handshake" },
+			),
+		).toBeUndefined();
+		expect(
+			from(
+				{ id: ID, url: page, tab: { id: 7 }, frameId: 0 },
+				{ type: "signin-return" },
+			),
+		).toBeUndefined();
+		// Firefox: the installation's UUID is the origin.
+		const firefox = "moz-extension://3f9a6c2e-1b7d-4e8a-9c5f-2d4b6a8e0c1f";
+		expect(
+			signInPageTab(
+				message,
+				{
+					id: "tab-mcp@ractive.ch",
+					url: `${firefox}/signin.html`,
+					tab: { id: 2 },
+					frameId: 0,
+				},
+				"tab-mcp@ractive.ch",
+				firefox,
+			),
+		).toBe(2);
 	});
 
 	test("in Firefox the panel's origin is the installation's moz-extension:// UUID, not the id", () => {
@@ -180,6 +248,8 @@ describe("who may send what", () => {
 				names: Array.from({ length: 65 }, (_, i) => `t${i}`),
 				on: true,
 			},
+			{ type: "tool-details", tabId: "5", name: "t" },
+			{ type: "tool-details", tabId: 5 },
 			{ type: "answer", id: "q", answer: "yes" },
 			// The ephemeral Always allow is gone (EQ 10).
 			{ type: "answer", id: "q", answer: "always" },
@@ -264,7 +334,7 @@ describe("questions", () => {
 		const [[id, text]] = [...host.shown] as [[string, NotificationText]];
 		expect(text.title).toBe("Allow Place order?");
 		expect(text.contextMessage).toBe(
-			"On site.test · Closing this is Don't allow",
+			"On site.test · Closing this means Don't allow",
 		);
 		expect(text.message).toBe(
 			'Claude (claude.ai) wants to run page_place_order: {"item":"tea"}',
@@ -669,7 +739,7 @@ describe("questions", () => {
 		const text = notificationText(view, "{}");
 		expect(text.title).toBe(`Allow ${"A".repeat(59)}…?`);
 		expect(text.contextMessage).toBe(
-			"On shop.example · Closing this is Don't allow",
+			"On shop.example · Closing this means Don't allow",
 		);
 		expect(notificationText({ ...view, title: "Order" }, "{}").title).toBe(
 			"Allow Order?",
@@ -678,7 +748,7 @@ describe("questions", () => {
 		expect(notificationText({ ...bare, site: false }, "{}")).toEqual({
 			title: "Allow page_x?",
 			message: "Claude (claude.ai) wants to run page_x.",
-			contextMessage: "Closing this is Don't allow",
+			contextMessage: "Closing this means Don't allow",
 			buttons: ["Allow once"],
 		});
 		// Not the tab in front (DEC-230): said in the message.
