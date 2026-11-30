@@ -144,6 +144,12 @@ The page's tools are the page's word:
   changes which tools it is for, it waits 750 ms before it takes a click. All of these only for pages of an http(s)
   site: pages with an opaque origin (`null`, such as sandboxed pages) always ask ("asks
   first", no switch).
+- Every row of the panel's tool list ends with a button with an "i" alone, "Details"
+  (DEC-235): it opens a block under the row with the page's description of the tool and
+  its input, a field each with its type in plain words ("text", "whole number", "one of
+  …"), "required" or "optional" and the page's description of it. The panel asks the
+  worker for them when the block opens; the texts are the page's, shown as text, cut and
+  with invisible characters escaped.
 - A call runs only on the page its tool was listed from, and only if the tool still
   makes the read-only claim it was offered with; after a navigation, or a tool that
   changed (also while you were asked), the AI app is told to list the tools again. An

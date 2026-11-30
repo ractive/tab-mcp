@@ -740,6 +740,75 @@ describe("the panel's commands", () => {
 	});
 });
 
+describe("a tool's details for a panel", () => {
+	test("the panel that asks gets the page's description and the input's fields of a tool of the tab shown; none for another tab or name", async () => {
+		const { c } = await connection({
+			tools: [
+				{
+					name: "search_docs",
+					description: "Search the documentation.",
+					inputSchema: {
+						type: "object",
+						properties: {
+							limit: { type: "integer" },
+							query: { type: "string", description: "What to search for." },
+						},
+						required: ["query"],
+					},
+					annotations: { readOnlyHint: true },
+				} as unknown as PageTool,
+			],
+		});
+		const panel = fakePanel();
+		const other = fakePanel();
+		const receive = c.addPanel(panel.port);
+		c.addPanel(other.port);
+		await until(
+			() => panel.state()?.tab?.tools.length === 1,
+			"the tab's tool in the panel",
+		);
+		const tabId = panel.state()?.tab?.tabId ?? -1;
+		const details = (posted: unknown[]) =>
+			posted.filter((m) => (m as { type?: string }).type === "tool-details");
+		receive({ type: "tool-details", tabId, name: "search_docs" });
+		await until(() => details(panel.posted).length === 1, "the details");
+		expect(details(panel.posted)[0]).toEqual({
+			type: "tool-details",
+			tabId,
+			name: "search_docs",
+			details: {
+				// Without "From <origin>: ", which the AI app's listing has.
+				description: "Search the documentation.",
+				input: [
+					{
+						name: "query",
+						type: "text",
+						required: true,
+						description: "What to search for.",
+					},
+					{
+						name: "limit",
+						type: "whole number",
+						required: false,
+						description: "",
+					},
+				],
+			},
+		});
+		// A tool the page does not have, and a tab the worker did not read:
+		// an answer without details, so the panel stops waiting.
+		receive({ type: "tool-details", tabId, name: "gone" });
+		receive({ type: "tool-details", tabId: tabId + 100, name: "search_docs" });
+		await until(() => details(panel.posted).length === 3, "the answers");
+		expect(details(panel.posted).slice(1)).toEqual([
+			{ type: "tool-details", tabId, name: "gone" },
+			{ type: "tool-details", tabId: tabId + 100, name: "search_docs" },
+		]);
+		// Only the panel that asked.
+		expect(details(other.posted)).toEqual([]);
+	});
+});
+
 describe("where AI apps work, in the worker (DEC-230)", () => {
 	test("show-pinned brings the tab pinned now to the front and focuses its window; with nothing pinned, or the pinned tab closed, nothing", async () => {
 		const { c, fake } = await connection({ tools: [pageTool("look", true)] });

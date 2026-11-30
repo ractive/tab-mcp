@@ -6681,3 +6681,35 @@ page that can be read but offers nothing.
   by its own name, the one exception (`NOT_A_WEBSITE`): an app of the account comes
   with name and host only. A rule without names would need the relay to say whether
   the app returns to its own site or to this computer (its redirect address).
+
+## DEC-235: a tool's "Details" in the panel (owner)
+
+2026-11-30. The owner asked for an info button at the right of each tool row that shows
+the tool's details: its description, and its arguments. The panel listed a tool by its
+title and name alone; what it does and takes was only the AI app's to read
+(`webmcp_tools`).
+
+- Every row of the tool list ends with a button with an "i" alone, after the badge or the
+  "Always allow" switch, named "Details: <tool>" with the tooltip "Details", as the Copy
+  buttons are (an icon alone has its words in its name and tooltip, DEC-230). It is a
+  disclosure (`aria-expanded`, `aria-controls`): a click opens a block under the row, a
+  second closes it. Several can be open.
+- The block: the page's description with its line breaks (no more than 14 lines high,
+  then it scrolls), then "Input" and a field each: its name, its type in plain words
+  ("text", "whole number", "true or false", "list (text)", "one of …"), "required" or
+  "optional", and the page's description of it; the needed fields first. "Takes no
+  input." for a tool without fields, "The page gives no description." without one;
+  nothing about the input of a tool that is not offered. Only the top level: what is in
+  an object or a list is the AI app's to read.
+- Under the row, not in a dialog: the block pushes what is below it down, and what comes
+  under the pointer is then the block's text, which takes no click. The buttons below
+  that moved wait as they do after any move (DEC-228).
+- The details come when asked for, not with the state: a description can be 8000
+  characters and a schema 16 KB, per tool, and the state goes to every panel on every
+  change. The panel sends `tool-details` (tab id, name), the worker answers the panel
+  that asked from the bridge's read of that tab (`worker/tool-details.ts`), without
+  details when it has none. The texts are the page's: cut, invisible characters escaped
+  as in a question, set through `textContent`. The description is the one the AI app
+  gets, without the "From <origin>: " its listing puts first.
+- Another tab or site closes the open blocks; a tool closed and opened is asked again; a
+  worker that restarted before it answered is asked again.

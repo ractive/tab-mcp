@@ -19,6 +19,8 @@ import {
 	type PanelCommand,
 	type PanelState,
 	type QuestionSummary,
+	type TabView,
+	type ToolDetails,
 	type ToolView,
 	type WorkerMessage,
 } from "../protocol.ts";
@@ -57,6 +59,7 @@ import {
 } from "./question.ts";
 import { copyButton, copyText, SELECTED, setupSteps } from "./setup.ts";
 import { cardSubject, targetShown } from "./target.ts";
+import { detailsBlock, detailsButton } from "./tool-info.ts";
 
 /** How long the panel must be visible and focused before Allow counts. */
 const ALLOW_DELAY_MS = 750;
@@ -166,6 +169,8 @@ function connect(): void {
 		if (message?.type === "question-args") args.set(message.id, message.args);
 		else if (message?.type === "state") show(message.state);
 		else if (message?.type === "calls") calls.set(message.calls);
+		else if (message?.type === "tool-details")
+			gotDetails(message.tabId, message.name, message.details);
 		else if (message?.type === "call") calls.put(message.call);
 	});
 	opened.onDisconnect.addListener(() => {
@@ -181,6 +186,8 @@ function connect(): void {
 	if (pairing) send({ type: "pair", on: true });
 	// A restarted worker has a list of its own (empty): open, it comes again.
 	if (callsSection.open) send({ type: "calls", open: true });
+	// Details asked of the worker before: asked again.
+	for (const name of openDetails) if (!details.has(name)) askDetails(name);
 }
 
 // --- Recent activity (DEC-226) ---
@@ -697,10 +704,47 @@ function alwaysAllowSwitch(origin: string, tool: ToolView): HTMLElement {
 	return label;
 }
 
+/**
+ * The tools whose "Details" are open, and what the worker sent for each
+ * (`null`: it has none): of the tab and site `detailsOf` names. Another tab
+ * or site closes them all; a tool closed and opened is asked again.
+ */
+const openDetails = new Set<string>();
+const details = new Map<string, ToolDetails | null>();
+let detailsOf = "";
+
+function askDetails(name: string): void {
+	const tabId = state?.tab?.tabId;
+	if (tabId !== undefined) send({ type: "tool-details", tabId, name });
+}
+
+function gotDetails(
+	tabId: number,
+	name: string,
+	sent: ToolDetails | undefined,
+): void {
+	if (state?.tab?.tabId !== tabId || !openDetails.has(name)) return;
+	details.set(name, sent ?? null);
+	drawTools(state.tab);
+	checkPositions();
+}
+
+/** A click on a tool's "Details": its block opens or closes. */
+function toggleDetails(name: string): void {
+	if (openDetails.delete(name)) details.delete(name);
+	else {
+		openDetails.add(name);
+		askDetails(name);
+	}
+	drawTools(state?.tab);
+	checkPositions();
+}
+
 function toolItem(
 	origin: string,
 	canAllow: boolean,
 	tool: ToolView,
+	index: number,
 ): HTMLElement {
 	const li = document.createElement("li");
 	const name = document.createElement("span");
@@ -718,8 +762,20 @@ function toolItem(
 		why.textContent = `Not offered: ${tool.problem}`;
 		name.append(why);
 	}
-	li.append(
-		name,
+	// At the row's end: what the tool may do, then its "Details".
+	const side = document.createElement("span");
+	side.className = "tool-side";
+	const open = openDetails.has(tool.name);
+	const blockId = `tool-details-${index}`;
+	const info = detailsButton(
+		document,
+		tool.name,
+		tool.title ?? tool.name,
+		open,
+		blockId,
+	);
+	info.addEventListener("click", () => toggleDetails(tool.name));
+	side.append(
 		tool.problem
 			? badge("left out")
 			: tool.readOnly
@@ -727,8 +783,49 @@ function toolItem(
 				: canAllow
 					? alwaysAllowSwitch(origin, tool)
 					: badge("asks first", "asks"),
+		info,
 	);
+	li.append(name, side);
+	if (open) li.append(detailsBlock(document, blockId, details.get(tool.name)));
 	return li;
+}
+
+/**
+ * The tool list, made anew: a keyboard user's focus goes back to the same
+ * tool's switch or "Details", not to the page's body (EQ 11).
+ */
+function drawTools(tab: TabView | undefined): void {
+	// Another tab or site: its tools are other tools, whatever their names.
+	const of = JSON.stringify([tab?.tabId, tab?.origin]);
+	if (of !== detailsOf) {
+		detailsOf = of;
+		openDetails.clear();
+		details.clear();
+	}
+	const names = new Set((tab?.tools ?? []).map((t) => t.name));
+	for (const name of openDetails)
+		if (!names.has(name)) {
+			openDetails.delete(name);
+			details.delete(name);
+		}
+	const active =
+		document.activeElement instanceof HTMLElement &&
+		document.activeElement.closest("#tools") !== null
+			? document.activeElement.dataset
+			: undefined;
+	const focused =
+		active?.["tool"] !== undefined
+			? `[data-tool="${CSS.escape(active["tool"])}"]`
+			: active?.["details"] !== undefined
+				? `[data-details="${CSS.escape(active["details"])}"]`
+				: undefined;
+	$("tools").replaceChildren(
+		...(tab?.tools ?? []).map((tool, index) =>
+			toolItem(tab?.origin ?? "", tab?.canAllow === true, tool, index),
+		),
+	);
+	if (focused !== undefined)
+		$("tools").querySelector<HTMLElement>(focused)?.focus();
 }
 
 /** The connected AI apps: this browser's, and signed in the account's (DEC-233). */
@@ -825,22 +922,7 @@ function showTab(s: PanelState): void {
 	// "every connected AI app"; the count is the list below.
 	button.setAttribute("aria-label", allowAllLabel(allowAll, scope));
 	setAvailable(button, Date.now() >= movedUntil);
-	// The list is made anew: a keyboard user's focus goes back to the same
-	// tool's switch, not to the page's body (EQ 11).
-	const focused =
-		document.activeElement instanceof HTMLElement &&
-		document.activeElement.closest("#tools") !== null
-			? document.activeElement.dataset["tool"]
-			: undefined;
-	$("tools").replaceChildren(
-		...(tab?.tools ?? []).map((tool) =>
-			toolItem(tab?.origin ?? "", tab?.canAllow === true, tool),
-		),
-	);
-	if (focused !== undefined)
-		$("tools")
-			.querySelector<HTMLElement>(`[data-tool="${CSS.escape(focused)}"]`)
-			?.focus();
+	drawTools(tab);
 }
 
 // --- Where AI apps work (DEC-230) ---

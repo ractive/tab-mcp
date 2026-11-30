@@ -575,6 +575,209 @@ describe("a tool's Always allow switch", () => {
 	});
 });
 
+describe("a tool's Details", () => {
+	const infoOf = (name: string) => `button.info[data-details="${name}"]`;
+	/** The tab of `SITE` with tab id 5, as the worker says it. */
+	const shown = (tools: ToolView[], tabId = 5): PanelState => {
+		const s = stateWith(tools);
+		return { ...s, ...(s.tab ? { tab: { ...s.tab, tabId } } : {}) };
+	};
+	const DETAILS = {
+		description: "Search the documentation.\nSecond line.",
+		input: [
+			{
+				name: "query",
+				type: "text",
+				required: true,
+				description: "What to search for.",
+			},
+			{ name: "limit", type: "whole number", required: false, description: "" },
+		],
+	};
+
+	test("every row ends with a button with an icon alone, named Details with a tooltip; a click asks the worker and opens the block under the row", async () => {
+		const panel = await openPanel();
+		panel.show(
+			shown([
+				{
+					name: "search_docs",
+					title: "Search",
+					readOnly: true,
+					allowed: false,
+				},
+				tool("place_order"),
+			]),
+		);
+		panel.take();
+		const info = () => panel.$<HTMLButtonElement>(infoOf("search_docs"));
+		// After the badge or the switch, at the row's end.
+		expect(info()?.parentElement?.className).toBe("tool-side");
+		expect(info()?.previousElementSibling?.textContent).toBe("only reads");
+		expect(
+			panel.$(infoOf("place_order"))?.previousElementSibling?.className,
+		).toBe("allow-switch");
+		expect(info()?.textContent).toBe("");
+		expect(info()?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+			"true",
+		);
+		expect(info()?.getAttribute("aria-label")).toBe("Details: Search");
+		expect(info()?.title).toBe("Details");
+		expect(info()?.getAttribute("aria-expanded")).toBe("false");
+		expect(panel.$(".tool-details")).toBeNull();
+
+		info()?.focus();
+		info()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "tool-details", tabId: 5, name: "search_docs" },
+		]);
+		// The list is drawn anew: the button is open and keeps the focus.
+		expect(info()?.getAttribute("aria-expanded")).toBe("true");
+		expect(panel.doc.activeElement).toBe(info());
+		const block = () => panel.$(".tool-details");
+		expect(info()?.getAttribute("aria-controls")).toBe(block()?.id ?? "x");
+		expect(block()?.parentElement).toBe(info()?.closest("li") ?? null);
+		expect(block()?.textContent).toBe("Loading…");
+
+		// The worker's answer: the description with its line breaks, then
+		// each field with its type and whether the tool needs it.
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "search_docs",
+			details: DETAILS,
+		});
+		expect(block()?.querySelector(".tool-description")?.textContent).toBe(
+			DETAILS.description,
+		);
+		expect(block()?.querySelector(".tool-input")?.textContent).toBe("Input");
+		expect(
+			[...(block()?.querySelectorAll(".tool-fields li") ?? [])].map(
+				(li) => li.textContent,
+			),
+		).toEqual([
+			"query text · requiredWhat to search for.",
+			"limit whole number · optional",
+		]);
+		// A state draws the list anew: open as before, nothing asked again.
+		panel.show(
+			shown([
+				{
+					name: "search_docs",
+					title: "Search",
+					readOnly: true,
+					allowed: false,
+				},
+				tool("place_order", true),
+			]),
+		);
+		expect(block()?.querySelector(".tool-description")).not.toBeNull();
+		expect(panel.take()).toEqual([]);
+
+		// A second click closes it; opened again, it is asked again.
+		info()?.click();
+		expect(block()).toBeNull();
+		expect(info()?.getAttribute("aria-expanded")).toBe("false");
+		expect(info()?.hasAttribute("aria-controls")).toBe(false);
+		info()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "tool-details", tabId: 5, name: "search_docs" },
+		]);
+		expect(block()?.textContent).toBe("Loading…");
+	});
+
+	test("what the block says without a description, without input, for a tool that is not offered, and when the worker has none", async () => {
+		const panel = await openPanel();
+		panel.show(shown([tool("a"), tool("b"), tool("c"), tool("d")]));
+		for (const name of ["a", "b", "c", "d"])
+			panel.$<HTMLButtonElement>(infoOf(name))?.click();
+		const text = (name: string) =>
+			panel.$(infoOf(name))?.closest("li")?.querySelector(".tool-details")
+				?.textContent;
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "a",
+			details: { description: "", input: [] },
+		});
+		expect(text("a")).toBe("The page gives no description.Takes no input.");
+		// Not offered: its description, nothing about its input.
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "b",
+			details: { description: "Does b." },
+		});
+		expect(text("b")).toBe("Does b.");
+		// More fields than listed.
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "c",
+			details: {
+				description: "Does c.",
+				input: [{ name: "x", type: "text", required: false, description: "" }],
+				more: 3,
+			},
+		});
+		expect(text("c")).toBe("Does c.Inputx text · optionalAnd 3 more.");
+		// The worker has none (the page dropped the tool meanwhile).
+		panel.post({ type: "tool-details", tabId: 5, name: "d" });
+		expect(text("d")).toBe("No details: the page no longer offers this tool.");
+		// The page's text is text, never markup.
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "b",
+			details: { description: "<img src=x onerror=alert(1)>" },
+		});
+		expect(text("b")).toBe("<img src=x onerror=alert(1)>");
+		expect(panel.$(".tool-details img")).toBeNull();
+	});
+
+	test("another tab or site closes them; an answer for another tab, or for a tool that is closed or gone, changes nothing; a restarted worker is asked again", async () => {
+		const panel = await openPanel();
+		panel.show(shown([tool("a"), tool("b")]));
+		panel.$<HTMLButtonElement>(infoOf("a"))?.click();
+		panel.take();
+		// An answer for another tab's tool of the same name.
+		panel.post({
+			type: "tool-details",
+			tabId: 6,
+			name: "a",
+			details: { description: "Another tab's." },
+		});
+		expect(panel.$(".tool-details")?.textContent).toBe("Loading…");
+		// An answer for a tool whose block is closed.
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "b",
+			details: { description: "Does b." },
+		});
+		expect(panel.doc.querySelectorAll(".tool-details").length).toBe(1);
+		// The worker stopped before it answered: the new one is asked.
+		panel.drop();
+		setSystemTime(Date.now() + 300);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(panel.take()).toContainEqual({
+			type: "tool-details",
+			tabId: 5,
+			name: "a",
+		});
+		// The page dropped the tool: its block goes with its row.
+		panel.show(shown([tool("b")]));
+		expect(panel.$(".tool-details")).toBeNull();
+		panel.show(shown([tool("a"), tool("b")]));
+		expect(panel.$(".tool-details")).toBeNull();
+		// Another tab with a tool of the same name: closed there.
+		panel.$<HTMLButtonElement>(infoOf("a"))?.click();
+		expect(panel.$(".tool-details")).not.toBeNull();
+		panel.show(shown([tool("a"), tool("b")], 6));
+		expect(panel.$(".tool-details")).toBeNull();
+		expect(panel.$(infoOf("a"))?.getAttribute("aria-expanded")).toBe("false");
+	});
+});
+
 describe("Always allow all, a switch over the list", () => {
 	test("on allows the tools listed at the click; changed under the pointer it waits and allows nothing; off asks again", async () => {
 		const panel = await openPanel();

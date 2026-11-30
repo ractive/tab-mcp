@@ -1358,10 +1358,53 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						"always-allow-note",
 						`Always allow, on: the tool runs on ${SITE} without asking you, for every connected AI app. Off: tab-mcp asks you each time.`,
 						// Only the buttons that are an icon alone, with their name: the
-						// Copy buttons (the address, the two commands, the code) and
-						// the pin, its state said under the title (DEC-230).
-						["copy", "copy", "copy", "copy-code", "pin"],
+						// Copy buttons (the address, the two commands, the code), the
+						// pin, its state said under the title (DEC-230), and each
+						// tool's "Details" (DEC-235).
+						[
+							"copy",
+							"copy",
+							"copy",
+							"copy-code",
+							"pin",
+							"info",
+							"info",
+							"info",
+							"info",
+							"info",
+						],
 					]);
+					// A tool's "Details", through the real worker (DEC-235): the
+					// block opens under the row with what the page said of the
+					// tool, inside the panel's width; a second click closes it.
+					await panel.eval(`document.querySelector("button.info").click()`);
+					const details = await panel.waitFor<{
+						name: string;
+						description: string;
+						rest: string;
+						fits: boolean;
+					}>(`(() => {
+						const block = document.querySelector(".tool-details");
+						const description = block?.querySelector(".tool-description");
+						if (!description) return undefined;
+						return {
+							name: document.querySelector("button.info").dataset.details,
+							description: description.textContent,
+							rest: block.textContent.slice(description.textContent.length),
+							fits: block.getBoundingClientRect().right <= document.documentElement.clientWidth,
+						};
+					})()`);
+					expect(details.name).not.toBe("");
+					expect(details.description).not.toBe("");
+					expect(details.description.startsWith("From ")).toBe(false);
+					expect(details.rest).toMatch(/^(Input|Takes no input\.)/);
+					expect(details.fits).toBe(true);
+					await panel.eval(`document.querySelector("button.info").click()`);
+					expect(
+						await panel.eval(
+							`document.querySelector(".tool-details") === null`,
+						),
+					).toBe(true);
 				} finally {
 					await panel.send("Emulation.setEmulatedMedia", { features: [] });
 					await panel.send("Emulation.clearDeviceMetricsOverride");

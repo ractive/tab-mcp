@@ -73,6 +73,11 @@ export type PanelCommand =
 	| { type: "set-relay"; relay: string }
 	| { type: "set-allowed"; origin: string; name: string; on: boolean }
 	/**
+	 * A tool's "Details" opened: the details of tool `name` of tab `tabId`,
+	 * the tab the panel shows (they come in a `tool-details` message).
+	 */
+	| { type: "tool-details"; tabId: number; name: string }
+	/**
 	 * "Allow all" (or "Ask for all") for the tools listed on `origin`: the
 	 * worker takes only the names it offers there itself.
 	 */
@@ -243,6 +248,31 @@ export interface TabView {
 	canAllow: boolean;
 }
 
+/** A field of a tool's input, as its "Details" lists it. */
+export interface ToolField {
+	name: string;
+	/** Its type in plain words: "text", "whole number", "one of …". */
+	type: string;
+	/** The tool needs it. */
+	required: boolean;
+	/** The page's description of it, "" if none. */
+	description: string;
+}
+
+/**
+ * A page tool's details, for the "Details" button of its row
+ * (`worker/tool-details.ts`): the page's texts, cut, invisible characters
+ * escaped; the panel shows them as text.
+ */
+export interface ToolDetails {
+	/** The page's description, "" if it gave none. */
+	description: string;
+	/** What it takes, a field each; `undefined` for a tool that is not offered. */
+	input?: ToolField[];
+	/** How many more fields it has than `input` lists. */
+	more?: number;
+}
+
 /** Everything the panel shows. */
 export interface PanelState {
 	relay: string;
@@ -338,6 +368,11 @@ export type WorkerMessage =
 	| { type: "state"; state: PanelState }
 	/** A question's arguments, in full, once per panel. */
 	| { type: "question-args"; id: string; args: string }
+	/**
+	 * The details a panel asked for (`tool-details`); none: the worker has
+	 * not read that tool of that tab (the page dropped it, another tab).
+	 */
+	| { type: "tool-details"; tabId: number; name: string; details?: ToolDetails }
 	/** "Recent activity", newest first: once the section opened. */
 	| { type: "calls"; calls: CallView[] }
 	/** A call added or changed, while the section is open. */
@@ -534,6 +569,14 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 						origin: m["origin"],
 						name: m["name"],
 						on: m["on"],
+					}
+				: undefined;
+		case "tool-details":
+			return Number.isInteger(m["tabId"]) && isString(m["name"])
+				? {
+						type: "tool-details",
+						tabId: m["tabId"] as number,
+						name: m["name"],
 					}
 				: undefined;
 		case "set-allowed-all":

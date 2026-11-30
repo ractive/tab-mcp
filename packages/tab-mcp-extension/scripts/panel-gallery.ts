@@ -27,6 +27,7 @@ import type {
 	QuestionView,
 	SignInView,
 	TabView,
+	ToolDetails,
 	ToolView,
 } from "../src/protocol.ts";
 import { Browser, findChromeForTesting, type Page } from "../test/browser.ts";
@@ -57,6 +58,27 @@ const RELAY = "https://tab-mcp.ractive.ch";
 const ADDRESS = `${RELAY}/s/Zk3vQ9xR2mT8wLp4nB7cYd/mcp`;
 const NOW = Date.now();
 
+/** What the stand-in answers a tool's "Details" with. */
+const DETAILS: ToolDetails = {
+	description:
+		"Searches the shop's catalogue and returns the matching products with their prices.\nResults are sorted by relevance.",
+	input: [
+		{
+			name: "query",
+			type: "text",
+			required: true,
+			description: "What to search for, in the shop's language.",
+		},
+		{
+			name: "category",
+			type: 'one of "tea", "coffee", "cups"',
+			required: false,
+			description: "Only products of this category.",
+		},
+		{ name: "limit", type: "whole number", required: false, description: "" },
+	],
+};
+
 /** The stand-in for the worker and Chrome, run before the panel's module. */
 const STUB = `(() => {
 	let deliver = () => {};
@@ -67,6 +89,8 @@ const STUB = `(() => {
 			sent.push(m);
 			if (m && m.type === "calls" && m.open)
 				setTimeout(() => deliver({ type: "calls", calls: window.__gallery.calls }), 0);
+			if (m && m.type === "tool-details")
+				setTimeout(() => deliver({ type: "tool-details", tabId: m.tabId, name: m.name, details: window.__gallery.details }), 0);
 		},
 		onMessage: { addListener(l) { deliver = l; window.__gallery.ready = true; } },
 		onDisconnect: { addListener() {} },
@@ -347,6 +371,11 @@ const SHOTS: Shot[] = [
 		}),
 	},
 	{
+		name: "tool-details-open",
+		state: base(),
+		click: `document.querySelector("button.info").click()`,
+	},
+	{
 		name: "own-site",
 		state: base({
 			tab: {
@@ -495,6 +524,7 @@ async function render(
 			`window.__gallery.post(${JSON.stringify({ type: "question-args", ...a })})`,
 		);
 	await page.eval(`window.__gallery.calls = ${JSON.stringify(CALLS)}`);
+	await page.eval(`window.__gallery.details = ${JSON.stringify(DETAILS)}`);
 	// A question's time left as the worker would give it now: 55 s.
 	const state = {
 		...shot.state,

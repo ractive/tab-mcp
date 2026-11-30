@@ -74,6 +74,7 @@ const COMMANDS: PanelCommand[] = [
 		on: true,
 	},
 	{ type: "answer", id: "q", answer: "allow" },
+	{ type: "tool-details", tabId: 5, name: "search_docs" },
 ];
 
 describe("who may send what", () => {
@@ -247,6 +248,8 @@ describe("who may send what", () => {
 				names: Array.from({ length: 65 }, (_, i) => `t${i}`),
 				on: true,
 			},
+			{ type: "tool-details", tabId: "5", name: "t" },
+			{ type: "tool-details", tabId: 5 },
 			{ type: "answer", id: "q", answer: "yes" },
 			// The ephemeral Always allow is gone (EQ 10).
 			{ type: "answer", id: "q", answer: "always" },

@@ -125,6 +125,7 @@ import {
 	type TargetStore,
 	Targets,
 } from "./targets.ts";
+import { toolDetails } from "./tool-details.ts";
 import { createTools, INSTRUCTIONS, tabOf } from "./tools.ts";
 
 /** What a Disconnect while not connected says (it did nothing). */
@@ -1070,6 +1071,24 @@ export class Connection {
 				);
 				void this.#readTab();
 				return;
+			case "tool-details": {
+				// The tools the panels list: the bridge's, of the tab AI apps
+				// work in.
+				const state = this.#bridge.state;
+				const tool =
+					state.tabId === command.tabId
+						? state.tools.find((t) => t.name === command.name)
+						: undefined;
+				this.#post(panel, {
+					type: "tool-details",
+					tabId: command.tabId,
+					name: command.name,
+					...(tool === undefined
+						? {}
+						: { details: toolDetails(tool, state.origin) }),
+				});
+				return;
+			}
 			case "set-allowed-all": {
 				// "Ask for all" takes away: every name given, from that origin,
 				// whether offered now or not (one dropped, read-only or broken
