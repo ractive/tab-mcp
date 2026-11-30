@@ -1041,6 +1041,116 @@ describe("where AI apps work (DEC-230)", () => {
 		);
 	});
 
+	test("the tab in front on a connected AI app's own website: a notice says which tab to pin, in place of the note at the card's end", async () => {
+		const panel = await openPanel();
+		const own = () => panel.$("#own-site");
+		/** The tab in front on `host`; Claude (claude.ai) is connected. */
+		const on = (
+			host: string,
+			target?: PanelState["target"],
+			more: Partial<PanelState> = {},
+		): PanelState => {
+			const s = at(target);
+			return {
+				...s,
+				...(s.tab ? { tab: { ...s.tab, title: "Claude", host } } : {}),
+				...more,
+			};
+		};
+		// Another site: no notice, and the card's end says how to pin.
+		panel.show(on("shop.example"));
+		expect(own()?.hidden).toBe(true);
+		expect(panel.$("#target")?.hidden).toBe(false);
+		// The connected AI app's website: the notice, a framed note with its
+		// first sentence in bold, right under the tab's host and badges.
+		panel.show(on("claude.ai"));
+		expect(own()?.hidden).toBe(false);
+		expect(own()?.className).toBe("tab-note");
+		expect(own()?.previousElementSibling?.id).toBe("tab-badges");
+		expect(own()?.querySelector("strong")?.textContent).toBe(
+			"This is your AI app's own website.",
+		);
+		expect(own()?.textContent).toContain(
+			"Here it sees only its own chat. Go to the tab it should work in and click the pin next to its title.",
+		);
+		// "To keep AI apps in this tab, click the pin" would say the
+		// opposite: the card's end has nothing to say and is not there.
+		expect(panel.$("#pin-note")?.textContent).toBe("");
+		expect(panel.$("#target")?.hidden).toBe(true);
+		// Nothing about the tools of a tab that is not the one to work in.
+		const noTools = (host: string): PanelState => {
+			const s = on(host);
+			return {
+				...s,
+				...(s.tab
+					? {
+							tab: {
+								...s.tab,
+								tools: [],
+								webmcp: { available: true, tools: 0 },
+							},
+						}
+					: {}),
+			};
+		};
+		panel.show(noTools("shop.example"));
+		expect(panel.$("#no-tools")?.hidden).toBe(false);
+		panel.show(noTools("claude.ai"));
+		expect(panel.$("#no-tools")?.hidden).toBe(true);
+		expect(own()?.hidden).toBe(false);
+		panel.show(on("claude.ai"));
+		// The pin itself still works: the choice stays the user's.
+		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Pin this tab");
+		// "www." in front is the same site; a site under it is not.
+		panel.show(on("www.claude.ai"));
+		expect(own()?.hidden).toBe(false);
+		panel.show(on("docs.claude.ai"));
+		expect(own()?.hidden).toBe(true);
+		// A site of an AI app that is not connected: any page, no notice.
+		panel.show(on("chatgpt.com"));
+		expect(own()?.hidden).toBe(true);
+		// An app connected to all the browsers of the account counts too;
+		// signed in, the card's end keeps what it says about the account.
+		const account: Partial<PanelState> = {
+			signIn: {
+				connected: true,
+				providers: [],
+				account: {
+					providerName: "Microsoft",
+					displayName: "ada@example.ch",
+					kind: "work",
+				},
+				grants: [{ grantId: "g2", name: "ChatGPT", host: "chatgpt.com" }],
+			},
+		};
+		const self = { browser: { label: "Chrome on macOS", self: true } };
+		panel.show(on("chatgpt.com", self, account));
+		expect(own()?.hidden).toBe(false);
+		expect(panel.$("#pin-note")?.textContent).toBe(
+			"All your browsers share one pin.",
+		);
+		expect(panel.$("#target")?.hidden).toBe(false);
+		// Another browser of the account has the tab AI apps work in: this
+		// one's tab in front is not theirs.
+		panel.show(
+			on(
+				"chatgpt.com",
+				{ browser: { label: "Firefox on macOS", self: false } },
+				account,
+			),
+		);
+		expect(own()?.hidden).toBe(true);
+		// A tab pinned: AI apps work there. The pinned tab itself on the
+		// app's website was the user's own choice.
+		panel.show(on("claude.ai", { pinned: { tabId: 5 } }));
+		expect(own()?.hidden).toBe(true);
+		panel.show(on("shop.example", { pinned: { tabId: 7 }, front: shop }));
+		expect(own()?.hidden).toBe(true);
+		// A tab the extension may not read has no host to compare.
+		panel.show(on(""));
+		expect(own()?.hidden).toBe(true);
+	});
+
 	test("the pinned tab's title, with another tab in front, goes to it; the notices then name the pinned tab, not this page", async () => {
 		const panel = await openPanel();
 		const go = () => panel.$<HTMLButtonElement>("#go-pinned");

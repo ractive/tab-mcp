@@ -60,7 +60,6 @@
 				<p><a id="setup-guide" href="https://ractive.ch/tab-mcp/connect/" target="_blank" rel="noopener">Step by step, and what to do when it fails</a></p>
 			</details>
 			<p id="copy-status" class="visually-hidden" role="status"></p>
-			<p id="pairing-profile" class="muted small">AI apps work in the tab in front, the one you are looking at. If that is the AI app's own website (claude.ai, chatgpt.com), pin the tab it should work in (below), or use its desktop app or another browser.</p>
 			<!-- Signed in (DEC-233): the account is the way in, and the code is put away behind a link; asked for, both show under a heading each. -->
 			<div id="pairing-account" class="pairing-way" hidden>
 				<h4 id="way-all">All your browsers</h4>
@@ -125,6 +124,11 @@
 		<p id="pin-state" class="muted small"></p>
 		<p id="tab-host" class="muted"></p>
 		<p id="tab-badges" class="badges"></p>
+		<!-- Nothing pinned, and the tab in front is a connected AI app's own website (its chat): which tab to pin. -->
+		<div id="own-site" class="tab-note" hidden>
+			<p><strong>This is your AI app's own website.</strong></p>
+			<p class="muted small">Here it sees only its own chat. Go to the tab it should work in and click the pin next to its title.</p>
+		</div>
 		<p id="tab-access" class="tab-access" role="status"></p>
 		<p id="tab-library" class="muted small" hidden><span data-subject="start">This page</span> has tab-mcp built in.</p>
 		<p id="tab-both" class="small" hidden></p>
@@ -150,7 +154,7 @@
 		<p id="allowed-all" class="muted small" hidden>
 			tab-mcp has access to all sites. <button id="disallow-all" type="button" class="link">Remove access to all sites</button>
 		</p>
-		<div class="target">
+		<div id="target" class="target">
 			<p id="pin-note" class="muted small" role="status"></p>
 			<!-- A tab pinned and another in front: which one the user is on. -->
 			<div id="front-other" class="front-other" hidden>

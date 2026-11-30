@@ -13,6 +13,11 @@
  * "Unpin" unpinning for the group, no link): that browser alone shows the
  * tab's tools and switches. The state is said in text, never in a tooltip
  * alone (DEC-160).
+ *
+ * The tab in front on the website of a connected AI app (a chat on
+ * claude.ai, typed in this browser): the app would work in its own chat,
+ * and the card says so there, with the way out (owner, 2026-11-30; before,
+ * a standing note under the address said it to everyone).
  */
 
 import type { TabView, TargetView } from "../protocol.ts";
@@ -39,6 +44,24 @@ export interface TargetShown {
 	instead: boolean;
 	/** At the card's end: what the line under the title does not say (how to pin, until when). */
 	note: string;
+	/** Nothing pinned, and the tab in front is a connected AI app's own website. */
+	ownSite: boolean;
+}
+
+/** A host as two of them are compared: no "www." in front. */
+const site = (host: string): string => host.replace(/^www\./, "");
+
+/**
+ * The tab is on the website of one of `apps`: the same host as the app's
+ * verified one (claude.ai, chatgpt.com), no list of AI apps to keep. Only
+ * where the extension may see the tab's address (else `host` is "").
+ */
+function onAppSite(
+	tab: TabView | undefined,
+	apps: readonly { host: string }[],
+): boolean {
+	const host = site(tab?.host ?? "");
+	return host !== "" && apps.some((a) => site(a.host) === host);
 }
 
 /** The extension may read the tab: its tools could be read, or it has none. */
@@ -66,9 +89,11 @@ function stateLine(pinned: boolean, browser: TargetView["browser"]): string {
 		: `Follows the tab in front, in ${browser.label}.`;
 }
 
+/** `apps`: the connected AI apps, of this browser and of the account. */
 export function targetShown(
 	tab: TabView | undefined,
 	target: TargetView | undefined,
+	apps: readonly { host: string }[] = [],
 ): TargetShown {
 	const title = tab === undefined ? "–" : tab.title;
 	const pinned = target?.pinned;
@@ -78,6 +103,9 @@ export function targetShown(
 		browser === undefined ? "" : " All your browsers share one pin.";
 	if (pinned === undefined && target?.elsewhere !== true) {
 		const canPin = readable(tab);
+		// Not while another browser of the account has the tab in front
+		// that AI apps work in: this one's is then not theirs.
+		const ownSite = browser?.self !== false && onAppSite(tab, apps);
 		return {
 			title,
 			elsewhere: false,
@@ -87,9 +115,14 @@ export function targetShown(
 			stateLine: stateLine(false, browser),
 			goPinned: false,
 			instead: false,
-			note: canPin
-				? `To keep AI apps in this tab, click the pin next to its title.${group}`
-				: `You can pin this tab once tab-mcp may read it.${group}`,
+			// On the AI app's own website the notice says which tab to pin:
+			// not this one.
+			note: ownSite
+				? group.trim()
+				: canPin
+					? `To keep AI apps in this tab, click the pin next to its title.${group}`
+					: `You can pin this tab once tab-mcp may read it.${group}`,
+			ownSite,
 		};
 	}
 	const front = target?.front;
@@ -114,6 +147,7 @@ export function targetShown(
 			goPinned: false,
 			...frontPart,
 			note: "Pinned until you unpin it or pin another tab. Unpin applies to all your browsers.",
+			ownSite: false,
 		};
 	return {
 		title: pinned.closed ? `${title} (closed)` : title,
@@ -127,6 +161,7 @@ export function targetShown(
 		note: pinned.closed
 			? `The pinned tab was closed. AI apps cannot work until you unpin it or pin another tab.${group}`
 			: `Pinned until you unpin it or pin another tab. An AI app can pin a tab too.${group}`,
+		ownSite: false,
 	};
 }
 

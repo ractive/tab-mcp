@@ -101,14 +101,17 @@ shows, and codes work as before. Signed in or not, codes keep working.
   again in simple language, for someone who has never heard of MCP, relays or WebMCP;
   nothing behaves differently. The first look says "Lets an AI app such as Claude or
   ChatGPT work with a page in this browser: …"; with no AI app connected the state is
-  "Ready · no AI app connected yet" (was "On · …"); the note under the address says
-  that AI apps work in the tab in front and what to do when that is the AI app's own
-  website (pin a tab, or use its desktop app or another browser); "Recent calls" is
+  "Ready · no AI app connected yet" (was "On · …"); "Recent calls" is
   "Recent activity"; "Disconnect all apps" is "Disconnect all AI apps"; a read-only
   tool's badge is "only reads"; a question shows the AI app's "input", not
   "arguments"; problems say "the tab-mcp server" where they said "the relay" (the
   Settings field is still "Relay"). The note for a page without WebMCP no longer names
   Chrome's flag and origin trial (the README does).
+- **The AI app's own website** (owner, 2026-11-30). The note under the address about a
+  chat in a tab of the same browser is gone. With nothing pinned and the tab in front
+  on the website of a connected AI app (claude.ai while Claude is connected), the card
+  "AI apps work in" says "This is your AI app's own website." and "Here it sees only
+  its own chat. Go to the tab it should work in and click the pin next to its title.".
 - A page with the tab-mcp client library is told `whileInFront: false`, so it no longer
   says "while this tab is in front".
 - A page tool's call the AI app cancelled before it reached the page is not sent to the

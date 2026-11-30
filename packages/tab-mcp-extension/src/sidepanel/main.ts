@@ -731,12 +731,19 @@ function toolItem(
 	return li;
 }
 
+/** The connected AI apps: this browser's, and signed in the account's (DEC-233). */
+const connectedApps = (s: PanelState) => [
+	...s.grants,
+	...(s.signIn?.grants ?? []),
+];
+
 function showTab(s: PanelState): void {
 	// The tab AI apps work in (DEC-230): the pinned tab, else the tab in
 	// front; signed in, with the group's pin in another browser, none of
 	// this browser's (DEC-233): no badges, access or tools here.
 	const tab = s.tab;
-	const shown = targetShown(tab, s.target);
+	const shown = targetShown(tab, s.target, connectedApps(s));
+	$("own-site").hidden = !shown.ownSite;
 	$("host-access").hidden = s.allSites || shown.elsewhere;
 	$("allowed-all").hidden = !s.allSites || shown.elsewhere;
 	// The pinned tab while another is in front: its title goes there.
@@ -779,8 +786,10 @@ function showTab(s: PanelState): void {
 	$("tab-library").hidden = !library.builtIn;
 	setText($("tab-both"), library.both ?? "");
 	$("tab-both").hidden = library.both === undefined;
-	// No tools: what still works, and where WebMCP comes from (EQ 7).
-	const note = webmcpNote(tab);
+	// No tools: what still works, and where WebMCP comes from (EQ 7). Not
+	// on the AI app's own website: that tab is not the one to work in, and
+	// its notice is enough to read.
+	const note = shown.ownSite ? undefined : webmcpNote(tab);
 	$("no-tools").hidden = note !== "no-tools";
 	$("no-webmcp").hidden = note !== "no-webmcp";
 	$("late-webmcp").hidden = note !== "late-webmcp";
@@ -854,9 +863,12 @@ let insteadUntil = 0;
 let insteadAt = "";
 
 function showTarget(s: PanelState): void {
-	const shown = targetShown(s.tab, s.target);
+	const shown = targetShown(s.tab, s.target, connectedApps(s));
 	setText($("pin-note"), shown.note);
 	$("front-other").hidden = shown.frontLine === undefined;
+	// Nothing to say at the card's end (the AI app's own website: the
+	// notice above says which tab to pin): no rule over nothing.
+	$("target").hidden = shown.note === "" && shown.frontLine === undefined;
 	setText($("front-line"), shown.frontLine ?? "");
 	const pin = $("pin");
 	pin.setAttribute("aria-pressed", String(shown.pinned));

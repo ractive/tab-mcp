@@ -347,6 +347,18 @@ const SHOTS: Shot[] = [
 		}),
 	},
 	{
+		name: "own-site",
+		state: base({
+			tab: {
+				...shopTab([]),
+				title: "Claude",
+				host: "claude.ai",
+				origin: "https://claude.ai",
+				webmcp: { available: true, tools: 0 },
+			},
+		}),
+	},
+	{
 		name: "tab-not-readable",
 		state: base({
 			allSites: false,

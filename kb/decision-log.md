@@ -6664,3 +6664,15 @@ page that can be read but offers nothing.
   under the address says which tab AI apps work in and what to do when that is the AI
   app's own website. `#no-webmcp` no longer names Chrome's flag and origin trial (the
   README does), so it and the note under the address are the same in Firefox.
+- 2026-11-30: the owner asked why the note under the address named the case of the AI
+  app's own website to everyone. It is gone from "Connect your AI app"; the card "AI
+  apps work in" says it where it applies: with nothing pinned and the tab in front on
+  the host of a connected AI app (the app's verified host, "www." aside; no list of AI
+  apps to keep), a `.tab-note` under the badges reads "This is your AI app's own
+  website." and "Here it sees only its own chat. Go to the tab it should work in and
+  click the pin next to its title.". The notes about a page without tools and the line
+  at the card's end "To keep AI apps in this tab, click the pin …" are left out then
+  (the second would say the opposite). No button in the note: "Pin this tab" would pin
+  the AI app's own tab, and a list of the other tabs would be empty without access to
+  all sites. Not shown where the extension may not see the tab's address, while a tab
+  is pinned, or while another browser of the account has the tab AI apps work in.

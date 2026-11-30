@@ -516,10 +516,14 @@ describe("the tab card's texts", () => {
 			expect(doc.querySelector("#no-tools strong")?.textContent).toBe(
 				"This page offers no tools.",
 			);
-			// The chat in a tab of this browser (EQ 2): which tab AI apps work
-			// in, why that is the chat itself, and the ways out.
-			expect(text("pairing")).toContain(
-				"AI apps work in the tab in front, the one you are looking at. If that is the AI app's own website (claude.ai, chatgpt.com), pin the tab it should work in (below), or use its desktop app or another browser.",
+			// The chat in a tab of this browser (EQ 2): no standing note under
+			// the address; the tab card says it where it applies, on a
+			// connected AI app's own website (owner, 2026-11-30).
+			expect(text("pairing")).not.toContain("tab in front");
+			expect(doc.getElementById("own-site")?.className).toBe("tab-note");
+			expect(doc.getElementById("own-site")?.hasAttribute("hidden")).toBe(true);
+			expect(doc.querySelector("#own-site strong")?.textContent).toBe(
+				"This is your AI app's own website.",
 			);
 			// The look (DEC-160, DEC-161): the main actions are ink ("strong"),
 			// none is "primary" (amber in Overmark); nothing is in a tooltip

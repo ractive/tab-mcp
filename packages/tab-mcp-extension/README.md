@@ -87,7 +87,14 @@ then say "The pinned tab …" instead of "This page …" ("The pinned tab offers
 tools.", and where the extension may not read it, to go to the pinned tab and click the
 icon there); and the card ends with the tab in front ("You are on shop.example.", its
 host, else its title) and, if the extension may read it, "Pin this tab instead", which
-pins it in one click. Like the switches that allow something, "Pin this tab" and "Pin
+pins it in one click. With nothing pinned and the tab in front on the website of a
+connected AI app (the same host as the app's verified one: a chat on claude.ai or
+chatgpt.com typed in this browser, where the AI app would work in its own chat), the
+card shows a note under the host, "This is your AI app's own website." and "Here it sees
+only its own chat. Go to the tab it should work in and click the pin next to its
+title."; the notes about a page without tools and the line at the card's end that says
+how to pin this tab are then left out. It shows only where the extension may see the
+tab's address. Like the switches that allow something, "Pin this tab" and "Pin
 this tab instead" take no click for 750 ms after they came, the tab they would pin changed or they
 moved; not after your own click turned the toggle on the same tab. The tool switches wait
 as before (DEC-228), keyed on the tab the card shows: unseen after it changed (a pin, an
@@ -271,10 +278,7 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   the relay. While no AI app is connected, a line under the heading says what the
   extension does and names the relay. With no AI app connected yet ("Ready · no AI app
   connected yet"), the panel shows "Connect your AI app": the address for your AI app and a pairing
-  code at once, with a note that AI apps work in the tab in front (a chat on claude.ai
-  or chatgpt.com in the same browser is that tab while you type in it, so the AI app
-  would work on its own chat): pin the tab it should work in, or use the AI app's
-  desktop app or another browser. The address
+  code at once. The address
   is `<relay>/s/tab-mcp-extension/mcp`, the same for everyone who has the extension;
   the code (8 letters, `XXXX-XXXX`) pairs the AI app with this installation.
   "How do I add it?" under the address says how to add it in Claude, ChatGPT, Claude Code
