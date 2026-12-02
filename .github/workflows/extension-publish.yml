@@ -35,7 +35,7 @@ permissions:
 jobs:
   publish:
     if: inputs.store == 'chrome' || inputs.store == 'all'
-    uses: ractive/release-workflows/.github/workflows/chrome-extension-publish.yml@ea1fdf1ab5602ac55fa78f2d10e65d9dc4d5cd24 # v0.6.0
+    uses: ractive/release-workflows/.github/workflows/chrome-extension-publish.yml@e481d39debc964c304c97327982d28431bc9604a # v0.8.2
     # The job runs in the environment chrome-web-store, whose secrets a
     # reusable workflow sees only when the caller passes them on: inherit
     # (the repository has no secrets of its own, so only the environment's).
@@ -82,7 +82,7 @@ jobs:
 
   publish-firefox:
     if: inputs.store == 'firefox' || inputs.store == 'all'
-    uses: ractive/release-workflows/.github/workflows/firefox-extension-publish.yml@d69f242378f228560fdf2fb7ce851c2d8fb6a11e # v0.8.1
+    uses: ractive/release-workflows/.github/workflows/firefox-extension-publish.yml@e481d39debc964c304c97327982d28431bc9604a # v0.8.2
     secrets: inherit
     permissions:
       contents: read
