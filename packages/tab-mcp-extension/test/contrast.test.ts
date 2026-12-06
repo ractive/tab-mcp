@@ -81,13 +81,7 @@ const PAIRS: Row[] = [
 	// The knob on the "on" track, which is green (DEC-184; AI access since
 	// 2026-11-24); the track on what it stands on is `--ok` on the surfaces, below.
 	["--on-strong", ["--ok"], [6.44], [9.85], EDGE],
-	[
-		"--ok",
-		["--paper", "--sheet", "--ok-bg"],
-		[5.86, 6.44, 5.51],
-		[9.85, 8.91, 7.64],
-		TEXT,
-	],
+	["--ok", ["--paper", "--sheet"], [5.86, 6.44], [9.85, 8.91], TEXT],
 	[
 		"--warn",
 		["--paper", "--sheet", "--warn-bg"],
@@ -132,7 +126,7 @@ const PAIRS: Row[] = [
 
 describe("the panel's tokens", () => {
 	test("both schemes define every colour, and dark changes the ones it must", () => {
-		expect(Object.keys(light).length).toBe(27);
+		expect(Object.keys(light).length).toBe(26);
 		expect(light["--paper"]).toBe("#f6f4ee");
 		expect(dark["--paper"]).toBe("#11141a");
 		// Amber and the glow's colours (DEC-225) are the same in both; every

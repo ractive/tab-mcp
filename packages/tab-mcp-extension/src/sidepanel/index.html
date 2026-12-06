@@ -90,8 +90,8 @@
 		<p class="muted small">AI access stays on when you close this panel, until you turn it off.</p>
 		<details id="calls" class="calls">
 			<summary id="calls-summary">Recent activity (0)</summary>
-			<p id="calls-note" class="muted small">The last 100 things your AI apps did, newest first, with long input cut short. Not saved: the list is gone when the extension stops.</p>
-			<p id="calls-empty" class="muted small">No AI app has done anything since the extension started.</p>
+			<p id="calls-note" class="muted small">The last 100 things your AI apps did, newest first, with long input cut short. Not saved anywhere.</p>
+			<p id="calls-empty" class="muted small">No AI app has done anything yet.</p>
 			<ol id="calls-list" class="calls-list" aria-labelledby="calls-summary" hidden></ol>
 		</details>
 	</section>
@@ -136,8 +136,21 @@
 			<p><strong><span data-subject="start">This page</span> offers no tools.</strong></p>
 			<p class="muted small">AI apps can still see its address and title, and navigate the tab.</p>
 		</div>
-		<p id="no-webmcp" class="muted small" hidden><span data-subject="start">This page</span> cannot offer tools (it has no WebMCP). While AI access is on, tab-mcp lets https pages (and localhost) offer theirs. If a page's tools still do not show, give access to all sites and reload the page. AI apps can still see its address and title, and navigate the tab.</p>
-		<p id="late-webmcp" class="muted small" hidden><span data-subject="start">This page</span> offered no tools. tab-mcp could only get ready after the page had loaded, which is too late for some pages: give access to all sites, then reload <span data-subject="inside">this page</span>. AI apps can still see its address and title, and navigate the tab.</p>
+		<!-- The first sentences say what is and what still works; how it comes about is behind "Why?" (owner, 2026-12-06). -->
+		<div id="no-webmcp" class="muted small" hidden>
+			<p><span data-subject="start">This page</span> cannot offer tools. AI apps can still see its address and title, and navigate the tab.</p>
+			<details class="why">
+				<summary>Why?</summary>
+				<p>While AI access is on, tab-mcp lets https pages (and localhost) offer tools. If a page's tools still do not show, give access to all sites and reload the page.</p>
+			</details>
+		</div>
+		<div id="late-webmcp" class="muted small" hidden>
+			<p><span data-subject="start">This page</span> offered no tools. If it should have some, give access to all sites, then reload <span data-subject="inside">this page</span>. AI apps can still see its address and title, and navigate the tab.</p>
+			<details class="why">
+				<summary>Why?</summary>
+				<p>tab-mcp was ready only after the page had loaded, which is too late for some pages. With access to all sites it is ready from the start.</p>
+			</details>
+		</div>
 		<div id="tools-head" class="tools-head" hidden>
 			<h3>Tools</h3>
 			<label class="allow-switch"><input id="allow-tools" type="checkbox" role="switch" aria-checked="false" aria-controls="tools" aria-describedby="always-allow-note"><span aria-hidden="true">Always allow all</span></label>
@@ -169,7 +182,7 @@
 	<details class="settings">
 		<summary>Settings</summary>
 		<form id="relay-form">
-			<label for="relay">Relay</label>
+			<label for="relay">Server (relay)</label>
 			<div class="field">
 				<input id="relay" name="relay" type="url" spellcheck="false" autocomplete="off">
 				<button type="submit" class="strong">Save</button>

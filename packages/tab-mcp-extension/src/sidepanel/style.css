@@ -27,7 +27,6 @@
 	--focus: #1a55c2;
 	/* Status: on, a page with tools; waiting (a dot and its ring) */
 	--ok: #166d2d;
-	--ok-bg: #dff2e3;
 	--accent: #ffb000;
 	--accent-edge: #a06c00;
 	/* Messages */
@@ -76,7 +75,6 @@
 		--link: #8fb8ff;
 		--focus: #8fb8ff;
 		--ok: #72d18c;
-		--ok-bg: #13301d;
 		--accent-edge: #ffb000;
 		--danger: #ff8f85;
 		--danger-bg: #3a1714;
@@ -129,10 +127,9 @@ h2 {
 
 h3 {
 	margin: 0;
-	font-size: 12px;
-	line-height: 16px;
+	font-size: 13px;
+	line-height: 19px;
 	font-weight: 600;
-	color: var(--ink-2);
 }
 
 p {
@@ -486,11 +483,6 @@ input:is([type="text"], [type="url"]) {
 	white-space: nowrap;
 }
 
-.badge.ok {
-	background: var(--ok-bg);
-	color: var(--ok);
-}
-
 .badge.asks {
 	background: var(--warn-bg);
 	color: var(--warn);
@@ -531,6 +523,18 @@ input:is([type="text"], [type="url"]) {
 
 .tab-note p + p {
 	margin-top: var(--s1);
+}
+
+/* "Why?" under a note: how it comes about, for who asks. */
+.why summary {
+	width: fit-content;
+	margin-top: 2px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.why p {
+	margin-top: 2px;
 }
 
 /* The extension's own icon in the line that asks for a click on it. */
@@ -870,12 +874,6 @@ html:has(#questions[open]) {
 	background: var(--sheet);
 }
 
-.pairing h3 {
-	font-size: 13px;
-	line-height: 19px;
-	color: var(--ink);
-}
-
 /*
  * Where the relay offers sign-in (DEC-233): "All your browsers" and "Only
  * this browser", the two ways in, each under its heading, with space above.
@@ -890,12 +888,9 @@ html:has(#questions[open]) {
 	margin: var(--s1) 0 0;
 	padding-top: var(--s3);
 	border-top: 1px solid var(--rule);
-	font-size: 11px;
-	line-height: 16px;
-	font-weight: 700;
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
-	color: var(--ink-2);
+	font-size: 12px;
+	line-height: 17px;
+	font-weight: 600;
 }
 
 /* The providers in one row of equal buttons, wrapping where three do not fit. */
@@ -1044,6 +1039,8 @@ button.copy[data-copied] .copy-shape {
 	justify-content: space-between;
 	gap: var(--s2);
 	margin-top: var(--s2);
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
 }
 
 .tools {

@@ -18,10 +18,9 @@ export const MAX_SHOWN = 100;
 export const ARGS_LINE = 36;
 
 export const CALLS_TITLE = "Recent activity";
-export const CALLS_EMPTY =
-	"No AI app has done anything since the extension started.";
+export const CALLS_EMPTY = "No AI app has done anything yet.";
 export const CALLS_NOTE =
-	"The last 100 things your AI apps did, newest first, with long input cut short. Not saved: the list is gone when the extension stops.";
+	"The last 100 things your AI apps did, newest first, with long input cut short. Not saved anywhere.";
 
 /** The summary's text: the title and the count. */
 export const summaryText = (count: number) => `${CALLS_TITLE} (${count})`;

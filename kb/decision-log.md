@@ -6720,3 +6720,35 @@ title and name alone; what it does and takes was only the AI app's to read
   gets, without the "From <origin>: " its listing puts first.
 - Another tab or site closes the open blocks; a tool closed and opened is asked again; a
   worker that restarted before it answered is asked again.
+
+## DEC-236: the panel against a list of "LLM UI smells" (owner)
+
+2026-12-06. The owner had the panel checked against a published list of marks of
+machine-made interfaces (uppercase "eyebrow" labels, copy that explains the machinery,
+badges for the normal state, gradients, boxes in boxes, emoji, slogans, hints that
+repeat their button), and said: keep the halo, try the rest.
+
+- **The halo stays** (DEC-225): it is there on purpose, to show that an AI app is
+  working. It is the one gradient and the one animation of the panel.
+- The tab's badge is "4 tools", in the neutral `--wash` (was "WebMCP · 4 tools" in
+  green): the name of a browser API says nothing to who wants to know whether the page
+  has tools, and green marked the normal state. "Not readable" is as before.
+- `#no-webmcp` and `#late-webmcp` are a first paragraph and a closed `details.why`
+  ("Why?"). The paragraph: what is ("This page cannot offer tools.", "This page offered
+  no tools. If it should have some, give access to all sites, then reload this page.")
+  and what still works. Behind "Why?": https and localhost while AI access is on; that
+  tab-mcp was ready only after the page had loaded. No "(it has no WebMCP)".
+- No line on how to pin at the card's end ("To keep AI apps in this tab, click the pin
+  next to its title."): the pin's name and tooltip say it, and the line under the title
+  says the state. Signed in, "All your browsers share one pin." stays there; signed out
+  the card's end is not there. "You can pin this tab once tab-mcp may read it." stays:
+  it says why the pin does nothing.
+- Sub-headings are plain: `h3` 13 px in ink ("Tools", with a rule above; "Connect your
+  AI app"), `.pairing h4` 12 px in ink, no capitals or letter-spacing ("All your
+  browsers", "Only this browser").
+- "Recent activity": "Not saved anywhere." (was "the list is gone when the extension
+  stops") and "No AI app has done anything yet." (was "since the extension started").
+  The Settings field is "Server (relay)".
+- Kept: "This page has tab-mcp built in." (DEC-207), the one sign in the panel that the
+  page talks to the extension; the paper colour, shared with Sitegloss; the boxes of
+  "Connect your AI app" and "How do I add it?".

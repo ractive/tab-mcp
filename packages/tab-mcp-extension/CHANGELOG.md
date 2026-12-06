@@ -103,6 +103,13 @@ shows, and codes work as before. Signed in or not, codes keep working.
 
 - **Settings is closed at first** (owner, 2026-12-06): it holds the relay's address
   alone.
+- **Less said, plainer shown** (DEC-236). The tab's badge is "4 tools", grey (was a green
+  "WebMCP · 4 tools"). The notes for a page that cannot offer tools, or offered none
+  because tab-mcp came late, say what is and what to do; how it comes about is behind
+  "Why?". The line on how to pin at the card's end is gone (the pin's name says it).
+  "Tools", "All your browsers" and "Only this browser" are plain sub-headings, "Tools"
+  with a rule above. "Recent activity" says "Not saved anywhere." and "No AI app has
+  done anything yet.".
 - **Plain texts** (owner, 2026-11-29). Every text the extension shows (the panel, its
   questions and notifications, the sign-in page, the problems it reports) is written
   again in simple language, for someone who has never heard of MCP, relays or WebMCP;
@@ -112,7 +119,7 @@ shows, and codes work as before. Signed in or not, codes keep working.
   "Recent activity"; "Disconnect all apps" is "Disconnect all AI apps"; a read-only
   tool's badge is "only reads"; a question shows the AI app's "input", not
   "arguments"; problems say "the tab-mcp server" where they said "the relay" (the
-  Settings field is still "Relay"). The note for a page without WebMCP no longer names
+  Settings field is "Server (relay)"). The note for a page without WebMCP no longer names
   Chrome's flag and origin trial (the README does).
 - **The AI app's own website** (owner, 2026-11-30). The note under the address about a
   chat in a tab of the same browser is gone. With nothing pinned and the tab in front

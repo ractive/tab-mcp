@@ -500,13 +500,38 @@ describe("the tab card's texts", () => {
 			// The polyfill's conditions: AI access on for a page that comes to
 			// it later (DEC-223), all sites and a reload for one that looks
 			// only as it loads.
-			expect(text("no-webmcp")).toContain("While AI access is on");
-			expect(text("no-webmcp")).toContain(
+			// Behind "Why?", closed at first (owner, 2026-12-06): the notes'
+			// first sentences say what is and what still works, without the
+			// word WebMCP or how the extension gets ready.
+			const first = (id: string) =>
+				doc.querySelector(`#${id} > p`)?.textContent ?? "";
+			const why = (id: string) => doc.querySelector(`#${id} > details.why`);
+			for (const id of ["no-webmcp", "late-webmcp"]) {
+				expect(why(id)?.hasAttribute("open")).toBe(false);
+				expect(why(id)?.querySelector("summary")?.textContent).toBe("Why?");
+				expect(first(id)).not.toContain("WebMCP");
+				expect(first(id)).toEndWith(
+					"AI apps can still see its address and title, and navigate the tab.",
+				);
+			}
+			expect(first("no-webmcp")).toStartWith("This page cannot offer tools.");
+			expect(why("no-webmcp")?.textContent).toContain("While AI access is on");
+			expect(why("no-webmcp")?.textContent).toContain(
 				"give access to all sites and reload the page",
 			);
-			expect(text("late-webmcp")).toContain("after the page had loaded");
-			expect(text("late-webmcp")).toContain(
+			expect(first("late-webmcp")).toContain(
 				"give access to all sites, then reload",
+			);
+			expect(first("late-webmcp")).not.toContain("after the page had loaded");
+			expect(why("late-webmcp")?.textContent).toContain(
+				"after the page had loaded",
+			);
+			// The activity list says nothing of when the extension starts or
+			// stops, and Settings names the server.
+			expect(text("calls-note")).toEndWith("Not saved anywhere.");
+			expect(text("calls-empty")).toBe("No AI app has done anything yet.");
+			expect(doc.querySelector('label[for="relay"]')?.textContent).toBe(
+				"Server (relay)",
 			);
 			expect(text("no-tools")).toContain(
 				"AI apps can still see its address and title, and navigate the tab.",

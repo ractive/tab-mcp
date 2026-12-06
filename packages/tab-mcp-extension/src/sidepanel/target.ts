@@ -135,10 +135,13 @@ export function targetShown(
 			instead: false,
 			// On the AI app's own website the notice says which tab to pin:
 			// not this one, and nothing is left to say here.
+			// No word on how to pin: the pin's name and tooltip say it, and
+			// a hint that repeats its button is one line too many (owner,
+			// 2026-12-06).
 			note: ownSite
 				? ""
 				: canPin
-					? `To keep AI apps in this tab, click the pin next to its title.${group}`
+					? group.trim()
 					: `You can pin this tab once tab-mcp may read it.${group}`,
 			ownSite,
 		};

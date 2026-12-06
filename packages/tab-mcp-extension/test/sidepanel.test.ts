@@ -1293,10 +1293,10 @@ describe("where AI apps work (DEC-230)", () => {
 			"Follows the tab in front.",
 		);
 		expect(pin()?.getAttribute("aria-describedby")).toBe("pin-state");
-		// What the line above does not say: how to pin.
-		expect(panel.$("#pin-note")?.textContent).toBe(
-			"To keep AI apps in this tab, click the pin next to its title.",
-		);
+		// No hint on how to pin: the button's name and tooltip say it, and
+		// with nothing to say the card's end is not there (owner, 2026-12-06).
+		expect(panel.$("#pin-note")?.textContent).toBe("");
+		expect(panel.$("#target")?.hidden).toBe(true);
 		expect(panel.$("#pin-note")?.getAttribute("role")).toBe("status");
 		panel.show(at({ pinned: { tabId: 5 } }));
 		expect(pin()?.getAttribute("aria-pressed")).toBe("true");
@@ -1326,10 +1326,9 @@ describe("where AI apps work (DEC-230)", () => {
 				...more,
 			};
 		};
-		// Another site: no notice, and the card's end says how to pin.
+		// Another site: no notice.
 		panel.show(on("shop.example"));
 		expect(own()?.hidden).toBe(true);
-		expect(panel.$("#target")?.hidden).toBe(false);
 		// The connected AI app's website: the notice, a framed note with its
 		// first sentence in bold, right under the tab's host and badges.
 		panel.show(on("claude.ai"));
@@ -1383,9 +1382,6 @@ describe("where AI apps work (DEC-230)", () => {
 		const code = { grantId: "g3", name: "Claude Code", host: "claude.ai" };
 		panel.show(on("claude.ai", undefined, { grants: [code] }));
 		expect(own()?.hidden).toBe(true);
-		expect(panel.$("#pin-note")?.textContent).toBe(
-			"To keep AI apps in this tab, click the pin next to its title.",
-		);
 		// With Claude connected too, it is Claude's.
 		panel.show(
 			on("claude.ai", undefined, {
@@ -1459,8 +1455,8 @@ describe("where AI apps work (DEC-230)", () => {
 		panel.show(
 			pinnedDocs(shop, { tools: [], webmcp: { available: false, tools: 0 } }),
 		);
-		expect(panel.$("#no-webmcp")?.textContent).toStartWith(
-			"The pinned tab cannot offer tools (it has no WebMCP).",
+		expect(panel.$("#no-webmcp > p")?.textContent).toBe(
+			"The pinned tab cannot offer tools. AI apps can still see its address and title, and navigate the tab.",
 		);
 		panel.show(
 			pinnedDocs(shop, {
@@ -1468,8 +1464,8 @@ describe("where AI apps work (DEC-230)", () => {
 				webmcp: { available: true, tools: 0, late: true },
 			}),
 		);
-		expect(panel.$("#late-webmcp")?.textContent).toContain(
-			"The pinned tab offered no tools.",
+		expect(panel.$("#late-webmcp > p")?.textContent).toStartWith(
+			"The pinned tab offered no tools. If it should have some, give access to all sites, then reload the pinned tab.",
 		);
 		expect(panel.$("#late-webmcp")?.textContent).toContain(
 			"then reload the pinned tab.",

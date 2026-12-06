@@ -866,7 +866,7 @@ function showTab(s: PanelState): void {
 			: tab.webmcp === undefined
 				? [badge("Not readable")]
 				: count > 0
-					? [badge(`WebMCP · ${count} tool${count === 1 ? "" : "s"}`, "ok")]
+					? [badge(`${count} tool${count === 1 ? "" : "s"}`)]
 					: []),
 	);
 	// The panel's own words for why it may not read the tab (EQ 6), with the

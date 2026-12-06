@@ -395,6 +395,19 @@ const SHOTS: Shot[] = [
 		}),
 	},
 	{
+		name: "page-cannot-offer-tools",
+		state: base({
+			tab: {
+				...shopTab([]),
+				title: "Example News",
+				host: "news.example",
+				origin: "https://news.example",
+				webmcp: { available: false, tools: 0 },
+			},
+		}),
+		click: `document.querySelector("#no-webmcp summary").click()`,
+	},
+	{
 		name: "tool-details-open",
 		state: base(),
 		click: `document.querySelector("button.info").click()`,
