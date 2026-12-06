@@ -525,6 +525,11 @@ describe("the tab card's texts", () => {
 			expect(doc.querySelector("#own-site strong")?.textContent).toBe(
 				"This is your AI app's own website.",
 			);
+			// Settings is closed at first (owner, 2026-12-06): it holds the
+			// server's address alone, which few change.
+			expect(doc.querySelector("details.settings")?.hasAttribute("open")).toBe(
+				false,
+			);
 			// The look (DEC-160, DEC-161): the main actions are ink ("strong"),
 			// none is "primary" (amber in Overmark); nothing is in a tooltip
 			// alone; the line for the "Always allow" switches is there to be filled.

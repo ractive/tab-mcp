@@ -101,6 +101,8 @@ shows, and codes work as before. Signed in or not, codes keep working.
 
 ### Changed
 
+- **Settings is closed at first** (owner, 2026-12-06): it holds the relay's address
+  alone.
 - **Plain texts** (owner, 2026-11-29). Every text the extension shows (the panel, its
   questions and notifications, the sign-in page, the problems it reports) is written
   again in simple language, for someone who has never heard of MCP, relays or WebMCP;
