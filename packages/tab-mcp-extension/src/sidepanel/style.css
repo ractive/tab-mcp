@@ -1143,6 +1143,15 @@ button.info[aria-expanded="true"] {
 	display: block;
 }
 
+/* The fields of an object, under its field: indented, with a rule that says
+   whose they are. */
+.tool-subfields {
+	margin-top: var(--s1);
+	margin-left: 2px;
+	padding-left: var(--s2);
+	border-left: 1px solid var(--rule);
+}
+
 .tools .name {
 	flex: 1 1 8em;
 	min-width: 0;

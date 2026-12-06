@@ -4,6 +4,7 @@ import {
 	MAX_CHOICES,
 	MAX_FIELD_TEXT,
 	MAX_FIELDS,
+	MAX_NESTING,
 	toolDetails,
 	typeWords,
 } from "../src/worker/tool-details.ts";
@@ -109,6 +110,145 @@ describe("a tool's details for the panel", () => {
 			MAX_FIELD_TEXT,
 		);
 		expect(details.input?.[0]?.description.endsWith("…")).toBe(true);
+	});
+
+	test("an object lists its own fields under it, a list of objects those of each object", () => {
+		// The shapes of a shop's tools: ask.query, cart.line_items[].item.id.
+		const details = toolDetails(
+			offered({
+				inputSchema: {
+					type: "object",
+					required: ["ask"],
+					properties: {
+						cart: {
+							type: "object",
+							properties: {
+								line_items: {
+									type: "array",
+									description: "The cart's lines.",
+									items: {
+										type: "object",
+										required: ["item", "quantity"],
+										properties: {
+											id: { type: "string" },
+											item: {
+												type: "object",
+												required: ["id"],
+												properties: { id: { type: "string" } },
+											},
+											quantity: { type: "integer", description: "How many." },
+										},
+									},
+								},
+							},
+						},
+						ask: {
+							type: "object",
+							description: "The question and optional buyer context.",
+							required: ["query"],
+							properties: {
+								context: { type: ["object", "null"], properties: {} },
+								query: { type: "string" },
+							},
+						},
+					},
+				},
+			}),
+			ORIGIN,
+		);
+		const text = { type: "text", description: "" };
+		expect(details.input).toEqual([
+			{
+				name: "ask",
+				type: "object",
+				required: true,
+				description: "The question and optional buyer context.",
+				fields: [
+					{ name: "query", required: true, ...text },
+					// An object without fields of its own says "object" alone.
+					{
+						name: "context",
+						type: "object or nothing",
+						required: false,
+						description: "",
+					},
+				],
+			},
+			{
+				name: "cart",
+				type: "object",
+				required: false,
+				description: "",
+				fields: [
+					{
+						name: "line_items",
+						type: "list (object)",
+						required: false,
+						description: "The cart's lines.",
+						fields: [
+							{
+								name: "item",
+								type: "object",
+								required: true,
+								description: "",
+								fields: [{ name: "id", required: true, ...text }],
+							},
+							{
+								name: "quantity",
+								type: "whole number",
+								required: true,
+								description: "How many.",
+							},
+							{ name: "id", required: false, ...text },
+						],
+					},
+				],
+			},
+		]);
+		expect(details.more).toBeUndefined();
+	});
+
+	test("nested fields share the one limit, a level before what is under it, and stop at a depth", () => {
+		// The first field alone holds more than fits: the top level stays whole.
+		const many: Record<string, unknown> = {};
+		for (let i = 0; i < MAX_FIELDS; i++) many[`n${i}`] = { type: "string" };
+		const details = toolDetails(
+			offered({
+				inputSchema: {
+					type: "object",
+					properties: {
+						first: { type: "object", properties: many },
+						second: {
+							type: "object",
+							properties: { inner: { type: "object", properties: many } },
+						},
+						third: { type: "string" },
+					},
+				},
+			}),
+			ORIGIN,
+		);
+		expect(details.input?.map((f) => f.name)).toEqual([
+			"first",
+			"second",
+			"third",
+		]);
+		expect(details.input?.[0]?.fields?.length).toBe(MAX_FIELDS - 3);
+		expect(details.input?.[1]?.fields).toBeUndefined();
+		// first's last 3, and under second: inner and its MAX_FIELDS.
+		expect(details.more).toBe(3 + 1 + MAX_FIELDS);
+
+		// Objects in objects without end: listed MAX_NESTING deep, no deeper.
+		let deep: Record<string, unknown> = { type: "string" };
+		for (let i = 0; i < MAX_NESTING + 3; i++)
+			deep = { type: "object", properties: { in: deep } };
+		let field = toolDetails(offered({ inputSchema: deep }), ORIGIN).input?.[0];
+		let levels = 0;
+		while (field !== undefined) {
+			levels++;
+			field = field.fields?.[0];
+		}
+		expect(levels).toBe(MAX_NESTING);
 	});
 
 	test("types in plain words", () => {

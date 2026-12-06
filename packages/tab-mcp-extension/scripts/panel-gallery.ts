@@ -76,6 +76,30 @@ const DETAILS: ToolDetails = {
 			description: "Only products of this category.",
 		},
 		{ name: "limit", type: "whole number", required: false, description: "" },
+		{
+			name: "filters",
+			type: "object",
+			required: false,
+			description: "Narrow the results.",
+			fields: [
+				{
+					name: "in_stock",
+					type: "true or false",
+					required: false,
+					description: "Only products that can be ordered now.",
+				},
+				{
+					name: "price",
+					type: "object",
+					required: false,
+					description: "",
+					fields: [
+						{ name: "min", type: "number", required: false, description: "" },
+						{ name: "max", type: "number", required: false, description: "" },
+					],
+				},
+			],
+		},
 	],
 };
 

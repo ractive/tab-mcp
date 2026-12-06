@@ -7,15 +7,15 @@
  *
  * Every text is the page's: cut, and invisible characters written as
  * escapes (`escapeInvisible`), as in a question; the panel shows it as text.
- * Only the top level of the input: a field that is an object or a list says
- * so, and what is in it is the AI app's to read (`webmcp_tools`).
+ * A field that is an object, or a list of objects, lists its own fields under
+ * it (owner, 2026-12-06: "object" alone says nothing), `MAX_NESTING` deep.
  */
 
 import { escapeInvisible } from "@ractive-ch/tab-mcp-client/visible";
 import type { ToolDetails, ToolField } from "../protocol.ts";
 import type { Offered } from "./bridge.ts";
 
-/** At most this many fields are listed; `more` counts the rest. */
+/** At most this many fields are listed, nested ones included; `more` counts the rest. */
 export const MAX_FIELDS = 40;
 /** A field's name and type are cut to this many characters. */
 export const MAX_FIELD_NAME = 100;
@@ -25,6 +25,8 @@ export const MAX_FIELD_TEXT = 600;
 export const MAX_CHOICES = 8;
 /** A field's type looks this deep into `anyOf` and a list's items. */
 const MAX_DEPTH = 3;
+/** Fields of fields are listed this deep; below that an object says "object" alone. */
+export const MAX_NESTING = 5;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
@@ -91,8 +93,23 @@ export function typeWords(schema: unknown, depth = 0): string {
 	}
 }
 
-/** The fields of an input schema, the needed ones first, as the page ordered them. */
-function fieldsOf(schema: Record<string, unknown>): ToolField[] {
+/**
+ * The object whose fields a field lists under it: the field itself, or what a
+ * list of it holds (a list of lists too).
+ */
+function objectIn(property: unknown): Record<string, unknown> | undefined {
+	let schema = property;
+	for (let i = 0; i <= MAX_DEPTH && isObject(schema); i++) {
+		if (isObject(schema["properties"])) return schema;
+		schema = schema["items"];
+	}
+	return undefined;
+}
+
+/** A schema's properties, the needed ones first, as the page ordered them. */
+function propertiesOf(
+	schema: Record<string, unknown>,
+): { name: string; property: unknown; required: boolean }[] {
 	const properties = schema["properties"];
 	if (!isObject(properties)) return [];
 	const required = new Set(
@@ -100,19 +117,67 @@ function fieldsOf(schema: Record<string, unknown>): ToolField[] {
 			? schema["required"].filter((r) => typeof r === "string")
 			: [],
 	);
-	const fields = Object.entries(properties).map(([name, property]) => ({
-		name: shown(name, MAX_FIELD_NAME),
-		type: shown(typeWords(property), MAX_FIELD_NAME),
+	const all = Object.entries(properties).map(([name, property]) => ({
+		name,
+		property,
 		required: required.has(name),
-		description:
-			isObject(property) && typeof property["description"] === "string"
-				? shown(property["description"], MAX_FIELD_TEXT)
-				: "",
 	}));
-	return [
-		...fields.filter((f) => f.required),
-		...fields.filter((f) => !f.required),
-	];
+	return [...all.filter((p) => p.required), ...all.filter((p) => !p.required)];
+}
+
+/** How many fields `property` would list under it, to `MAX_NESTING`. */
+function countUnder(property: unknown, depth: number): number {
+	const inner = depth < MAX_NESTING ? objectIn(property) : undefined;
+	if (inner === undefined) return 0;
+	return propertiesOf(inner).reduce(
+		(sum, p) => sum + 1 + countUnder(p.property, depth + 1),
+		0,
+	);
+}
+
+/** What is left of `MAX_FIELDS`, and how many fields found no room. */
+interface Room {
+	left: number;
+	more: number;
+}
+
+/**
+ * The fields of an object's schema. A level is listed whole before what is
+ * under its fields, so that the top level never gives way to a deep first
+ * field; a field that found no room is counted with all under it.
+ */
+function fieldsOf(
+	schema: Record<string, unknown>,
+	room: Room,
+	depth = 0,
+): ToolField[] {
+	const listed: { field: ToolField; property: unknown }[] = [];
+	for (const { name, property, required } of propertiesOf(schema)) {
+		if (room.left === 0) {
+			room.more += 1 + countUnder(property, depth + 1);
+			continue;
+		}
+		room.left--;
+		listed.push({
+			property,
+			field: {
+				name: shown(name, MAX_FIELD_NAME),
+				type: shown(typeWords(property), MAX_FIELD_NAME),
+				required,
+				description:
+					isObject(property) && typeof property["description"] === "string"
+						? shown(property["description"], MAX_FIELD_TEXT)
+						: "",
+			},
+		});
+	}
+	for (const { field, property } of listed) {
+		const inner = depth + 1 < MAX_NESTING ? objectIn(property) : undefined;
+		if (inner === undefined) continue;
+		const fields = fieldsOf(inner, room, depth + 1);
+		if (fields.length > 0) field.fields = fields;
+	}
+	return listed.map((l) => l.field);
 }
 
 /**
@@ -131,10 +196,7 @@ export function toolDetails(
 			: tool.description;
 	const description = text === "(no description)" ? "" : escapeInvisible(text);
 	if (tool.inputSchema === undefined) return { description };
-	const fields = fieldsOf(tool.inputSchema);
-	return {
-		description,
-		input: fields.slice(0, MAX_FIELDS),
-		...(fields.length > MAX_FIELDS ? { more: fields.length - MAX_FIELDS } : {}),
-	};
+	const room: Room = { left: MAX_FIELDS, more: 0 };
+	const input = fieldsOf(tool.inputSchema, room);
+	return { description, input, ...(room.more > 0 ? { more: room.more } : {}) };
 }

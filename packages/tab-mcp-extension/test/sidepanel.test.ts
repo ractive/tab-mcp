@@ -685,6 +685,72 @@ describe("a tool's Details", () => {
 		expect(block()?.textContent).toBe("Loading…");
 	});
 
+	test("the fields of an object, or of a list's objects, are a list of their own under its field", async () => {
+		const panel = await openPanel();
+		panel.show(shown([tool("ask_business")]));
+		panel.$<HTMLButtonElement>(infoOf("ask_business"))?.click();
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "ask_business",
+			details: {
+				description: "Ask the store a question.",
+				input: [
+					{
+						name: "ask",
+						type: "object",
+						required: true,
+						description: "The question and optional buyer context.",
+						fields: [
+							{
+								name: "query",
+								type: "text",
+								required: true,
+								description: "The shopper's question.",
+							},
+							{
+								name: "context",
+								type: "object",
+								required: false,
+								description: "",
+								fields: [
+									{
+										name: "language",
+										type: "text",
+										required: false,
+										description: "",
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+		});
+		const top = panel.$(".tool-details > .tool-fields");
+		expect(top?.className).toBe("tool-fields");
+		expect(top?.children.length).toBe(1);
+		const ask = top?.children[0];
+		// The field's own line first, then what is in it.
+		expect(ask?.querySelector("code")?.textContent).toBe("ask");
+		expect(ask?.querySelector(".field-text")?.textContent).toBe(
+			"The question and optional buyer context.",
+		);
+		const under = ask?.lastElementChild;
+		expect(under?.className).toBe("tool-fields tool-subfields");
+		expect(
+			[...(under?.children ?? [])].map(
+				(li) => li.querySelector("code")?.textContent,
+			),
+		).toEqual(["query", "context"]);
+		expect(under?.children[0]?.textContent).toBe(
+			"query text · requiredThe shopper's question.",
+		);
+		const deeper = under?.children[1]?.lastElementChild;
+		expect(deeper?.className).toBe("tool-fields tool-subfields");
+		expect(deeper?.textContent).toBe("language text · optional");
+	});
+
 	test("what the block says without a description, without input, for a tool that is not offered, and when the worker has none", async () => {
 		const panel = await openPanel();
 		panel.show(shown([tool("a"), tool("b"), tool("c"), tool("d")]));

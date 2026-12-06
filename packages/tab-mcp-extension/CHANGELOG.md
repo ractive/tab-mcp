@@ -94,7 +94,7 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **A tool's details in the panel** (DEC-235). Every row of the tool list ends with an
   info button, "Details": it opens the page's description of the tool and its input
   under the row, a field each with its type, whether the tool needs it, and its
-  description.
+  description; the fields of an object, or of a list's objects, indented under it.
 
 Without a relay that offers sign-in (an older or a self-hosted one) nothing of this
 shows, and codes work as before. Signed in or not, codes keep working.

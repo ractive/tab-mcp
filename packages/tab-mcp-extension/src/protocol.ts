@@ -257,6 +257,11 @@ export interface ToolField {
 	required: boolean;
 	/** The page's description of it, "" if none. */
 	description: string;
+	/**
+	 * The fields of an object, or of the objects a list holds; `required`
+	 * says whether that object needs them.
+	 */
+	fields?: ToolField[];
 }
 
 /**

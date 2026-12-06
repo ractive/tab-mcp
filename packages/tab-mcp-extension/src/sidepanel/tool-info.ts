@@ -4,7 +4,8 @@
  * are (an icon alone needs the words somewhere, DEC-230), and the block it
  * opens under the row: the page's description of the tool and what the tool
  * takes, a field each with its type, whether it is needed and the page's
- * description of it. The texts are the page's, made safe by the worker
+ * description of it; the fields of an object, or of a list's objects, indented
+ * under it. The texts are the page's, made safe by the worker
  * (`worker/tool-details.ts`), and go in through `textContent` only.
  */
 
@@ -75,7 +76,20 @@ function fieldItem(doc: Document, field: ToolField): HTMLElement {
 		text.textContent = field.description;
 		li.append(text);
 	}
+	if (field.fields !== undefined) li.append(fieldList(doc, field.fields, true));
 	return li;
+}
+
+/** A list of fields; `under`: those of an object, indented under its field. */
+function fieldList(
+	doc: Document,
+	fields: readonly ToolField[],
+	under: boolean,
+): HTMLElement {
+	const list = doc.createElement("ul");
+	list.className = under ? "tool-fields tool-subfields" : "tool-fields";
+	list.append(...fields.map((field) => fieldItem(doc, field)));
+	return list;
 }
 
 /** What the block says while the worker's answer is on its way. */
@@ -113,10 +127,7 @@ export function detailsBlock(
 		return block;
 	}
 	block.append(line(doc, "tool-input", "Input"));
-	const list = doc.createElement("ul");
-	list.className = "tool-fields";
-	list.append(...input.map((field) => fieldItem(doc, field)));
-	block.append(list);
+	block.append(fieldList(doc, input, false));
 	if (details.more !== undefined)
 		block.append(line(doc, "muted small", `And ${details.more} more.`));
 	return block;

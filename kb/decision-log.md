@@ -6699,8 +6699,15 @@ title and name alone; what it does and takes was only the AI app's to read
   ("text", "whole number", "true or false", "list (text)", "one of …"), "required" or
   "optional", and the page's description of it; the needed fields first. "Takes no
   input." for a tool without fields, "The page gives no description." without one;
-  nothing about the input of a tool that is not offered. Only the top level: what is in
-  an object or a list is the AI app's to read.
+  nothing about the input of a tool that is not offered.
+- Nested fields (owner, 2026-12-06: "object" alone says nothing; a shop's tools take
+  `ask.query` or `cart.line_items[].item.id`). The fields of an object, or of the
+  objects a list holds, are a list of their own under its field, indented with a rule;
+  "required" there says what that object needs. Five levels deep (`MAX_NESTING`), below
+  that "object" alone. The 40 fields (`MAX_FIELDS`) count for the whole tree; a level is
+  listed whole before what is under its fields, so the top level never gives way to a
+  deep first field, and "And N more." counts every field that found no room. Not
+  followed: `$ref`, and the forms of `anyOf`/`oneOf` (the type names them).
 - Under the row, not in a dialog: the block pushes what is below it down, and what comes
   under the pointer is then the block's text, which takes no click. The buttons below
   that moved wait as they do after any move (DEC-228).

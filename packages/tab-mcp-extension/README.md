@@ -147,7 +147,9 @@ The page's tools are the page's word:
 - Every row of the panel's tool list ends with a button with an "i" alone, "Details"
   (DEC-235): it opens a block under the row with the page's description of the tool and
   its input, a field each with its type in plain words ("text", "whole number", "one of
-  …"), "required" or "optional" and the page's description of it. The panel asks the
+  …"), "required" or "optional" and the page's description of it. The fields of an
+  object, or of the objects a list holds, are indented under it (five levels deep, 40
+  fields in all, then "And N more."). The panel asks the
   worker for them when the block opens; the texts are the page's, shown as text, cut and
   with invisible characters escaped.
 - A call runs only on the page its tool was listed from, and only if the tool still
