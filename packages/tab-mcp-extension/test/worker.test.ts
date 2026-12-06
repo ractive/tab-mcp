@@ -25,9 +25,12 @@ import {
 	type AllowedTools,
 	allowable,
 	isAllowed,
+	isSiteAllowed,
 	loadAllowed,
+	loadAllowedSites,
 	setAllowed,
 	setAllowedMany,
+	setAllowedSite,
 } from "../src/worker/allowed.ts";
 import type { LookedUp } from "../src/worker/bridge.ts";
 import { RunningCalls } from "../src/worker/calls.ts";
@@ -73,6 +76,7 @@ const COMMANDS: PanelCommand[] = [
 		names: ["a", "b"],
 		on: true,
 	},
+	{ type: "set-allowed-site", origin: "https://site.test", on: true },
 	{ type: "answer", id: "q", answer: "allow" },
 	{ type: "tool-details", tabId: 5, name: "search_docs" },
 ];
@@ -248,6 +252,8 @@ describe("who may send what", () => {
 				names: Array.from({ length: 65 }, (_, i) => `t${i}`),
 				on: true,
 			},
+			{ type: "set-allowed-site", origin: "o" },
+			{ type: "set-allowed-site", origin: 1, on: true },
 			{ type: "tool-details", tabId: "5", name: "t" },
 			{ type: "tool-details", tabId: 5 },
 			{ type: "answer", id: "q", answer: "yes" },
@@ -890,6 +896,42 @@ describe("allowing all of a site's tools in one step", () => {
 			await setAllowedMany(kv, "https://site.test", ["a", "b", "c"], false),
 		).toEqual({});
 		expect(await setAllowedMany(kv, "null", ["a"], true)).toEqual({});
+	});
+});
+
+describe("allowing every tool of a site, also its later ones (DEC-237)", () => {
+	test("kept by origin beside the tools allowed by name, only for an http(s) origin", async () => {
+		const kv = memoryKv({ allowedTools: { "https://site.test": ["c"] } });
+		expect(await loadAllowedSites(kv)).toEqual([]);
+		expect(await setAllowedSite(kv, "https://site.test", true)).toEqual([
+			"https://site.test",
+		]);
+		expect(await setAllowedSite(kv, "https://a.test", true)).toEqual([
+			"https://a.test",
+			"https://site.test",
+		]);
+		// An opaque origin would be every sandboxed page at once.
+		expect(await setAllowedSite(kv, "null", true)).toEqual([
+			"https://a.test",
+			"https://site.test",
+		]);
+		const sites = await loadAllowedSites(kv);
+		expect(isSiteAllowed(sites, "https://site.test")).toBe(true);
+		// The exact origin: not another scheme, port or host under it.
+		expect(isSiteAllowed(sites, "http://site.test")).toBe(false);
+		expect(isSiteAllowed(sites, "https://site.test:8443")).toBe(false);
+		expect(isSiteAllowed(sites, "https://shop.site.test")).toBe(false);
+		expect(isSiteAllowed(["null"], "null")).toBe(false);
+		// Off: gone; the tools allowed by name were never touched.
+		expect(await setAllowedSite(kv, "https://site.test", false)).toEqual([
+			"https://a.test",
+		]);
+		expect(await loadAllowed(kv)).toEqual({ "https://site.test": ["c"] });
+		// What is stored is read as a list of texts, whatever is there.
+		expect(await loadAllowedSites(memoryKv({ allowedSites: "x" }))).toEqual([]);
+		expect(
+			await loadAllowedSites(memoryKv({ allowedSites: ["https://a.test", 1] })),
+		).toEqual(["https://a.test"]);
 	});
 });
 

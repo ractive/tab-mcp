@@ -138,9 +138,15 @@ The page's tools are the page's word:
   (see "Questions" below). "Always allow on <host>" in a question, or switching on
   the tool's "Always allow" in the panel's list, allows the tool on that site (exact origin)
   for every connected AI app, kept until you switch it off again. The switch
-  "Always allow all" over the list does that for every tool listed at that moment that
-  asks first, in one step. It is on once none asks; turned off, every one asks again. A
-  tool the page registers later asks first, and the switch is off again. When the page
+  "Always allow the tools listed below" over the list does that for every tool listed at
+  that moment that asks first, in one step. It is on once none asks; turned off, every
+  one asks again. A tool the page registers later asks first, and the switch is off
+  again. Over it, "Always allow all tools on <host>" (DEC-237) is for the whole site
+  (exact origin): on, every tool of the site runs without asking, also tools it offers
+  later, on any of its pages, which nobody has seen yet. While it is on, the switches
+  under it are on and take no click; it leaves the tools allowed by name as they are,
+  and off, those apply again. It shows wherever the page lists tools that can be
+  allowed, and on any page of a site it is on for. When the page
   changes which tools it is for, it waits 750 ms before it takes a click. All of these only for pages of an http(s)
   site: pages with an opaque origin (`null`, such as sandboxed pages) always ask ("asks
   first", no switch).
@@ -378,7 +384,7 @@ it. A question that runs out leaves "Not answered in time: <tool> did not run." 
 warning's tint: in the dialog in its card's place while other questions wait, else over
 the panel's top wherever it is scrolled to, for 15 s or until its OK. A screen reader hears one short line per question ("<app>
 asks to run <tool>"), not the card. For 750 ms after the dialog goes, the "Always allow"
-switches and "Always allow all" under it ignore a click, without changing their look, so
+switches and the two over the list ignore a click, without changing their look, so
 the second click of a double click on "Allow once" does nothing there.
 
 Otherwise it asks in a Chrome notification, "Allow <tool>?" (the page's title of the tool,

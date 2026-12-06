@@ -66,12 +66,16 @@ import {
 	tabInNormalWindow,
 } from "../tabs.ts";
 import {
+	type AllowedSites,
 	type AllowedTools,
 	allowable,
 	isAllowed,
+	isSiteAllowed,
 	loadAllowed,
+	loadAllowedSites,
 	setAllowed,
 	setAllowedMany,
+	setAllowedSite,
 } from "./allowed.ts";
 import { type LookedUp, PageToolBridge } from "./bridge.ts";
 import { RunningCalls } from "./calls.ts";
@@ -314,6 +318,8 @@ export class Connection {
 	#fillNotice: { text: string; at: number } | undefined;
 	readonly #panels = new Set<Panel>();
 	#allowed: AllowedTools;
+	/** The sites all of whose tools run without asking (DEC-237). */
+	#allowedSites: AllowedSites = [];
 	#relay: string;
 	#mcp: TabMcp;
 	#bridge: PageToolBridge;
@@ -439,6 +445,7 @@ export class Connection {
 			storage,
 			icons,
 			allowed,
+			allowedSites,
 			relay,
 			on,
 			replaced,
@@ -449,6 +456,7 @@ export class Connection {
 			CachedSecretStorage.load(kv),
 			iconsFor(),
 			loadAllowed(kv),
+			loadAllowedSites(kv),
 			loadRelay(kv),
 			loadAiOn(kv),
 			loadReplaced(kv),
@@ -468,6 +476,7 @@ export class Connection {
 			fill,
 			signedIn,
 		);
+		connection.#allowedSites = allowedSites;
 		connection.#showBadge();
 		// Where a click on a joined browser's notification opens the panel
 		// until a window gains the focus.
@@ -631,15 +640,18 @@ export class Connection {
 	}
 
 	/**
-	 * A page tool that is not read-only: one the user allowed for its site
-	 * runs; anything else asks. "Always allow on <host>" in the question
+	 * A page tool that is not read-only: one the user allowed for its site,
+	 * by name or with all of the site's tools (DEC-237), runs; anything else
+	 * asks. "Always allow on <host>" in the question
 	 * allows it for its site.
 	 */
 	#decide(request: ConfirmRequest, tool: LookedUp): Promise<void> {
 		return decide(
 			{
 				allowed: (origin, name) => {
-					const yes = isAllowed(this.#allowed, origin, name);
+					const yes =
+						isSiteAllowed(this.#allowedSites, origin) ||
+						isAllowed(this.#allowed, origin, name);
 					if (yes) this.#recent.note(request.signal, { allowedBefore: true });
 					return yes;
 				},
@@ -1071,6 +1083,19 @@ export class Connection {
 				);
 				void this.#readTab();
 				return;
+			case "set-allowed-site": {
+				// On: only for the site whose tools the panels list now, as
+				// "Always allow all" (the origin from the panel is not taken on
+				// trust). Off: whatever the tab shows by now.
+				if (command.on && this.#bridge.state.origin !== command.origin) return;
+				this.#allowedSites = await setAllowedSite(
+					this.#kv,
+					command.origin,
+					command.on,
+				);
+				void this.#readTab();
+				return;
+			}
 			case "tool-details": {
 				// The tools the panels list: the bridge's, of the tab AI apps
 				// work in.
@@ -1695,6 +1720,11 @@ export class Connection {
 						: "",
 				...(current && origin ? { origin } : {}),
 				canAllow: current && origin !== undefined && allowable(origin),
+				...(current &&
+				origin !== undefined &&
+				isSiteAllowed(this.#allowedSites, origin)
+					? { siteAllowed: true as const }
+					: {}),
 				// The client library, as the page announced it (DEC-207).
 				...(current && state.library !== undefined
 					? { library: { apps: state.library.apps } }

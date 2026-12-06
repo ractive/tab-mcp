@@ -1034,13 +1034,24 @@ button.copy[data-copied] .copy-shape {
 /* The tool list's heading, with "Always allow all" / "Ask again for all". */
 .tools-head {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
+	flex-direction: column;
+	align-items: flex-start;
 	gap: var(--s2);
 	margin-top: var(--s2);
 	padding-top: var(--s3);
 	border-top: 1px solid var(--rule);
+}
+
+/* The site's switch with the line that says what it adds, under its label. */
+.allow-site {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+}
+
+.allow-site p {
+	padding-left: 34px;
 }
 
 .tools {

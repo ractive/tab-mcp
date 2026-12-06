@@ -10,10 +10,13 @@ import { Window } from "happy-dom";
 import { allSitesButton } from "../src/browser.ts";
 import type { PanelState, TabView } from "../src/protocol.ts";
 import {
+	ALLOW_SITE_NOTE,
 	ALWAYS_ALLOW_ALL,
 	allowAllLabel,
 	allowAllView,
+	allowSiteView,
 	alwaysAllowNote,
+	alwaysAllowSite,
 	CONFIRM_DELAY_MS,
 	cardView,
 	confirms,
@@ -662,6 +665,7 @@ describe("Always allow all, over the tool list", () => {
 			checked: false,
 			names: ["order", "pay"],
 			on: true,
+			covered: false,
 		});
 	});
 
@@ -678,19 +682,51 @@ describe("Always allow all, over the tool list", () => {
 			checked: true,
 			names: ["order", "pay"],
 			on: false,
+			covered: false,
 		});
 	});
 
 	test("its accessible name: the count, the site and every connected AI app", () => {
 		const site = "https://shop.example";
 		expect(allowAllLabel(allowAllView(tab([order, pay, read])), site)).toBe(
-			"Always allow all: the 2 tools listed on https://shop.example, for every connected AI app",
+			"Always allow the tools listed below: 2 tools on https://shop.example, for every connected AI app",
 		);
 		expect(
 			allowAllLabel(allowAllView(tab([{ ...order, allowed: true }])), site),
 		).toBe(
-			"Always allow all: the 1 tool listed on https://shop.example, for every connected AI app",
+			"Always allow the tools listed below: 1 tool on https://shop.example, for every connected AI app",
 		);
+	});
+
+	test("the site's switch (DEC-237): where the page lists tools that can be allowed, and wherever it is on; on, the switch for the listed tools is on and covered", () => {
+		expect(alwaysAllowSite("shop.example")).toBe(
+			"Always allow all tools on shop.example",
+		);
+		expect(ALLOW_SITE_NOTE).toBe("Also the tools this site offers later.");
+		expect(allowSiteView(tab([order, read]))).toEqual({
+			shown: true,
+			checked: false,
+		});
+		// Read-only tools alone: the site may offer others later.
+		expect(allowSiteView(tab([read])).shown).toBe(true);
+		expect(allowSiteView(tab([])).shown).toBe(false);
+		expect(allowSiteView(tab([order], false)).shown).toBe(false);
+		expect(allowSiteView(undefined)).toEqual({ shown: false, checked: false });
+		// On: also on a page of the site without tools, to turn it off there.
+		const on = (tools: TabView["tools"]): TabView => ({
+			...tab(tools),
+			siteAllowed: true,
+		});
+		expect(allowSiteView(on([]))).toEqual({ shown: true, checked: true });
+		expect(allowAllView(on([order, pay]))).toMatchObject({
+			shown: true,
+			checked: true,
+			covered: true,
+		});
+		// Never where tools cannot be allowed, whatever the state says.
+		expect(
+			allowSiteView({ ...tab([order], false), siteAllowed: true }),
+		).toEqual({ shown: false, checked: false });
 	});
 
 	test("hidden where tools cannot be allowed, or none asks first", () => {

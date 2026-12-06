@@ -408,6 +408,10 @@ const SHOTS: Shot[] = [
 		click: `document.querySelector("#no-webmcp summary").click()`,
 	},
 	{
+		name: "site-tools-allowed",
+		state: base({ tab: { ...shopTab(), siteAllowed: true } }),
+	},
+	{
 		name: "tool-details-open",
 		state: base(),
 		click: `document.querySelector("button.info").click()`,

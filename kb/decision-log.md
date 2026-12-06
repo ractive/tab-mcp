@@ -6752,3 +6752,36 @@ repeat their button), and said: keep the halo, try the rest.
 - Kept: "This page has tab-mcp built in." (DEC-207), the one sign in the panel that the
   page talks to the extension; the paper colour, shared with Sitegloss; the boxes of
   "Connect your AI app" and "How do I add it?".
+
+## DEC-237: "Always allow all tools on <host>", a site's switch (owner)
+
+2026-12-06. The owner: "Always allow all" allows the tools loaded now; a tool that
+appears on another page of the site is not allowed, which can be explained but is
+unexpected. Advised against making that switch mean the whole site (it would allow
+tools nobody has seen, and the tools that come later in a shop are the ones that place
+an order), the owner chose a separate, explicit switch and named both: "Always allow all
+tools on allbirds.ch" and "Always allow the tools listed below".
+
+- Kept apart from the tools allowed by name: `allowedSites` in the worker's store, a
+  list of exact origins (`worker/allowed.ts`), only http(s) origins (`allowable`). A
+  call is let through when its site is in the list or its tool is allowed by name
+  (`#decide`). On leaves the tools allowed by name as they are; off, those apply again.
+- The panel's command is `set-allowed-site` with the origin. On is taken only for the
+  site whose tools the panels list now, as `set-allowed-all`; off for any origin.
+  `TabView.siteAllowed` tells the panels.
+- In the card, under the heading "Tools" and the line that says what "Always allow"
+  does: the site's switch with the tab's host in its label and "Also the tools this site
+  offers later." under it, then "Always allow the tools listed below" (the "select all"
+  of DEC-184, renamed), then the list.
+- While the site's switch is on, the one for the listed tools and every tool's own are
+  on and take no click (`aria-disabled`, `data-covered`): one place turns it off. A tool
+  the site adds then is covered, and nothing goes off.
+- Where it shows: where the page's tools can be allowed and it lists any, read-only
+  ones too (the site may offer others later), and on any page of a site it is on for,
+  so that it can be turned off there. "Tools" now heads the list wherever one is shown,
+  also where no switch is (an opaque origin).
+- No second step before it turns on: it is a switch like the others, it says what it
+  adds, and it is one click to take back. Not offered in a question: there "Always allow
+  on <host>" stays for the one tool asked about.
+- Per browser, as the tools allowed by name: a signed-in group shares the pin, not what
+  runs without asking.

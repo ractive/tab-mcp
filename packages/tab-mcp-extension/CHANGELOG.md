@@ -91,6 +91,11 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   loopback hosts a relay may use (a site can tell the Chrome build is installed). Opened in any other tab than the sign-in's, it only says
   that there is no sign-in to finish. No new permission.
 
+- **Always allow all tools on a site** (DEC-237). Over the tool list, a switch
+  "Always allow all tools on <host>": on, every tool of that site runs without asking,
+  also the tools it offers later. "Always allow all" is now "Always allow the tools
+  listed below" and stands under it; while the site's switch is on, it and the tools'
+  own switches are on and take no click. "Tools" heads the list wherever one is shown.
 - **A tool's details in the panel** (DEC-235). Every row of the tool list ends with an
   info button, "Details": it opens the page's description of the tool and its input
   under the row, a field each with its type, whether the tool needs it, and its

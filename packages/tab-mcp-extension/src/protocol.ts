@@ -82,6 +82,8 @@ export type PanelCommand =
 	 * worker takes only the names it offers there itself.
 	 */
 	| { type: "set-allowed-all"; origin: string; names: string[]; on: boolean }
+	/** "Always allow all tools on <host>": also the site's later tools (DEC-237). */
+	| { type: "set-allowed-site"; origin: string; on: boolean }
 	| { type: "answer"; id: string; answer: Answer }
 	/**
 	 * Filling in the code on the relay's pairing page on or off (DEC-203):
@@ -246,6 +248,11 @@ export interface TabView {
 	 * "null", would share one entry with every other).
 	 */
 	canAllow: boolean;
+	/**
+	 * Every tool of its site runs without asking, also later ones: "Always
+	 * allow all tools on <host>" is on (DEC-237).
+	 */
+	siteAllowed?: true;
 }
 
 /** A field of a tool's input, as its "Details" lists it. */
@@ -575,6 +582,10 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 						name: m["name"],
 						on: m["on"],
 					}
+				: undefined;
+		case "set-allowed-site":
+			return isString(m["origin"]) && typeof m["on"] === "boolean"
+				? { type: "set-allowed-site", origin: m["origin"], on: m["on"] }
 				: undefined;
 		case "tool-details":
 			return Number.isInteger(m["tabId"]) && isString(m["name"])

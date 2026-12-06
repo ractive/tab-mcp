@@ -597,6 +597,56 @@ describe("Always allow all from the panel (set-allowed-all)", () => {
 	});
 });
 
+describe("Always allow all tools on a site, from the panel (set-allowed-site, DEC-237)", () => {
+	test("on: every tool of the site runs without asking, the panel is told; off: they ask as before", async () => {
+		const { c, kv } = await connection({
+			tools: [pageTool("place_order", false), pageTool("pay", false)],
+			allowed: { [SITE]: ["pay"] },
+		});
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		receive({ type: "hello", windowId: 1 });
+		await until(
+			() => panel.state()?.tab?.tools.length === 2,
+			"the tab's tools in the panel",
+		);
+		expect(panel.state()?.tab?.siteAllowed).toBeUndefined();
+		// Not for a site whose tools the panel does not list now.
+		receive({ type: "set-allowed-site", origin: OTHER, on: true });
+		receive({ type: "set-allowed-site", origin: SITE, on: true });
+		await until(
+			() => panel.state()?.tab?.siteAllowed === true,
+			"the site allowed in the panel's state",
+		);
+		expect(kv.data.get("allowedSites")).toEqual([SITE]);
+		// A tool nobody allowed by name runs, and nothing asks.
+		await callTool("page_place_order");
+		expect(panel.state()?.questions.length).toBe(0);
+		// The tools' own switches are as they were.
+		expect(await allowedOn(kv, SITE)).toEqual(["pay"]);
+		expect(panel.state()?.tab?.tools.map((t) => [t.name, t.allowed])).toEqual([
+			["place_order", false],
+			["pay", true],
+		]);
+		// Off: the one allowed by name still runs, the other asks again.
+		receive({ type: "set-allowed-site", origin: SITE, on: false });
+		await until(
+			() => panel.state()?.tab?.siteAllowed === undefined,
+			"the site no longer allowed",
+		);
+		expect(kv.data.get("allowedSites")).toEqual([]);
+		await callTool("page_pay");
+		const ordered = callTool("page_place_order");
+		await until(() => panel.state()?.questions.length === 1, "it asks");
+		receive({
+			type: "answer",
+			id: panel.state()?.questions[0]?.id ?? "",
+			answer: "deny",
+		});
+		await expect(ordered).rejects.toThrow("did not allow");
+	});
+});
+
 describe("Recent activity in the worker (DEC-226)", () => {
 	let lastId = 1000;
 	/**

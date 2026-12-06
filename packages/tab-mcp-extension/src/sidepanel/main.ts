@@ -31,7 +31,9 @@ import { CallsView, summaryText } from "./calls.ts";
 import {
 	allowAllLabel,
 	allowAllView,
+	allowSiteView,
 	alwaysAllowNote,
+	alwaysAllowSite,
 	cardView,
 	confirms,
 	disconnectAllLabel,
@@ -616,9 +618,12 @@ function arm(): void {
 	// `aria-disabled`, not `disabled`: a focused control keeps its focus and
 	// its place in the tab order during the wait (EQ 11).
 	for (const control of document.querySelectorAll<HTMLElement>(
-		"input.always-allow, #allow-tools",
+		"input.always-allow, #allow-tools, #allow-site",
 	))
-		setAvailable(control, now >= movedUntil);
+		setAvailable(
+			control,
+			control.dataset["covered"] === undefined && now >= movedUntil,
+		);
 	setAvailable($("pin"), pinPossible && now >= Math.max(movedUntil, pinUntil));
 	setAvailable($("pin-instead"), now >= Math.max(movedUntil, insteadUntil));
 	account.arm(now, movedUntil);
@@ -671,19 +676,26 @@ function badge(text: string, kind = ""): HTMLElement {
  * call. A switch with a label that stays, not a badge that changes its text
  * (EQ 9, EQ 11). On grants, as a permission switch does (DEC-184).
  */
-function alwaysAllowSwitch(origin: string, tool: ToolView): HTMLElement {
+function alwaysAllowSwitch(
+	origin: string,
+	tool: ToolView,
+	covered: boolean,
+): HTMLElement {
 	const label = document.createElement("label");
 	label.className = "allow-switch";
 	const input = document.createElement("input");
 	input.type = "checkbox";
 	input.className = "always-allow";
 	input.setAttribute("role", "switch");
-	input.checked = tool.allowed;
+	// The site's switch is on (DEC-237): on whatever its own state, and it
+	// takes no click until that one is off.
+	input.checked = tool.allowed || covered;
+	if (covered) input.dataset["covered"] = "";
 	input.dataset["tool"] = tool.name;
 	input.setAttribute("aria-label", `Always allow: ${tool.title ?? tool.name}`);
 	// What on and off do is a line over the list, not a tooltip (DEC-160).
 	input.setAttribute("aria-describedby", "always-allow-note");
-	setAvailable(input, Date.now() >= movedUntil);
+	setAvailable(input, !covered && Date.now() >= movedUntil);
 	input.addEventListener("click", (event) => {
 		// During the wait after the layout moved the click does nothing.
 		if (isUnavailable(input) || toolsQuiet()) {
@@ -743,6 +755,7 @@ function toggleDetails(name: string): void {
 function toolItem(
 	origin: string,
 	canAllow: boolean,
+	covered: boolean,
 	tool: ToolView,
 	index: number,
 ): HTMLElement {
@@ -781,7 +794,7 @@ function toolItem(
 			: tool.readOnly
 				? badge("only reads")
 				: canAllow
-					? alwaysAllowSwitch(origin, tool)
+					? alwaysAllowSwitch(origin, tool, covered)
 					: badge("asks first", "asks"),
 		info,
 	);
@@ -821,7 +834,13 @@ function drawTools(tab: TabView | undefined): void {
 				: undefined;
 	$("tools").replaceChildren(
 		...(tab?.tools ?? []).map((tool, index) =>
-			toolItem(tab?.origin ?? "", tab?.canAllow === true, tool, index),
+			toolItem(
+				tab?.origin ?? "",
+				tab?.canAllow === true,
+				tab?.canAllow === true && tab.siteAllowed === true,
+				tool,
+				index,
+			),
 		),
 	);
 	if (focused !== undefined)
@@ -902,26 +921,42 @@ function showTab(s: PanelState): void {
 	}
 	const switched = !toolsRead;
 	if (tab?.origin !== undefined) toolsRead = true;
-	const shownAs = JSON.stringify([allowAll.shown, allowAll.names]);
-	if (allowAll.shown && shownAs !== allowAllShown) {
+	const allowSite = allowSiteView(tab);
+	const shownAs = JSON.stringify([
+		allowAll.shown,
+		allowAll.names,
+		allowSite.shown,
+	]);
+	if ((allowAll.shown || allowSite.shown) && shownAs !== allowAllShown) {
 		if (switched)
 			toolsQuietUntil = Math.max(toolsQuietUntil, Date.now() + ALLOW_DELAY_MS);
 		else movedUntil = Date.now() + ALLOW_DELAY_MS;
 		arm();
 	}
 	allowAllShown = shownAs;
-	$("tools-head").hidden = !allowAll.shown;
+	// "Tools" heads the list wherever there is one, and the site's switch
+	// where there is none.
+	$("tools-head").hidden = (tab?.tools.length ?? 0) === 0 && !allowSite.shown;
+	$("allow-site-row").hidden = !allowSite.shown;
+	setText($("allow-site-label"), alwaysAllowSite(tab?.host || "this site"));
+	const siteButton = $("allow-site") as HTMLInputElement;
+	siteButton.checked = allowSite.checked;
+	siteButton.setAttribute("aria-checked", String(allowSite.checked));
+	setAvailable(siteButton, Date.now() >= movedUntil);
+	$("allow-tools-row").hidden = !allowAll.shown;
 	const button = $("allow-tools") as HTMLInputElement;
 	button.checked = allowAll.checked;
 	button.setAttribute("aria-checked", String(allowAll.checked));
+	button.toggleAttribute("data-covered", allowAll.covered);
 	const scope = tab?.origin ?? "this site";
-	// What a tool's "Always allow" switch does, where there is one.
-	$("always-allow-note").hidden = !allowAll.shown;
-	setText($("always-allow-note"), allowAll.shown ? alwaysAllowNote(scope) : "");
+	// What "Always allow" does, where a switch says it.
+	const switches = allowAll.shown || allowSite.shown;
+	$("always-allow-note").hidden = !switches;
+	setText($("always-allow-note"), switches ? alwaysAllowNote(scope) : "");
 	// No tooltip (DEC-160): the line under the switch names the site and
 	// "every connected AI app"; the count is the list below.
 	button.setAttribute("aria-label", allowAllLabel(allowAll, scope));
-	setAvailable(button, Date.now() >= movedUntil);
+	setAvailable(button, !allowAll.covered && Date.now() >= movedUntil);
 	drawTools(tab);
 }
 
@@ -1229,6 +1264,22 @@ $("copy").addEventListener("click", () =>
 $("copy-code").addEventListener("click", () =>
 	copy($("copy-code"), $("code"), state?.code, "code"),
 );
+
+$("allow-site").addEventListener("click", (event) => {
+	const button = $("allow-site") as HTMLInputElement;
+	const tab = state?.tab;
+	const view = allowSiteView(tab);
+	if (
+		isUnavailable(button) ||
+		toolsQuiet() ||
+		!view.shown ||
+		tab?.origin === undefined
+	) {
+		event.preventDefault();
+		return;
+	}
+	send({ type: "set-allowed-site", origin: tab.origin, on: !view.checked });
+});
 
 $("allow-tools").addEventListener("click", (event) => {
 	const button = $("allow-tools") as HTMLInputElement;

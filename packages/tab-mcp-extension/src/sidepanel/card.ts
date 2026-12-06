@@ -285,6 +285,8 @@ export interface AllowAllView {
 	names: string[];
 	/** What a click asks for: allow them (true), or ask first again. */
 	on: boolean;
+	/** The site's switch is on (DEC-237): on, and it takes no click. */
+	covered: boolean;
 }
 
 /**
@@ -292,7 +294,29 @@ export interface AllowAllView {
  * "select all": the line over the list names the site and every connected
  * AI app (EQ 9).
  */
-export const ALWAYS_ALLOW_ALL = "Always allow all";
+export const ALWAYS_ALLOW_ALL = "Always allow the tools listed below";
+
+/** The switch for a whole site (DEC-237), with the host as the tab card shows it. */
+export const alwaysAllowSite = (host: string): string =>
+	`Always allow all tools on ${host}`;
+/** What it adds to the switch under it: the tools nobody has seen yet. */
+export const ALLOW_SITE_NOTE = "Also the tools this site offers later.";
+
+/**
+ * "Always allow all tools on <host>": there where tools can be allowed and
+ * the page lists some, and wherever it is on, so that it can be turned off
+ * on a page of the site without tools.
+ */
+export function allowSiteView(tab: TabView | undefined): {
+	shown: boolean;
+	checked: boolean;
+} {
+	const checked = tab?.canAllow === true && tab.siteAllowed === true;
+	return {
+		shown: tab?.canAllow === true && (tab.tools.length > 0 || checked),
+		checked,
+	};
+}
 
 /**
  * What a tool's "Always allow" switch does on `site`: a line over the tool
@@ -302,10 +326,11 @@ export const alwaysAllowNote = (site: string): string =>
 	`Always allow, on: the tool runs on ${site} without asking you, for every connected AI app. Off: tab-mcp asks you each time.`;
 
 /**
- * "Always allow all" for the tools listed now on a site whose tools can be
- * allowed: on once none asks; turned off, every one asks again. Off while
- * one asks, and a click allows the rest. A tool the page adds later is not
- * among them: it asks first, and the switch is off again.
+ * "Always allow the tools listed below" for the tools listed now on a site
+ * whose tools can be allowed: on once none asks; turned off, every one asks
+ * again. Off while one asks, and a click allows the rest. A tool the page
+ * adds later is not among them: it asks first, and the switch is off again.
+ * `covered`: the site's switch is on, so this one is on and takes no click.
  */
 export function allowAllView(tab: TabView | undefined): AllowAllView {
 	const names = (tab?.tools ?? [])
@@ -316,11 +341,13 @@ export function allowAllView(tab: TabView | undefined): AllowAllView {
 		(tab?.tools ?? []).every(
 			(t) => t.readOnly || t.problem !== undefined || t.allowed,
 		);
+	const covered = tab?.canAllow === true && tab.siteAllowed === true;
 	return {
 		shown: tab?.canAllow === true && names.length > 0,
-		checked: all,
+		checked: all || covered,
 		names,
 		on: !all,
+		covered,
 	};
 }
 
@@ -332,5 +359,5 @@ export function allowAllView(tab: TabView | undefined): AllowAllView {
 export function allowAllLabel(view: AllowAllView, site: string): string {
 	const n = view.names.length;
 	// Starts with the visible label, so speech input finds it (WCAG 2.5.3).
-	return `${ALWAYS_ALLOW_ALL}: the ${n} ${n === 1 ? "tool" : "tools"} listed on ${site}, for every connected AI app`;
+	return `${ALWAYS_ALLOW_ALL}: ${n} ${n === 1 ? "tool" : "tools"} on ${site}, for every connected AI app`;
 }

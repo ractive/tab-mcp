@@ -876,7 +876,7 @@ describe("Always allow all, a switch over the list", () => {
 		panel.show(stateWith([tool("place_order", true), tool("late_order")]));
 		expect(head()?.checked).toBe(false);
 		expect(head()?.getAttribute("aria-label")).toBe(
-			`Always allow all: the 2 tools listed on ${SITE}, for every connected AI app`,
+			`Always allow the tools listed below: 2 tools on ${SITE}, for every connected AI app`,
 		);
 		expect(disabled(head())).toBe("true");
 		// Not `disabled`: it stays in the tab order (EQ 11).
@@ -908,6 +908,108 @@ describe("Always allow all, a switch over the list", () => {
 				on: false,
 			},
 		]);
+	});
+});
+
+describe("Always allow all tools on the site, a switch over the one for the listed tools (DEC-237)", () => {
+	const site = () => panel$<HTMLInputElement>("#allow-site");
+	let panel$: <T extends HTMLElement>(selector: string) => T | null;
+	const allowed = (tools: ToolView[]): PanelState => {
+		const s = stateWith(tools);
+		return { ...s, ...(s.tab ? { tab: { ...s.tab, siteAllowed: true } } : {}) };
+	};
+
+	test("on asks the worker for the site; then every switch under it is on and takes no click; off asks again", async () => {
+		const panel = await openPanel();
+		panel$ = panel.$;
+		const listed = () => panel.$<HTMLInputElement>("#allow-tools");
+		const own = () =>
+			panel.$<HTMLInputElement>('input.always-allow[data-tool="place_order"]');
+		panel.show(stateWith([tool("place_order"), tool("pay", true)]));
+		panel.later(WAIT_MS);
+		// Under the heading, with its host and the line that says what it adds.
+		expect(panel.$("#tools-head h3")?.textContent).toBe("Tools");
+		expect(panel.$("#allow-site-row")?.hidden).toBe(false);
+		expect(panel.$("#allow-site-label")?.textContent).toBe(
+			"Always allow all tools on shop.example",
+		);
+		expect(panel.$("#allow-site-note")?.textContent).toBe(
+			"Also the tools this site offers later.",
+		);
+		expect(site()?.getAttribute("role")).toBe("switch");
+		expect(site()?.checked).toBe(false);
+		expect(listed()?.closest("label")?.textContent).toBe(
+			"Always allow the tools listed below",
+		);
+		panel.take();
+		site()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "set-allowed-site", origin: SITE, on: true },
+		]);
+		// The worker's state: on. The tools keep what they had, and show on.
+		panel.show(allowed([tool("place_order"), tool("pay", true)]));
+		panel.later(WAIT_MS);
+		expect(site()?.checked).toBe(true);
+		expect(site()?.getAttribute("aria-checked")).toBe("true");
+		expect(disabled(site())).toBeNull();
+		for (const covered of [listed(), own()]) {
+			expect(covered?.checked).toBe(true);
+			expect(disabled(covered)).toBe("true");
+			covered?.click();
+		}
+		expect(panel.take()).toEqual([]);
+		// A tool the site adds later is covered too: nothing goes off.
+		panel.show(allowed([tool("place_order"), tool("pay", true), tool("late")]));
+		panel.later(WAIT_MS);
+		expect(listed()?.checked).toBe(true);
+		expect(
+			panel.$<HTMLInputElement>('input.always-allow[data-tool="late"]')
+				?.checked,
+		).toBe(true);
+		// Off: the worker is asked, and the switches are their own again.
+		site()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "set-allowed-site", origin: SITE, on: false },
+		]);
+		panel.show(stateWith([tool("place_order"), tool("pay", true)]));
+		panel.later(WAIT_MS);
+		expect(site()?.checked).toBe(false);
+		expect(own()?.checked).toBe(false);
+		expect(disabled(own())).toBeNull();
+		expect(listed()?.checked).toBe(false);
+		expect(disabled(listed())).toBeNull();
+	});
+
+	test("where it shows: with tools that can be allowed, and on a page of an allowed site without tools; the heading wherever tools are listed", async () => {
+		const panel = await openPanel();
+		panel$ = panel.$;
+		const readOnly = { name: "search", readOnly: true, allowed: false };
+		// Tools that only read: the heading and the site's switch, not the
+		// one for the listed tools.
+		panel.show(stateWith([readOnly]));
+		expect(panel.$("#tools-head")?.hidden).toBe(false);
+		expect(panel.$("#allow-site-row")?.hidden).toBe(false);
+		expect(panel.$("#allow-tools-row")?.hidden).toBe(true);
+		expect(panel.$("#always-allow-note")?.hidden).toBe(false);
+		// No tools: nothing of it.
+		panel.show(stateWith([]));
+		expect(panel.$("#tools-head")?.hidden).toBe(true);
+		// No tools on this page of a site that is allowed: it can be turned off.
+		panel.show(allowed([]));
+		expect(panel.$("#tools-head")?.hidden).toBe(false);
+		expect(panel.$("#allow-site-row")?.hidden).toBe(false);
+		expect(site()?.checked).toBe(true);
+		// A page whose tools cannot be allowed (an opaque origin): the
+		// heading over its list, no switch.
+		const s = stateWith([tool("place_order")]);
+		panel.show({
+			...s,
+			...(s.tab ? { tab: { ...s.tab, canAllow: false } } : {}),
+		});
+		expect(panel.$("#tools-head")?.hidden).toBe(false);
+		expect(panel.$("#allow-site-row")?.hidden).toBe(true);
+		expect(panel.$("#allow-tools-row")?.hidden).toBe(true);
+		expect(panel.$("#always-allow-note")?.hidden).toBe(true);
 	});
 });
 

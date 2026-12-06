@@ -102,7 +102,8 @@ pinned tab's id alone in the browser's session storage, as said below):
   relay's list whenever it connects, emptied by "Disconnect all apps" and when the relay
   changes;
 - the tools the user allowed to run without asking, per site: the site's origin and the
-  tool names;
+  tool names; and the sites all of whose tools the user allowed ("Always allow all tools
+  on <host>"): their origins;
 - while a tab is pinned (where AI apps' calls go), the browser's id of that tab (a
   number, nothing of its page), kept in the browser's session storage
   (`storage.session`), which the browser empties when it starts again;

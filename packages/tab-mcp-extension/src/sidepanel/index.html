@@ -153,9 +153,14 @@
 		</div>
 		<div id="tools-head" class="tools-head" hidden>
 			<h3>Tools</h3>
-			<label class="allow-switch"><input id="allow-tools" type="checkbox" role="switch" aria-checked="false" aria-controls="tools" aria-describedby="always-allow-note"><span aria-hidden="true">Always allow all</span></label>
+			<p id="always-allow-note" class="muted small" hidden></p>
+			<!-- The whole site, also its later tools (DEC-237); then the tools listed now. -->
+			<div id="allow-site-row" class="allow-site" hidden>
+				<label class="allow-switch"><input id="allow-site" type="checkbox" role="switch" aria-checked="false" aria-describedby="allow-site-note always-allow-note"><span id="allow-site-label">Always allow all tools on this site</span></label>
+				<p id="allow-site-note" class="muted small">Also the tools this site offers later.</p>
+			</div>
+			<label id="allow-tools-row" class="allow-switch" hidden><input id="allow-tools" type="checkbox" role="switch" aria-checked="false" aria-controls="tools" aria-describedby="always-allow-note"><span aria-hidden="true">Always allow the tools listed below</span></label>
 		</div>
-		<p id="always-allow-note" class="muted small" hidden></p>
 		<ul id="tools" class="tools" aria-label="The page's WebMCP tools"></ul>
 		<div id="host-access" class="host-access" hidden>
 			<div class="buttons">
