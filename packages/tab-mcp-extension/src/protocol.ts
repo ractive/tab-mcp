@@ -82,7 +82,39 @@ export type PanelCommand =
 	 */
 	| { type: "set-fill"; on: boolean; id: string }
 	/** Remove an AI app's host from "Filled in without asking for:" (DEC-213). */
-	| { type: "forget-fill-host"; host: string };
+	| { type: "forget-fill-host"; host: string }
+	/**
+	 * "Pin this tab" or "Pin this tab instead": pin tab `tabId`, the tab the
+	 * panel shows or the tab in front (DEC-230).
+	 */
+	| { type: "pin"; tabId: number }
+	/** "Unpin", clicked: nothing pinned, calls go to the tab in front (DEC-230). */
+	| { type: "unpin" }
+	/**
+	 * The pinned tab's title, clicked while another tab is in front: bring
+	 * the pinned tab, the one pinned then, to the front (DEC-230).
+	 */
+	| { type: "show-pinned" };
+
+/**
+ * Where AI apps' calls go, as the panel shows it (DEC-230). The card shows
+ * that tab (`PanelState.tab`): the pinned one, else the tab in front.
+ */
+export interface TargetView {
+	/**
+	 * The pinned tab, if one is (else calls go to the tab in front);
+	 * `closed`: it was closed, and calls fail until it is unpinned or
+	 * another is pinned.
+	 */
+	pinned?: { tabId: number; closed?: true };
+	/**
+	 * With a tab pinned, the tab in front when it is another one: its id,
+	 * what the panel calls it (its host, else its title, "" if the extension
+	 * may not see either), and whether it may be pinned (`list_tabs` would
+	 * list it).
+	 */
+	front?: { tabId: number; name: string; canPin: boolean };
+}
 
 /** A connected AI app. */
 export interface GrantView {
@@ -109,6 +141,13 @@ export interface QuestionView {
 	 * go to, or what is known of it (back or forward).
 	 */
 	navigation?: { to: string };
+	/**
+	 * The call is for a tab that is not the tab in front (the pinned one, or
+	 * one its `tab` argument named, DEC-230): that tab's title (the page's
+	 * text, "" if none), and whether it is the pinned tab. The card says so,
+	 * so that two tabs of one site are not taken for each other.
+	 */
+	inTab?: { title: string; pinned: boolean };
 	/**
 	 * Not a tool: whether to fill in the extension's code on the relay's
 	 * pairing page for this AI app (DEC-203). `name` is its own name for
@@ -139,6 +178,8 @@ export interface ToolView {
 
 /** The tab in front, as the panel shows it. */
 export interface TabView {
+	/** The pinned tab, closed: `title` is the one it was last shown with, if known. */
+	closed?: true;
 	/**
 	 * The page announced the client library (DEC-207), with the AI apps
 	 * connected to it directly (the page's word).
@@ -207,7 +248,10 @@ export interface PanelState {
 	fillAlways?: string[];
 	/** The last fill without a question, while it is recent: what the panel says. */
 	fillNotice?: { text: string; at: number };
+	/** The tab AI apps work in (DEC-230): the pinned tab, else the tab in front. */
 	tab?: TabView;
+	/** Where AI apps' calls go (DEC-230). */
+	target?: TargetView;
 	/**
 	 * Without their arguments, which can be large: each question's come once
 	 * per panel, in a `question-args` message before the first state that
@@ -438,6 +482,14 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 			return isString(m["host"])
 				? { type: "forget-fill-host", host: m["host"] }
 				: undefined;
+		case "pin":
+			return Number.isSafeInteger(m["tabId"])
+				? { type: "pin", tabId: m["tabId"] as number }
+				: undefined;
+		case "unpin":
+			return { type: "unpin" };
+		case "show-pinned":
+			return { type: "show-pinned" };
 		default:
 			return undefined;
 	}

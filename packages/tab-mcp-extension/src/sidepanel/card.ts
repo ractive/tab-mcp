@@ -100,6 +100,11 @@ export const ICON_AFTER = "Click the tab-mcp icon";
 const CLICK_ICON = FIREFOX
 	? `${ICON_AFTER} in Firefox's toolbar or extensions panel to let it read this page. Firefox asks again on every new page.`
 	: `${ICON_AFTER} in ${BROWSER}'s toolbar or puzzle-piece menu to let it read this tab.`;
+// A pinned tab that is not in front: the click is there, not here (the
+// card's title goes to it).
+const CLICK_ICON_PINNED = FIREFOX
+	? "Go to the pinned tab and click the tab-mcp icon there, in Firefox's toolbar or extensions panel, to let it read it. Firefox asks again on every new page."
+	: `Go to the pinned tab and click the tab-mcp icon there, in ${BROWSER}'s toolbar or puzzle-piece menu, to let it read it.`;
 const BROWSER_PAGE = `${BROWSER} does not let extensions read browser pages.`;
 
 /**
@@ -107,16 +112,20 @@ const BROWSER_PAGE = `${BROWSER} does not let extensions read browser pages.`;
  * address of a page the extension may not read and of its own pages alike:
  * with host access on all sites a hidden address can only be a browser page,
  * without it either, and the click on the icon helps only on a web page.
+ * `pinned`: the card's tab is a pinned tab that is not in front
+ * (`cardSubject`), so the click is in that tab.
  */
 export function noAccessText(
 	reason: NoAccessReason,
 	allSites: boolean,
+	pinned = false,
 ): string {
+	const click = pinned ? CLICK_ICON_PINNED : CLICK_ICON;
 	switch (reason) {
 		case "hidden":
-			return allSites ? BROWSER_PAGE : CLICK_ICON;
+			return allSites ? BROWSER_PAGE : click;
 		case "no-grant":
-			return CLICK_ICON;
+			return click;
 		case "browser-page":
 			return BROWSER_PAGE;
 		case "web-store":
@@ -155,6 +164,7 @@ const listOf = (names: string[]) =>
 export function libraryNotes(
 	tab: TabView | undefined,
 	grants: PanelState["grants"],
+	subject = "this page",
 ): { builtIn: boolean; both?: string } {
 	const library = tab?.library;
 	if (library === undefined) return { builtIn: false };
@@ -171,7 +181,7 @@ export function libraryNotes(
 	const one = names.length === 1;
 	return {
 		builtIn: true,
-		both: `${listOf(names)} ${one ? "is" : "are"} also connected to this page directly, so ${one ? "it sees" : "they see"} the page's tools twice, once through each. Disconnect ${one ? "it" : "them"} in one of the two: above in this panel, or on the page.`,
+		both: `${listOf(names)} ${one ? "is" : "are"} also connected to ${subject} directly, so ${one ? "it sees" : "they see"} the page's tools twice, once through each. Disconnect ${one ? "it" : "them"} in one of the two: above in this panel, or on the page.`,
 	};
 }
 

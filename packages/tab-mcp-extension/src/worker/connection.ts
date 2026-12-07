@@ -44,6 +44,7 @@ import {
 	parseCommand,
 	SERVER_NAME,
 	type TabView,
+	type TargetView,
 	type WorkerMessage,
 } from "../protocol.ts";
 import { relayProblem } from "../relay.ts";
@@ -56,9 +57,12 @@ import {
 	getTab,
 	giveWebMCP,
 	isSitePage,
+	mayList,
 	NoAccessError,
+	normalTabs,
 	type TargetTab,
 	tabInFront,
+	tabInNormalWindow,
 } from "../tabs.ts";
 import {
 	type AllowedTools,
@@ -102,7 +106,9 @@ import {
 	saveRelay,
 	saveReplaced,
 } from "./settings.ts";
-import { createTools, INSTRUCTIONS } from "./tools.ts";
+import { tabTools } from "./tab-tools.ts";
+import { chromeSession, sessionTargetStore, Targets } from "./targets.ts";
+import { createTools, INSTRUCTIONS, tabOf } from "./tools.ts";
 
 /** What a Disconnect while not connected says (it did nothing). */
 export const DISCONNECT_WHILE_DOWN =
@@ -185,18 +191,29 @@ export function panelStatus(s: StatusInput): PanelState["status"] {
 	return "off";
 }
 
+/** The host of `url`, "" for an address without one (or none shown). */
+function hostOf(url: string): string {
+	try {
+		return new URL(url).host;
+	} catch {
+		return "";
+	}
+}
+
 /**
  * A navigation tool whose call "Recent calls" names with the site of the
- * tab in front as it starts, the tab it acts on (DEC-226).
+ * tab it acts on as it starts (DEC-226).
  */
 function withSite(
 	tool: ModelContextTool,
 	recent: RecentCalls,
+	targets: Targets,
 ): ModelContextTool {
 	return {
 		...tool,
 		execute: (input, options) => {
-			void tabInFront()
+			void targets
+				.forCall(tabOf(input))
 				.then((tab) => {
 					const { origin } = new URL(tab.url);
 					if (origin !== "null") recent.note(options.signal, { site: origin });
@@ -261,7 +278,12 @@ export class Connection {
 	#commands: Promise<void> = Promise.resolve();
 	#allSites = false;
 	#tab: TabView | undefined;
+	#target: TargetView | undefined;
+	/** The pinned tab's title as last shown, for the panels once it is closed. */
+	#pinnedTitle: { tabId: number; title: string } | undefined;
 	#tabRead = 0;
+	/** Where calls go: the pinned tab, else the tab in front (DEC-230). */
+	readonly #targets: Targets;
 	/** WebMCP given late, where a page read has none (DEC-223). */
 	readonly #late = new LateWebMCP(
 		giveWebMCP,
@@ -300,6 +322,16 @@ export class Connection {
 		this.#relay = relay;
 		this.#replaced = replaced;
 		this.#questions = new Questions(this.#questionsHost());
+		// A pin or an unpin: the bridge offers the tools of the tab calls go
+		// to now, and the panels show it.
+		this.#targets = new Targets(
+			sessionTargetStore(chromeSession()),
+			{ front: tabInFront, tab: tabInNormalWindow },
+			() => {
+				this.tabChanged();
+				void this.#readTab();
+			},
+		);
 		this.#filler = new CodeFiller(this.#fillHost(), {
 			grants: grants.map((g) => g.grantId),
 		});
@@ -376,13 +408,15 @@ export class Connection {
 		// Every tool of the extension's, the page's too, binds its call for
 		// "Recent calls" as it runs (DEC-226).
 		const recent = this.#recent;
+		const targets = this.#targets;
 		const bridge = new PageToolBridge(
 			{
 				registerTool: (tool, options) =>
 					mcp.registerTool(recent.wrap(tool), options),
 			},
 			{
-				current: tabInFront,
+				// The tab calls go to: the tab in front, or the pinned tab.
+				current: () => targets.forCall(),
 				// A page without WebMCP gets the extension's own now, where it
 				// may (DEC-223); its toolchange then has it read again.
 				list: async (tab) => {
@@ -407,18 +441,27 @@ export class Connection {
 				changed: () => void this.#readTab(),
 				confirm: (request, tool) => this.#decide(request, tool),
 				note: (signal, fact) => recent.note(signal, fact),
+				callIn: (tabId) => targets.callIn(tabId),
 			},
 		);
 		for (const tool of createTools(
-			{ current: tabInFront, page: askPage },
+			{ current: (tab) => targets.forCall(tab), page: askPage },
 			() => bridge,
+		))
+			void mcp.registerTool(recent.wrap(tool));
+		// The tabs an AI app may use, and pinning one (DEC-230).
+		for (const tool of tabTools(
+			targets,
+			{ tabs: normalTabs, front: tabInFront, page: askPage },
+			() => bridge.refresh(),
 		))
 			void mcp.registerTool(recent.wrap(tool));
 		// Navigation (iteration 27, DEC-121): to another origin it asks
 		// through the same questions, never "allowed".
 		for (const tool of navigationTools(
 			{
-				current: tabInFront,
+				target: (tab) => targets.forCall(tab),
+				current: (tab) => targets.forCall(tab),
 				tab: getTab,
 				page: askPage,
 				history: askHistory,
@@ -427,7 +470,7 @@ export class Connection {
 			(request, where) => this.#ask(request, where),
 			() => bridge.refresh(),
 		))
-			void mcp.registerTool(recent.wrap(withSite(tool, recent)));
+			void mcp.registerTool(recent.wrap(withSite(tool, recent, targets)));
 		// A new connection is not up yet: it reads the page once it is, or
 		// for a panel (`#readsWanted`).
 		if (this.#panels.size > 0) void bridge.refresh();
@@ -443,9 +486,33 @@ export class Connection {
 		where: Parameters<Questions["ask"]>[1],
 	): ReturnType<Questions["ask"]> {
 		this.#recent.note(request.signal, { waiting: true });
-		const answer = await this.#questions.ask(request, where);
+		const inTab =
+			where.tabId === undefined ? undefined : await this.#otherTab(where.tabId);
+		const answer = await this.#questions.ask(request, {
+			...where,
+			...(inTab !== undefined ? { inTab } : {}),
+		});
 		this.#recent.note(request.signal, { answer });
 		return answer;
+	}
+
+	/**
+	 * For a question about tab `tabId`: its title, and whether it is the
+	 * pinned tab, if it is not the tab in front (DEC-230); else `undefined`.
+	 */
+	async #otherTab(
+		tabId: number,
+	): Promise<{ title: string; pinned: boolean } | undefined> {
+		const front = await tabInFront().catch(() => undefined);
+		if (front?.id === tabId) return undefined;
+		const [tab, setting] = await Promise.all([
+			getTab(tabId),
+			this.#targets.setting(),
+		]);
+		return {
+			title: tab?.title ?? "",
+			pinned: setting.pin === tabId,
+		};
 	}
 
 	/**
@@ -626,6 +693,32 @@ export class Connection {
 	tabChanged(): void {
 		// The bridge reads the tab again for the panels after its refresh.
 		if (this.#readsWanted()) void this.#bridge.refresh();
+	}
+
+	/**
+	 * Another tab came to the front, or another window took the focus. With
+	 * a tab pinned, the tools offered are the pin's and stay so: they are not
+	 * read again (every read is a moment for Chromium issue 585631961,
+	 * DEC-177); only the panels read the new tab in front.
+	 */
+	frontChanged(): void {
+		void this.#targets.setting().then((setting) => {
+			if (setting.pin !== undefined) void this.#readTab();
+			else this.tabChanged();
+		});
+	}
+
+	/**
+	 * The page in tab `tabId` loaded or changed its tools: read again if it
+	 * is the tab whose tools are offered, the tab in front (`active`) or,
+	 * with a tab pinned, the pinned one; with a tab pinned, the panels read
+	 * the tab in front of their own.
+	 */
+	pageChanged(tabId: number, active: boolean): void {
+		void this.#targets.setting().then(({ pin }) => {
+			if (pin === undefined ? active : pin === tabId) this.tabChanged();
+			else if (active) void this.#readTab();
+		});
 	}
 
 	/**
@@ -825,6 +918,8 @@ export class Connection {
 				// not taken on trust.
 				let names = command.names;
 				if (command.on) {
+					// The tools the panels list: the bridge's, of the tab AI
+					// apps work in.
 					const state = this.#bridge.state;
 					if (state.origin !== command.origin) return;
 					const wanted = new Set(command.names);
@@ -856,7 +951,48 @@ export class Connection {
 				await this.#fill.forget(this.#relay, command.host);
 				this.#changed();
 				return;
+			case "unpin":
+				await this.#targets.unpin();
+				return;
+			case "show-pinned":
+				await this.#showPinned();
+				return;
+			case "pin": {
+				// Only the tab the panels offer to pin now ("Pin": the tab
+				// shown, nothing pinned; "Pin this tab instead": the tab in
+				// front): a click on a tab shown before pins nothing.
+				const offered =
+					this.#target?.pinned === undefined
+						? this.#tab?.tabId
+						: this.#target.front?.canPin
+							? this.#target.front.tabId
+							: undefined;
+				if (offered !== command.tabId) return;
+				const tab = await tabInNormalWindow(command.tabId);
+				if (tab === undefined) return;
+				// Only a tab the extension may read, as use_tab: this throws
+				// why not, which the panel shows as the problem.
+				await askPage(tab);
+				await this.#targets.use(tab.id);
+				return;
+			}
 		}
+	}
+
+	/**
+	 * The card's title, clicked while a tab is pinned and another is in
+	 * front: the pinned tab comes to the front and its window gets the
+	 * focus (`tabs.update` and `windows.update` need no permission). Only the
+	 * tab pinned now, and only while it is open; nothing else is named by the
+	 * panel, so an old click cannot bring another tab.
+	 */
+	async #showPinned(): Promise<void> {
+		const { pin } = await this.#targets.setting();
+		if (pin === undefined) return;
+		const tab = await chrome.tabs.get(pin).catch(() => undefined);
+		if (tab?.id === undefined) return;
+		await chrome.tabs.update(tab.id, { active: true });
+		await chrome.windows.update(tab.windowId, { focused: true });
 	}
 
 	/**
@@ -1076,6 +1212,9 @@ export class Connection {
 		this.#late.closed(tabId);
 		this.#unasked.tabClosed(tabId);
 		this.#quietFails.delete(tabId);
+		// The pinned tab closed: its tools go, and the panels say so. The pin
+		// stays, so calls fail instead of going elsewhere (DEC-230).
+		this.pageChanged(tabId, false);
 	}
 
 	/** The extension's parts of the library's fill-in (DEC-206). */
@@ -1137,28 +1276,80 @@ export class Connection {
 		};
 	}
 
-	/** The tab in front as the panels show it (only while one is open). */
+	/**
+	 * The tab AI apps work in as the panels show it (only while one is
+	 * open, DEC-230): the pinned tab, else the tab in front; with a tab
+	 * pinned, also the tab in front if it is another one.
+	 */
 	async #readTab(): Promise<void> {
 		if (this.#panels.size === 0) return;
 		const read = ++this.#tabRead;
-		const allSites = await chrome.permissions.contains(ALL_SITES);
-		let tab: TargetTab;
-		try {
-			tab = await tabInFront();
-		} catch {
-			if (read !== this.#tabRead) return;
-			this.#allSites = allSites;
-			this.#tab = {
-				title: "No tab",
-				host: "",
-				access: "",
-				tools: [],
-				canAllow: false,
-			};
-			this.#changed();
-			return;
-		}
+		const [allSites, { pin }, front] = await Promise.all([
+			chrome.permissions.contains(ALL_SITES),
+			this.#targets.setting(),
+			tabInFront().catch(() => undefined),
+		]);
 		let view: TabView;
+		let target: TargetView = {};
+		if (pin === undefined)
+			view =
+				front === undefined
+					? {
+							title: "No tab",
+							host: "",
+							access: "",
+							tools: [],
+							canAllow: false,
+						}
+					: await this.#tabView(front);
+		else {
+			const pinned = await tabInNormalWindow(pin);
+			if (pinned !== undefined && pinned.title !== "")
+				this.#pinnedTitle = { tabId: pin, title: pinned.title };
+			target = {
+				pinned: {
+					tabId: pin,
+					...(pinned === undefined ? { closed: true } : {}),
+				},
+				...(front !== undefined && front.id !== pin
+					? {
+							front: {
+								tabId: front.id,
+								name: hostOf(front.url) || front.title,
+								canPin: mayList(front.url),
+							},
+						}
+					: {}),
+			};
+			// Closed: its title as last shown, no tools; Pinned unpins.
+			view =
+				pinned === undefined
+					? {
+							tabId: pin,
+							title:
+								this.#pinnedTitle?.tabId === pin
+									? this.#pinnedTitle.title
+									: "The pinned tab",
+							host: "",
+							access: "",
+							tools: [],
+							canAllow: false,
+							closed: true,
+						}
+					: await this.#tabView(pinned);
+		}
+		if (read !== this.#tabRead) return;
+		this.#allSites = allSites;
+		this.#target = target;
+		this.#tab = view;
+		this.#changed();
+	}
+
+	/**
+	 * Tab `tab` as the panels show it, with the tools the bridge read of it:
+	 * the bridge offers the tools of the tab AI apps work in, the one shown.
+	 */
+	async #tabView(tab: TargetTab): Promise<TabView> {
 		let host = "";
 		let tabOrigin: string | undefined;
 		try {
@@ -1186,7 +1377,7 @@ export class Connection {
 				(current
 					? this.#late.pending(tab.id, state.documentId)
 					: state.tabId !== tab.id && this.#late.pending(tab.id, undefined));
-			view = {
+			return {
 				tabId: tab.id,
 				title: page.title || tab.title || host || "(no title)",
 				host,
@@ -1223,7 +1414,7 @@ export class Connection {
 					: [],
 			};
 		} catch (error) {
-			view = {
+			return {
 				tabId: tab.id,
 				title: tab.title || host || "(no title)",
 				host,
@@ -1234,10 +1425,6 @@ export class Connection {
 				canAllow: false,
 			};
 		}
-		if (read !== this.#tabRead) return;
-		this.#allSites = allSites;
-		this.#tab = view;
-		this.#changed();
 	}
 
 	// --- State ---
@@ -1278,6 +1465,7 @@ export class Connection {
 				? { fillAnswered: this.#fillAnswered }
 				: {}),
 			...(this.#tab !== undefined ? { tab: this.#tab } : {}),
+			...(this.#target !== undefined ? { target: this.#target } : {}),
 			questions: this.#questions.list.map(({ args: _, ...q }) => q),
 			expired: this.#questions.expired,
 		};
@@ -1299,7 +1487,10 @@ export class Connection {
 			apps: on
 				? mcp.grants.map((g) => ({ name: g.client.name, host: g.client.host }))
 				: [],
-			whileInFront: true,
+			// An AI app reaches a tab that is not in front too (a pinned
+			// one, a call's tab argument), in either mode: the page does not
+			// say "while this tab is in front" (DEC-230).
+			whileInFront: false,
 		};
 	}
 

@@ -12,6 +12,49 @@ Edge Add-ons and addons.mozilla.org. Each release attaches its store package,
 from 0.3.3 also the Firefox package `tab-mcp-browser-extension-firefox-<version>-store.zip`
 and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
+## Unreleased
+
+### Added
+
+- **Pin a tab** (DEC-230). With nothing pinned, calls go to the tab in front, as before;
+  with a tab pinned, they go there wherever you are, and switching tabs moves nothing
+  (and does not read the pinned tab's tools again). A pinned tab that was closed makes
+  calls fail with that reason, never go elsewhere. The panel's "Tab in front" card is
+  now "AI apps work in": it shows the tab calls go to, the pinned one while a tab is
+  pinned, with its tools and "Always allow" switches, and before the title an icon
+  button with a pin, outlined or filled, named for what it does: "Pin this tab" pins the
+  tab shown, "Unpin" unpins; the line under the title says "Follows the tab in front." or
+  "Stays when you switch tabs.". With a tab pinned and another in front, the title goes
+  to the pinned tab ("Go to the pinned tab"), the card's notices say "The pinned tab …",
+  and the card ends with "You are on <host>" and "Pin this tab instead",
+  which pins the tab in front in one click (both buttons wait 750 ms after they came,
+  the tab changed or they moved, as the switches that allow something do). A question for a tab
+  that is not in front says "In another tab" with its title. The pin lasts one browser
+  session.
+- **The `storage` permission**, for `storage.session` alone: the pinned tab's id, which
+  the browser empties with every browser session. Nothing is kept in `storage.local` or
+  `sync`; the settings stay in IndexedDB.
+- **`list_tabs` and `use_tab`.** `list_tabs` names the tabs the extension may read, with
+  their ids, titles and addresses, which one is in front and which one is pinned, and
+  only counts the others. `use_tab` pins one of them; a tab `list_tabs` would not list
+  is refused as an id that names no tab.
+- **The `tab` argument** on `page_info`, `webmcp_tools`, `webmcp_call`, `navigate`,
+  `go_back`, `go_forward` and `reload`: an id from `list_tabs`; the call goes to that
+  tab and the pin stays. An id of a tab `list_tabs` would not list answers as an id of
+  no tab, so a guessed id says nothing of a tab the AI app may not see. The
+  `page_<name>` tools follow the tab AI apps work in. `webmcp_tools` names its tab as
+  `tab` (a string, as `list_tabs` gives it), no longer as `tabId` (a number); for another
+  tab than the one AI apps work in it names no `page_<name>` tool (those are the other
+  tab's) and reads that tab alone, not the offered tools again. A navigation of a tab
+  named by `tab` that costs the extension its access says so.
+
+### Changed
+
+- A page with the tab-mcp client library is told `whileInFront: false`, so it no longer
+  says "while this tab is in front".
+- A page tool's call the AI app cancelled before it reached the page is not sent to the
+  page at all.
+
 ## [0.4.0][extension-0.4.0] - 2026-11-24
 
 ### Added

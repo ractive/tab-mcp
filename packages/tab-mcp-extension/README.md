@@ -36,13 +36,71 @@ Privacy policy: [PRIVACY.md](PRIVACY.md).
 
 | Tool | What it does |
 |---|---|
-| `page_info` | The tab in front: address (with its query and fragment), title, language, whether WebMCP is available on the page and how many tools it registered. Read-only; its text is the page's own (untrusted). |
-| `webmcp_tools` | The page's WebMCP tools: each one's `page_<name>`, title, description, input schema (what `webmcp_call` checks the arguments against; 192 KB of schemas together at most, past that a tool says where its schema is), whether it only reads, whether it is destructive (as its `page_<name>` tool's hint), and why a tool is left out; empty with the reason when the tab has none or may not be read. |
-| `page_<name>` | One per tool the page in front registered. The list follows the tab in front and the page's `toolchange`. Its hints for the AI app: `readOnlyHint` as the page marks it; `destructiveHint` false for a read-only tool, else as the page's `consequentialHint`, and true when a page that registers its tools with WebMCP itself gave the tool no annotations at all (nothing known). A page built with the tab-mcp client library always gives them: a tool without hints is not consequential there, so not destructive. The hint only describes the tool: every tool that is not read-only asks you all the same. |
-| `webmcp_call` | Calls a tool of the page in front by its name, with the same rules. For AI apps that read their tool list once (Claude, Codex): a `page_<name>` tool that came with a later tab is not in their list, but `webmcp_call` reaches it. |
-| `navigate` | Opens an http(s) address (or one relative to the page, `/sale`) in the tab in front, waits until it has loaded and answers with its `page_info`. |
+| `page_info` | The tab AI apps work in (below): address (with its query and fragment), title, language, whether WebMCP is available on the page and how many tools it registered. Read-only; its text is the page's own (untrusted). |
+| `webmcp_tools` | The page's WebMCP tools, with the tab's id as `list_tabs` gives it (`tab`, a string): each one's `page_<name>` (only for the tab AI apps work in: another tab's tools, read for a `tab` argument, are called with `webmcp_call` and that `tab`), title, description, input schema (what `webmcp_call` checks the arguments against; 192 KB of schemas together at most, past that a tool says where its schema is), whether it only reads, whether it is destructive (as its `page_<name>` tool's hint), and why a tool is left out; empty with the reason when the tab has none or may not be read. |
+| `page_<name>` | One per tool the page in the tab AI apps work in registered. The list follows that tab and the page's `toolchange`. They take no `tab` argument (it could clash with the page's own arguments). Its hints for the AI app: `readOnlyHint` as the page marks it; `destructiveHint` false for a read-only tool, else as the page's `consequentialHint`, and true when a page that registers its tools with WebMCP itself gave the tool no annotations at all (nothing known). A page built with the tab-mcp client library always gives them: a tool without hints is not consequential there, so not destructive. The hint only describes the tool: every tool that is not read-only asks you all the same. |
+| `webmcp_call` | Calls a tool of the page by its name, with the same rules. For AI apps that read their tool list once (Claude, Codex): a `page_<name>` tool that came with a later tab is not in their list, but `webmcp_call` reaches it; with `tab`, so do the tools of another tab. |
+| `navigate` | Opens an http(s) address (or one relative to the page, `/sale`) in the tab, waits until it has loaded and answers with its `page_info`. |
 | `go_back`, `go_forward` | Back or forward one page in that tab, as the browser's buttons do, with the new page's `page_info`. |
 | `reload` | Reloads the page in that tab, with its `page_info`. |
+| `list_tabs` | The tabs the extension may read (a click on its icon there, or "Give access to all sites"), in the browser's normal windows: each one's id, title and address (the pages' own text, cut to 200 and 2048 characters, at most 100 tabs), which one is in front and which one is pinned, and where calls without `tab` go. Of every other tab only how many there are: the browser gives the extension no address or title of a tab it may not read, and the AI app gets none. Read-only. |
+| `use_tab` | Pins a tab from `list_tabs`: calls without `tab` go there from now on, wherever you are, until another tab is pinned or you unpin it in the panel (which shows the pin). Only a tab `list_tabs` would list, else it fails as an id that names no tab. Answers with the tab's `page_info`. |
+
+Every tool above that acts on a tab but `list_tabs` and `use_tab` takes an optional `tab`
+argument, a tab's id from `list_tabs` (a string): the call goes to that tab, whatever is
+pinned, and the pin stays where it is. An id of a tab `list_tabs` would not list (one the
+extension may not read, a browser page) fails word for word as an id of no open tab, so a
+guessed id tells the AI app nothing of a tab it may not see; a call without `tab` to the
+tab in front still says why the extension may not read it. The `page_<name>` tools cannot take it. The
+extension's MCP server keeps no state per conversation, so the tool descriptions ask the
+AI to pass `tab` with every call after `list_tabs` or `use_tab`: two conversations of one
+AI app then keep to their own tabs, while the pin is one for the browser.
+
+### Where calls go (DEC-230)
+
+Either a tab is pinned, or nothing is:
+
+- **nothing pinned** (the default, as before): calls go to the active tab of the window
+  you used last, and follow it when you switch tabs.
+- **a pinned tab**: calls go to that tab wherever you are, and switching tabs moves
+  nothing: a tab switch does not read the pinned tab's tools again. A pinned tab that was closed makes every call fail with that reason
+  and the hint to call `list_tabs`; no call goes to another tab by itself.
+
+The panel's second card shows the tab AI apps work in, under the heading "AI apps work in":
+the tab in front while nothing is pinned, the pinned tab while one is, with its title,
+host, badges, notices (the extension may not read it, no WebMCP, no tools), tools and
+"Always allow" switches. So the tools and switches the card shows are always those of the
+tab AI apps' calls go to, never of a tab they do not work in. Before the title, an icon
+button with a pin, named for what a click does (its name and tooltip): "Pin this tab"
+while nothing is pinned (the pin outlined; unavailable where the extension may not read
+that tab, whose reason the card already gives) and "Unpin", pressed, while a tab is
+pinned (the pin filled). Under the title a line says what the state means, "Follows the
+tab in front." or "Stays when you switch tabs.", so the state is said in words, never in
+the tooltip or a colour alone. A pinned tab that was closed shows "<title> (closed)" and
+no tools; "Unpin" unpins it. With a tab pinned and another tab in front, the title is a
+link-styled button, "Go to the pinned tab", that brings the pinned tab to the front and
+focuses its window (`tabs.update`, `windows.update`, no permission); the card's notices
+then say "The pinned tab …" instead of "This page …" ("The pinned tab offers no WebMCP
+tools.", and where the extension may not read it, to go to the pinned tab and click the
+icon there); and the card ends with the tab in front ("You are on shop.example.", its
+host, else its title) and, if the extension may read it, "Pin this tab instead", which
+pins it in one click. Like the switches that allow something, "Pin this tab" and "Pin
+this tab instead" take no click for 750 ms after they came, the tab they would pin changed or they
+moved; not after your own click turned the toggle on the same tab. The tool switches wait
+as before (DEC-228), keyed on the tab the card shows: unseen after it changed (a pin, an
+unpin, a tab switch with nothing pinned), in the unavailable look after its own list
+changed; a tab switch while a tab is pinned changes nothing in them. The pin is kept in `storage.session`,
+which the browser empties with every browser session (its tab ids start anew): after a
+browser start nothing is pinned. The title of a pinned tab that was closed is the one the
+worker last showed; after the worker stopped, the card says "The pinned tab (closed)".
+
+A question for a tab that is not the tab in front (the pinned one, or one a `tab`
+argument named) says "In another tab" with that tab's title, and "(pinned)" for the
+pinned tab, so that two tabs of one site are not taken for each other; its notification
+says "in another tab". A `tab` argument names its tab throughout a call: another tab coming to the front
+or being pinned while you are asked does not stop it. A page with the tab-mcp client
+library is no longer told that the extension serves only the tab in front
+(`whileInFront: false`).
 
 The navigation tools act only on a tab the extension may read now (a click on its icon
 there, or "Give access to all sites"); on any other tab they do nothing and say why:
@@ -359,17 +417,21 @@ waiting already, the panel says so: type the code, or reload the page once answe
 | `sidePanel` | The side panel: the connection's state, pairing, the tab's tools, the questions. |
 | `notifications` | Ask before a tool that is not read-only runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
+| `storage` | `storage.session` alone: the pinned tab's id, for one browser session (DEC-230). Nothing goes into `storage.local` or `sync`. |
 | `http://*/*`, `https://*/*` (optional) | Only after "Give access to all sites": read every tab of an http(s) site without a click. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. |
 
 The manifest sets `"incognito": "not_allowed"`: Incognito tabs are never offered to an AI
 app.
 
-No `storage` permission: the relay address, whether AI access is on, the tools allowed per
-site, the secret by which the relay knows this installation, the connected AI apps as the
-relay last listed them and the "Fill in the code for me" setting with its hosts (the full
-list is in [PRIVACY.md](PRIVACY.md#what-it-stores)) are in IndexedDB, used by
-the service worker only, which content scripts (in the page's origin) cannot reach; there
-is no `chrome.storage` area for them to read or write.
+The relay address, whether AI access is on, the tools allowed per site, the secret by
+which the relay knows this installation, the connected AI apps as the relay last listed
+them, the "Fill in the code for me" setting with its hosts and where AI apps work (the
+full list is in [PRIVACY.md](PRIVACY.md#what-it-stores)) are in IndexedDB, used by the
+service worker only, which content scripts (in the page's origin) cannot reach. The
+`storage` permission is for the pinned tab's id alone, in `storage.session`, which the
+browser empties with every browser session (tab ids start anew then) and which content
+scripts cannot reach either; `storage.local` and `sync`, which they could, hold nothing
+(up to iteration 53 the extension had no `storage` permission at all).
 
 Chrome's own WebMCP is on only where a site takes part in Chrome's
 [origin trial](https://developer.chrome.com/blog/ai-webmcp-origin-trial) (Chrome 149 to
