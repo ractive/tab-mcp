@@ -97,7 +97,7 @@ jobs:
       # The same notes for AMO's reviewers as extension-release.yml's.
       notes: >-
         Build (the scripts are bundled and minified with Bun's bundler; no other tools):
-        install Bun 1.4.4 (https://bun.sh); unzip the attached tab-mcp-<version>-source.zip
+        install Bun 1.4.5 (https://bun.sh); unzip the attached tab-mcp-<version>-source.zip
         and cd into tab-mcp-<version>; bun install --frozen-lockfile; cd
         packages/tab-mcp-extension; SOURCE_DATE_EPOCH=$(cat ../../SOURCE_DATE_EPOCH) bun
         scripts/build.ts --firefox --store --zip. This writes

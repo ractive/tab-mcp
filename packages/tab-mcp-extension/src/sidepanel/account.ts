@@ -282,8 +282,7 @@ export function accountPanel(
 			v !== undefined && (v.members !== undefined || v.account !== undefined);
 		// Connected to a relay that offers sign-in.
 		const offers =
-			v !== undefined &&
-			v.connected &&
+			v?.connected === true &&
 			(v.providers.length > 0 || signedIn || v.pending !== undefined);
 		// Signed out: the sign-in's box, before "Connect your AI app" and
 		// only with it.

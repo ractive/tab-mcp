@@ -1395,8 +1395,7 @@ export class BrowserSignIn {
 	#current(flow: Flow): boolean {
 		const session = flow.session;
 		return (
-			session !== undefined &&
-			session.ready &&
+			session?.ready === true &&
 			this.#host.sessionOf(flow.addressId) === session
 		);
 	}

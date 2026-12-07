@@ -43,7 +43,7 @@
 		"react"
 	],
 	"dependencies": {
-		"@cfworker/json-schema": "4.1.6"
+		"@cfworker/json-schema": "4.1.7"
 	},
 	"peerDependencies": {
 		"react": ">=18.3.0 <20"
@@ -58,7 +58,7 @@
 		"@modelcontextprotocol/conformance": "0.2.0-alpha.12",
 		"@modelcontextprotocol/server": "2.4.0",
 		"@ractive-ch/tab-mcp": "workspace:*",
-		"@types/react": "19.3.0",
+		"@types/react": "19.3.3",
 		"@types/react-dom": "19.3.0",
 		"happy-dom": "21.0.4",
 		"react": "19.3.1",
