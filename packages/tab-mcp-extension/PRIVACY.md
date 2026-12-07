@@ -99,7 +99,7 @@ pinned tab's id alone in the browser's session storage, as said below):
 - the AI apps connected to it, as the relay last listed them: for each, the relay's id of
   its grant, the name the AI app gives itself and its verified host (for example
   `claude.ai`), so that the panel can show them while AI access is off; replaced by the
-  relay's list whenever it connects, emptied by "Disconnect all apps" and when the relay
+  relay's list whenever it connects, emptied by "Disconnect all AI apps" and when the relay
   changes;
 - the tools the user allowed to run without asking, per site: the site's origin and the
   tool names; and the sites all of whose tools the user allowed ("Always allow all tools
@@ -120,7 +120,7 @@ pinned tab's id alone in the browser's session storage, as said below):
   personal or a work or school one, and the relay's random ids of the browsers of the
   account's group it has seen (so that a browser that joined while this one was off is
   announced), and the notice that names browsers that joined, until it is dismissed;
-  forgotten at sign-out, at "Disconnect all apps", when the relay says the browser is no
+  forgotten at sign-out, at "Disconnect all AI apps", when the relay says the browser is no
   longer signed in (also by a session that names no sign-in of it), and when the relay
   changes. None of it is sent anywhere.
 

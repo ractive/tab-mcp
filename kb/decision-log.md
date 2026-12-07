@@ -6785,3 +6785,23 @@ tools on allbirds.ch" and "Always allow the tools listed below".
   on <host>" stays for the one tool asked about.
 - Per browser, as the tools allowed by name: a signed-in group shares the pin, not what
   runs without asking.
+- Review of 2026-12-07 (the eleven commits since the sign-in box; nine findings, one
+  medium, all fixed):
+  - The wait of the switches over the list is also for a change of site: the tab's
+    origin is part of what they are shown for. The same tab on another site whose tools
+    have the same names would else put that site's switch under the pointer, ready.
+  - A covered switch is described by the site's label too (`aria-describedby`), so a
+    screen reader says what turns it off.
+  - DEC-235: the panel asks again for the open blocks with every state, as a page can
+    give a tool another description or input under the same name, and draws anew only
+    when the answer differs. A block that opens, closes or changes moves the rows under
+    it: their switches wait 750 ms (DEC-228; the decision said so, the code did not).
+    A schema without named fields that still takes input (`additionalProperties`,
+    `patternProperties`, `anyOf`, `oneOf`, `allOf`, `$ref`) says "Takes input that
+    tab-mcp cannot list here.", not "Takes no input." (`ToolDetails.unlisted`).
+  - DEC-236: the card's end is hidden while it has nothing to say, so its note is said
+    by `#pin-status`, a live region outside it that is always there; `#pin-note` has no
+    role. A region that comes into being with its text is not read out.
+  - Texts: `PRIVACY.md` says "Disconnect all AI apps"; the fill-in problem names
+    "Server (relay)" in Settings; the README says the site's switch shows with
+    read-only tools too.

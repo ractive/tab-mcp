@@ -92,6 +92,8 @@ function fieldList(
 	return list;
 }
 
+/** The tool takes input that has no named fields to list. */
+export const UNLISTED_INPUT = "Takes input that tab-mcp cannot list here.";
 /** What the block says while the worker's answer is on its way. */
 export const LOADING = "Loading…";
 /** The worker has no details: the page dropped the tool, or the tab changed. */
@@ -123,7 +125,13 @@ export function detailsBlock(
 	const input = details.input;
 	if (input === undefined) return block;
 	if (input.length === 0) {
-		block.append(line(doc, "muted small", "Takes no input."));
+		block.append(
+			line(
+				doc,
+				"muted small",
+				details.unlisted ? UNLISTED_INPUT : "Takes no input.",
+			),
+		);
 		return block;
 	}
 	block.append(line(doc, "tool-input", "Input"));

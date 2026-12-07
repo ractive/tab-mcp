@@ -670,10 +670,51 @@ describe("a tool's Details", () => {
 				tool("place_order", true),
 			]),
 		);
+		// Open as before; asked again, as the page may have given the tool
+		// another description or input under the same name.
 		expect(block()?.querySelector(".tool-description")).not.toBeNull();
+		expect(panel.take()).toEqual([
+			{ type: "tool-details", tabId: 5, name: "search_docs" },
+		]);
+		// The same answer: nothing is drawn anew, so nothing moves or waits.
+		const same = block();
+		panel.later(WAIT_MS);
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "search_docs",
+			details: DETAILS,
+		});
+		expect(block()).toBe(same);
+		expect(
+			disabled(panel.$('input.always-allow[data-tool="place_order"]')),
+		).toBeNull();
+		// Another answer: the block says the new text, and the switches of
+		// the rows under it, which moved, wait (DEC-228).
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "search_docs",
+			details: { ...DETAILS, description: "Search everything." },
+		});
+		expect(block()?.querySelector(".tool-description")?.textContent).toBe(
+			"Search everything.",
+		);
+		expect(
+			disabled(panel.$('input.always-allow[data-tool="place_order"]')),
+		).toBe("true");
+		panel.take();
+		panel
+			.$<HTMLInputElement>('input.always-allow[data-tool="place_order"]')
+			?.click();
 		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(
+			disabled(panel.$('input.always-allow[data-tool="place_order"]')),
+		).toBeNull();
 
-		// A second click closes it; opened again, it is asked again.
+		// A second click closes it; opened again, it is asked again. The rows
+		// under it moved again: their switches wait.
 		info()?.click();
 		expect(block()).toBeNull();
 		expect(info()?.getAttribute("aria-expanded")).toBe("false");
@@ -766,6 +807,16 @@ describe("a tool's Details", () => {
 			details: { description: "", input: [] },
 		});
 		expect(text("a")).toBe("The page gives no description.Takes no input.");
+		// Input without named fields (anyOf, $ref, additionalProperties).
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "a",
+			details: { description: "", input: [], unlisted: true },
+		});
+		expect(text("a")).toBe(
+			"The page gives no description.Takes input that tab-mcp cannot list here.",
+		);
 		// Not offered: its description, nothing about its input.
 		panel.post({
 			type: "tool-details",
@@ -955,6 +1006,10 @@ describe("Always allow all tools on the site, a switch over the one for the list
 		for (const covered of [listed(), own()]) {
 			expect(covered?.checked).toBe(true);
 			expect(disabled(covered)).toBe("true");
+			// What turns it off is named for a screen reader.
+			expect(covered?.getAttribute("aria-describedby")).toBe(
+				"always-allow-note allow-site-label",
+			);
 			covered?.click();
 		}
 		expect(panel.take()).toEqual([]);
@@ -976,8 +1031,53 @@ describe("Always allow all tools on the site, a switch over the one for the list
 		expect(site()?.checked).toBe(false);
 		expect(own()?.checked).toBe(false);
 		expect(disabled(own())).toBeNull();
+		expect(own()?.getAttribute("aria-describedby")).toBe("always-allow-note");
 		expect(listed()?.checked).toBe(false);
 		expect(disabled(listed())).toBeNull();
+		expect(listed()?.getAttribute("aria-describedby")).toBe(
+			"always-allow-note",
+		);
+	});
+
+	test("it waits when it came, and when the same tab moved to another site with tools of the same names", async () => {
+		const panel = await openPanel();
+		panel$ = panel.$;
+		const onSite = (
+			origin: string,
+			host: string,
+			tools = [tool("place_order")],
+		): PanelState => {
+			const s = stateWith(tools);
+			return {
+				...s,
+				...(s.tab ? { tab: { ...s.tab, tabId: 5, origin, host } } : {}),
+			};
+		};
+		// The page's tools read, none yet; then the page registers one.
+		panel.show(onSite(SITE, "shop.example", []));
+		panel.later(WAIT_MS);
+		// It just came: a click meant for what was there allows nothing.
+		panel.show(onSite(SITE, "shop.example"));
+		panel.take();
+		expect(disabled(site())).toBe("true");
+		site()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(site())).toBeNull();
+		// The tab goes to another site whose tools have the same names: the
+		// switch under the pointer is now that site's, and waits again.
+		panel.show(onSite("https://other.example", "other.example"));
+		expect(panel.$("#allow-site-label")?.textContent).toBe(
+			"Always allow all tools on other.example",
+		);
+		expect(disabled(site())).toBe("true");
+		site()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		site()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "set-allowed-site", origin: "https://other.example", on: true },
+		]);
 	});
 
 	test("where it shows: with tools that can be allowed, and on a page of an allowed site without tools; the heading wherever tools are listed", async () => {
@@ -1399,7 +1499,14 @@ describe("where AI apps work (DEC-230)", () => {
 		// with nothing to say the card's end is not there (owner, 2026-12-06).
 		expect(panel.$("#pin-note")?.textContent).toBe("");
 		expect(panel.$("#target")?.hidden).toBe(true);
-		expect(panel.$("#pin-note")?.getAttribute("role")).toBe("status");
+		// The note's live region is outside what is hidden with it: one that
+		// came into being with its text would not be read out.
+		expect(panel.$("#pin-note")?.hasAttribute("role")).toBe(false);
+		const status = panel.$("#pin-status");
+		expect(status?.getAttribute("role")).toBe("status");
+		expect(status?.className).toBe("visually-hidden");
+		expect(status?.closest("#target")).toBeNull();
+		expect(status?.textContent).toBe("");
 		panel.show(at({ pinned: { tabId: 5 } }));
 		expect(pin()?.getAttribute("aria-pressed")).toBe("true");
 		expect(pin()?.getAttribute("aria-label")).toBe("Unpin");
@@ -1409,6 +1516,10 @@ describe("where AI apps work (DEC-230)", () => {
 		);
 		expect(panel.$("#pin-note")?.textContent).toBe(
 			"Pinned until you unpin it or pin another tab. An AI app can pin a tab too.",
+		);
+		expect(panel.$("#target")?.hidden).toBe(false);
+		expect(panel.$("#pin-status")?.textContent).toBe(
+			panel.$("#pin-note")?.textContent ?? "x",
 		);
 	});
 

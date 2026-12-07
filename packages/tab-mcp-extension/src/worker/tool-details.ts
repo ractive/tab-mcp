@@ -181,6 +181,21 @@ function fieldsOf(
 }
 
 /**
+ * A schema without named fields that still takes input: other fields
+ * (`additionalProperties`, `patternProperties`), or a shape given by
+ * reference or as alternatives, which the panel does not follow.
+ */
+function takesMore(schema: Record<string, unknown>): boolean {
+	const more = schema["additionalProperties"];
+	return (
+		more === true ||
+		isObject(more) ||
+		isObject(schema["patternProperties"]) ||
+		["anyOf", "oneOf", "allOf", "$ref"].some((key) => key in schema)
+	);
+}
+
+/**
  * The details of `tool` on `origin`: its description without the origin the
  * AI app's listing puts first ("From <origin>: "), "" where the page gave
  * none; its input's fields, where the tool is offered with a schema.
@@ -198,5 +213,12 @@ export function toolDetails(
 	if (tool.inputSchema === undefined) return { description };
 	const room: Room = { left: MAX_FIELDS, more: 0 };
 	const input = fieldsOf(tool.inputSchema, room);
-	return { description, input, ...(room.more > 0 ? { more: room.more } : {}) };
+	return {
+		description,
+		input,
+		...(room.more > 0 ? { more: room.more } : {}),
+		...(input.length === 0 && takesMore(tool.inputSchema)
+			? { unlisted: true as const }
+			: {}),
+	};
 }

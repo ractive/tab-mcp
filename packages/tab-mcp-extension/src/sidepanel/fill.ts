@@ -25,7 +25,7 @@ export interface FillView {
 
 /** What the panel says for a relay address that gives no pattern. */
 export const NO_PATTERN =
-	"tab-mcp cannot fill in the code with this server address (“Relay” in Settings). Type the code yourself.";
+	"tab-mcp cannot fill in the code with this server address (“Server (relay)” in Settings). Type the code yourself.";
 
 /** What the panel says when the browser would not ask for the relay's site. */
 export const NOT_ASKED =

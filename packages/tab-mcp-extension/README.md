@@ -145,8 +145,8 @@ The page's tools are the page's word:
   (exact origin): on, every tool of the site runs without asking, also tools it offers
   later, on any of its pages, which nobody has seen yet. While it is on, the switches
   under it are on and take no click; it leaves the tools allowed by name as they are,
-  and off, those apply again. It shows wherever the page lists tools that can be
-  allowed, and on any page of a site it is on for. When the page
+  and off, those apply again. It shows wherever the page's tools can be allowed and
+  it lists any, read-only ones too, and on any page of a site it is on for. When the page
   changes which tools it is for, it waits 750 ms before it takes a click. All of these only for pages of an http(s)
   site: pages with an opaque origin (`null`, such as sandboxed pages) always ask ("asks
   first", no switch).

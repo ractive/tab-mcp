@@ -645,6 +645,32 @@ describe("Always allow all tools on a site, from the panel (set-allowed-site, DE
 		});
 		await expect(ordered).rejects.toThrow("did not allow");
 	});
+
+	test("it is for the page's tools alone: going to another site still asks", async () => {
+		const { c } = await connection({
+			tools: [pageTool("place_order", false)],
+		});
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		receive({ type: "hello", windowId: 1 });
+		await until(
+			() => panel.state()?.tab?.tools.length === 1,
+			"the tab's tools in the panel",
+		);
+		receive({ type: "set-allowed-site", origin: SITE, on: true });
+		await until(
+			() => panel.state()?.tab?.siteAllowed === true,
+			"the site allowed",
+		);
+		const gone = callTool("navigate", { url: `${OTHER}/sale` });
+		await until(() => panel.state()?.questions.length === 1, "it asks");
+		receive({
+			type: "answer",
+			id: panel.state()?.questions[0]?.id ?? "",
+			answer: "deny",
+		});
+		await expect(gone).rejects.toThrow();
+	});
 });
 
 describe("Recent activity in the worker (DEC-226)", () => {

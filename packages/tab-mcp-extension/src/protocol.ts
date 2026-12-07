@@ -277,6 +277,11 @@ export interface ToolField {
  * escaped; the panel shows them as text.
  */
 export interface ToolDetails {
+	/**
+	 * The tool takes input, but not as named fields the panel can list (a
+	 * schema of `anyOf`, `$ref`, `additionalProperties` …): `input` is [].
+	 */
+	unlisted?: true;
 	/** The page's description, "" if it gave none. */
 	description: string;
 	/** What it takes, a field each; `undefined` for a tool that is not offered. */

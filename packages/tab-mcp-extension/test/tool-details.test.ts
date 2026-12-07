@@ -251,6 +251,42 @@ describe("a tool's details for the panel", () => {
 		expect(levels).toBe(MAX_NESTING);
 	});
 
+	test("input without named fields is said to be there, not 'no input'", () => {
+		const unlisted = (inputSchema: Record<string, unknown>) =>
+			toolDetails(offered({ inputSchema }), ORIGIN).unlisted;
+		expect(unlisted({ type: "object", properties: {} })).toBeUndefined();
+		expect(unlisted({ type: "object" })).toBeUndefined();
+		expect(
+			unlisted({ type: "object", additionalProperties: false }),
+		).toBeUndefined();
+		for (const schema of [
+			{ type: "object", additionalProperties: { type: "string" } },
+			{ type: "object", additionalProperties: true },
+			{ type: "object", patternProperties: { "^x": {} } },
+			{ type: "object", anyOf: [{ required: ["a"] }] },
+			{ type: "object", oneOf: [] },
+			{ type: "object", allOf: [] },
+			{ type: "object", $ref: "#/$defs/Args", $defs: {} },
+		])
+			expect(unlisted(schema)).toBe(true);
+		// With fields to list, those are what is shown.
+		expect(
+			toolDetails(
+				offered({
+					inputSchema: {
+						type: "object",
+						properties: { q: { type: "string" } },
+						additionalProperties: true,
+					},
+				}),
+				ORIGIN,
+			),
+		).toEqual({
+			description: "Search the documentation.",
+			input: [{ name: "q", type: "text", required: false, description: "" }],
+		});
+	});
+
 	test("types in plain words", () => {
 		const words: [unknown, string][] = [
 			[{ type: "string" }, "text"],

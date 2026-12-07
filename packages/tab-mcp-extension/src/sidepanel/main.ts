@@ -694,7 +694,11 @@ function alwaysAllowSwitch(
 	input.dataset["tool"] = tool.name;
 	input.setAttribute("aria-label", `Always allow: ${tool.title ?? tool.name}`);
 	// What on and off do is a line over the list, not a tooltip (DEC-160).
-	input.setAttribute("aria-describedby", "always-allow-note");
+	// Covered: the site's switch, the one that turns it off, is named too.
+	input.setAttribute(
+		"aria-describedby",
+		covered ? "always-allow-note allow-site-label" : "always-allow-note",
+	);
 	setAvailable(input, !covered && Date.now() >= movedUntil);
 	input.addEventListener("click", (event) => {
 		// During the wait after the layout moved the click does nothing.
@@ -730,14 +734,32 @@ function askDetails(name: string): void {
 	if (tabId !== undefined) send({ type: "tool-details", tabId, name });
 }
 
+/**
+ * A block opened, closed or changed its text: the rows under it moved, and
+ * their switches wait as after any move (DEC-228), so that a click meant for
+ * one row's switch does not turn another's.
+ */
+function rowsMoved(): void {
+	movedUntil = Date.now() + ALLOW_DELAY_MS;
+	arm();
+}
+
 function gotDetails(
 	tabId: number,
 	name: string,
 	sent: ToolDetails | undefined,
 ): void {
 	if (state?.tab?.tabId !== tabId || !openDetails.has(name)) return;
-	details.set(name, sent ?? null);
+	const next = sent ?? null;
+	// Asked again with a state (see `drawTools`): as before, nothing moves.
+	if (
+		details.has(name) &&
+		JSON.stringify(details.get(name)) === JSON.stringify(next)
+	)
+		return;
+	details.set(name, next);
 	drawTools(state.tab);
+	rowsMoved();
 	checkPositions();
 }
 
@@ -749,6 +771,7 @@ function toggleDetails(name: string): void {
 		askDetails(name);
 	}
 	drawTools(state?.tab);
+	rowsMoved();
 	checkPositions();
 }
 
@@ -807,7 +830,7 @@ function toolItem(
  * The tool list, made anew: a keyboard user's focus goes back to the same
  * tool's switch or "Details", not to the page's body (EQ 11).
  */
-function drawTools(tab: TabView | undefined): void {
+function drawTools(tab: TabView | undefined, fresh = false): void {
 	// Another tab or site: its tools are other tools, whatever their names.
 	const of = JSON.stringify([tab?.tabId, tab?.origin]);
 	if (of !== detailsOf) {
@@ -821,6 +844,10 @@ function drawTools(tab: TabView | undefined): void {
 			openDetails.delete(name);
 			details.delete(name);
 		}
+		// A state came (`fresh`): the page may have given the tool another
+		// description or input under the same name, which the state does not
+		// say. Asked again; what is shown stays until the answer differs.
+		else if (fresh) askDetails(name);
 	const active =
 		document.activeElement instanceof HTMLElement &&
 		document.activeElement.closest("#tools") !== null
@@ -922,10 +949,13 @@ function showTab(s: PanelState): void {
 	const switched = !toolsRead;
 	if (tab?.origin !== undefined) toolsRead = true;
 	const allowSite = allowSiteView(tab);
+	// The site too: the same tab on another site, with tools of the same
+	// names, puts another site's switches under the pointer.
 	const shownAs = JSON.stringify([
 		allowAll.shown,
 		allowAll.names,
 		allowSite.shown,
+		tab?.origin,
 	]);
 	if ((allowAll.shown || allowSite.shown) && shownAs !== allowAllShown) {
 		if (switched)
@@ -957,7 +987,14 @@ function showTab(s: PanelState): void {
 	// "every connected AI app"; the count is the list below.
 	button.setAttribute("aria-label", allowAllLabel(allowAll, scope));
 	setAvailable(button, !allowAll.covered && Date.now() >= movedUntil);
-	drawTools(tab);
+	// Covered: what turns it off is named for a screen reader.
+	button.setAttribute(
+		"aria-describedby",
+		allowAll.covered
+			? "always-allow-note allow-site-label"
+			: "always-allow-note",
+	);
+	drawTools(tab, true);
 }
 
 // --- Where AI apps work (DEC-230) ---
@@ -982,6 +1019,9 @@ let insteadAt = "";
 function showTarget(s: PanelState): void {
 	const shown = targetShown(s.tab, s.target, connectedApps(s));
 	setText($("pin-note"), shown.note);
+	// Said by a region that is always there: `#target` is hidden while it
+	// has nothing to say, and a region that comes with its text is not read.
+	setText($("pin-status"), shown.note);
 	$("front-other").hidden = shown.frontLine === undefined;
 	// Nothing to say at the card's end (the AI app's own website: the
 	// notice above says which tab to pin): no rule over nothing.
