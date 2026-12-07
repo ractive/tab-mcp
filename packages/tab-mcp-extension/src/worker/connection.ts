@@ -43,6 +43,7 @@ import {
 	type PanelState,
 	parseCommand,
 	SERVER_NAME,
+	SIGN_IN_PAGE,
 	type TabView,
 	type TargetView,
 	type WorkerMessage,
@@ -65,12 +66,16 @@ import {
 	tabInNormalWindow,
 } from "../tabs.ts";
 import {
+	type AllowedSites,
 	type AllowedTools,
 	allowable,
 	isAllowed,
+	isSiteAllowed,
 	loadAllowed,
+	loadAllowedSites,
 	setAllowed,
 	setAllowedMany,
+	setAllowedSite,
 } from "./allowed.ts";
 import { type LookedUp, PageToolBridge } from "./bridge.ts";
 import { RunningCalls } from "./calls.ts";
@@ -106,13 +111,30 @@ import {
 	saveRelay,
 	saveReplaced,
 } from "./settings.ts";
+import {
+	browserName,
+	JOINED_PREFIX,
+	osName,
+	SIGN_IN_CAPABILITY,
+	SignIn,
+	type SignInHost,
+	type SignInPageAnswer,
+	type SignInTab,
+	type StoredSignIn,
+} from "./signin.ts";
 import { tabTools } from "./tab-tools.ts";
-import { chromeSession, sessionTargetStore, Targets } from "./targets.ts";
+import {
+	chromeSession,
+	sessionTargetStore,
+	type TargetStore,
+	Targets,
+} from "./targets.ts";
+import { toolDetails } from "./tool-details.ts";
 import { createTools, INSTRUCTIONS, tabOf } from "./tools.ts";
 
 /** What a Disconnect while not connected says (it did nothing). */
 export const DISCONNECT_WHILE_DOWN =
-	"The AI app was not disconnected: AI access has to be on and connected first.";
+	"The AI app was not disconnected. Turn on AI access, wait until it is connected, then try again.";
 
 /** Wakes the worker while AI access is on, should the connection be down. */
 export const ALARM = "tab-mcp-keepup";
@@ -127,8 +149,51 @@ interface Panel {
 	visible: boolean;
 	/** The questions whose arguments it got (they are sent once). */
 	argsSent: Set<string>;
-	/** Its "Recent calls" is open: it gets the calls' changes (DEC-226). */
+	/** Its "Recent activity" is open: it gets the calls' changes (DEC-226). */
 	calls: boolean;
+}
+
+/**
+ * A sign-in's tab (DEC-233): a normal tab in front, in the window of the
+ * panel it started from (or the last focused one), and that window's tab in
+ * front before it, to come back to.
+ */
+async function openSignInTab(
+	url: string,
+	windowId?: number,
+): Promise<SignInTab> {
+	const window =
+		windowId ??
+		(await chrome.windows
+			.getLastFocused({ windowTypes: ["normal"] })
+			.then((w) => w.id)
+			.catch(() => undefined));
+	const [front] =
+		window === undefined
+			? []
+			: await chrome.tabs
+					.query({ active: true, windowId: window })
+					.catch(() => []);
+	const tab = await chrome.tabs
+		.create({
+			url,
+			active: true,
+			...(window === undefined ? {} : { windowId: window }),
+		})
+		// That window closed meanwhile: the last focused one.
+		.catch(() => chrome.tabs.create({ url, active: true }));
+	if (tab?.id === undefined) throw new Error("no tab");
+	return front?.id !== undefined && front.windowId === tab.windowId
+		? { id: tab.id, from: { tabId: front.id, windowId: front.windowId } }
+		: { id: tab.id };
+}
+
+/** The sign-in finished: its tab closes, and the user is back at the tab it started from. */
+async function closeSignInTab(tab: SignInTab): Promise<void> {
+	await chrome.tabs.remove(tab.id).catch(() => {});
+	if (tab.from === undefined) return;
+	await chrome.tabs.update(tab.from.tabId, { active: true });
+	await chrome.windows.update(tab.from.windowId, { focused: true });
 }
 
 /** The extension's icon for the AI app's connector list (a PNG `data:` URI). */
@@ -153,12 +218,19 @@ async function iconsFor(): Promise<Icon[]> {
 	}
 }
 
-/** Clear every notification of the extension. */
-async function clearNotifications(): Promise<void> {
+/**
+ * Clear the notifications of a worker before this one (a start): its
+ * questions died with it; a joined browser's stays.
+ */
+export async function clearNotifications(): Promise<void> {
 	try {
 		const all = await notificationApi().getAll();
+		// A browser that joined the group is news whatever worker shows it
+		// (review of PR 259); a click on it opens the panel.
 		await Promise.all(
-			Object.keys(all).map((id) => notificationApi().clear(id)),
+			Object.keys(all)
+				.filter((id) => !id.startsWith(JOINED_PREFIX))
+				.map((id) => notificationApi().clear(id)),
 		);
 	} catch {
 		// None to clear, or notifications not available.
@@ -201,7 +273,7 @@ function hostOf(url: string): string {
 }
 
 /**
- * A navigation tool whose call "Recent calls" names with the site of the
+ * A navigation tool whose call "Recent activity" names with the site of the
  * tab it acts on as it starts (DEC-226).
  */
 function withSite(
@@ -246,6 +318,8 @@ export class Connection {
 	#fillNotice: { text: string; at: number } | undefined;
 	readonly #panels = new Set<Panel>();
 	#allowed: AllowedTools;
+	/** The sites all of whose tools run without asking (DEC-237). */
+	#allowedSites: AllowedSites = [];
 	#relay: string;
 	#mcp: TabMcp;
 	#bridge: PageToolBridge;
@@ -256,14 +330,16 @@ export class Connection {
 	 */
 	readonly #calls = new RunningCalls(() => this.#tellPanels());
 	/**
-	 * "Recent calls" (DEC-226), in memory only: each change goes to the
+	 * "Recent activity" (DEC-226), in memory only: each change goes to the
 	 * panels that have it open; the state carries only the count.
 	 */
 	readonly #recent = new RecentCalls(
 		(call, added) => this.#callChanged(call, added),
 		{
 			nameOf: (grantId) =>
-				this.#grants.find((g) => g.grantId === grantId)?.name,
+				[...this.#grants, ...this.#groupGrants()].find(
+					(g) => g.grantId === grantId,
+				)?.name,
 		},
 	);
 	/** The count the panels were last told. */
@@ -284,6 +360,12 @@ export class Connection {
 	#tabRead = 0;
 	/** Where calls go: the pinned tab, else the tab in front (DEC-230). */
 	readonly #targets: Targets;
+	/** Signed in at the relay, and the group (DEC-233). */
+	readonly #signIn: SignIn;
+	/** Sends the sign-in's messages on the session now (`relayMessages`). */
+	#relaySend:
+		| ((message: { type: string } & Record<string, unknown>) => boolean)
+		| undefined;
 	/** WebMCP given late, where a page read has none (DEC-223). */
 	readonly #late = new LateWebMCP(
 		giveWebMCP,
@@ -311,6 +393,7 @@ export class Connection {
 		aiOn: boolean,
 		grants: GrantView[],
 		fill: FillSetting,
+		signedIn: StoredSignIn = {},
 	) {
 		this.#kv = kv;
 		this.#fill = fill;
@@ -322,10 +405,18 @@ export class Connection {
 		this.#relay = relay;
 		this.#replaced = replaced;
 		this.#questions = new Questions(this.#questionsHost());
+		this.#signIn = new SignIn(kv, this.#signInHost(), signedIn);
+		// The browser's own pin, or, signed in, the group's (DEC-233).
+		const own = sessionTargetStore(chromeSession());
+		const group = this.#signIn.targetStore();
+		const store: TargetStore = {
+			load: () => (this.#signIn.active ? group : own).load(),
+			save: (setting) => (this.#signIn.active ? group : own).save(setting),
+		};
 		// A pin or an unpin: the bridge offers the tools of the tab calls go
 		// to now, and the panels show it.
 		this.#targets = new Targets(
-			sessionTargetStore(chromeSession()),
+			store,
 			{ front: tabInFront, tab: tabInNormalWindow },
 			() => {
 				this.tabChanged();
@@ -350,17 +441,29 @@ export class Connection {
 		// A previous worker's questions died with it: their notifications
 		// would answer nothing.
 		await clearNotifications();
-		const [storage, icons, allowed, relay, on, replaced, grants, fill] =
-			await Promise.all([
-				CachedSecretStorage.load(kv),
-				iconsFor(),
-				loadAllowed(kv),
-				loadRelay(kv),
-				loadAiOn(kv),
-				loadReplaced(kv),
-				loadGrants(kv),
-				FillSetting.load(kv),
-			]);
+		const [
+			storage,
+			icons,
+			allowed,
+			allowedSites,
+			relay,
+			on,
+			replaced,
+			grants,
+			fill,
+			signedIn,
+		] = await Promise.all([
+			CachedSecretStorage.load(kv),
+			iconsFor(),
+			loadAllowed(kv),
+			loadAllowedSites(kv),
+			loadRelay(kv),
+			loadAiOn(kv),
+			loadReplaced(kv),
+			loadGrants(kv),
+			FillSetting.load(kv),
+			SignIn.stored(kv),
+		]);
 		const connection = new Connection(
 			storage,
 			icons,
@@ -371,8 +474,19 @@ export class Connection {
 			on,
 			grants,
 			fill,
+			signedIn,
 		);
+		connection.#allowedSites = allowedSites;
 		connection.#showBadge();
+		// Where a click on a joined browser's notification opens the panel
+		// until a window gains the focus.
+		void chrome.windows
+			.getLastFocused()
+			.then((w) => {
+				if (connection.#lastWindow === undefined && w.id !== undefined)
+					connection.#lastWindow = w.id;
+			})
+			.catch(() => {});
 		connection.syncFill();
 		// The alarm too, not only once connected: after an update (which
 		// clears alarms) with the relay out of reach, the first connect fails
@@ -404,9 +518,19 @@ export class Connection {
 			// has a document, which gets `modelContext` once Firefox turns
 			// WebMCP on, and the extension's tools are for its AI apps only.
 			webmcp: false,
+			// Sign-in at the relay and the group (DEC-233); a relay without
+			// it answers as before.
+			relayMessages: {
+				capabilities: [SIGN_IN_CAPABILITY],
+				receive: (message, send) => {
+					if (this.#mcp !== mcp) return;
+					this.#relaySend = send;
+					this.#signIn.receive(message);
+				},
+			},
 		});
 		// Every tool of the extension's, the page's too, binds its call for
-		// "Recent calls" as it runs (DEC-226).
+		// "Recent activity" as it runs (DEC-226).
 		const recent = this.#recent;
 		const targets = this.#targets;
 		const bridge = new PageToolBridge(
@@ -478,7 +602,7 @@ export class Connection {
 	}
 
 	/**
-	 * A question for a page tool or a navigation; "Recent calls" shows it
+	 * A question for a page tool or a navigation; "Recent activity" shows it
 	 * waiting, then the answer (DEC-226).
 	 */
 	async #ask(
@@ -516,15 +640,18 @@ export class Connection {
 	}
 
 	/**
-	 * A page tool that is not read-only: one the user allowed for its site
-	 * runs; anything else asks. "Always allow on <host>" in the question
+	 * A page tool that is not read-only: one the user allowed for its site,
+	 * by name or with all of the site's tools (DEC-237), runs; anything else
+	 * asks. "Always allow on <host>" in the question
 	 * allows it for its site.
 	 */
 	#decide(request: ConfirmRequest, tool: LookedUp): Promise<void> {
 		return decide(
 			{
 				allowed: (origin, name) => {
-					const yes = isAllowed(this.#allowed, origin, name);
+					const yes =
+						isSiteAllowed(this.#allowedSites, origin) ||
+						isAllowed(this.#allowed, origin, name);
 					if (yes) this.#recent.note(request.signal, { allowedBefore: true });
 					return yes;
 				},
@@ -564,7 +691,7 @@ export class Connection {
 		// call `#changed` too.
 		mcp.addEventListener("pairingcode", changed, { signal });
 		// The library sets its list only from the relay (connected) or empties
-		// it on Disconnect all apps: either way the list to keep (EQ 8).
+		// it on Disconnect all AI apps: either way the list to keep (EQ 8).
 		mcp.addEventListener(
 			"grantschange",
 			() => {
@@ -599,7 +726,11 @@ export class Connection {
 					this.#problem = undefined;
 					void this.#setReplaced(undefined);
 					void this.#setAiOn(true);
-				} else if (reason === "user") void this.#setAiOn(false);
+				} else {
+					this.#relaySend = undefined;
+					this.#signIn.disconnected();
+					if (reason === "user") void this.#setAiOn(false);
+				}
 				this.#changed();
 			},
 			{ signal },
@@ -617,9 +748,18 @@ export class Connection {
 		mcp.addEventListener(
 			"error",
 			(event) => {
-				this.#problem = message(
-					(event as CustomEvent<{ error: unknown }>).detail.error,
-				);
+				const { error } = (event as CustomEvent<{ error: unknown }>).detail;
+				// A refusal of a sign-in or group message: the sign-in's own line.
+				const about = (error ?? {}) as { for?: unknown; code?: unknown };
+				if (
+					typeof about.for === "string" &&
+					this.#signIn.refused(
+						about.for,
+						typeof about.code === "string" ? about.code : "",
+					)
+				)
+					return;
+				this.#problem = message(error);
 				this.#changed();
 			},
 			{ signal },
@@ -677,8 +817,11 @@ export class Connection {
 		if (old !== undefined) await this.#giveBackAccess(old);
 		this.#relay = relay;
 		await this.#setReplaced(undefined);
-		// Apps paired through the relay before are not paired with this one.
+		// Apps paired through the relay before are not paired with this one,
+		// and its sign-in is not this one's.
 		await this.#setGrants([]);
+		this.#relaySend = undefined;
+		await this.#signIn.reset();
 		this.#problem = undefined;
 		[this.#mcp, this.#bridge] = this.#create(relay);
 		this.#watch(this.#mcp);
@@ -697,15 +840,27 @@ export class Connection {
 
 	/**
 	 * Another tab came to the front, or another window took the focus. With
-	 * a tab pinned, the tools offered are the pin's and stay so: they are not
-	 * read again (every read is a moment for Chromium issue 585631961,
-	 * DEC-177); only the panels read the new tab in front.
+	 * a tab pinned, the tools offered are the pin's and stay so (with the
+	 * group's pin in another browser, none): they are not read again (every
+	 * read is a moment for Chromium issue 585631961, DEC-177); only the
+	 * panels read the new tab in front.
 	 */
 	frontChanged(): void {
 		void this.#targets.setting().then((setting) => {
-			if (setting.pin !== undefined) void this.#readTab();
+			if (setting.pin !== undefined || setting.elsewhere) void this.#readTab();
 			else this.tabChanged();
 		});
+	}
+
+	/**
+	 * A window of this browser gained the focus (`windowId`, or
+	 * `WINDOW_ID_NONE` when the browser lost it): signed in, while nothing is
+	 * pinned, the relay hears it (DEC-233).
+	 */
+	windowFocused(windowId: number): void {
+		if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+		this.#lastWindow = windowId;
+		this.#signIn.windowFocused();
 	}
 
 	/**
@@ -715,8 +870,10 @@ export class Connection {
 	 * the tab in front of their own.
 	 */
 	pageChanged(tabId: number, active: boolean): void {
-		void this.#targets.setting().then(({ pin }) => {
-			if (pin === undefined ? active : pin === tabId) this.tabChanged();
+		void this.#targets.setting().then(({ pin, elsewhere }) => {
+			if (elsewhere) {
+				if (active) void this.#readTab();
+			} else if (pin === undefined ? active : pin === tabId) this.tabChanged();
 			else if (active) void this.#readTab();
 		});
 	}
@@ -752,8 +909,25 @@ export class Connection {
 	 * so that `sidePanel.open` still has its user gesture.
 	 */
 	notificationClicked(id: string): void {
+		if (id.startsWith(JOINED_PREFIX)) {
+			// "A browser signed in with your account": the panel, where it can be
+			// removed, in the window used last (review of PR 259). No await
+			// before it: the gesture would be gone.
+			void notificationApi()
+				.clear(id)
+				.catch(() => {});
+			const windowId = this.#lastWindow;
+			if (windowId !== undefined)
+				openPanel({ windowId }).catch((error: unknown) =>
+					console.warn("tab-mcp: side panel for a joined browser", error),
+				);
+			return;
+		}
 		this.#questions.notificationClicked(id);
 	}
+
+	/** The window of this browser that had the focus last, if one did since the start. */
+	#lastWindow: number | undefined;
 
 	/**
 	 * The side panel of the tab's window, opened now, while Chrome's event
@@ -909,6 +1083,37 @@ export class Connection {
 				);
 				void this.#readTab();
 				return;
+			case "set-allowed-site": {
+				// On: only for the site whose tools the panels list now, as
+				// "Always allow all" (the origin from the panel is not taken on
+				// trust). Off: whatever the tab shows by now.
+				if (command.on && this.#bridge.state.origin !== command.origin) return;
+				this.#allowedSites = await setAllowedSite(
+					this.#kv,
+					command.origin,
+					command.on,
+				);
+				void this.#readTab();
+				return;
+			}
+			case "tool-details": {
+				// The tools the panels list: the bridge's, of the tab AI apps
+				// work in.
+				const state = this.#bridge.state;
+				const tool =
+					state.tabId === command.tabId
+						? state.tools.find((t) => t.name === command.name)
+						: undefined;
+				this.#post(panel, {
+					type: "tool-details",
+					tabId: command.tabId,
+					name: command.name,
+					...(tool === undefined
+						? {}
+						: { details: toolDetails(tool, state.origin) }),
+				});
+				return;
+			}
 			case "set-allowed-all": {
 				// "Ask for all" takes away: every name given, from that origin,
 				// whether offered now or not (one dropped, read-only or broken
@@ -954,18 +1159,38 @@ export class Connection {
 			case "unpin":
 				await this.#targets.unpin();
 				return;
+			case "sign-in":
+				await this.#signIn.start(command.provider, panel.windowId);
+				return;
+			case "sign-out":
+				this.#signIn.signOut();
+				return;
+			case "rename-member":
+				this.#signIn.rename(command.member, command.label);
+				return;
+			case "remove-member":
+				this.#signIn.remove(command.member);
+				return;
+			case "revoke-group-grant":
+				this.#signIn.revokeGrant(command.grantId);
+				return;
+			case "dismiss-sign-in-notice":
+				this.#signIn.dismissNotice();
+				return;
 			case "show-pinned":
 				await this.#showPinned();
 				return;
 			case "pin": {
 				// Only the tab the panels offer to pin now ("Pin": the tab
 				// shown, nothing pinned; "Pin this tab instead": the tab in
-				// front): a click on a tab shown before pins nothing.
+				// front, also while the group's pin is in another browser): a
+				// click on a tab shown before pins nothing.
+				const target = this.#target;
 				const offered =
-					this.#target?.pinned === undefined
+					target?.pinned === undefined && target?.elsewhere === undefined
 						? this.#tab?.tabId
-						: this.#target.front?.canPin
-							? this.#target.front.tabId
+						: target.front?.canPin
+							? target.front.tabId
 							: undefined;
 				if (offered !== command.tabId) return;
 				const tab = await tabInNormalWindow(command.tabId);
@@ -1031,7 +1256,7 @@ export class Connection {
 	}
 
 	/**
-	 * Disconnect all apps (`disconnectAll()`). After a takeover the library
+	 * Disconnect all AI apps (`disconnectAll()`). After a takeover the library
 	 * first takes the page back, so the relay disconnects the AI apps that
 	 * now talk to whoever took it (DEC-095), but only if the takeover happened
 	 * in this worker's life: a new worker's library knows nothing of it. Then
@@ -1042,9 +1267,12 @@ export class Connection {
 		const takeBack = this.#replaced !== undefined && !this.#replacedHere;
 		this.#problem = undefined;
 		this.#changed();
+		// A new secret is a new browser to the relay: the relay ends the old
+		// address's sign-in as the library takes it back, and the sign-in
+		// kept here goes with it (DEC-233, review of PR 259).
 		try {
 			if (takeBack) await this.#mcp.connect({ resume: true });
-			await this.#mcp.disconnectAll();
+			await this.#signIn.secretReplaced(() => this.#mcp.disconnectAll());
 			await this.#setReplaced(undefined);
 		} catch (error) {
 			this.#problem = message(error);
@@ -1207,8 +1435,18 @@ export class Connection {
 			);
 	}
 
+	/**
+	 * The extension's sign-in page (`signin.html`) in tab `tabId`, its
+	 * sender checked, with its address's query: what it shows.
+	 */
+	signInPage(tabId: number, search: string): Promise<SignInPageAnswer> {
+		return this.#signIn.pageReturned(tabId, search);
+	}
+
 	/** A tab closed: what was kept for its pairing page, and for its WebMCP, goes. */
 	tabClosed(tabId: number): void {
+		// The sign-in's tab, before it finished: the sign-in is cancelled.
+		this.#signIn.tabClosed(tabId);
 		this.#late.closed(tabId);
 		this.#unasked.tabClosed(tabId);
 		this.#quietFails.delete(tabId);
@@ -1235,6 +1473,50 @@ export class Connection {
 				this.#changed();
 			},
 			now: () => Date.now(),
+		};
+	}
+
+	/** The AI apps connected to the whole group (DEC-233), while signed in. */
+	#groupGrants(): GrantView[] {
+		return this.#signIn?.group?.grants ?? [];
+	}
+
+	/** The sign-in's parts of the browser and the connection (DEC-233). */
+	#signInHost(): SignInHost {
+		return {
+			send: (message) => this.#relaySend?.(message) === true,
+			tabs: {
+				redirectUrl: () => chrome.runtime.getURL(SIGN_IN_PAGE),
+				open: (url, windowId) => openSignInTab(url, windowId),
+				close: (tab) => void closeSignInTab(tab).catch(() => {}),
+			},
+			label: async () => {
+				const { os } = await chrome.runtime.getPlatformInfo();
+				return `${browserName(FIREFOX, navigator.userAgent)} on ${osName(os)}`;
+			},
+			relayOrigin: () => relayPageOrigin(this.#relay),
+			notify: (id, title, text) => {
+				notificationApi()
+					.create(
+						id,
+						notificationOptions({
+							type: "basic",
+							iconUrl: chrome.runtime.getURL("icons/icon-128.png"),
+							title,
+							message: text,
+							priority: 0,
+						}),
+					)
+					.catch((error: unknown) =>
+						// The panel's notice is there in any case.
+						console.warn("tab-mcp: notification", error),
+					);
+			},
+			changed: () => this.#changed(),
+			targetsChanged: () => void this.#targets.reload().catch(() => {}),
+			targetShown: () => void this.#readTab(),
+			focusedHere: async () =>
+				(await chrome.windows.getLastFocused()).focused === true,
 		};
 	}
 
@@ -1279,19 +1561,44 @@ export class Connection {
 	/**
 	 * The tab AI apps work in as the panels show it (only while one is
 	 * open, DEC-230): the pinned tab, else the tab in front; with a tab
-	 * pinned, also the tab in front if it is another one.
+	 * pinned, also the tab in front if it is another one. Signed in, with
+	 * the group's pin in another browser (DEC-233), none of this browser's
+	 * tabs: the card names that browser, and the tab in front can be pinned
+	 * instead.
 	 */
 	async #readTab(): Promise<void> {
 		if (this.#panels.size === 0) return;
 		const read = ++this.#tabRead;
-		const [allSites, { pin }, front] = await Promise.all([
+		const [allSites, { pin, elsewhere }, front] = await Promise.all([
 			chrome.permissions.contains(ALL_SITES),
 			this.#targets.setting(),
 			tabInFront().catch(() => undefined),
 		]);
+		const frontOther = (pinned?: number) =>
+			front !== undefined && front.id !== pinned
+				? {
+						front: {
+							tabId: front.id,
+							name: hostOf(front.url) || front.title,
+							canPin: mayList(front.url),
+						},
+					}
+				: {};
+		const browser = this.#browserShown(pin, elsewhere === true);
 		let view: TabView;
 		let target: TargetView = {};
-		if (pin === undefined)
+		if (elsewhere) {
+			// The relay names the pinned tab by its id only (DEC-232: it
+			// carries no titles): the card names the browser instead.
+			target = { elsewhere: true, ...frontOther() };
+			view = {
+				title: `A tab in ${browser?.label ?? "another of your browsers"}`,
+				host: "",
+				access: "",
+				tools: [],
+				canAllow: false,
+			};
+		} else if (pin === undefined)
 			view =
 				front === undefined
 					? {
@@ -1311,15 +1618,7 @@ export class Connection {
 					tabId: pin,
 					...(pinned === undefined ? { closed: true } : {}),
 				},
-				...(front !== undefined && front.id !== pin
-					? {
-							front: {
-								tabId: front.id,
-								name: hostOf(front.url) || front.title,
-								canPin: mayList(front.url),
-							},
-						}
-					: {}),
+				...frontOther(pin),
 			};
 			// Closed: its title as last shown, no tools; Pinned unpins.
 			view =
@@ -1338,11 +1637,35 @@ export class Connection {
 						}
 					: await this.#tabView(pinned);
 		}
+		if (browser !== undefined) target.browser = browser;
 		if (read !== this.#tabRead) return;
 		this.#allSites = allSites;
 		this.#target = target;
 		this.#tab = view;
 		this.#changed();
+	}
+
+	/**
+	 * Signed in (DEC-233): the browser of the group calls without `tab` go
+	 * to, as the relay last said: the pin's member, else the one whose window
+	 * had the focus last (this one until the relay names one).
+	 */
+	#browserShown(
+		pin: number | undefined,
+		elsewhere: boolean,
+	): TargetView["browser"] {
+		const group = this.#signIn.group;
+		if (group === undefined) return undefined;
+		const member = elsewhere
+			? group.pin?.member
+			: pin !== undefined
+				? group.self
+				: (group.focus ?? group.self);
+		if (member === undefined) return undefined;
+		return {
+			label: this.#signIn.labelOf(member) ?? "Browser",
+			self: member === group.self,
+		};
 	}
 
 	/**
@@ -1397,6 +1720,11 @@ export class Connection {
 						: "",
 				...(current && origin ? { origin } : {}),
 				canAllow: current && origin !== undefined && allowable(origin),
+				...(current &&
+				origin !== undefined &&
+				isSiteAllowed(this.#allowedSites, origin)
+					? { siteAllowed: true as const }
+					: {}),
 				// The client library, as the page announced it (DEC-207).
 				...(current && state.library !== undefined
 					? { library: { apps: state.library.apps } }
@@ -1440,6 +1768,7 @@ export class Connection {
 		const address = mcp.session?.address;
 		const code = mcp.pairingCode?.code;
 		const problem = this.#problem;
+		const signIn = this.#signIn.view();
 		return {
 			relay: this.#relay,
 			status,
@@ -1466,6 +1795,7 @@ export class Connection {
 				: {}),
 			...(this.#tab !== undefined ? { tab: this.#tab } : {}),
 			...(this.#target !== undefined ? { target: this.#target } : {}),
+			...(signIn !== undefined ? { signIn } : {}),
 			questions: this.#questions.list.map(({ args: _, ...q }) => q),
 			expired: this.#questions.expired,
 		};
@@ -1484,8 +1814,15 @@ export class Connection {
 		return {
 			name: PRODUCT,
 			on,
+			// The group's AI apps reach its pages too (DEC-233).
 			apps: on
-				? mcp.grants.map((g) => ({ name: g.client.name, host: g.client.host }))
+				? [
+						...mcp.grants.map((g) => ({
+							name: g.client.name,
+							host: g.client.host,
+						})),
+						...this.#groupGrants().map((g) => ({ name: g.name, host: g.host })),
+					]
 				: [],
 			// An AI app reaches a tab that is not in front too (a pinned
 			// one, a call's tab argument), in either mode: the page does not
@@ -1540,7 +1877,8 @@ export class Connection {
 	#status(): PanelState["status"] {
 		return panelStatus({
 			state: this.#mcp.state,
-			grants: this.#mcp.grants.length,
+			// An AI app connected to the whole group counts (DEC-233).
+			grants: this.#mcp.grants.length + this.#groupGrants().length,
 			aiOn: this.#aiOn,
 			replaced: this.#replaced !== undefined,
 		});
@@ -1554,7 +1892,7 @@ export class Connection {
 	}
 
 	/**
-	 * A call added to "Recent calls" or changed: to the panels that have it
+	 * A call added to "Recent activity" or changed: to the panels that have it
 	 * open; the others learn only the count, in the state, while it grows.
 	 */
 	#callChanged(call: CallView, added: boolean): void {

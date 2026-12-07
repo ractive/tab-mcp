@@ -19,18 +19,25 @@ import {
 	type PanelCommand,
 	type PanelState,
 	type QuestionSummary,
+	type TabView,
+	type ToolDetails,
 	type ToolView,
 	type WorkerMessage,
 } from "../protocol.ts";
 import { relayProblem } from "../relay.ts";
 import { ALL_SITES } from "../tabs.ts";
+import { accountPanel } from "./account.ts";
 import { CallsView, summaryText } from "./calls.ts";
 import {
 	allowAllLabel,
 	allowAllView,
+	allowSiteView,
 	alwaysAllowNote,
+	alwaysAllowSite,
 	cardView,
 	confirms,
+	disconnectAllLabel,
+	disconnectAllNote,
 	ICON_AFTER,
 	introText,
 	libraryNotes,
@@ -52,8 +59,9 @@ import {
 	setReady,
 	updateCountdowns,
 } from "./question.ts";
-import { copyText, SELECTED, setupSteps } from "./setup.ts";
+import { copyButton, copyText, SELECTED, setupSteps } from "./setup.ts";
 import { cardSubject, targetShown } from "./target.ts";
+import { detailsBlock, detailsButton } from "./tool-info.ts";
 
 /** How long the panel must be visible and focused before Allow counts. */
 const ALLOW_DELAY_MS = 750;
@@ -128,7 +136,7 @@ let switchIntent: SwitchIntent | undefined;
 /** In the code's place until the relay sends one: as wide as a code. */
 const CODE_PLACEHOLDER = "––––-––––";
 
-/** "Disconnect all apps" with apps connected asks first: a second click does it. */
+/** "Disconnect all AI apps" with apps connected asks first: a second click does it. */
 let disconnectAllArmed = false;
 /** The address the setup steps were made for. */
 let stepsFor = "";
@@ -163,6 +171,8 @@ function connect(): void {
 		if (message?.type === "question-args") args.set(message.id, message.args);
 		else if (message?.type === "state") show(message.state);
 		else if (message?.type === "calls") calls.set(message.calls);
+		else if (message?.type === "tool-details")
+			gotDetails(message.tabId, message.name, message.details);
 		else if (message?.type === "call") calls.put(message.call);
 	});
 	opened.onDisconnect.addListener(() => {
@@ -178,9 +188,11 @@ function connect(): void {
 	if (pairing) send({ type: "pair", on: true });
 	// A restarted worker has a list of its own (empty): open, it comes again.
 	if (callsSection.open) send({ type: "calls", open: true });
+	// Details asked of the worker before: asked again.
+	for (const name of openDetails) if (!details.has(name)) askDetails(name);
 }
 
-// --- Recent calls (DEC-226) ---
+// --- Recent activity (DEC-226) ---
 
 const callsSection = $<HTMLDetailsElement>("calls");
 const calls = new CallsView($("calls-list"), $("calls-empty"), {
@@ -211,24 +223,36 @@ function syncPairing(on: boolean): void {
 	send({ type: "pair", on });
 }
 
-function disconnectButton(grant: PanelState["grants"][number]): HTMLElement {
+/**
+ * An AI app's Disconnect; `group`: one connected to all the browsers signed
+ * in with this account (DEC-233), which it disconnects from all of them.
+ */
+function disconnectButton(
+	grant: PanelState["grants"][number],
+	group = false,
+): HTMLElement {
 	const button = document.createElement("button");
 	button.type = "button";
 	// An outlined button: plain grey text read as a state ("disconnected").
 	button.className = "small";
-	const armed = disconnectArmed.has(grant.grantId);
-	button.textContent = armed ? "Disconnect? Click again" : "Disconnect";
+	const key = group ? `group:${grant.grantId}` : grant.grantId;
+	const armed = disconnectArmed.has(key);
+	button.textContent = armed
+		? group
+			? "Disconnect from all? Click again"
+			: "Disconnect? Click again"
+		: "Disconnect";
 	// Armed, it is another button to the eye too (DEC-160).
 	button.toggleAttribute("data-armed", armed);
-	button.dataset["grant"] = grant.grantId;
+	button.dataset["grant"] = key;
 	button.addEventListener("click", () => {
-		const armed = disconnectArmed.get(grant.grantId);
+		const armed = disconnectArmed.get(key);
 		if (armed === undefined) {
 			// Asks first: the app has to be added and paired again after.
-			disconnectArmed.set(grant.grantId, {
+			disconnectArmed.set(key, {
 				at: Date.now(),
 				timer: setTimeout(() => {
-					disconnectArmed.delete(grant.grantId);
+					disconnectArmed.delete(key);
 					if (state) showConnection(state);
 				}, 4000),
 			});
@@ -236,8 +260,12 @@ function disconnectButton(grant: PanelState["grants"][number]): HTMLElement {
 			// The second click of a double click confirms nothing.
 			if (!confirms(armed.at, Date.now())) return;
 			clearTimeout(armed.timer);
-			disconnectArmed.delete(grant.grantId);
-			send({ type: "revoke", grantId: grant.grantId });
+			disconnectArmed.delete(key);
+			send(
+				group
+					? { type: "revoke-group-grant", grantId: grant.grantId }
+					: { type: "revoke", grantId: grant.grantId },
+			);
 		}
 		if (state) showConnection(state);
 	});
@@ -276,8 +304,8 @@ function showConnection(s: PanelState): void {
 	setText(
 		$("replaced-text"),
 		s.replaced?.sibling
-			? "Opened elsewhere in this browser: your AI apps use that one now."
-			: "Another tab or program took over tab-mcp's connection: your AI apps may now use it instead. “Disconnect all apps” ends that.",
+			? "tab-mcp was opened somewhere else in this browser. Your AI apps now use that one."
+			: "Another tab or program took this browser's place: your AI apps may now use it instead. “Disconnect all AI apps” stops that.",
 	);
 	// A keyboard user's focus stays on the app's Disconnect, which is made
 	// anew: the second Enter of the two-step Disconnect must find it.
@@ -286,12 +314,20 @@ function showConnection(s: PanelState): void {
 		document.activeElement.closest("#grants") !== null
 			? document.activeElement.dataset["grant"]
 			: undefined;
+	// One list: the AI apps connected to this browser, then those connected
+	// to all the browsers of its account (DEC-233), marked so.
+	const listed = [
+		...s.grants.map((grant) => ({ grant, group: false })),
+		...(s.signIn?.grants ?? []).map((grant) => ({ grant, group: true })),
+	];
 	$("grants").replaceChildren(
-		...s.grants.map((grant) => {
+		...listed.map(({ grant, group }) => {
 			const li = document.createElement("li");
 			// The row says the state (a green dot: connected); the button acts.
+			// The same two lines in every row: the dot and the name, then
+			// the host (and "all your browsers"), small.
 			const app = document.createElement("span");
-			app.className = "app";
+			app.className = "app stacked";
 			const dot = document.createElement("span");
 			// Green only while connected: off, connecting or retrying the
 			// apps keep their access but cannot reach the tab now.
@@ -301,15 +337,21 @@ function showConnection(s: PanelState): void {
 			name.className = "app-name";
 			name.textContent = grant.name || grant.host;
 			app.append(dot, name);
-			if (grant.name) {
+			const where = [
+				grant.name ? grant.host : "",
+				group ? "all your browsers" : "",
+			]
+				.filter((t) => t !== "")
+				.join(" · ");
+			if (where !== "") {
 				const host = document.createElement("span");
 				host.className = "host";
-				host.textContent = grant.host;
+				host.textContent = where;
 				app.append(" ", host);
 			}
 			// Disconnect goes through the relay: only while connected (EQ 8).
 			li.append(app);
-			if (view.disconnect) li.append(disconnectButton(grant));
+			if (view.disconnect) li.append(disconnectButton(grant, group));
 			return li;
 		}),
 	);
@@ -342,9 +384,17 @@ function showConnection(s: PanelState): void {
 	// As the relay sends it (`XXXX-XXXX`, DEC-196): grouped already.
 	setText($("code"), code ?? CODE_PLACEHOLDER);
 	($("copy-code") as HTMLButtonElement).disabled = code === undefined;
-	if (s.grants.length === 0) disconnectAllArmed = false;
+	// It asks first whenever it disconnects something: an AI app of this
+	// browser's, or one of the group's through this browser's sign-in.
+	const note = disconnectAllNote(s);
+	setText($("disconnect-all"), disconnectAllLabel(s));
+	if (note === "") disconnectAllArmed = false;
+	setText($("disconnect-all-note"), note);
 	$("disconnect-all-note").hidden = !disconnectAllArmed;
 	$("disconnect-all").toggleAttribute("data-armed", disconnectAllArmed);
+	// Drawn outside a state (an armed Disconnect, "+ Connect another AI app"):
+	// what is below may have moved.
+	checkPositions();
 }
 
 // --- Questions ---
@@ -382,6 +432,16 @@ let movedUntil = 0;
  */
 let quietUntil = 0;
 const quiet = (): boolean => Date.now() < quietUntil;
+/**
+ * Until when the tools' switches ignore a click, unseen, after the list
+ * came with a switch to another tab (DEC-228). Only theirs: "Unpin" and the
+ * other buttons of the card did not move or change their meaning with it,
+ * and a wait that does not show would drop their click while they look
+ * ready ("I clicked Unpin and nothing happened": the click came between the
+ * pin's own wait and this one's end).
+ */
+let toolsQuietUntil = 0;
+const toolsQuiet = (): boolean => quiet() || Date.now() < toolsQuietUntil;
 /** The button over the tool list as last shown: its visibility, label and tools. */
 let allowAllShown = "";
 /**
@@ -558,20 +618,37 @@ function arm(): void {
 	// `aria-disabled`, not `disabled`: a focused control keeps its focus and
 	// its place in the tab order during the wait (EQ 11).
 	for (const control of document.querySelectorAll<HTMLElement>(
-		"input.always-allow, #allow-tools",
+		"input.always-allow, #allow-tools, #allow-site",
 	))
-		setAvailable(control, now >= movedUntil);
+		setAvailable(
+			control,
+			control.dataset["covered"] === undefined && now >= movedUntil,
+		);
 	setAvailable($("pin"), pinPossible && now >= Math.max(movedUntil, pinUntil));
 	setAvailable($("pin-instead"), now >= Math.max(movedUntil, insteadUntil));
-	// The quiet after the dialog, for the end-to-end tests: no look.
-	document.body.toggleAttribute("data-quiet", now < quietUntil);
+	account.arm(now, movedUntil);
+	// The quiet after the dialog, or the tools' after a switch, for the
+	// end-to-end tests: no look.
+	document.body.toggleAttribute(
+		"data-quiet",
+		now < Math.max(quietUntil, toolsQuietUntil),
+	);
 }
 
 setInterval(() => {
 	const now = Date.now();
 	if (
 		cards.size > 0 ||
-		now < Math.max(movedUntil, quietUntil, pinUntil, insteadUntil) + 200
+		now <
+			Math.max(
+				movedUntil,
+				quietUntil,
+				toolsQuietUntil,
+				pinUntil,
+				insteadUntil,
+				account.until(),
+			) +
+				200
 	)
 		arm();
 }, 100);
@@ -599,22 +676,33 @@ function badge(text: string, kind = ""): HTMLElement {
  * call. A switch with a label that stays, not a badge that changes its text
  * (EQ 9, EQ 11). On grants, as a permission switch does (DEC-184).
  */
-function alwaysAllowSwitch(origin: string, tool: ToolView): HTMLElement {
+function alwaysAllowSwitch(
+	origin: string,
+	tool: ToolView,
+	covered: boolean,
+): HTMLElement {
 	const label = document.createElement("label");
 	label.className = "allow-switch";
 	const input = document.createElement("input");
 	input.type = "checkbox";
 	input.className = "always-allow";
 	input.setAttribute("role", "switch");
-	input.checked = tool.allowed;
+	// The site's switch is on (DEC-237): on whatever its own state, and it
+	// takes no click until that one is off.
+	input.checked = tool.allowed || covered;
+	if (covered) input.dataset["covered"] = "";
 	input.dataset["tool"] = tool.name;
 	input.setAttribute("aria-label", `Always allow: ${tool.title ?? tool.name}`);
 	// What on and off do is a line over the list, not a tooltip (DEC-160).
-	input.setAttribute("aria-describedby", "always-allow-note");
-	setAvailable(input, Date.now() >= movedUntil);
+	// Covered: the site's switch, the one that turns it off, is named too.
+	input.setAttribute(
+		"aria-describedby",
+		covered ? "always-allow-note allow-site-label" : "always-allow-note",
+	);
+	setAvailable(input, !covered && Date.now() >= movedUntil);
 	input.addEventListener("click", (event) => {
 		// During the wait after the layout moved the click does nothing.
-		if (isUnavailable(input) || quiet()) {
+		if (isUnavailable(input) || toolsQuiet()) {
 			event.preventDefault();
 			return;
 		}
@@ -632,10 +720,67 @@ function alwaysAllowSwitch(origin: string, tool: ToolView): HTMLElement {
 	return label;
 }
 
+/**
+ * The tools whose "Details" are open, and what the worker sent for each
+ * (`null`: it has none): of the tab and site `detailsOf` names. Another tab
+ * or site closes them all; a tool closed and opened is asked again.
+ */
+const openDetails = new Set<string>();
+const details = new Map<string, ToolDetails | null>();
+let detailsOf = "";
+
+function askDetails(name: string): void {
+	const tabId = state?.tab?.tabId;
+	if (tabId !== undefined) send({ type: "tool-details", tabId, name });
+}
+
+/**
+ * A block opened, closed or changed its text: the rows under it moved, and
+ * their switches wait as after any move (DEC-228), so that a click meant for
+ * one row's switch does not turn another's.
+ */
+function rowsMoved(): void {
+	movedUntil = Date.now() + ALLOW_DELAY_MS;
+	arm();
+}
+
+function gotDetails(
+	tabId: number,
+	name: string,
+	sent: ToolDetails | undefined,
+): void {
+	if (state?.tab?.tabId !== tabId || !openDetails.has(name)) return;
+	const next = sent ?? null;
+	// Asked again with a state (see `drawTools`): as before, nothing moves.
+	if (
+		details.has(name) &&
+		JSON.stringify(details.get(name)) === JSON.stringify(next)
+	)
+		return;
+	details.set(name, next);
+	drawTools(state.tab);
+	rowsMoved();
+	checkPositions();
+}
+
+/** A click on a tool's "Details": its block opens or closes. */
+function toggleDetails(name: string): void {
+	if (openDetails.delete(name)) details.delete(name);
+	else {
+		openDetails.add(name);
+		askDetails(name);
+	}
+	drawTools(state?.tab);
+	rowsMoved();
+	checkPositions();
+}
+
 function toolItem(
 	origin: string,
 	canAllow: boolean,
+	covered: boolean,
 	tool: ToolView,
+	index: number,
 ): HTMLElement {
 	const li = document.createElement("li");
 	const name = document.createElement("span");
@@ -653,30 +798,108 @@ function toolItem(
 		why.textContent = `Not offered: ${tool.problem}`;
 		name.append(why);
 	}
-	li.append(
-		name,
+	// At the row's end: what the tool may do, then its "Details".
+	const side = document.createElement("span");
+	side.className = "tool-side";
+	const open = openDetails.has(tool.name);
+	const blockId = `tool-details-${index}`;
+	const info = detailsButton(
+		document,
+		tool.name,
+		tool.title ?? tool.name,
+		open,
+		blockId,
+	);
+	info.addEventListener("click", () => toggleDetails(tool.name));
+	side.append(
 		tool.problem
 			? badge("left out")
 			: tool.readOnly
-				? badge("reads")
+				? badge("only reads")
 				: canAllow
-					? alwaysAllowSwitch(origin, tool)
+					? alwaysAllowSwitch(origin, tool, covered)
 					: badge("asks first", "asks"),
+		info,
 	);
+	li.append(name, side);
+	if (open) li.append(detailsBlock(document, blockId, details.get(tool.name)));
 	return li;
 }
 
+/**
+ * The tool list, made anew: a keyboard user's focus goes back to the same
+ * tool's switch or "Details", not to the page's body (EQ 11).
+ */
+function drawTools(tab: TabView | undefined, fresh = false): void {
+	// Another tab or site: its tools are other tools, whatever their names.
+	const of = JSON.stringify([tab?.tabId, tab?.origin]);
+	if (of !== detailsOf) {
+		detailsOf = of;
+		openDetails.clear();
+		details.clear();
+	}
+	const names = new Set((tab?.tools ?? []).map((t) => t.name));
+	for (const name of openDetails)
+		if (!names.has(name)) {
+			openDetails.delete(name);
+			details.delete(name);
+		}
+		// A state came (`fresh`): the page may have given the tool another
+		// description or input under the same name, which the state does not
+		// say. Asked again; what is shown stays until the answer differs.
+		else if (fresh) askDetails(name);
+	const active =
+		document.activeElement instanceof HTMLElement &&
+		document.activeElement.closest("#tools") !== null
+			? document.activeElement.dataset
+			: undefined;
+	const focused =
+		active?.["tool"] !== undefined
+			? `[data-tool="${CSS.escape(active["tool"])}"]`
+			: active?.["details"] !== undefined
+				? `[data-details="${CSS.escape(active["details"])}"]`
+				: undefined;
+	$("tools").replaceChildren(
+		...(tab?.tools ?? []).map((tool, index) =>
+			toolItem(
+				tab?.origin ?? "",
+				tab?.canAllow === true,
+				tab?.canAllow === true && tab.siteAllowed === true,
+				tool,
+				index,
+			),
+		),
+	);
+	if (focused !== undefined)
+		$("tools").querySelector<HTMLElement>(focused)?.focus();
+}
+
+/** The connected AI apps: this browser's, and signed in the account's (DEC-233). */
+const connectedApps = (s: PanelState) => [
+	...s.grants,
+	...(s.signIn?.grants ?? []),
+];
+
 function showTab(s: PanelState): void {
-	$("host-access").hidden = s.allSites;
-	$("allowed-all").hidden = !s.allSites;
-	// The tab AI apps work in (DEC-230): the pinned tab, else the tab in front.
+	// The tab AI apps work in (DEC-230): the pinned tab, else the tab in
+	// front; signed in, with the group's pin in another browser, none of
+	// this browser's (DEC-233): no badges, access or tools here.
 	const tab = s.tab;
-	const shown = targetShown(tab, s.target);
+	const shown = targetShown(tab, s.target, connectedApps(s));
+	$("own-site").hidden = !shown.ownSite;
+	$("host-access").hidden = s.allSites || shown.elsewhere;
+	$("allowed-all").hidden = !s.allSites || shown.elsewhere;
 	// The pinned tab while another is in front: its title goes there.
 	setText($("tab-title-text"), shown.goPinned ? "" : shown.title);
 	$("tab-title-text").hidden = shown.goPinned;
-	setText($("go-pinned"), shown.goPinned ? shown.title : "");
-	$("go-pinned").hidden = !shown.goPinned;
+	// Its name is the title it shows; what a click does is its description.
+	const go = $("go-pinned");
+	const goHadFocus = document.activeElement === go;
+	setText(go, shown.goPinned ? shown.title : "");
+	go.hidden = !shown.goPinned;
+	// Clicked, the pinned tab is in front and the link goes: the focus it
+	// had stays in the card, on the pin, not at the document's start.
+	if (goHadFocus && go.hidden) $("pin").focus();
 	// What the notices call the tab: "This page", or "The pinned tab" while
 	// it is not the one in front (`cardSubject`, the one place).
 	const subject = cardSubject(s.target);
@@ -690,12 +913,12 @@ function showTab(s: PanelState): void {
 	setText($("tab-host"), tab?.host ?? "");
 	const count = tab?.webmcp?.tools ?? 0;
 	$("tab-badges").replaceChildren(
-		...(tab === undefined || tab.closed
+		...(tab === undefined || tab.closed || shown.elsewhere
 			? []
 			: tab.webmcp === undefined
 				? [badge("Not readable")]
 				: count > 0
-					? [badge(`WebMCP · ${count} tool${count === 1 ? "" : "s"}`, "ok")]
+					? [badge(`${count} tool${count === 1 ? "" : "s"}`)]
 					: []),
 	);
 	// The panel's own words for why it may not read the tab (EQ 6), with the
@@ -712,8 +935,10 @@ function showTab(s: PanelState): void {
 	$("tab-library").hidden = !library.builtIn;
 	setText($("tab-both"), library.both ?? "");
 	$("tab-both").hidden = library.both === undefined;
-	// No tools: what still works, and where WebMCP comes from (EQ 7).
-	const note = webmcpNote(tab);
+	// No tools: what still works, and where WebMCP comes from (EQ 7). Not
+	// on the AI app's own website: that tab is not the one to work in, and
+	// its notice is enough to read.
+	const note = shown.ownSite ? undefined : webmcpNote(tab);
 	$("no-tools").hidden = note !== "no-tools";
 	$("no-webmcp").hidden = note !== "no-webmcp";
 	$("late-webmcp").hidden = note !== "late-webmcp";
@@ -729,42 +954,53 @@ function showTab(s: PanelState): void {
 	}
 	const switched = !toolsRead;
 	if (tab?.origin !== undefined) toolsRead = true;
-	const shownAs = JSON.stringify([allowAll.shown, allowAll.names]);
-	if (allowAll.shown && shownAs !== allowAllShown) {
+	const allowSite = allowSiteView(tab);
+	// The site too: the same tab on another site, with tools of the same
+	// names, puts another site's switches under the pointer.
+	const shownAs = JSON.stringify([
+		allowAll.shown,
+		allowAll.names,
+		allowSite.shown,
+		tab?.origin,
+	]);
+	if ((allowAll.shown || allowSite.shown) && shownAs !== allowAllShown) {
 		if (switched)
-			quietUntil = Math.max(quietUntil, Date.now() + ALLOW_DELAY_MS);
+			toolsQuietUntil = Math.max(toolsQuietUntil, Date.now() + ALLOW_DELAY_MS);
 		else movedUntil = Date.now() + ALLOW_DELAY_MS;
 		arm();
 	}
 	allowAllShown = shownAs;
-	$("tools-head").hidden = !allowAll.shown;
+	// "Tools" heads the list wherever there is one, and the site's switch
+	// where there is none.
+	$("tools-head").hidden = (tab?.tools.length ?? 0) === 0 && !allowSite.shown;
+	$("allow-site-row").hidden = !allowSite.shown;
+	setText($("allow-site-label"), alwaysAllowSite(tab?.host || "this site"));
+	const siteButton = $("allow-site") as HTMLInputElement;
+	siteButton.checked = allowSite.checked;
+	siteButton.setAttribute("aria-checked", String(allowSite.checked));
+	setAvailable(siteButton, Date.now() >= movedUntil);
+	$("allow-tools-row").hidden = !allowAll.shown;
 	const button = $("allow-tools") as HTMLInputElement;
 	button.checked = allowAll.checked;
 	button.setAttribute("aria-checked", String(allowAll.checked));
+	button.toggleAttribute("data-covered", allowAll.covered);
 	const scope = tab?.origin ?? "this site";
-	// What a tool's "Always allow" switch does, where there is one.
-	$("always-allow-note").hidden = !allowAll.shown;
-	setText($("always-allow-note"), allowAll.shown ? alwaysAllowNote(scope) : "");
+	// What "Always allow" does, where a switch says it.
+	const switches = allowAll.shown || allowSite.shown;
+	$("always-allow-note").hidden = !switches;
+	setText($("always-allow-note"), switches ? alwaysAllowNote(scope) : "");
 	// No tooltip (DEC-160): the line under the switch names the site and
 	// "every connected AI app"; the count is the list below.
 	button.setAttribute("aria-label", allowAllLabel(allowAll, scope));
-	setAvailable(button, Date.now() >= movedUntil);
-	// The list is made anew: a keyboard user's focus goes back to the same
-	// tool's switch, not to the page's body (EQ 11).
-	const focused =
-		document.activeElement instanceof HTMLElement &&
-		document.activeElement.closest("#tools") !== null
-			? document.activeElement.dataset["tool"]
-			: undefined;
-	$("tools").replaceChildren(
-		...(tab?.tools ?? []).map((tool) =>
-			toolItem(tab?.origin ?? "", tab?.canAllow === true, tool),
-		),
+	setAvailable(button, !allowAll.covered && Date.now() >= movedUntil);
+	// Covered: what turns it off is named for a screen reader.
+	button.setAttribute(
+		"aria-describedby",
+		allowAll.covered
+			? "always-allow-note allow-site-label"
+			: "always-allow-note",
 	);
-	if (focused !== undefined)
-		$("tools")
-			.querySelector<HTMLElement>(`[data-tool="${CSS.escape(focused)}"]`)
-			?.focus();
+	drawTools(tab, true);
 }
 
 // --- Where AI apps work (DEC-230) ---
@@ -787,14 +1023,22 @@ let insteadUntil = 0;
 let insteadAt = "";
 
 function showTarget(s: PanelState): void {
-	const shown = targetShown(s.tab, s.target);
+	const shown = targetShown(s.tab, s.target, connectedApps(s));
 	setText($("pin-note"), shown.note);
+	// Said by a region that is always there: `#target` is hidden while it
+	// has nothing to say, and a region that comes with its text is not read.
+	setText($("pin-status"), shown.note);
 	$("front-other").hidden = shown.frontLine === undefined;
+	// Nothing to say at the card's end (the AI app's own website: the
+	// notice above says which tab to pin): no rule over nothing.
+	$("target").hidden = shown.note === "" && shown.frontLine === undefined;
 	setText($("front-line"), shown.frontLine ?? "");
 	const pin = $("pin");
-	pin.setAttribute("aria-pressed", String(shown.pinned));
-	// Named for what a click does (owner, 2026-11-28); the line under the
-	// title says the state, so nothing is in the tooltip alone.
+	// Named for what a click does (owner, 2026-11-28), so not a pressed
+	// toggle ("Unpin, pressed" says the opposite); the icon follows
+	// `data-pinned`, and the line under the title says the state, so nothing
+	// is in the tooltip alone.
+	pin.setAttribute("data-pinned", String(shown.pinned));
 	if (pin.getAttribute("aria-label") !== shown.pinLabel) {
 		pin.setAttribute("aria-label", shown.pinLabel);
 		pin.title = shown.pinLabel;
@@ -827,6 +1071,41 @@ function showTarget(s: PanelState): void {
 	setAvailable(instead, now >= Math.max(movedUntil, insteadUntil));
 }
 
+/** The sign-in under "Connect your AI app", and "Your browsers" (DEC-233). */
+const account = accountPanel(
+	{
+		card: $("account"),
+		signInBox: $("sign-in-box"),
+		way: $("pairing-account"),
+		wayAll: $("way-all"),
+		wayThis: $("way-this"),
+		code: $("pairing-code"),
+		codeInstead: $("code-instead"),
+		codeInsteadButton: $("code-instead-button"),
+		codeIntro: $("code-intro"),
+		pairingGroup: $("pairing-group"),
+		signInProblem: $("sign-in-problem"),
+		signIn: $("sign-in"),
+		pending: $("sign-in-pending"),
+		signedIn: $("signed-in"),
+		noticeBox: $("account-notice-box"),
+		notice: $("account-notice"),
+		noticeOk: $("account-notice-ok"),
+		problem: $("account-problem"),
+		members: $("members"),
+		membersNote: $("members-note"),
+		off: $("account-off"),
+		signOut: $("sign-out"),
+	},
+	(command) => send(command),
+	{
+		quiet,
+		waitMs: ALLOW_DELAY_MS,
+		pairingShown: () => !$("pairing").hidden,
+		resized: () => checkPositions(),
+	},
+);
+
 /** The "Fill in the code for me" switch under "Connect your AI app" (DEC-203, DEC-210). */
 const fill = fillPanel(
 	{
@@ -853,13 +1132,57 @@ function show(s: PanelState): void {
 	const relayChanged = state?.relay !== s.relay;
 	state = s;
 	if (relayChanged) ($("relay") as HTMLInputElement).value = s.relay;
-	showConnection(s);
-	showCallCount();
-	showFillNotice(s);
-	fill.show(s);
-	showQuestions(s.questions, s.expired);
-	showTab(s);
-	showTarget(s);
+	showing = true;
+	try {
+		showConnection(s);
+		showCallCount();
+		showFillNotice(s);
+		fill.show(s);
+		account.show(s);
+		showQuestions(s.questions, s.expired);
+		showTab(s);
+		showTarget(s);
+	} finally {
+		showing = false;
+	}
+	checkPositions();
+}
+
+/** A state is being drawn: what moved is looked at once it is all drawn. */
+let showing = false;
+/** Where the tool list was: the tab shown, the list's and its head's places. */
+let toolsAt: { tab: number | undefined; at: string } | undefined;
+
+/**
+ * What moved under the pointer, after a state or a change of the panel's
+ * own (an armed button's longer label, a rename's field, "Your browsers"
+ * above the card): the tools' switches wait when their list moved with the
+ * same tab shown (the cards above it change height by themselves: a browser
+ * joined, a notice came), as the pin and "Pin this tab instead" do for
+ * their own places (`showTarget`). A list that came, or the tab's other
+ * list, waits in `showTab`; a switch's own click moves nothing.
+ */
+function checkPositions(): void {
+	if (showing || state === undefined) return;
+	showTarget(state);
+	const list = $("tools");
+	const now =
+		list.children.length === 0
+			? undefined
+			: {
+					tab: shownTab,
+					at: JSON.stringify([list.offsetTop, $("tools-head").offsetTop]),
+				};
+	if (
+		now !== undefined &&
+		toolsAt !== undefined &&
+		now.tab === toolsAt.tab &&
+		now.at !== toolsAt.at
+	) {
+		movedUntil = Date.now() + ALLOW_DELAY_MS;
+		arm();
+	}
+	toolsAt = now;
 }
 
 // --- Controls ---
@@ -875,16 +1198,23 @@ function problem(text: string): void {
 }
 
 /**
- * What a Copy in the pairing box did, for everyone and for screen readers
- * (outside "How do I add it?", which may be closed).
+ * What a Copy in the pairing box did, for screen readers (outside "How do I
+ * add it?", which may be closed). Seen, the button says it ("Copied", in
+ * the width it keeps): a line that came and went would move what is under
+ * it while the pointer is there. Only a refused Copy shows the line.
  */
 let copyStatusTimer: ReturnType<typeof setTimeout> | undefined;
 function copyStatus(message: string): void {
 	const status = $("copy-status");
 	status.textContent = message;
+	// The clipboard refused and the text is selected in place: everyone
+	// needs to know to copy it by hand, so the line shows while it says so
+	// (it follows the user's own click; rare).
+	status.className = message === SELECTED ? "muted small" : "visually-hidden";
 	clearTimeout(copyStatusTimer);
 	copyStatusTimer = setTimeout(() => {
 		status.textContent = "";
+		status.className = "visually-hidden";
 	}, 5000);
 }
 
@@ -914,7 +1244,12 @@ function copy(
 
 function addApp(on: boolean): void {
 	addingApp = on;
-	if (state) showConnection(state);
+	if (!state) return;
+	showConnection(state);
+	// The sign-in's box comes and goes with "Connect your AI app", and its
+	// buttons wait after they came (ES 5).
+	account.show(state);
+	checkPositions();
 }
 
 $("connect").addEventListener("click", () => send({ type: "connect" }));
@@ -949,10 +1284,15 @@ $("add-app").addEventListener("click", () => addApp(true));
 $("pair-done").addEventListener("click", () => addApp(false));
 
 $("disconnect-all").addEventListener("click", () => {
-	if ((state?.grants.length ?? 0) > 0 && !disconnectAllArmed) {
+	if (
+		state !== undefined &&
+		disconnectAllNote(state) !== "" &&
+		!disconnectAllArmed
+	) {
 		disconnectAllArmed = true;
 		$("disconnect-all-note").hidden = false;
 		$("disconnect-all").toggleAttribute("data-armed", true);
+		checkPositions();
 		return;
 	}
 	disconnectAllArmed = false;
@@ -963,6 +1303,9 @@ $("replaced-disconnect-all").addEventListener("click", () =>
 	send({ type: "disconnect-all" }),
 );
 
+// The icon of the two Copy buttons of the page (setup.ts makes its own).
+copyButton($("copy"), "address");
+copyButton($("copy-code"), "code");
 $("copy").addEventListener("click", () =>
 	copy($("copy"), $("address"), state?.address, "address"),
 );
@@ -970,13 +1313,29 @@ $("copy-code").addEventListener("click", () =>
 	copy($("copy-code"), $("code"), state?.code, "code"),
 );
 
+$("allow-site").addEventListener("click", (event) => {
+	const button = $("allow-site") as HTMLInputElement;
+	const tab = state?.tab;
+	const view = allowSiteView(tab);
+	if (
+		isUnavailable(button) ||
+		toolsQuiet() ||
+		!view.shown ||
+		tab?.origin === undefined
+	) {
+		event.preventDefault();
+		return;
+	}
+	send({ type: "set-allowed-site", origin: tab.origin, on: !view.checked });
+});
+
 $("allow-tools").addEventListener("click", (event) => {
 	const button = $("allow-tools") as HTMLInputElement;
 	const tab = state?.tab;
 	const view = allowAllView(tab);
 	if (
 		isUnavailable(button) ||
-		quiet() ||
+		toolsQuiet() ||
 		!view.shown ||
 		tab?.origin === undefined
 	) {

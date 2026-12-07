@@ -6,7 +6,7 @@
  * this code decided (iteration 50).
  */
 
-import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
 	type ModelContextTool,
 	TabMcp,
@@ -17,11 +17,13 @@ import type { ExtensionState, PageTool, PageTools } from "../src/messages.ts";
 import type { PanelState } from "../src/protocol.ts";
 import { APP_ID } from "../src/protocol.ts";
 import type { AllowedTools } from "../src/worker/allowed.ts";
-import { Connection } from "../src/worker/connection.ts";
+import { Connection, clearNotifications } from "../src/worker/connection.ts";
 import { FillSetting } from "../src/worker/fill.ts";
 import { memoryKv } from "../src/worker/kv.ts";
 import { ARGS_CUT_NOTE } from "../src/worker/questions.ts";
 import { CachedSecretStorage } from "../src/worker/secret.ts";
+import { NO_LONGER_SIGNED_IN, SignIn } from "../src/worker/signin.ts";
+import { PINNED_ELSEWHERE } from "../src/worker/targets.ts";
 
 const ID = "abcdefghijklmnopabcdefghijklmnop";
 const SITE = "https://shop.example";
@@ -65,6 +67,16 @@ interface Fake {
 	noWebmcp?: boolean;
 	/** The content script id the tab shows when probed ("doc-1", the page read, by default). */
 	shownDocument?: string;
+	/** The tabs `tabs.create` opened (a sign-in's, DEC-233): their URLs and ids. */
+	created?: { url: string; id: number; active?: boolean; windowId?: number }[];
+	/** A tab `tabs.create` opened: what its page does (the relay sending it back). */
+	onCreated?: (tabId: number, url: string) => void;
+	/** What `sidePanel.open` was asked to open. */
+	panelOpens?: unknown[];
+	/** The notifications cleared, by id. */
+	cleared?: string[];
+	/** The notifications there at the start (`getAll`). */
+	shown?: string[];
 }
 
 /**
@@ -99,8 +111,10 @@ function fakeChrome(fake: Fake) {
 			id: ID,
 			getURL: (path: string) => `chrome-extension://${ID}/${path}`,
 			getManifest: () => ({ version: "1.0.0" }),
+			getPlatformInfo: async () => ({ os: "mac" }),
 		},
 		windows: {
+			WINDOW_ID_NONE: -1,
 			getLastFocused: async () => ({ id: 1, focused: fake.focused }),
 			get: async (id: number) => ({
 				id,
@@ -113,6 +127,18 @@ function fakeChrome(fake: Fake) {
 				const all = [tab, ...(fake.moreTabs ?? [])];
 				const front = all.find((t) => t.id === fake.front);
 				return query?.active && front !== undefined ? [front] : all;
+			},
+			create: async (options: {
+				url: string;
+				active?: boolean;
+				windowId?: number;
+			}) => {
+				fake.created ??= [];
+				const id = 200 + fake.created.length;
+				fake.created.push({ ...options, id });
+				// Its page later: the relay and the provider first.
+				setTimeout(() => fake.onCreated?.(id, options.url), 1);
+				return { id, windowId: options.windowId ?? 1 };
 			},
 			get: async (id: number) => {
 				if (fake.closed?.has(id)) throw new Error(`No tab with id: ${id}.`);
@@ -193,7 +219,8 @@ function fakeChrome(fake: Fake) {
 			},
 		},
 		sidePanel: {
-			open: async () => {
+			open: async (options: unknown) => {
+				fake.panelOpens = [...(fake.panelOpens ?? []), options];
 				throw new Error(
 					"sidePanel.open() may only be called in response to a user gesture.",
 				);
@@ -205,8 +232,12 @@ function fakeChrome(fake: Fake) {
 				fake.notificationOptions.push(options);
 				return id;
 			},
-			clear: async () => true,
-			getAll: async () => ({}),
+			clear: async (id: string) => {
+				fake.cleared = [...(fake.cleared ?? []), id];
+				return true;
+			},
+			getAll: async () =>
+				Object.fromEntries((fake.shown ?? []).map((id) => [id, true])),
 		},
 	};
 	const namespaces = new Map<string, object>(
@@ -296,7 +327,10 @@ async function until(
 
 /**
  * A WebSocket that never reaches a relay (no network from unit tests): the
- * library's connect makes one, its disconnect closes it.
+ * library's connect makes one, its disconnect closes it. With `relay` set
+ * it opens and is the relay itself: it answers `hello` with a session (its
+ * `signIn`, if given), records what the tab sends, and delivers what a test
+ * gives it (DEC-233).
  */
 class FakeSocket extends EventTarget {
 	static readonly CONNECTING = 0;
@@ -304,12 +338,61 @@ class FakeSocket extends EventTarget {
 	static readonly CLOSING = 2;
 	static readonly CLOSED = 3;
 	static made: string[] = [];
+	/** Answer as a relay; `signIn` goes into the session. */
+	static relay: { signIn?: unknown } | undefined;
+	static last: FakeSocket | undefined;
 	readyState = FakeSocket.CONNECTING;
+	protocol = "";
+	readonly sent: Record<string, unknown>[] = [];
 	constructor(readonly url: string) {
 		super();
 		FakeSocket.made.push(url);
+		FakeSocket.last = this;
+		if (FakeSocket.relay !== undefined)
+			queueMicrotask(() => {
+				this.readyState = FakeSocket.OPEN;
+				this.protocol = "tab-mcp.v1";
+				this.dispatchEvent(new Event("open"));
+			});
 	}
-	send(): void {}
+	send(data: string): void {
+		const relay = FakeSocket.relay;
+		if (relay === undefined) return;
+		const message = JSON.parse(data) as Record<string, unknown>;
+		this.sent.push(message);
+		if (message["type"] === "hello")
+			this.deliver({
+				type: "session",
+				sessionId: "s_1",
+				address: `${RELAY}/s/tab-mcp-extension/mcp`,
+				origin: `chrome-extension://${ID}`,
+				pairing: "code",
+				expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+				limits: {
+					maxMessageBytes: 1_048_576,
+					maxBodyBytes: 1_048_576,
+					requestTimeoutMs: 300_000,
+					idleTimeoutMs: 3_600_000,
+					heartbeatMs: 60_000,
+					keepAliveMs: 20_000,
+					maxConcurrentRequests: 8,
+				},
+				grants: [],
+				...(relay.signIn === undefined ? {} : { signIn: relay.signIn }),
+			});
+	}
+	/** A message of the relay's. */
+	deliver(message: Record<string, unknown>): void {
+		queueMicrotask(() =>
+			this.dispatchEvent(
+				new MessageEvent("message", { data: JSON.stringify(message) }),
+			),
+		);
+	}
+	/** What the tab sent of `type`. */
+	of(type: string): Record<string, unknown>[] {
+		return this.sent.filter((m) => m["type"] === type);
+	}
 	close(code = 1000, reason = ""): void {
 		if (this.readyState === FakeSocket.CLOSED) return;
 		this.readyState = FakeSocket.CLOSED;
@@ -368,6 +451,10 @@ async function connection(
 		fill?: boolean;
 		/** The AI apps' hosts filled in for without a question (DEC-213). */
 		alwaysHosts?: string[];
+		/** More entries of the worker's IndexedDB (the sign-in's, DEC-233). */
+		stored?: Record<string, unknown>;
+		/** Notifications there when the worker starts. */
+		shown?: string[];
 	} = {},
 ) {
 	const fake: Fake = {
@@ -378,10 +465,12 @@ async function connection(
 		notificationOptions: [],
 		pageCalls: [],
 		session: new Map(),
+		...(options.shown ? { shown: options.shown } : {}),
 	};
 	g.chrome = fakeChrome(fake);
 	// Stored, as start() loads them.
 	const kv = memoryKv({
+		...options.stored,
 		relay: RELAY,
 		...(options.allowed ? { allowedTools: options.allowed } : {}),
 		...(options.fill ? { fillCodeFor: RELAY } : {}),
@@ -407,6 +496,7 @@ async function connection(
 		options.aiOn ?? false,
 		[],
 		await FillSetting.load(kv, async () => true),
+		await SignIn.stored(kv),
 	);
 	return { c, kv, fake };
 }
@@ -507,7 +597,83 @@ describe("Always allow all from the panel (set-allowed-all)", () => {
 	});
 });
 
-describe("Recent calls in the worker (DEC-226)", () => {
+describe("Always allow all tools on a site, from the panel (set-allowed-site, DEC-237)", () => {
+	test("on: every tool of the site runs without asking, the panel is told; off: they ask as before", async () => {
+		const { c, kv } = await connection({
+			tools: [pageTool("place_order", false), pageTool("pay", false)],
+			allowed: { [SITE]: ["pay"] },
+		});
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		receive({ type: "hello", windowId: 1 });
+		await until(
+			() => panel.state()?.tab?.tools.length === 2,
+			"the tab's tools in the panel",
+		);
+		expect(panel.state()?.tab?.siteAllowed).toBeUndefined();
+		// Not for a site whose tools the panel does not list now.
+		receive({ type: "set-allowed-site", origin: OTHER, on: true });
+		receive({ type: "set-allowed-site", origin: SITE, on: true });
+		await until(
+			() => panel.state()?.tab?.siteAllowed === true,
+			"the site allowed in the panel's state",
+		);
+		expect(kv.data.get("allowedSites")).toEqual([SITE]);
+		// A tool nobody allowed by name runs, and nothing asks.
+		await callTool("page_place_order");
+		expect(panel.state()?.questions.length).toBe(0);
+		// The tools' own switches are as they were.
+		expect(await allowedOn(kv, SITE)).toEqual(["pay"]);
+		expect(panel.state()?.tab?.tools.map((t) => [t.name, t.allowed])).toEqual([
+			["place_order", false],
+			["pay", true],
+		]);
+		// Off: the one allowed by name still runs, the other asks again.
+		receive({ type: "set-allowed-site", origin: SITE, on: false });
+		await until(
+			() => panel.state()?.tab?.siteAllowed === undefined,
+			"the site no longer allowed",
+		);
+		expect(kv.data.get("allowedSites")).toEqual([]);
+		await callTool("page_pay");
+		const ordered = callTool("page_place_order");
+		await until(() => panel.state()?.questions.length === 1, "it asks");
+		receive({
+			type: "answer",
+			id: panel.state()?.questions[0]?.id ?? "",
+			answer: "deny",
+		});
+		await expect(ordered).rejects.toThrow("did not allow");
+	});
+
+	test("it is for the page's tools alone: going to another site still asks", async () => {
+		const { c } = await connection({
+			tools: [pageTool("place_order", false)],
+		});
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		receive({ type: "hello", windowId: 1 });
+		await until(
+			() => panel.state()?.tab?.tools.length === 1,
+			"the tab's tools in the panel",
+		);
+		receive({ type: "set-allowed-site", origin: SITE, on: true });
+		await until(
+			() => panel.state()?.tab?.siteAllowed === true,
+			"the site allowed",
+		);
+		const gone = callTool("navigate", { url: `${OTHER}/sale` });
+		await until(() => panel.state()?.questions.length === 1, "it asks");
+		receive({
+			type: "answer",
+			id: panel.state()?.questions[0]?.id ?? "",
+			answer: "deny",
+		});
+		await expect(gone).rejects.toThrow();
+	});
+});
+
+describe("Recent activity in the worker (DEC-226)", () => {
 	let lastId = 1000;
 	/**
 	 * A call as the library makes it for an AI app: `toolcall`, the tool the
@@ -647,6 +813,75 @@ describe("the panel's commands", () => {
 		expect(await allowedOn(kv, SITE)).toEqual(["a", "b"]);
 		// The connect did set out for the relay (any socket a fake: no network).
 		expect(connected.mock.calls.length - connects).toBe(1);
+	});
+});
+
+describe("a tool's details for a panel", () => {
+	test("the panel that asks gets the page's description and the input's fields of a tool of the tab shown; none for another tab or name", async () => {
+		const { c } = await connection({
+			tools: [
+				{
+					name: "search_docs",
+					description: "Search the documentation.",
+					inputSchema: {
+						type: "object",
+						properties: {
+							limit: { type: "integer" },
+							query: { type: "string", description: "What to search for." },
+						},
+						required: ["query"],
+					},
+					annotations: { readOnlyHint: true },
+				} as unknown as PageTool,
+			],
+		});
+		const panel = fakePanel();
+		const other = fakePanel();
+		const receive = c.addPanel(panel.port);
+		c.addPanel(other.port);
+		await until(
+			() => panel.state()?.tab?.tools.length === 1,
+			"the tab's tool in the panel",
+		);
+		const tabId = panel.state()?.tab?.tabId ?? -1;
+		const details = (posted: unknown[]) =>
+			posted.filter((m) => (m as { type?: string }).type === "tool-details");
+		receive({ type: "tool-details", tabId, name: "search_docs" });
+		await until(() => details(panel.posted).length === 1, "the details");
+		expect(details(panel.posted)[0]).toEqual({
+			type: "tool-details",
+			tabId,
+			name: "search_docs",
+			details: {
+				// Without "From <origin>: ", which the AI app's listing has.
+				description: "Search the documentation.",
+				input: [
+					{
+						name: "query",
+						type: "text",
+						required: true,
+						description: "What to search for.",
+					},
+					{
+						name: "limit",
+						type: "whole number",
+						required: false,
+						description: "",
+					},
+				],
+			},
+		});
+		// A tool the page does not have, and a tab the worker did not read:
+		// an answer without details, so the panel stops waiting.
+		receive({ type: "tool-details", tabId, name: "gone" });
+		receive({ type: "tool-details", tabId: tabId + 100, name: "search_docs" });
+		await until(() => details(panel.posted).length === 3, "the answers");
+		expect(details(panel.posted).slice(1)).toEqual([
+			{ type: "tool-details", tabId, name: "gone" },
+			{ type: "tool-details", tabId: tabId + 100, name: "search_docs" },
+		]);
+		// Only the panel that asked.
+		expect(details(other.posted)).toEqual([]);
 	});
 });
 
@@ -896,6 +1131,714 @@ test("the extension's own library mirrors nothing into WebMCP, even with a docum
 	} finally {
 		Object.assign(w, saved);
 	}
+});
+
+describe("signed in at the relay, and the group (DEC-233)", () => {
+	const SELF = "m_self000000000000";
+	const OTHER_MEMBER = "m_other00000000000";
+	const PROVIDERS = [
+		{ id: "google", name: "Google" },
+		{ id: "microsoft", name: "Microsoft" },
+	];
+	const ACCOUNT = {
+		provider: "google",
+		providerName: "Google",
+		displayName: "ada@example.com",
+	};
+	afterEach(() => {
+		FakeSocket.relay = undefined;
+	});
+
+	/** The group message as the relay sends it. */
+	const group = (more: Record<string, unknown> = {}) => ({
+		type: "group",
+		provider: "microsoft",
+		self: SELF,
+		expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+		maxMembers: 16,
+		members: [{ id: SELF, label: "Chrome on macOS", online: true }],
+		grants: [],
+		...more,
+	});
+
+	/** A connection, connected to the fake relay with `signIn` in its session. */
+	async function signedIn(
+		signIn: unknown,
+		options: Parameters<typeof connection>[0] = {},
+	) {
+		FakeSocket.relay = { signIn };
+		const made = await connection(options);
+		const panel = fakePanel();
+		const receive = made.c.addPanel(panel.port);
+		receive({ type: "connect" });
+		await until(
+			() =>
+				panel.state()?.status === "waiting" || panel.state()?.status === "on",
+			"connected",
+		);
+		const socket = FakeSocket.last;
+		if (socket === undefined) throw new Error("no socket");
+		const stop = async () => {
+			receive({ type: "stop" });
+			await until(() => panel.state()?.status === "off", "off");
+		};
+		return { ...made, panel, receive, socket, stop };
+	}
+
+	test("hello names signin.v1; a relay that offers no sign-in shows nothing new, and the pin stays the browser's own", async () => {
+		const { c, panel, receive, socket, fake, stop } = await signedIn(
+			undefined,
+			{
+				tools: [pageTool("look", true)],
+			},
+		);
+		expect(socket.of("hello")[0]?.["capabilities"]).toEqual(["signin.v1"]);
+		expect(panel.state()?.signIn).toBeUndefined();
+		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
+		receive({ type: "pin", tabId: 1 });
+		await until(() => panel.state()?.target?.pinned?.tabId === 1, "pinned");
+		expect(fake.session.get("pinnedTab")).toBe(1);
+		expect(panel.state()?.target?.browser).toBeUndefined();
+		expect(socket.of("group.pin")).toEqual([]);
+		receive({ type: "unpin" });
+		await until(() => panel.state()?.target?.pinned === undefined, "unpinned");
+		expect(socket.of("group.unpin")).toEqual([]);
+		c.windowFocused(1);
+		await Bun.sleep(10);
+		expect(socket.of("focus")).toEqual([]);
+		await stop();
+	});
+
+	test("Sign in: the relay's URL in a tab, the code from the extension's page back over the socket; signed in with its kind, kept only in the extension; the tab closes", async () => {
+		const { c, panel, receive, socket, kv, fake, stop } = await signedIn({
+			providers: PROVIDERS,
+		});
+		expect(panel.state()?.signIn).toMatchObject({
+			providers: PROVIDERS,
+			connected: true,
+		});
+		// The relay sends the tab back to the extension's page.
+		const pages: Promise<unknown>[] = [];
+		fake.onCreated = (id) =>
+			void pages.push(c.signInPage(id, "?signin=completion-code"));
+		receive({ type: "sign-in", provider: "microsoft" });
+		await until(() => socket.of("signin.start").length === 1, "the start");
+		expect(socket.of("signin.start")[0]).toEqual({
+			type: "signin.start",
+			provider: "microsoft",
+			redirectUrl: `chrome-extension://${ID}/signin.html`,
+			label: "Chrome on macOS",
+		});
+		expect(panel.state()?.signIn?.pending).toBe("Microsoft");
+		// Not the relay's own address: never opened.
+		socket.deliver({
+			type: "signin.url",
+			provider: "microsoft",
+			url: "https://evil.example/signin?flow=x",
+			expiresAt: "",
+		});
+		await until(
+			() => panel.state()?.signIn?.problem !== undefined,
+			"the refusal",
+		);
+		expect(fake.created ?? []).toEqual([]);
+		receive({ type: "sign-in", provider: "microsoft" });
+		await until(() => socket.of("signin.start").length === 2, "again");
+		socket.deliver({
+			type: "signin.url",
+			provider: "microsoft",
+			url: `${RELAY}/signin?flow=abc`,
+			expiresAt: "",
+		});
+		await until(() => socket.of("signin.complete").length === 1, "complete");
+		// A normal tab in front, in the window the user is in.
+		expect(fake.created).toEqual([
+			{ url: `${RELAY}/signin?flow=abc`, active: true, windowId: 1, id: 200 },
+		]);
+		expect(socket.of("signin.complete")[0]).toEqual({
+			type: "signin.complete",
+			code: "completion-code",
+		});
+		socket.deliver({
+			type: "signin.done",
+			provider: "microsoft",
+			displayName: "ada@example.ch",
+			kind: "work",
+			member: SELF,
+		});
+		socket.deliver(group());
+		await until(
+			() => panel.state()?.signIn?.members !== undefined,
+			"the group",
+		);
+		expect(panel.state()?.signIn).toMatchObject({
+			providers: [],
+			account: {
+				providerName: "Microsoft",
+				displayName: "ada@example.ch",
+				kind: "work",
+			},
+			members: [
+				{ id: SELF, label: "Chrome on macOS", online: true, self: true },
+			],
+		});
+		expect(panel.state()?.signIn?.pending).toBeUndefined();
+		// The page said so, its tab closed, and the tab the user was in is in front.
+		expect(await pages[0]).toEqual({
+			ok: true,
+			text: "Signed in. You can close this tab.",
+		});
+		await until(
+			() => fake.calls.some((x) => x.startsWith("windows.update")),
+			"back",
+		);
+		expect(
+			fake.calls.filter((x) => /^(tabs|windows)\.(remove|update)/.test(x)),
+		).toEqual([
+			"tabs.remove [200]",
+			'tabs.update [1,{"active":true}]',
+			'windows.update [1,{"focused":true}]',
+		]);
+		expect(kv.data.get("signInAccount")).toEqual({
+			provider: "microsoft",
+			providerName: "Microsoft",
+			displayName: "ada@example.ch",
+			kind: "work",
+		});
+		// The name goes nowhere but the panel: not to the relay, not to pages.
+		expect(JSON.stringify(socket.sent)).not.toContain("ada@example.ch");
+		await stop();
+	});
+
+	test("a sign-in that comes back without a code: the reason in the panel's words; a Microsoft admin approval as such; its tab closed", async () => {
+		const { c, panel, receive, socket, fake, stop } = await signedIn({
+			providers: PROVIDERS,
+		});
+		const back = async (search: string, provider = "microsoft") => {
+			fake.onCreated = (id) => void c.signInPage(id, search);
+			const starts = socket.of("signin.start").length;
+			receive({ type: "sign-in", provider });
+			await until(() => socket.of("signin.start").length > starts, "start");
+			socket.deliver({
+				type: "signin.url",
+				provider,
+				url: `${RELAY}/signin?flow=f`,
+				expiresAt: "",
+			});
+			await until(
+				() =>
+					panel.state()?.signIn?.pending === undefined &&
+					panel.state()?.signIn?.problem !== undefined,
+				"the problem",
+			);
+			return panel.state()?.signIn?.problem;
+		};
+		expect(await back("?signin_error=provider_error")).toBe(
+			"Microsoft did not sign you in: the sign-in was cancelled or refused. With a work or school account, your organisation's administrator may have to approve the app “tab-mcp relay” first.",
+		);
+		expect(
+			await back(
+				"?signin_error=provider_error&error_description=AADSTS90094%3A+Admin+consent+is+required",
+			),
+		).toBe(
+			"Your organisation's administrator has to approve the app “tab-mcp relay” first.",
+		);
+		expect(await back("?signin_error=admin_approval")).toBe(
+			"Your organisation's administrator has to approve the app “tab-mcp relay” first.",
+		);
+		expect(await back("?signin_error=provider_error", "google")).toBe(
+			"Google did not sign you in: the sign-in was cancelled or refused.",
+		);
+		expect(await back("?signin_error=cancelled")).toBe(
+			"The sign-in was cancelled.",
+		);
+		// The user closes the tab before the relay sent it back.
+		fake.onCreated = (id) => c.tabClosed(id);
+		receive({ type: "sign-in", provider: "google" });
+		await until(() => socket.of("signin.start").length === 6, "start");
+		socket.deliver({
+			type: "signin.url",
+			provider: "google",
+			url: `${RELAY}/signin?flow=g`,
+			expiresAt: "",
+		});
+		await until(
+			() =>
+				panel.state()?.signIn?.problem ===
+				"The sign-in tab was closed before the sign-in finished.",
+			"closed",
+		);
+		// The relay's own refusal, in the panel's words.
+		receive({ type: "sign-in", provider: "google" });
+		await until(() => socket.of("signin.start").length === 7, "start");
+		socket.deliver({
+			type: "signin.failed",
+			provider: "google",
+			reason: "group_full",
+			message: "the account has 16 browsers",
+		});
+		await until(
+			() =>
+				panel.state()?.signIn?.problem?.startsWith("Your account has") === true,
+			"group full",
+		);
+		expect(socket.of("signin.complete")).toEqual([]);
+		await stop();
+	});
+
+	test("signed in, the pin is the group's: Pin sends group.pin, Pinned group.unpin; a pin in another browser runs nothing here, shows no tab of this one, and Pin this tab instead takes it back", async () => {
+		const { c, panel, receive, socket, fake, stop } = await signedIn(
+			{ providers: PROVIDERS, member: SELF },
+			{ tools: [pageTool("look", true)] },
+		);
+		const members = [
+			{ id: SELF, label: "Chrome on macOS", online: true },
+			{ id: OTHER_MEMBER, label: "work Chrome", online: true },
+		];
+		socket.deliver(group({ members, focus: OTHER_MEMBER }));
+		await until(
+			() => panel.state()?.target?.browser?.label === "work Chrome",
+			"the focus shown",
+		);
+		expect(panel.state()?.target).toEqual({
+			browser: { label: "work Chrome", self: false },
+		});
+		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
+		receive({ type: "pin", tabId: 1 });
+		await until(() => socket.of("group.pin").length === 1, "group.pin");
+		expect(socket.of("group.pin")[0]).toEqual({ type: "group.pin", tab: "1" });
+		// The browser's own pin is left as it was.
+		expect(fake.session.get("pinnedTab")).toBeUndefined();
+		// No call pins by itself any more.
+		socket.deliver(group({ members, pin: { member: SELF, tab: "1" } }));
+		await until(
+			() => panel.state()?.target?.pinned?.tabId === 1,
+			"pinned here",
+		);
+		expect(panel.state()?.target?.browser).toEqual({
+			label: "Chrome on macOS",
+			self: true,
+		});
+		// Another browser pins one of its tabs.
+		socket.deliver(
+			group({ members, pin: { member: OTHER_MEMBER, tab: "77" } }),
+		);
+		await until(() => panel.state()?.target?.elsewhere === true, "elsewhere");
+		expect(panel.state()?.target).toEqual({
+			elsewhere: true,
+			front: { tabId: 1, name: new URL(SITE).host, canPin: true },
+			browser: { label: "work Chrome", self: false },
+		});
+		// No tab of this browser: no tools, no switches.
+		expect(panel.state()?.tab).toEqual({
+			title: "A tab in work Chrome",
+			host: "",
+			access: "",
+			tools: [],
+			canAllow: false,
+		});
+		await expect(callTool("page_info")).rejects.toThrow(
+			"The pinned tab is in another of the user's browsers",
+		);
+		// A call that names its tab still runs here.
+		expect(await callTool("page_info", { tab: "1" })).toMatchObject({
+			title: "Shop",
+		});
+		// "Unpin" there unpins for the whole group.
+		receive({ type: "unpin" });
+		await until(() => socket.of("group.unpin").length === 1, "group.unpin");
+		expect(socket.of("group.unpin")[0]).toEqual({ type: "group.unpin" });
+		// "Pin this tab instead" moves the group's pin here.
+		socket.deliver(
+			group({ members, pin: { member: OTHER_MEMBER, tab: "77" } }),
+		);
+		await until(() => panel.state()?.target?.elsewhere === true, "elsewhere");
+		receive({ type: "pin", tabId: 1 });
+		await until(() => socket.of("group.pin").length === 2, "instead");
+		expect(socket.of("group.pin")[1]).toEqual({ type: "group.pin", tab: "1" });
+		void c;
+		await stop();
+	});
+
+	test("focus: only while nothing is pinned, once after connecting if a window has it, as one gains it and as the pin goes; never while a tab is pinned", async () => {
+		const { c, socket, stop } = await signedIn({
+			providers: PROVIDERS,
+			member: SELF,
+		});
+		socket.deliver(group());
+		await until(() => socket.of("focus").length === 1, "the first focus");
+		expect(socket.of("focus")[0]).toEqual({ type: "focus" });
+		c.windowFocused(1);
+		expect(socket.of("focus").length).toBe(2);
+		// The browser lost the focus: nothing to say.
+		c.windowFocused(-1);
+		expect(socket.of("focus").length).toBe(2);
+		socket.deliver(group({ pin: { member: OTHER_MEMBER, tab: "77" } }));
+		await Bun.sleep(20);
+		c.windowFocused(1);
+		expect(socket.of("focus").length).toBe(2);
+		// The pin goes (another browser unpinned): this window has the focus.
+		socket.deliver(group());
+		await until(() => socket.of("focus").length === 3, "focus after unpin");
+		await stop();
+	});
+
+	test("the group's AI apps: listed, connected (the status, the pages), each with Disconnect; a browser that joined is announced, the ones there at the sign-in are not", async () => {
+		const { c, panel, receive, socket, fake, stop } = await signedIn({
+			providers: PROVIDERS,
+			member: SELF,
+		});
+		const grant = {
+			grantId: "g_group",
+			client: { id: "https://claude.ai/x", name: "Claude", host: "claude.ai" },
+			createdAt: "2026-11-26T10:00:00.000Z",
+		};
+		socket.deliver(
+			group({
+				grants: [grant],
+				members: [
+					{ id: SELF, label: "Chrome on macOS", online: true },
+					{ id: OTHER_MEMBER, label: "work Chrome", online: false },
+				],
+			}),
+		);
+		await until(
+			() => panel.state()?.status === "on",
+			"on with the group's AI app",
+		);
+		expect(panel.state()?.signIn?.grants).toEqual([
+			{ grantId: "g_group", name: "Claude", host: "claude.ai" },
+		]);
+		expect(c.handshakeState().apps).toEqual([
+			{ name: "Claude", host: "claude.ai" },
+		]);
+		// The members of the first group are not news.
+		expect(panel.state()?.signIn?.notice).toBeUndefined();
+		expect(fake.notifications.some((id) => id.startsWith("joined:"))).toBe(
+			false,
+		);
+		receive({ type: "revoke-group-grant", grantId: "g_group" });
+		receive({ type: "revoke-group-grant", grantId: "g_unknown" });
+		await until(() => socket.of("group.grant.revoke").length === 1, "revoke");
+		await Bun.sleep(10);
+		expect(socket.of("group.grant.revoke")).toEqual([
+			{ type: "group.grant.revoke", grantId: "g_group" },
+		]);
+		socket.deliver(
+			group({
+				members: [
+					{ id: SELF, label: "Chrome on macOS", online: true },
+					{ id: OTHER_MEMBER, label: "work Chrome", online: false },
+					{ id: "m_new0000000000000", label: "Firefox on Linux", online: true },
+				],
+			}),
+		);
+		await until(
+			() => panel.state()?.signIn?.notice !== undefined,
+			"the join notice",
+		);
+		expect(panel.state()?.signIn?.notice).toBe(
+			"“Firefox on Linux” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
+		);
+		expect(
+			fake.notifications.filter((id) => id.startsWith("joined:")).length,
+		).toBe(1);
+		const shown = fake.notificationOptions.at(-1);
+		expect(shown?.["message"]).toContain(
+			"“Firefox on Linux” is now one of your browsers.",
+		);
+		receive({ type: "dismiss-sign-in-notice" });
+		await until(() => panel.state()?.signIn?.notice === undefined, "dismissed");
+		// Rename and remove go to the relay; removing itself is signing out.
+		receive({ type: "rename-member", member: OTHER_MEMBER, label: "  work  " });
+		receive({ type: "remove-member", member: "m_new0000000000000" });
+		receive({ type: "remove-member", member: SELF });
+		await until(() => socket.of("signin.out").length === 1, "sign-out");
+		expect(socket.of("member.rename")).toEqual([
+			{ type: "member.rename", member: OTHER_MEMBER, label: "work" },
+		]);
+		expect(socket.of("member.remove")).toEqual([
+			{ type: "member.remove", member: "m_new0000000000000" },
+		]);
+		await stop();
+	});
+
+	test("Sign out: the relay ends it; what was kept goes, the buttons are back, and the pin is the browser's own again", async () => {
+		const { panel, receive, socket, kv, stop } = await signedIn(
+			{ providers: PROVIDERS, member: SELF },
+			{ stored: { signInAccount: ACCOUNT } },
+		);
+		socket.deliver(group({ pin: { member: OTHER_MEMBER, tab: "77" } }));
+		await until(() => panel.state()?.target?.elsewhere === true, "the group's");
+		receive({ type: "sign-out" });
+		await until(() => socket.of("signin.out").length === 1, "signin.out");
+		socket.deliver({ type: "signin.ended", reason: "signed_out" });
+		await until(
+			() => (panel.state()?.signIn?.providers.length ?? 0) === 2,
+			"the buttons",
+		);
+		expect(kv.data.get("signInAccount")).toBeUndefined();
+		expect(kv.data.get("signInKnown")).toBeUndefined();
+		expect(panel.state()?.signIn?.members).toBeUndefined();
+		await until(
+			() =>
+				panel.state()?.target !== undefined &&
+				panel.state()?.target?.elsewhere === undefined,
+			"its own",
+		);
+		// Removed by another browser: said so.
+		socket.deliver({ type: "signin.ended", reason: "removed" });
+		await until(
+			() =>
+				panel.state()?.signIn?.notice?.includes("removed this one") === true,
+			"removed",
+		);
+		await stop();
+	});
+
+	test("review 4: a session that could not read this browser's sign-in (unknown) keeps it, unused and not shown; one without a member forgets it and says so; a relay without sign-in forgets it; a refusal of a group message is the sign-in's line", async () => {
+		const first = await signedIn(
+			{ providers: PROVIDERS, unknown: true },
+			{ stored: { signInAccount: ACCOUNT } },
+		);
+		await until(
+			() => first.panel.state()?.signIn?.providers.length === 2,
+			"the buttons",
+		);
+		expect(first.kv.data.get("signInAccount")).toEqual(ACCOUNT);
+		expect(first.panel.state()?.signIn?.account).toBeUndefined();
+		expect(first.panel.state()?.signIn?.members).toBeUndefined();
+		first.socket.deliver({
+			type: "error",
+			code: "unknown_id",
+			message: "not signed in",
+			for: "group.unpin",
+		});
+		await until(
+			() => first.panel.state()?.signIn?.problem !== undefined,
+			"the sign-in's problem",
+		);
+		expect(first.panel.state()?.problem).toBeUndefined();
+		await first.stop();
+		// Removed by another browser while this one was off (or 90 days
+		// passed): no signin.ended comes, the session names no member.
+		const gone = await signedIn(
+			{ providers: PROVIDERS },
+			{
+				stored: {
+					signInAccount: ACCOUNT,
+					signInKnown: { self: SELF, members: [SELF] },
+				},
+			},
+		);
+		await until(() => !gone.kv.data.has("signInAccount"), "forgotten");
+		expect(gone.kv.data.has("signInKnown")).toBe(false);
+		await until(
+			() => gone.panel.state()?.signIn?.notice === NO_LONGER_SIGNED_IN,
+			"said so",
+		);
+		expect(gone.panel.state()?.signIn?.account).toBeUndefined();
+		await gone.stop();
+		// The same browser at a relay that offers no sign-in.
+		const second = await signedIn(undefined, {
+			stored: { signInAccount: ACCOUNT },
+		});
+		await until(() => !second.kv.data.has("signInAccount"), "forgotten");
+		expect(second.panel.state()?.signIn).toBeUndefined();
+		await second.stop();
+	});
+
+	test("review 1: after a worker restart, a call that comes before the session's group waits for it and goes where it says, never to the tab in front", async () => {
+		FakeSocket.relay = { signIn: { providers: PROVIDERS, member: SELF } };
+		const { c } = await connection({
+			tools: [pageTool("look", true)],
+			stored: { signInAccount: ACCOUNT },
+		});
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		// Read before the session: what a new worker knows, the default.
+		await until(() => panel.state()?.target !== undefined, "the setting read");
+		expect(panel.state()?.target?.pinned).toBeUndefined();
+		receive({ type: "connect" });
+		await until(
+			() => panel.state()?.status === "waiting",
+			"connected, no group yet",
+		);
+		const socket = FakeSocket.last;
+		if (socket === undefined) throw new Error("no socket");
+		let settled = false;
+		const call = callTool("page_info").finally(() => {
+			settled = true;
+		});
+		await Bun.sleep(50);
+		expect(settled).toBe(false);
+		socket.deliver(
+			group({
+				members: [
+					{ id: SELF, label: "Chrome on macOS", online: true },
+					{ id: OTHER_MEMBER, label: "work Chrome", online: true },
+				],
+				pin: { member: OTHER_MEMBER, tab: "77" },
+			}),
+		);
+		await expect(call).rejects.toThrow(PINNED_ELSEWHERE);
+		receive({ type: "stop" });
+		await until(() => panel.state()?.status === "off", "off");
+	});
+
+	test("review 3: one signin.url per start; a malformed one or another provider's ends the sign-in with a reason", async () => {
+		const { c, panel, receive, socket, fake, stop } = await signedIn({
+			providers: PROVIDERS,
+		});
+		fake.onCreated = (id) => void c.signInPage(id, "?signin=code-1");
+		const start = async (n: number) => {
+			receive({ type: "sign-in", provider: "google" });
+			await until(() => socket.of("signin.start").length === n, "start");
+		};
+		const unusable = "The sign-in could not be started. Try again.";
+		await start(1);
+		socket.deliver({
+			type: "signin.url",
+			provider: "github",
+			url: `${RELAY}/signin?flow=a`,
+		});
+		await until(() => panel.state()?.signIn?.problem === unusable, "mismatch");
+		expect(panel.state()?.signIn?.pending).toBeUndefined();
+		await start(2);
+		socket.deliver({ type: "signin.url", provider: "google", url: "::nope" });
+		await until(() => panel.state()?.signIn?.problem === unusable, "malformed");
+		await start(3);
+		for (const flow of ["b", "c"])
+			socket.deliver({
+				type: "signin.url",
+				provider: "google",
+				url: `${RELAY}/signin?flow=${flow}`,
+			});
+		await until(() => socket.of("signin.complete").length === 1, "complete");
+		await Bun.sleep(20);
+		expect(fake.created?.map((t) => t.url)).toEqual([`${RELAY}/signin?flow=b`]);
+		expect(socket.of("signin.complete").length).toBe(1);
+		await stop();
+	});
+
+	test("review 5: with the pin in another browser, the panel lists no tools of this one and offers its tab in front instead", async () => {
+		const { panel, socket, stop } = await signedIn(
+			{ providers: PROVIDERS, member: SELF },
+			{ tools: [pageTool("look", true), pageTool("buy", false)] },
+		);
+		socket.deliver(
+			group({
+				members: [
+					{ id: SELF, label: "Chrome on macOS", online: true },
+					{ id: OTHER_MEMBER, label: "work Chrome", online: true },
+				],
+				pin: { member: OTHER_MEMBER, tab: "77" },
+			}),
+		);
+		await until(() => panel.state()?.target?.elsewhere === true, "elsewhere");
+		await Bun.sleep(50);
+		// Owner, 2026-11-28: only the browser that holds the tab shows its
+		// tools and switches; this one offers its tab in front to pin instead.
+		expect(panel.state()?.tab?.tools).toEqual([]);
+		expect(panel.state()?.tab?.canAllow).toBe(false);
+		expect(panel.state()?.target?.front?.canPin).toBe(true);
+		await stop();
+	});
+
+	test("review 2 of PR 259: Disconnect all AI apps forgets the sign-in here, quietly, and sends no signin.out (the relay ends it as the address is taken back)", async () => {
+		const { panel, receive, socket, kv, stop } = await signedIn(
+			{ providers: PROVIDERS, member: SELF },
+			{ stored: { signInAccount: ACCOUNT } },
+		);
+		socket.deliver(group());
+		await until(() => panel.state()?.signIn?.members !== undefined, "group");
+		// The relay ends the old address's sign-in; the new secret has none.
+		FakeSocket.relay = { signIn: { providers: PROVIDERS } };
+		receive({ type: "disconnect-all" });
+		await until(() => !kv.data.has("signInAccount"), "forgotten");
+		await until(
+			() => (panel.state()?.signIn?.providers.length ?? 0) === 2,
+			"the buttons",
+		);
+		expect(panel.state()?.signIn?.account).toBeUndefined();
+		expect(panel.state()?.signIn?.notice).toBeUndefined();
+		expect(socket.of("signin.out")).toEqual([]);
+		await stop();
+	});
+
+	test("review 2 of PR 259: a joined browser's notice outlives the worker until dismissed; its notification stays at a start, and a click opens the panel", async () => {
+		const first = await signedIn(
+			{ providers: PROVIDERS, member: SELF },
+			{
+				stored: {
+					signInAccount: ACCOUNT,
+					signInKnown: { self: SELF, members: [SELF] },
+				},
+			},
+		);
+		first.socket.deliver(
+			group({
+				members: [
+					{ id: SELF, label: "Chrome on macOS", online: true },
+					{ id: OTHER_MEMBER, label: "work Chrome", online: true },
+				],
+			}),
+		);
+		await until(
+			() => first.panel.state()?.signIn?.notice !== undefined,
+			"notice",
+		);
+		const notice = first.panel.state()?.signIn?.notice;
+		expect(first.kv.data.get("signInNotice")).toBe(notice);
+		const joined = first.fake.notifications.find((id) =>
+			id.startsWith("joined:"),
+		);
+		expect(joined).toBeDefined();
+		// A click on it: the panel of the window used last.
+		first.c.windowFocused(3);
+		first.c.notificationClicked(joined ?? "");
+		expect(first.fake.panelOpens).toEqual([{ windowId: 3 }]);
+		expect(first.fake.cleared).toContain(joined);
+		await first.stop();
+		// A new worker: the notice is still there, the notification too.
+		const second = await signedIn(
+			{ providers: PROVIDERS, member: SELF },
+			{
+				stored: {
+					signInAccount: ACCOUNT,
+					signInKnown: { self: SELF, members: [SELF, OTHER_MEMBER] },
+					signInNotice: notice,
+				},
+				shown: ["joined:x", "q:old"],
+			},
+		);
+		// What a start does first.
+		await clearNotifications();
+		expect(second.fake.cleared).toEqual(["q:old"]);
+		await until(
+			() => second.panel.state()?.signIn?.notice === notice,
+			"the notice kept",
+		);
+		second.receive({ type: "dismiss-sign-in-notice" });
+		await until(() => !second.kv.data.has("signInNotice"), "dismissed");
+		await second.stop();
+	});
+
+	test("review 6: no focus when calls go to this browser already", async () => {
+		const { c, socket, stop } = await signedIn({
+			providers: PROVIDERS,
+			member: SELF,
+		});
+		socket.deliver(group({ focus: SELF }));
+		await Bun.sleep(30);
+		c.windowFocused(1);
+		expect(socket.of("focus")).toEqual([]);
+		socket.deliver(group({ focus: OTHER_MEMBER }));
+		await Bun.sleep(20);
+		c.windowFocused(1);
+		expect(socket.of("focus")).toEqual([{ type: "focus" }]);
+		await stop();
+	});
 });
 
 describe("the state for pages with the client library (DEC-207, DEC-221)", () => {
@@ -1152,7 +2095,7 @@ describe("a page tool's question", () => {
 			title: "Allow place_order?",
 			message:
 				'Claude (claude.ai) wants to run page_place_order: {"item":"tea"}',
-			contextMessage: "On shop.example · Closing this is Don't allow",
+			contextMessage: "On shop.example · Closing this means Don't allow",
 			buttons: [{ title: "Allow once" }],
 			requireInteraction: true,
 			priority: 2,

@@ -81,13 +81,7 @@ const PAIRS: Row[] = [
 	// The knob on the "on" track, which is green (DEC-184; AI access since
 	// 2026-11-24); the track on what it stands on is `--ok` on the surfaces, below.
 	["--on-strong", ["--ok"], [6.44], [9.85], EDGE],
-	[
-		"--ok",
-		["--paper", "--sheet", "--ok-bg"],
-		[5.86, 6.44, 5.51],
-		[9.85, 8.91, 7.64],
-		TEXT,
-	],
+	["--ok", ["--paper", "--sheet"], [5.86, 6.44], [9.85, 8.91], TEXT],
 	[
 		"--warn",
 		["--paper", "--sheet", "--warn-bg"],
@@ -132,7 +126,7 @@ const PAIRS: Row[] = [
 
 describe("the panel's tokens", () => {
 	test("both schemes define every colour, and dark changes the ones it must", () => {
-		expect(Object.keys(light).length).toBe(27);
+		expect(Object.keys(light).length).toBe(26);
 		expect(light["--paper"]).toBe("#f6f4ee");
 		expect(dark["--paper"]).toBe("#11141a");
 		// Amber and the glow's colours (DEC-225) are the same in both; every
@@ -228,14 +222,16 @@ const all = rules(css);
 const plain = all.filter((r) => r.media === "");
 const FORCED = "@media (forced-colors: active)";
 const REDUCED = "@media (prefers-reduced-motion: reduce)";
+/** The narrowest sidebars (Firefox's): less space at the edges. */
+const NARROW = "@media (max-width: 240px)";
 const forced = all.filter((r) => r.media === FORCED);
 const isTokenBlock = (r: Rule) => r.selector === ":root";
 
 describe("the style sheet's rules", () => {
-	test("it parses: the token blocks, the three media queries, and rules", () => {
+	test("it parses: the token blocks, the four media queries, and rules", () => {
 		expect(all.filter(isTokenBlock).map((r) => r.media)).toEqual(["", DARK]);
 		expect([...new Set(all.map((r) => r.media))].sort()).toEqual(
-			["", DARK, FORCED, REDUCED].sort(),
+			["", DARK, FORCED, NARROW, REDUCED].sort(),
 		);
 		expect(plain.length).toBeGreaterThan(80);
 	});
@@ -248,7 +244,12 @@ describe("the style sheet's rules", () => {
 		});
 		// (0, 1, 1). A rule that shows something has at most one class or
 		// attribute and one element, or is on something that is never hidden.
-		const NEVER_HIDDEN = [".grants .app", ".setup .command", ".tools .why"];
+		const NEVER_HIDDEN = [
+			".grants .app",
+			".grants .app.stacked",
+			".setup .command",
+			".tools .why",
+		];
 		const heavier = plain
 			.filter((r) => /(^|[;\s])display:\s*(?!none)\S/.test(r.body))
 			.flatMap((r) => selectors(r.selector))

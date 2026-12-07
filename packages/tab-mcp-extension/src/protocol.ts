@@ -10,6 +10,9 @@
 import { FIREFOX, PRODUCT } from "./browser.ts";
 import type { ContentEvent } from "./messages.ts";
 import type { NoAccessReason } from "./tabs.ts";
+import type { SignInView } from "./worker/signin.ts";
+
+export type { SignInView } from "./worker/signin.ts";
 
 /**
  * The extension's MCP server name: the worker's connection gives it to the
@@ -61,7 +64,7 @@ export type PanelCommand =
 	/** The pairing view opened (`on`) or closed: codes only while it is open. */
 	| { type: "pair"; on: boolean }
 	/**
-	 * "Recent calls" opened (`open`) or closed (DEC-226): the list comes
+	 * "Recent activity" opened (`open`) or closed (DEC-226): the list comes
 	 * once it opens, its changes while it is open.
 	 */
 	| { type: "calls"; open: boolean }
@@ -70,10 +73,17 @@ export type PanelCommand =
 	| { type: "set-relay"; relay: string }
 	| { type: "set-allowed"; origin: string; name: string; on: boolean }
 	/**
+	 * A tool's "Details" opened: the details of tool `name` of tab `tabId`,
+	 * the tab the panel shows (they come in a `tool-details` message).
+	 */
+	| { type: "tool-details"; tabId: number; name: string }
+	/**
 	 * "Allow all" (or "Ask for all") for the tools listed on `origin`: the
 	 * worker takes only the names it offers there itself.
 	 */
 	| { type: "set-allowed-all"; origin: string; names: string[]; on: boolean }
+	/** "Always allow all tools on <host>": also the site's later tools (DEC-237). */
+	| { type: "set-allowed-site"; origin: string; on: boolean }
 	| { type: "answer"; id: string; answer: Answer }
 	/**
 	 * Filling in the code on the relay's pairing page on or off (DEC-203):
@@ -83,12 +93,26 @@ export type PanelCommand =
 	| { type: "set-fill"; on: boolean; id: string }
 	/** Remove an AI app's host from "Filled in without asking for:" (DEC-213). */
 	| { type: "forget-fill-host"; host: string }
+	/** "Sign in with <provider>" (DEC-233). */
+	| { type: "sign-in"; provider: string }
+	| { type: "sign-out" }
+	/** A member of the group renamed, this browser or another. */
+	| { type: "rename-member"; member: string; label: string }
+	/** Another member removed from the group (asked in the panel first). */
+	| { type: "remove-member"; member: string }
+	/** An AI app connected to the whole group: Disconnect. */
+	| { type: "revoke-group-grant"; grantId: string }
+	/** OK under the sign-in's notice. */
+	| { type: "dismiss-sign-in-notice" }
 	/**
 	 * "Pin this tab" or "Pin this tab instead": pin tab `tabId`, the tab the
 	 * panel shows or the tab in front (DEC-230).
 	 */
 	| { type: "pin"; tabId: number }
-	/** "Unpin", clicked: nothing pinned, calls go to the tab in front (DEC-230). */
+	/**
+	 * "Unpin", clicked: nothing pinned, calls go to the tab in front
+	 * (DEC-230); signed in, also a pin in another browser of the group.
+	 */
 	| { type: "unpin" }
 	/**
 	 * The pinned tab's title, clicked while another tab is in front: bring
@@ -108,12 +132,24 @@ export interface TargetView {
 	 */
 	pinned?: { tabId: number; closed?: true };
 	/**
+	 * Signed in (DEC-233): the group's pin is in another browser of the
+	 * group, named in `browser`; no `pinned`, and the card shows no tab of
+	 * this browser (no tools, no switches).
+	 */
+	elsewhere?: true;
+	/**
 	 * With a tab pinned, the tab in front when it is another one: its id,
 	 * what the panel calls it (its host, else its title, "" if the extension
 	 * may not see either), and whether it may be pinned (`list_tabs` would
 	 * list it).
 	 */
 	front?: { tabId: number; name: string; canPin: boolean };
+	/**
+	 * Signed in (DEC-233): the browser of the group calls without `tab` go
+	 * to, as the relay last said (the pin's member, or with nothing pinned
+	 * the one whose window had the focus last); `self` is this browser.
+	 */
+	browser?: { label: string; self: boolean };
 }
 
 /** A connected AI app. */
@@ -212,6 +248,46 @@ export interface TabView {
 	 * "null", would share one entry with every other).
 	 */
 	canAllow: boolean;
+	/**
+	 * Every tool of its site runs without asking, also later ones: "Always
+	 * allow all tools on <host>" is on (DEC-237).
+	 */
+	siteAllowed?: true;
+}
+
+/** A field of a tool's input, as its "Details" lists it. */
+export interface ToolField {
+	name: string;
+	/** Its type in plain words: "text", "whole number", "one of …". */
+	type: string;
+	/** The tool needs it. */
+	required: boolean;
+	/** The page's description of it, "" if none. */
+	description: string;
+	/**
+	 * The fields of an object, or of the objects a list holds; `required`
+	 * says whether that object needs them.
+	 */
+	fields?: ToolField[];
+}
+
+/**
+ * A page tool's details, for the "Details" button of its row
+ * (`worker/tool-details.ts`): the page's texts, cut, invisible characters
+ * escaped; the panel shows them as text.
+ */
+export interface ToolDetails {
+	/**
+	 * The tool takes input, but not as named fields the panel can list (a
+	 * schema of `anyOf`, `$ref`, `additionalProperties` …): `input` is [].
+	 */
+	unlisted?: true;
+	/** The page's description, "" if it gave none. */
+	description: string;
+	/** What it takes, a field each; `undefined` for a tool that is not offered. */
+	input?: ToolField[];
+	/** How many more fields it has than `input` lists. */
+	more?: number;
 }
 
 /** Everything the panel shows. */
@@ -230,7 +306,7 @@ export interface PanelState {
 	 * (DEC-225).
 	 */
 	calling: boolean;
-	/** How many calls "Recent calls" lists (DEC-226), at most `MAX_CALLS`. */
+	/** How many calls "Recent activity" lists (DEC-226), at most `MAX_CALLS`. */
 	recentCalls: number;
 	/** The last error, until the next connection. */
 	problem?: string;
@@ -253,6 +329,11 @@ export interface PanelState {
 	/** Where AI apps' calls go (DEC-230). */
 	target?: TargetView;
 	/**
+	 * Signing in at the relay and the group of browsers (DEC-233): only
+	 * where the relay offers it, or while signed in.
+	 */
+	signIn?: SignInView;
+	/**
 	 * Without their arguments, which can be large: each question's come once
 	 * per panel, in a `question-args` message before the first state that
 	 * lists it.
@@ -266,7 +347,7 @@ export interface PanelState {
 export type QuestionSummary = Omit<QuestionView, "args">;
 
 /**
- * A call of an AI app through the extension, as "Recent calls" lists it
+ * A call of an AI app through the extension, as "Recent activity" lists it
  * (DEC-226). Every text is cut and on one line, invisible characters
  * escaped (`worker/recent.ts`); the panel shows it as text.
  */
@@ -304,7 +385,12 @@ export type WorkerMessage =
 	| { type: "state"; state: PanelState }
 	/** A question's arguments, in full, once per panel. */
 	| { type: "question-args"; id: string; args: string }
-	/** "Recent calls", newest first: once the section opened. */
+	/**
+	 * The details a panel asked for (`tool-details`); none: the worker has
+	 * not read that tool of that tab (the page dropped it, another tab).
+	 */
+	| { type: "tool-details"; tabId: number; name: string; details?: ToolDetails }
+	/** "Recent activity", newest first: once the section opened. */
 	| { type: "calls"; calls: CallView[] }
 	/** A call added or changed, while the section is open. */
 	| { type: "call"; call: CallView };
@@ -363,6 +449,54 @@ export function isPanelSender(
 		);
 	} catch {
 		return false;
+	}
+}
+
+/**
+ * The extension's sign-in page (DEC-233): where the relay sends the sign-in's
+ * tab back, `runtime.getURL(SIGN_IN_PAGE)`, its only redirect address. Web
+ * accessible, so that the relay's redirect may reach it.
+ */
+export const SIGN_IN_PAGE = "signin.html";
+
+/** What the sign-in page sends the worker: its address's query, as it came. */
+export interface SignInReturn {
+	type: "signin-return";
+	search: string;
+}
+
+/**
+ * The sign-in page's message, from the extension's own `signin.html` in the
+ * top frame of a tab (`origin`: the extension's pages' origin, as for
+ * `isPanelSender`): the tab's id, or `undefined` for anything else. A web
+ * page may open the page in a tab of its own, with a code of its own: the
+ * worker takes it only from the tab its sign-in runs in.
+ */
+export function signInPageTab(
+	message: unknown,
+	sender: Sender,
+	extensionId: string,
+	origin: string,
+): number | undefined {
+	if (
+		sender.id !== extensionId ||
+		sender.frameId !== 0 ||
+		typeof message !== "object" ||
+		message === null ||
+		(message as { type?: unknown }).type !== "signin-return" ||
+		typeof (message as { search?: unknown }).search !== "string"
+	)
+		return undefined;
+	const tab = sender.tab as { id?: unknown } | undefined;
+	if (typeof tab?.id !== "number") return undefined;
+	try {
+		const url = new URL(sender.url ?? "");
+		return `${url.protocol}//${url.host}` === origin &&
+			url.pathname === `/${SIGN_IN_PAGE}`
+			? tab.id
+			: undefined;
+	} catch {
+		return undefined;
 	}
 }
 
@@ -454,6 +588,18 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 						on: m["on"],
 					}
 				: undefined;
+		case "set-allowed-site":
+			return isString(m["origin"]) && typeof m["on"] === "boolean"
+				? { type: "set-allowed-site", origin: m["origin"], on: m["on"] }
+				: undefined;
+		case "tool-details":
+			return Number.isInteger(m["tabId"]) && isString(m["name"])
+				? {
+						type: "tool-details",
+						tabId: m["tabId"] as number,
+						name: m["name"],
+					}
+				: undefined;
 		case "set-allowed-all":
 			return isString(m["origin"]) &&
 				Array.isArray(m["names"]) &&
@@ -485,6 +631,27 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 		case "pin":
 			return Number.isSafeInteger(m["tabId"])
 				? { type: "pin", tabId: m["tabId"] as number }
+				: undefined;
+		case "sign-in":
+			return isString(m["provider"])
+				? { type: "sign-in", provider: m["provider"] }
+				: undefined;
+		case "sign-out":
+		case "dismiss-sign-in-notice":
+			return { type: m["type"] };
+		case "rename-member":
+			return isString(m["member"]) &&
+				isString(m["label"]) &&
+				m["label"].length <= 256
+				? { type: "rename-member", member: m["member"], label: m["label"] }
+				: undefined;
+		case "remove-member":
+			return isString(m["member"])
+				? { type: "remove-member", member: m["member"] }
+				: undefined;
+		case "revoke-group-grant":
+			return isString(m["grantId"])
+				? { type: "revoke-group-grant", grantId: m["grantId"] }
 				: undefined;
 		case "unpin":
 			return { type: "unpin" };

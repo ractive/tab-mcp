@@ -42,7 +42,7 @@ function line(label: string, value: string, className: string): HTMLElement {
 /** What the card says of the time left (EQ 13). */
 export function countdownText(expiresAt: number, now: number): string {
 	const left = Math.max(0, Math.ceil((expiresAt - now) / 1000));
-	return `${left} s left to answer; no answer is Don't allow.`;
+	return `${left} s left to answer. No answer means Don't allow.`;
 }
 
 /** The share of the time to answer that is left, 1 to 0: the bar's width. */
@@ -119,7 +119,7 @@ function paragraph(text: string, className: string): HTMLElement {
 function pairingLines(q: QuestionView): HTMLElement[] {
 	const lines = [
 		paragraph(`Connect ${q.app} to the ${PRODUCT}?`, "ask"),
-		line("AI app at (verified)", q.host, "app-host"),
+		line("AI app's site (verified)", q.host, "app-host"),
 	];
 	if (q.pairing?.name)
 		lines.push(
@@ -127,7 +127,7 @@ function pairingLines(q: QuestionView): HTMLElement[] {
 		);
 	lines.push(
 		paragraph(
-			`${q.site ? "Allow once" : "Allow"} fills in tab-mcp's code on the sign-in page in this browser and connects the AI app. It can then use the tab in front. Only allow an AI app you are connecting right now.`,
+			`${q.site ? "Allow once" : "Allow"} fills in the code on the sign-in page in this browser, which connects the AI app. It can then work with pages in this browser. Only allow an AI app you are connecting right now.`,
 			"muted small",
 		),
 	);
@@ -176,12 +176,12 @@ export function questionCard(
 	if (!q.pairing) {
 		const tool = document.createElement("p");
 		tool.className = "muted small";
-		tool.textContent = "With these arguments from the AI app:";
+		tool.textContent = "With this input from the AI app:";
 		const args = document.createElement("pre");
 		args.textContent = q.args;
 		// Scrollable, and reachable by keyboard to scroll it.
 		args.tabIndex = 0;
-		args.setAttribute("aria-label", "Arguments");
+		args.setAttribute("aria-label", "Input");
 		details.push(tool, args);
 	}
 	const left = document.createElement("p");

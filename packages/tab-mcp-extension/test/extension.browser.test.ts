@@ -41,6 +41,7 @@ import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
 import { build } from "../scripts/build.ts";
 import { LOAD_TIMEOUT_MS } from "../src/worker/navigation.ts";
+import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
 import {
 	Browser,
 	chromeMajor,
@@ -72,6 +73,8 @@ for (const [loads, timeout] of [
 
 const SITE = "https://site.test";
 const OTHER = "https://other.test";
+/** A plain http site, not a loopback one: the sign-in page is not for it. */
+const PLAIN = "http://plain.test";
 /** Same site as SITE, another origin. */
 const SUBDOMAIN = "https://www.site.test";
 
@@ -100,8 +103,16 @@ function libraryBundle(): Promise<Uint8Array> {
 }
 
 async function serve(url: string): Promise<Served> {
-	const { origin, pathname } = new URL(url);
+	const { origin, pathname, searchParams } = new URL(url);
 	const name = pathname.slice(1);
+	// A web page's redirect, as the relay's at the end of a sign-in (DEC-233),
+	// and one of a plain http site.
+	if ((origin === SITE || origin === PLAIN) && name === "redirect")
+		return {
+			status: 302,
+			headers: { location: searchParams.get("to") ?? "" },
+			body: "",
+		};
 	if (origin === SITE && name === "library.js")
 		return {
 			status: 200,
@@ -202,7 +213,7 @@ async function closePanel(stack: Stack): Promise<void> {
 
 /** Set the relay in the panel's settings; resolves once the connection uses it. */
 async function setRelay(panel: Page, relay: string): Promise<void> {
-	// The relay address is under "Settings", open at first.
+	// The relay address is under "Settings", closed at first.
 	await panel.eval(`document.querySelector("details.settings").open = true`);
 	await panel.eval(
 		`document.getElementById("relay").value = ${JSON.stringify(relay)}`,
@@ -821,7 +832,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		expect(result.content[0]?.text).toContain("tea");
 	});
 
-	test("Recent calls lists a read-only call and a declined one, newest first, once opened, with the AI app's name (DEC-226)", async () => {
+	test("Recent activity lists a read-only call and a declined one, newest first, once opened, with the AI app's name (DEC-226)", async () => {
 		// The relay lists the AI app: its name comes with the calls.
 		await listTestApp(stack);
 		await listsTheCalls(
@@ -1022,9 +1033,9 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					const pres = [...setup.querySelectorAll("pre")];
 					const copy = setup.querySelector("button.copy");
 					const before = copy.getBoundingClientRect().width;
-					copy.textContent = "Copied";
+					copy.setAttribute("data-copied", "");
 					const after = copy.getBoundingClientRect().width;
-					copy.textContent = "Copy";
+					copy.removeAttribute("data-copied");
 					const style = getComputedStyle(pres[0]);
 					return {
 						apps: [...setup.querySelectorAll("li > strong")].map((e) => e.textContent),
@@ -1137,7 +1148,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					await panel.eval(`(() => {
 					document.getElementById("setup").open = true;
 					document.querySelector("details.settings").open = true;
-					// "Recent calls" open: the question's call below lists its long arguments.
+					// "Recent activity" open: the question's call below lists its long arguments.
 					document.getElementById("calls").open = true;
 					for (const id of ["local-problem", "replaced"]) document.getElementById(id).hidden = false;
 					document.getElementById("local-problem").textContent = "Could not reach the relay at https://${LONG}.example";
@@ -1173,7 +1184,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						item: LONG.repeat(4),
 					});
 					await panel.waitFor(`document.querySelector("[data-question] pre")`);
-					// Its call in "Recent calls", the arguments unfolded: they wrap.
+					// Its call in "Recent activity", the arguments unfolded: they wrap.
 					await panel.waitFor(
 						`document.querySelector("#calls-list details.call-args") !== null`,
 					);
@@ -1345,10 +1356,55 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						true,
 						"",
 						"always-allow-note",
-						`Always allow, on: the tool runs without asking on ${SITE}, for every connected AI app. Off: it asks you before each call.`,
-						// The pin button's name, its state said under the title (DEC-230).
-						["pin"],
+						`Always allow, on: the tool runs on ${SITE} without asking you, for every connected AI app. Off: tab-mcp asks you each time.`,
+						// Only the buttons that are an icon alone, with their name: the
+						// Copy buttons (the address, the two commands, the code), the
+						// pin, its state said under the title (DEC-230), and each
+						// tool's "Details" (DEC-235).
+						[
+							"copy",
+							"copy",
+							"copy",
+							"copy-code",
+							"pin",
+							"info",
+							"info",
+							"info",
+							"info",
+							"info",
+						],
 					]);
+					// A tool's "Details", through the real worker (DEC-235): the
+					// block opens under the row with what the page said of the
+					// tool, inside the panel's width; a second click closes it.
+					await panel.eval(`document.querySelector("button.info").click()`);
+					const details = await panel.waitFor<{
+						name: string;
+						description: string;
+						rest: string;
+						fits: boolean;
+					}>(`(() => {
+						const block = document.querySelector(".tool-details");
+						const description = block?.querySelector(".tool-description");
+						if (!description) return undefined;
+						return {
+							name: document.querySelector("button.info").dataset.details,
+							description: description.textContent,
+							rest: block.textContent.slice(description.textContent.length),
+							fits: block.getBoundingClientRect().right <= document.documentElement.clientWidth,
+						};
+					})()`);
+					expect(details.name).not.toBe("");
+					expect(details.description).not.toBe("");
+					expect(details.description.startsWith("From ")).toBe(false);
+					expect(details.rest).toMatch(/^(Input|Takes no input\.)/);
+					expect(details.fits).toBe(true);
+					await panel.eval(`document.querySelector("button.info").click()`);
+					expect(
+						await panel.eval(
+							`document.querySelector(".tool-details") === null`,
+						),
+					).toBe(true);
 				} finally {
 					await panel.send("Emulation.setEmulatedMedia", { features: [] });
 					await panel.send("Emulation.clearDeviceMetricsOverride");
@@ -1364,6 +1420,45 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			90_000,
 		);
 	}, 190_000);
+
+	test("an https page's redirect reaches the sign-in page, a plain http site's does not, nor the panel's; the page takes the code out of its address and, without a sign-in of its tab, finishes nothing (DEC-233)", async () => {
+		const origin = `chrome-extension://${stack.browser.extensionId}`;
+		await tab.goto(
+			`${SITE}/redirect?to=${encodeURIComponent(`${origin}/signin.html?signin=forged`)}`,
+		);
+		expect(
+			await tab
+				.waitFor<string>(
+					`!document.getElementById("signin-problem")?.hidden && document.getElementById("signin-problem").textContent`,
+				)
+				.catch(async (error: unknown) => {
+					const now = await tab.eval<string>(
+						"location.href + ' ' + document.body?.innerText",
+					);
+					throw new Error(`${String(error)}; the tab: ${now}`);
+				}),
+		).toBe(NO_SIGN_IN_HERE);
+		expect(await tab.eval<string>("location.href")).toBe(
+			`${origin}/signin.html`,
+		);
+		// Not for a plain http site (only https and the loopback hosts a relay
+		// may use): Chrome refuses its redirect.
+		await tab
+			.goto(
+				`${PLAIN}/redirect?to=${encodeURIComponent(`${origin}/signin.html?signin=forged`)}`,
+			)
+			.catch(() => {});
+		expect(await tab.eval<string>("location.href")).not.toStartWith(origin);
+		// Not web accessible: Chrome refuses the redirect.
+		await tab
+			.goto(
+				`${SITE}/redirect?to=${encodeURIComponent(`${origin}/sidepanel/index.html`)}`,
+			)
+			.catch(() => {});
+		expect(await tab.eval<string>("location.href")).not.toBe(
+			`${origin}/sidepanel/index.html`,
+		);
+	});
 
 	test("a page that replaces document.modelContext fools only itself", async () => {
 		await tab.goto(`${SITE}/forged.html`);
@@ -1453,7 +1548,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			url: `${SITE}/webmcp.html`,
 		});
 		await stack.panel.waitFor(
-			`document.getElementById("pin").getAttribute("aria-pressed") === "true" && document.getElementById("pin").getAttribute("aria-label") === "Unpin" && document.getElementById("pin-state").textContent === "Stays when you switch tabs." && !document.getElementById("go-pinned").hidden && !document.getElementById("pin-instead").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(SITE).host)} && [...document.querySelectorAll("#tools li")].some((li) => li.textContent.includes("get_greeting")) && document.getElementById("front-line").textContent === ${JSON.stringify(`You are on ${new URL(OTHER).host}.`)}`,
+			`document.getElementById("pin").dataset.pinned === "true" && document.getElementById("pin").getAttribute("aria-label") === "Unpin" && document.getElementById("pin-state").textContent === "Stays when you switch tabs." && !document.getElementById("go-pinned").hidden && !document.getElementById("pin-instead").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(SITE).host)} && [...document.querySelectorAll("#tools li")].some((li) => li.textContent.includes("get_greeting")) && document.getElementById("front-line").textContent === ${JSON.stringify(`You are on ${new URL(OTHER).host}.`)}`,
 		);
 		// The other tab is still in front: calls go to the pinned one, its
 		// page tools are offered.
@@ -1474,8 +1569,11 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		expect((await call(stack, "webmcp_tools")).structuredContent).toMatchObject(
 			{ tab: shop.tab },
 		);
-		// "Unpin" clicked, once it takes clicks: the pin goes, calls go to
-		// the tab in front.
+		// "Unpin" clicked as soon as it looks ready: the pin goes, calls go to
+		// the tab in front. Once a click here was dropped while the button
+		// looked ready: the tool list of the tab use_tab had pinned came with
+		// an unseen wait (the tools' switches', DEC-228) that also held the
+		// pin's click; it holds only the switches now.
 		await stack.panel.waitFor(
 			`document.getElementById("pin").getAttribute("aria-disabled") !== "true"`,
 		);
@@ -1539,7 +1637,7 @@ describe.skipIf(chrome === undefined)(
 				await stack.panel.eval(
 					`document.querySelector("[data-question] .countdown").textContent`,
 				),
-			).toMatch(/^(59|60) s left to answer; no answer is Don't allow\.$/);
+			).toMatch(/^(59|60) s left to answer\. No answer means Don't allow\.$/);
 			await answerInPanel(stack, "allow");
 			expect((await asked).isError).toBeFalsy();
 			expect(await badge()).toBe("on");
@@ -1747,7 +1845,7 @@ describe.skipIf(chrome === undefined)(
 					`[document.getElementById("state-text").textContent, document.querySelectorAll("#grants li").length, document.querySelectorAll("#grants button").length, document.getElementById("grants-note").hidden, document.getElementById("grants-note").textContent]`,
 				);
 			const expectedOff = [
-				"AI access is off · your AI apps stay connected for next time",
+				"AI access is off · your AI apps are kept for next time",
 				1,
 				0,
 				false,
@@ -1872,7 +1970,7 @@ describe.skipIf(chrome === undefined)(
 						`document.getElementById("state").dataset.state`,
 					),
 				).toBe("off");
-				// Disconnect all apps: the connection is taken back with a new
+				// Disconnect all AI apps: the connection is taken back with a new
 				// secret behind it. The address names the app and stays
 				// (DEC-196); the notice going away says it is done.
 				await stack.panel.click("#replaced-disconnect-all");
@@ -2301,7 +2399,11 @@ describe.skipIf(chrome === undefined)(
 					);
 					expect([hidden, button]).toEqual([false, "Give access to all sites"]);
 					// The extension's icon in the line, loaded, 16 px; and at the
-					// panel's narrowest width nothing reaches past its edge.
+					// panel's narrowest width nothing reaches past its edge. The
+					// line is drawn before its image has loaded: wait for it.
+					await stack.panel.waitFor(
+						`(() => { const i = document.querySelector("#tab-access img"); return !!i && i.complete; })()`,
+					);
 					expect(
 						await stack.panel.eval(
 							`(() => { const i = document.querySelector("#tab-access img"); return [i.complete && i.naturalWidth > 0, i.getBoundingClientRect().width, i.alt, i.getAttribute("aria-hidden")]; })()`,

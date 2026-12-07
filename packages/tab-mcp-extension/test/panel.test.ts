@@ -10,13 +10,18 @@ import { Window } from "happy-dom";
 import { allSitesButton } from "../src/browser.ts";
 import type { PanelState, TabView } from "../src/protocol.ts";
 import {
+	ALLOW_SITE_NOTE,
 	ALWAYS_ALLOW_ALL,
 	allowAllLabel,
 	allowAllView,
+	allowSiteView,
 	alwaysAllowNote,
+	alwaysAllowSite,
 	CONFIRM_DELAY_MS,
 	cardView,
 	confirms,
+	disconnectAllLabel,
+	disconnectAllNote,
 	ICON_AFTER,
 	introText,
 	noAccessText,
@@ -79,7 +84,7 @@ describe("the AI access card", () => {
 	test("off with apps paired: they stay listed, without Disconnect, and the panel says why (EQ 8)", () => {
 		const view = cardView({ ...base, grants: [claude] }, false);
 		expect(view).toMatchObject({
-			stateText: "AI access is off · your AI apps stay connected for next time",
+			stateText: "AI access is off · your AI apps are kept for next time",
 			stateShown: true,
 			intro: false,
 			disconnect: false,
@@ -90,17 +95,67 @@ describe("the AI access card", () => {
 				cardView({ ...base, status, grants: [claude] }, false),
 			).toMatchObject({
 				disconnect: false,
-				grantsNote:
-					"An AI app can be disconnected once the connection is back.",
+				grantsNote: "You can disconnect an AI app once the connection is back.",
 			});
 		expect(
 			cardView({ ...base, status: "on", grants: [claude] }, false),
 		).toMatchObject({ disconnect: true, grantsNote: "" });
 	});
 
+	test("an AI app connected to all the browsers of the account counts as connected (DEC-233)", () => {
+		const chatgpt = { grantId: "g2", name: "ChatGPT", host: "chatgpt.com" };
+		const signIn = {
+			providers: [],
+			connected: true,
+			grants: [chatgpt],
+		} satisfies PanelState["signIn"];
+		// Only that one: the state line names it, no first look, no code.
+		expect(
+			cardView({ ...base, status: "on", signIn, address: ADDRESS }, false),
+		).toMatchObject({
+			stateText: "Connected · ChatGPT",
+			stateShown: false,
+			pairing: false,
+			addApp: true,
+			intro: false,
+		});
+		// With one connected to this browser: both, this browser's first.
+		expect(
+			cardView({ ...base, status: "on", grants: [claude], signIn }, false)
+				.stateText,
+		).toBe("Connected · Claude, ChatGPT");
+	});
+
+	test("Disconnect all AI apps asks first whenever it disconnects something: this browser's AI apps, or its sign-in (DEC-233)", () => {
+		const signedIn = {
+			providers: [],
+			connected: true,
+			account: { providerName: "Google", displayName: "ada@example.ch" },
+			members: [],
+		} satisfies PanelState["signIn"];
+		expect(disconnectAllNote(base)).toBe("");
+		// The button's own words: signed in, it also signs out.
+		expect(disconnectAllLabel(base)).toBe("Disconnect all AI apps");
+		expect(disconnectAllLabel({ ...base, signIn: signedIn })).toBe(
+			"Disconnect all AI apps and sign out",
+		);
+		expect(disconnectAllNote({ ...base, grants: [claude] })).toBe(
+			"This disconnects every AI app connected to this browser. Each one has to be connected again with a new code. Click again to confirm.",
+		);
+		// Signed in with no AI app at all: a click still signs it out.
+		expect(disconnectAllNote({ ...base, signIn: signedIn })).toBe(
+			"This signs this browser out: the AI apps connected to all your browsers can no longer reach this one. Click again to confirm.",
+		);
+		expect(
+			disconnectAllNote({ ...base, grants: [claude], signIn: signedIn }),
+		).toBe(
+			"This disconnects every AI app connected to this browser. Each one has to be connected again with a new code. It also signs this browser out: the AI apps connected to all your browsers can no longer reach this one. Click again to confirm.",
+		);
+	});
+
 	test("the first look says what the extension does and names the relay (EQ 7)", () => {
 		expect(introText("https://relay.example:8443")).toBe(
-			"Lets an AI app outside this browser use the tab in front: read it, navigate it and call the page's WebMCP tools. AI access connects to the relay relay.example:8443.",
+			"Lets an AI app such as Claude or ChatGPT work with a page in this browser: see which page it is, navigate it and use its tools. The connection goes through the tab-mcp server at relay.example:8443.",
 		);
 	});
 
@@ -121,7 +176,7 @@ describe("the AI access card", () => {
 			false,
 		);
 		expect(view).toEqual({
-			stateText: "On · no AI app connected yet",
+			stateText: "Ready · no AI app connected yet",
 			stateShown: true,
 			switchOn: true,
 			turnOn: false,
@@ -414,7 +469,7 @@ describe("the tab card's texts", () => {
 			expect(text("disallow-all")).toBe("Remove access to all sites");
 			// What changes, and that Chrome asks first.
 			expect(text("host-access-note")).toBe(
-				"Or let it read every tab without a click. Chrome asks you first.",
+				"This lets tab-mcp read every tab without a click. Chrome asks you first.",
 			);
 			// A switch for all the tools' switches, named as they are.
 			const allowTools = doc.getElementById("allow-tools");
@@ -442,25 +497,67 @@ describe("the tab card's texts", () => {
 					?.querySelector("#question-status-modal")
 					?.getAttribute("role"),
 			).toBe("status");
-			// Where WebMCP comes from, and what works without it.
-			expect(text("no-webmcp")).toContain(
-				"chrome://flags/#enable-webmcp-testing",
-			);
+			// What works without WebMCP; Chrome's flag for it is the README's
+			// (owner, 2026-11-29: plain texts).
+			expect(text("no-webmcp")).not.toContain("chrome://flags");
 			// The polyfill's conditions: AI access on for a page that comes to
 			// it later (DEC-223), all sites and a reload for one that looks
 			// only as it loads.
-			expect(text("no-webmcp")).toContain("While AI access is on");
-			expect(text("no-webmcp")).toContain("access to all sites and a reload");
-			expect(text("late-webmcp")).toContain("after it had loaded");
-			expect(text("late-webmcp")).toContain("With access to all sites");
-			expect(text("no-tools")).toContain("page_info and the navigation tools");
+			// Behind "Why?", closed at first (owner, 2026-12-06): the notes'
+			// first sentences say what is and what still works, without the
+			// word WebMCP or how the extension gets ready.
+			const first = (id: string) =>
+				doc.querySelector(`#${id} > p`)?.textContent ?? "";
+			const why = (id: string) => doc.querySelector(`#${id} > details.why`);
+			for (const id of ["no-webmcp", "late-webmcp"]) {
+				expect(why(id)?.hasAttribute("open")).toBe(false);
+				expect(why(id)?.querySelector("summary")?.textContent).toBe("Why?");
+				expect(first(id)).not.toContain("WebMCP");
+				expect(first(id)).toEndWith(
+					"AI apps can still see its address and title, and navigate the tab.",
+				);
+			}
+			expect(first("no-webmcp")).toStartWith("This page cannot offer tools.");
+			expect(why("no-webmcp")?.textContent).toContain("While AI access is on");
+			expect(why("no-webmcp")?.textContent).toContain(
+				"give access to all sites and reload the page",
+			);
+			expect(first("late-webmcp")).toContain(
+				"give access to all sites, then reload",
+			);
+			expect(first("late-webmcp")).not.toContain("after the page had loaded");
+			expect(why("late-webmcp")?.textContent).toContain(
+				"after the page had loaded",
+			);
+			// The activity list says nothing of when the extension starts or
+			// stops, and Settings names the server.
+			expect(text("calls-note")).toEndWith("Not saved anywhere.");
+			expect(text("calls-empty")).toBe("No AI app has done anything yet.");
+			expect(doc.querySelector('label[for="relay"]')?.textContent).toBe(
+				"Server (relay)",
+			);
+			expect(text("no-tools")).toContain(
+				"AI apps can still see its address and title, and navigate the tab.",
+			);
 			// A framed note, its first sentence in bold (DEC-234).
 			expect(doc.getElementById("no-tools")?.className).toBe("tab-note");
 			expect(doc.querySelector("#no-tools strong")?.textContent).toBe(
-				"This page offers no WebMCP tools.",
+				"This page offers no tools.",
 			);
-			// The chat in a tab of this profile (EQ 2).
-			expect(text("pairing")).toContain("outside this Chrome profile");
+			// The chat in a tab of this browser (EQ 2): no standing note under
+			// the address; the tab card says it where it applies, on a
+			// connected AI app's own website (owner, 2026-11-30).
+			expect(text("pairing")).not.toContain("tab in front");
+			expect(doc.getElementById("own-site")?.className).toBe("tab-note");
+			expect(doc.getElementById("own-site")?.hasAttribute("hidden")).toBe(true);
+			expect(doc.querySelector("#own-site strong")?.textContent).toBe(
+				"This is your AI app's own website.",
+			);
+			// Settings is closed at first (owner, 2026-12-06): it holds the
+			// server's address alone, which few change.
+			expect(doc.querySelector("details.settings")?.hasAttribute("open")).toBe(
+				false,
+			);
 			// The look (DEC-160, DEC-161): the main actions are ink ("strong"),
 			// none is "primary" (amber in Overmark); nothing is in a tooltip
 			// alone; the line for the "Always allow" switches is there to be filled.
@@ -470,18 +567,31 @@ describe("the tab card's texts", () => {
 				),
 			).toEqual(["Turn on AI access", "Done", "Save"]);
 			expect(doc.querySelector(".primary")).toBeNull();
-			// One tooltip: the pin button's name ("Pin this tab" / "Unpin"),
-			// whose state the line under the title says in words (DEC-230).
+			// Tooltips only on the buttons that are an icon alone, with their
+			// name: the two Copy buttons, and the pin ("Pin this tab" /
+			// "Unpin"), whose state the line under the title says in words
+			// (DEC-230).
 			expect([...doc.querySelectorAll("[title]")].map((e) => e.id)).toEqual([
+				"copy",
+				"copy-code",
 				"pin",
 			]);
+			expect(doc.getElementById("copy")?.title).toBe("Copy address");
+			expect(doc.getElementById("copy-code")?.title).toBe("Copy code");
 			expect(doc.getElementById("pin-state")).not.toBeNull();
 			expect(doc.getElementById("always-allow-note")?.hidden).toBe(true);
 			expect(
-				[...doc.querySelectorAll("h2, h3")].map((h) => h.textContent),
+				[...doc.querySelectorAll("h2, h3, h4")].map((h) => h.textContent),
 			).toEqual([
 				"AI access",
+				// Signed out, where the relay offers sign-in (DEC-233).
+				"Sign in for all your browsers",
 				"Connect your AI app",
+				// Signed in, with the code asked for: the two ways in.
+				"All your browsers",
+				"Only this browser",
+				// Signed in: right under AI access.
+				"Your browsers",
 				"AI apps work in",
 				"Tools",
 			]);
@@ -498,7 +608,7 @@ describe("the tab card's texts", () => {
 
 	test("what Always allow does is a line for everyone, with the site (DEC-160)", () => {
 		expect(alwaysAllowNote("https://shop.example")).toBe(
-			"Always allow, on: the tool runs without asking on https://shop.example, for every connected AI app. Off: it asks you before each call.",
+			"Always allow, on: the tool runs on https://shop.example without asking you, for every connected AI app. Off: tab-mcp asks you each time.",
 		);
 	});
 
@@ -514,10 +624,10 @@ describe("the tab card's texts", () => {
 			}),
 		).toBe("Claude (claude.ai) asks to take the tab to another site.");
 		expect(countdownText(10_000, 9_001)).toBe(
-			"1 s left to answer; no answer is Don't allow.",
+			"1 s left to answer. No answer means Don't allow.",
 		);
 		expect(countdownText(10_000, 12_000)).toBe(
-			"0 s left to answer; no answer is Don't allow.",
+			"0 s left to answer. No answer means Don't allow.",
 		);
 	});
 
@@ -555,6 +665,7 @@ describe("Always allow all, over the tool list", () => {
 			checked: false,
 			names: ["order", "pay"],
 			on: true,
+			covered: false,
 		});
 	});
 
@@ -571,19 +682,51 @@ describe("Always allow all, over the tool list", () => {
 			checked: true,
 			names: ["order", "pay"],
 			on: false,
+			covered: false,
 		});
 	});
 
 	test("its accessible name: the count, the site and every connected AI app", () => {
 		const site = "https://shop.example";
 		expect(allowAllLabel(allowAllView(tab([order, pay, read])), site)).toBe(
-			"Always allow all: the 2 tools listed on https://shop.example, for every connected AI app",
+			"Always allow the tools listed below: 2 tools on https://shop.example, for every connected AI app",
 		);
 		expect(
 			allowAllLabel(allowAllView(tab([{ ...order, allowed: true }])), site),
 		).toBe(
-			"Always allow all: the 1 tool listed on https://shop.example, for every connected AI app",
+			"Always allow the tools listed below: 1 tool on https://shop.example, for every connected AI app",
 		);
+	});
+
+	test("the site's switch (DEC-237): where the page lists tools that can be allowed, and wherever it is on; on, the switch for the listed tools is on and covered", () => {
+		expect(alwaysAllowSite("shop.example")).toBe(
+			"Always allow all tools on shop.example",
+		);
+		expect(ALLOW_SITE_NOTE).toBe("Also the tools this site offers later.");
+		expect(allowSiteView(tab([order, read]))).toEqual({
+			shown: true,
+			checked: false,
+		});
+		// Read-only tools alone: the site may offer others later.
+		expect(allowSiteView(tab([read])).shown).toBe(true);
+		expect(allowSiteView(tab([])).shown).toBe(false);
+		expect(allowSiteView(tab([order], false)).shown).toBe(false);
+		expect(allowSiteView(undefined)).toEqual({ shown: false, checked: false });
+		// On: also on a page of the site without tools, to turn it off there.
+		const on = (tools: TabView["tools"]): TabView => ({
+			...tab(tools),
+			siteAllowed: true,
+		});
+		expect(allowSiteView(on([]))).toEqual({ shown: true, checked: true });
+		expect(allowAllView(on([order, pay]))).toMatchObject({
+			shown: true,
+			checked: true,
+			covered: true,
+		});
+		// Never where tools cannot be allowed, whatever the state says.
+		expect(
+			allowSiteView({ ...tab([order], false), siteAllowed: true }),
+		).toEqual({ shown: false, checked: false });
 	});
 
 	test("hidden where tools cannot be allowed, or none asks first", () => {
@@ -619,6 +762,18 @@ describe("How do I add it? (the pairing box)", () => {
 		});
 		return () => copied;
 	}
+
+	test("what a Copy did is said by its button; the status line is for screen readers and takes no room", async () => {
+		const html = await Bun.file(
+			join(import.meta.dir, "../src/sidepanel/index.html"),
+		).text();
+		doc.write(html);
+		const status = doc.getElementById("copy-status");
+		expect(status?.getAttribute("role")).toBe("status");
+		expect(status?.className).toBe("visually-hidden");
+		for (const id of ["copy", "copy-code"])
+			expect(doc.getElementById(id)?.classList.contains("copy")).toBe(true);
+	});
 
 	test("in the pairing box under the address, collapsed, the guide at its end", async () => {
 		const html = await Bun.file(
@@ -674,7 +829,7 @@ describe("How do I add it? (the pairing box)", () => {
 		);
 	});
 
-	test("Copy copies the command whole and says Copied, then Copy again", async () => {
+	test("Copy copies the command whole, shows its check and says Copied, then Copy again", async () => {
 		const copied = stubClipboard();
 		const said: string[] = [];
 		const items = setupSteps(doc, ADDRESS, (t) => said.push(t));
@@ -686,11 +841,18 @@ describe("How do I add it? (the pairing box)", () => {
 		expect(copied()).toBe(
 			`codex features enable mcp_2026_07_28\ncodex mcp add tab-mcp-browser-extension --url ${ADDRESS}\ncodex mcp login tab-mcp-browser-extension`,
 		);
-		expect(copy.textContent).toBe("Copied");
+		// The icon alone, no words in the button: its name and its tooltip
+		// say them (owner, 2026-11-29).
+		expect(copy.textContent).toBe("");
+		expect(copy.querySelector("svg.copy-icon .copy-shape")).not.toBeNull();
+		expect(copy.querySelector("svg.copy-icon .copy-done")).not.toBeNull();
+		expect(copy.hasAttribute("data-copied")).toBe(true);
 		expect(copy.getAttribute("aria-label")).toBe("Copied Codex command");
+		expect(copy.title).toBe("Copied Codex command");
 		jest.advanceTimersByTime(COPIED_MS);
-		expect(copy.textContent).toBe("Copy");
+		expect(copy.hasAttribute("data-copied")).toBe(false);
 		expect(copy.getAttribute("aria-label")).toBe("Copy Codex command");
+		expect(copy.title).toBe("Copy Codex command");
 		// Said for a screen reader too, whose focus stays on the button.
 		expect(said).toEqual(["Copied Codex command"]);
 	});

@@ -47,9 +47,90 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   tab than the one AI apps work in it names no `page_<name>` tool (those are the other
   tab's) and reads that tab alone, not the offered tools again. A navigation of a tab
   named by `tab` that costs the extension its access says so.
+- **Sign-in at the relay, and your browsers as one group** (DEC-233, with relay 0.14:
+  DEC-231, DEC-232). Where the relay offers it, a box "Sign in for all your browsers",
+  with Google / Microsoft / GitHub (only the providers the relay offers), comes before
+  "Connect your AI app" and its code; signed in, a card "Your browsers" right under "AI
+  access" lists the account's browsers, "Connect your AI app" shows which provider to
+  choose in place of the code (the code behind a link "Connect an AI app to only this
+  browser"), and "Disconnect all AI apps" reads "Disconnect all AI apps and sign out".
+  The sign-in runs in a normal tab, opened in front at the relay's own address, where
+  the browser's password manager and the user's sessions at the provider work; the relay
+  is the only one that talks to the provider. It ends on the extension's own page,
+  which hands the one-time code to the extension, says "Signed in. You can close this
+  tab." and closes, back to the tab the sign-in started from; closing the tab before
+  that cancels the sign-in. Every
+  browser signed in with the same account is one group: an AI app that signs in with
+  that account on the sign-in page connects once for all of them, instead of with a
+  code in each. Signed in, the card shows "Signed in as …" (for Microsoft with
+  "(personal account)" or "(work or school account)"), the browsers of the group (online
+  or not, "this browser"), each with Rename and, but this one, Remove (a second click
+  does it), and Sign out; the AI apps connected to all of them are listed with this
+  browser's in "AI access", marked "all your browsers", with Disconnect. A browser
+  that joins is announced with a notice (kept until OK) and a notification (a click opens
+  the panel). A browser removed or expired while it was off forgets its sign-in at its
+  next connect and says so; "Disconnect all AI apps" ends the sign-in too. A Microsoft work account
+  whose company has to approve the app first says so ("Your organisation's administrator
+  has to approve the app “tab-mcp relay” first"). A new member's name is "<browser> on <system>"
+  ("Chrome on macOS"). The sign-in buttons wait 750 ms after they came or moved, as the
+  other controls that grant something do.
+- **Where AI apps work, signed in**: one pin for the group, the same in every panel of
+  it (owner, 2026-11-28): "Pin this tab", "Pin this tab instead" and `use_tab` pin for
+  the group, "Unpin" unpins in all its browsers. A tab pinned in another browser of the group runs
+  nothing here (a call without `tab` fails with that reason); the card then shows no tab
+  of this browser, only "A tab in <browser>" ("A tab in Chrome · work": the relay carries
+  no titles), no tools or switches, and "You are on <host>." with "Pin this tab instead". Signed in, a
+  line under the card's title names the browser ("Follows the tab in front, in this
+  browser."). While nothing is
+  pinned the relay hears when a window of this browser gains the focus (no address, no
+  title), so that calls go to the browser in use; while a tab is pinned it hears nothing
+  of it. Working in a particular browser is the AI app's, per conversation: it passes a
+  `tab` id from `list_tabs` with every call.
+- **A web-accessible page, `signin.html`**, the end of a sign-in: the relay's redirect
+  must reach it after the provider's pages, so it is open to https sites and the
+  loopback hosts a relay may use (a site can tell the Chrome build is installed). Opened in any other tab than the sign-in's, it only says
+  that there is no sign-in to finish. No new permission.
+
+- **Always allow all tools on a site** (DEC-237). Over the tool list, a switch
+  "Always allow all tools on <host>": on, every tool of that site runs without asking,
+  also the tools it offers later. "Always allow all" is now "Always allow the tools
+  listed below" and stands under it; while the site's switch is on, it and the tools'
+  own switches are on and take no click. "Tools" heads the list wherever one is shown.
+- **A tool's details in the panel** (DEC-235). Every row of the tool list ends with an
+  info button, "Details": it opens the page's description of the tool and its input
+  under the row, a field each with its type, whether the tool needs it, and its
+  description; the fields of an object, or of a list's objects, indented under it.
+
+Without a relay that offers sign-in (an older or a self-hosted one) nothing of this
+shows, and codes work as before. Signed in or not, codes keep working.
 
 ### Changed
 
+- **Settings is closed at first** (owner, 2026-12-06): it holds the relay's address
+  alone.
+- **Less said, plainer shown** (DEC-236). The tab's badge is "4 tools", grey (was a green
+  "WebMCP · 4 tools"). The notes for a page that cannot offer tools, or offered none
+  because tab-mcp came late, say what is and what to do; how it comes about is behind
+  "Why?". The line on how to pin at the card's end is gone (the pin's name says it).
+  "Tools", "All your browsers" and "Only this browser" are plain sub-headings, "Tools"
+  with a rule above. "Recent activity" says "Not saved anywhere." and "No AI app has
+  done anything yet.".
+- **Plain texts** (owner, 2026-11-29). Every text the extension shows (the panel, its
+  questions and notifications, the sign-in page, the problems it reports) is written
+  again in simple language, for someone who has never heard of MCP, relays or WebMCP;
+  nothing behaves differently. The first look says "Lets an AI app such as Claude or
+  ChatGPT work with a page in this browser: …"; with no AI app connected the state is
+  "Ready · no AI app connected yet" (was "On · …"); "Recent calls" is
+  "Recent activity"; "Disconnect all apps" is "Disconnect all AI apps"; a read-only
+  tool's badge is "only reads"; a question shows the AI app's "input", not
+  "arguments"; problems say "the tab-mcp server" where they said "the relay" (the
+  Settings field is "Server (relay)"). The note for a page without WebMCP no longer names
+  Chrome's flag and origin trial (the README does).
+- **The AI app's own website** (owner, 2026-11-30). The note under the address about a
+  chat in a tab of the same browser is gone. With nothing pinned and the tab in front
+  on the website of a connected AI app (claude.ai while Claude is connected), the card
+  "AI apps work in" says "This is your AI app's own website." and "Here it sees only
+  its own chat. Go to the tab it should work in and click the pin next to its title.".
 - A page with the tab-mcp client library is told `whileInFront: false`, so it no longer
   says "while this tab is in front".
 - A page tool's call the AI app cancelled before it reached the page is not sent to the
