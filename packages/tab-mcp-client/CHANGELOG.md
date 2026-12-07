@@ -22,7 +22,7 @@ the Git tag `client-v<version>`. The format follows
 
 ### Changed
 
-- The CDN build bundles `@cfworker/json-schema` 4.1.7 (was 4.1.6); the dependency is
+- The CDN build bundles `@cfworker/json-schema` 4.1.8 (was 4.1.6); the dependency is
   pinned to it.
 
 ## [0.25.0][client-0.25.0] - 2026-11-25

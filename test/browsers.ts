@@ -25,7 +25,7 @@ import { join } from "node:path";
 export const CHROME_VERSION = "156.0.8078.80";
 /** The test Firefox, as `@puppeteer/browsers` names it; CI installs the same (scripts/browsers.test.ts). */
 export const FIREFOX_VERSION = "stable_160.0.1";
-export const PUPPETEER_BROWSERS = "@puppeteer/browsers@3.2.7";
+export const PUPPETEER_BROWSERS = "@puppeteer/browsers@3.3.1";
 
 /** Puppeteer's cache, under the home folder as `HOME` says now. */
 export const cache = (): string =>
