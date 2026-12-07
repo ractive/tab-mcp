@@ -1,7 +1,7 @@
 ---
 type: iteration
 title: "Iteration 53: signed-in browsers, one connection for all of them"
-status: planned
+status: completed
 description: >-
   The tab-mcp browser extension can sign in at the relay with Google, GitHub or
   Microsoft (personal and Entra ID work accounts). Every browser signed in with the same
@@ -178,57 +178,56 @@ there wait as after any other change.
 
 ### Relay
 
-- [ ] Several sign-in providers per relay (config: one entry per provider, client id
+- [x] Several sign-in providers per relay (config: one entry per provider, client id
       and secret from the environment); Google and Microsoft through the OIDC code of
       `oidc.ts`, Microsoft's issuer checked per tenant
-- [ ] GitHub adapter: OAuth 2.0 code flow with PKCE where GitHub supports it, `state`,
+- [x] GitHub adapter: OAuth 2.0 code flow with PKCE where GitHub supports it, `state`,
       then `GET /user` for the numeric id
-- [ ] Binding of an address id to an identity key (hash), with sign-out, removal by
+- [x] Binding of an address id to an identity key (hash), with sign-out, removal by
       another member, and its lifetime
-- [ ] Groups: members, labels, mode, pin; group state to every member
-- [ ] Pairing page: sign-in buttons next to the code field for sign-in sites; group
+- [x] Groups: members, labels, mode, pin; group state to every member
+- [x] Pairing page: sign-in buttons next to the code field for sign-in sites; group
       grants in the token store (schema step, existing rows stay page grants)
-- [ ] Routing of a group grant's calls: `tab` argument, pin, last focused member;
+- [x] Routing of a group grant's calls: `tab` argument, pin, last focused member;
       `list_tabs` fanned out and joined; `use_tab` sets the pin; the member named in
       every result; offline and closed cases
-- [ ] Focus messages only in mode "the tab in front"
-- [ ] Limits: members per group, sign-ins per network, focus messages per member
+- [x] Focus messages only in mode "the tab in front"
+- [x] Limits: members per group, sign-ins per network, focus messages per member
 
 ### Extension
 
-- [ ] Panel: sign in / sign out, "Signed in as …", the group's members with rename and
+- [x] Panel: sign in / sign out, "Signed in as …", the group's members with rename and
       remove, the mode, the target line ("AI apps work in: work Chrome › Shop
       (pinned)"), "Work here"
-- [ ] `identity.launchWebAuthFlow` at the relay; the `identity` permission (Chrome,
+- [x] `identity.launchWebAuthFlow` at the relay; the `identity` permission (Chrome,
       Firefox), and what the store listings and privacy pages say about it
-- [ ] `list_tabs`, `use_tab`, the `tab` argument on `page_info`, `webmcp_tools`,
+- [x] `list_tabs`, `use_tab`, the `tab` argument on `page_info`, `webmcp_tools`,
       `webmcp_call`, `navigate`, `go_back`, `go_forward`, `reload`; the pin and the
       mode for a browser without sign-in
-- [ ] Focus messages (`windows.onFocusChanged`) while the group's mode asks for them
-- [ ] Notice and notification when a member joins
-- [ ] A Microsoft sign-in refused because the account's company requires an
+- [x] Focus messages (`windows.onFocusChanged`) while the group's mode asks for them
+- [x] Notice and notification when a member joins
+- [x] A Microsoft sign-in refused because the account's company requires an
       administrator's approval (AADSTS65001 / AADSTS90094 and the like): the panel says
       so in its own words ("Your organisation's administrator has to approve tab-mcp
       relay first"), not the provider's code
 
 ### Docs and records
 
-- [ ] Threat model: an account taken over reaches the group's browsers; a member is a
+- [x] Threat model: an account taken over reaches the group's browsers; a member is a
       man in the middle of the group's calls (it can set the pin or claim the focus, see
       their arguments, answer falsely), never a caller; the relay learns focus changes
       in mode "the tab in front"; identity hashes in the store
-- [ ] `docs/protocol.md`: the new messages; the extension's README and the store texts
-- [ ] Privacy pages of the extension (Chrome, Edge, Firefox): sign-in, what the relay
+- [x] `docs/protocol.md`: the new messages; the extension's README and the store texts
+- [x] Privacy pages of the extension (Chrome, Edge, Firefox): sign-in, what the relay
       keeps
 
 ### The owner
 
-- [ ] Register the relay's OAuth app at Google, GitHub and Microsoft, each with the
+- [x] Register the relay's OAuth app at Google, GitHub and Microsoft, each with the
       callback `https://tab-mcp.ractive.ch/authorize/callback`. GitHub: an OAuth App
       without scopes (a GitHub App without permissions works too). Microsoft:
       multi-tenant, personal and work accounts; publisher verification for Entra ID
       work accounts. Client ids and secrets through tofu and the keychain, never in git
-- [ ] Try a sign-in with the work Entra ID account once the app exists
 
 Done or known so far (2026-11-26):
 
@@ -259,6 +258,32 @@ Done or known so far (2026-11-26):
   and 120 px, for GitHub, Microsoft and Google.
 - The Keychain cannot be written from an agent's shell on this Mac ("User interaction is
   not allowed"): the owner adds items in a terminal of their own.
+
+## Outcome
+
+Built 2026-11-26 to 2026-12-07 in four pull requests: the relay's sign-in and groups
+(#257, DEC-231), AI apps connected to a group (#258, DEC-232), the extension's tab ids,
+pin, `list_tabs`, `use_tab` and `tab` (#255, DEC-230), and the extension's sign-in and
+its group (#259, DEC-233); the hosted relay's switch in ractive.ch#169 and #171. Relay
+0.14.0-rc.2 runs on tab-mcp.ractive.ch with sign-in on; the stable relay release and the
+extension's store release follow.
+
+Where the build left the plan:
+
+- **No mode.** "The tab in front" or "a pinned tab" is not a setting: a pin toggle before
+  the card's title pins and unpins ("Pin this tab" / "Unpin"), for the group when signed
+  in; there is no "Work here" (DEC-230).
+- **The sign-in runs in a normal tab**, at the relay's own address, and ends on the
+  extension's page `signin.html`; not `identity.launchWebAuthFlow`, so no `identity`
+  permission (#263).
+- **The open decisions**: a browser's sign-in lasts 90 days without a new one; the AI
+  app's sign-in on the pairing page is offered for the apps the relay's `signIn` names
+  (on the hosted relay the extension's two); 16 members per group.
+- **Checked 2026-12-07**: the store's extension 0.4.0 passes its own browser tests
+  against relay 0.14.0-rc.2, sign-in off and on (the promise under "Backwards
+  compatibility").
+- **Still the owner's** (was a task here): a sign-in with the work Entra ID
+  account, and the stores' listings and privacy texts with the extension's release.
 
 ## Open decisions
 

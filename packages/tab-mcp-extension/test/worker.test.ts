@@ -18,15 +18,19 @@ import {
 	isPanelSender,
 	type PanelCommand,
 	parseCommand,
+	signInPageTab,
 	startProblem,
 } from "../src/protocol.ts";
 import {
 	type AllowedTools,
 	allowable,
 	isAllowed,
+	isSiteAllowed,
 	loadAllowed,
+	loadAllowedSites,
 	setAllowed,
 	setAllowedMany,
+	setAllowedSite,
 } from "../src/worker/allowed.ts";
 import type { LookedUp } from "../src/worker/bridge.ts";
 import { RunningCalls } from "../src/worker/calls.ts";
@@ -72,7 +76,9 @@ const COMMANDS: PanelCommand[] = [
 		names: ["a", "b"],
 		on: true,
 	},
+	{ type: "set-allowed-site", origin: "https://site.test", on: true },
 	{ type: "answer", id: "q", answer: "allow" },
+	{ type: "tool-details", tabId: 5, name: "search_docs" },
 ];
 
 describe("who may send what", () => {
@@ -97,6 +103,72 @@ describe("who may send what", () => {
 			),
 		).toBe(false);
 		expect(isPanelSender({ id: ID }, ID)).toBe(false);
+	});
+
+	test("the sign-in page's message only from this extension's signin.html, in a tab's top frame (DEC-233)", () => {
+		const origin = `chrome-extension://${ID}`;
+		const page = `${origin}/signin.html`;
+		const message = { type: "signin-return", search: "?signin=c" };
+		const from = (sender: Record<string, unknown>, m: unknown = message) =>
+			signInPageTab(m, sender, ID, origin);
+		expect(from({ id: ID, url: page, tab: { id: 7 }, frameId: 0 })).toBe(7);
+		// The query already taken out, or still there.
+		expect(
+			from({ id: ID, url: `${page}?signin=c`, tab: { id: 7 }, frameId: 0 }),
+		).toBe(7);
+		// A content script of a web page, even one at a lookalike path.
+		expect(
+			from({
+				id: ID,
+				url: "https://evil.example/signin.html",
+				tab: { id: 7 },
+				frameId: 0,
+			}),
+		).toBeUndefined();
+		// Another page of this extension, another extension, in a frame, not in a tab.
+		expect(
+			from({
+				id: ID,
+				url: `${origin}/sidepanel/index.html`,
+				tab: { id: 7 },
+				frameId: 0,
+			}),
+		).toBeUndefined();
+		expect(
+			from({ id: "other", url: page, tab: { id: 7 }, frameId: 0 }),
+		).toBeUndefined();
+		expect(
+			from({ id: ID, url: page, tab: { id: 7 }, frameId: 3 }),
+		).toBeUndefined();
+		expect(from({ id: ID, url: page, frameId: 0 })).toBeUndefined();
+		// Another message, or no query.
+		expect(
+			from(
+				{ id: ID, url: page, tab: { id: 7 }, frameId: 0 },
+				{ type: "handshake" },
+			),
+		).toBeUndefined();
+		expect(
+			from(
+				{ id: ID, url: page, tab: { id: 7 }, frameId: 0 },
+				{ type: "signin-return" },
+			),
+		).toBeUndefined();
+		// Firefox: the installation's UUID is the origin.
+		const firefox = "moz-extension://3f9a6c2e-1b7d-4e8a-9c5f-2d4b6a8e0c1f";
+		expect(
+			signInPageTab(
+				message,
+				{
+					id: "tab-mcp@ractive.ch",
+					url: `${firefox}/signin.html`,
+					tab: { id: 2 },
+					frameId: 0,
+				},
+				"tab-mcp@ractive.ch",
+				firefox,
+			),
+		).toBe(2);
 	});
 
 	test("in Firefox the panel's origin is the installation's moz-extension:// UUID, not the id", () => {
@@ -180,6 +252,10 @@ describe("who may send what", () => {
 				names: Array.from({ length: 65 }, (_, i) => `t${i}`),
 				on: true,
 			},
+			{ type: "set-allowed-site", origin: "o" },
+			{ type: "set-allowed-site", origin: 1, on: true },
+			{ type: "tool-details", tabId: "5", name: "t" },
+			{ type: "tool-details", tabId: 5 },
 			{ type: "answer", id: "q", answer: "yes" },
 			// The ephemeral Always allow is gone (EQ 10).
 			{ type: "answer", id: "q", answer: "always" },
@@ -264,7 +340,7 @@ describe("questions", () => {
 		const [[id, text]] = [...host.shown] as [[string, NotificationText]];
 		expect(text.title).toBe("Allow Place order?");
 		expect(text.contextMessage).toBe(
-			"On site.test · Closing this is Don't allow",
+			"On site.test · Closing this means Don't allow",
 		);
 		expect(text.message).toBe(
 			'Claude (claude.ai) wants to run page_place_order: {"item":"tea"}',
@@ -669,7 +745,7 @@ describe("questions", () => {
 		const text = notificationText(view, "{}");
 		expect(text.title).toBe(`Allow ${"A".repeat(59)}…?`);
 		expect(text.contextMessage).toBe(
-			"On shop.example · Closing this is Don't allow",
+			"On shop.example · Closing this means Don't allow",
 		);
 		expect(notificationText({ ...view, title: "Order" }, "{}").title).toBe(
 			"Allow Order?",
@@ -678,9 +754,38 @@ describe("questions", () => {
 		expect(notificationText({ ...bare, site: false }, "{}")).toEqual({
 			title: "Allow page_x?",
 			message: "Claude (claude.ai) wants to run page_x.",
-			contextMessage: "Closing this is Don't allow",
+			contextMessage: "Closing this means Don't allow",
 			buttons: ["Allow once"],
 		});
+		// Not the tab in front (DEC-230): said in the message.
+		const inTab = { title: "Shop", pinned: true };
+		expect(notificationText({ ...view, inTab }, "{}").message).toBe(
+			"Claude (claude.ai) wants to run page_x in another tab.",
+		);
+		expect(
+			notificationText(
+				{ ...view, inTab, navigation: { to: "https://other.example/" } },
+				"{}",
+			).message,
+		).toBe(
+			"Claude (claude.ai) wants to take another tab to https://other.example/",
+		);
+	});
+
+	test("a question for a tab not in front carries its title, invisible characters shown and cut, and whether it is pinned (DEC-230)", async () => {
+		const questions = new Questions(fakeHost());
+		const asked = questions.ask(request(), {
+			tabId: 7,
+			origin: "https://site.test",
+			inTab: { title: `a‮b${"x".repeat(300)}`, pinned: true },
+		});
+		await settle();
+		const view = questions.list.at(-1);
+		expect(view?.inTab?.pinned).toBe(true);
+		expect(view?.inTab?.title.startsWith("a\\u202Eb")).toBe(true);
+		expect(view?.inTab?.title.length).toBe(200);
+		questions.answer(view?.id as string, "deny");
+		await asked;
 	});
 
 	test("Always allow on <host> is offered only for a page tool of an http(s) site, never for a navigation", async () => {
@@ -791,6 +896,42 @@ describe("allowing all of a site's tools in one step", () => {
 			await setAllowedMany(kv, "https://site.test", ["a", "b", "c"], false),
 		).toEqual({});
 		expect(await setAllowedMany(kv, "null", ["a"], true)).toEqual({});
+	});
+});
+
+describe("allowing every tool of a site, also its later ones (DEC-237)", () => {
+	test("kept by origin beside the tools allowed by name, only for an http(s) origin", async () => {
+		const kv = memoryKv({ allowedTools: { "https://site.test": ["c"] } });
+		expect(await loadAllowedSites(kv)).toEqual([]);
+		expect(await setAllowedSite(kv, "https://site.test", true)).toEqual([
+			"https://site.test",
+		]);
+		expect(await setAllowedSite(kv, "https://a.test", true)).toEqual([
+			"https://a.test",
+			"https://site.test",
+		]);
+		// An opaque origin would be every sandboxed page at once.
+		expect(await setAllowedSite(kv, "null", true)).toEqual([
+			"https://a.test",
+			"https://site.test",
+		]);
+		const sites = await loadAllowedSites(kv);
+		expect(isSiteAllowed(sites, "https://site.test")).toBe(true);
+		// The exact origin: not another scheme, port or host under it.
+		expect(isSiteAllowed(sites, "http://site.test")).toBe(false);
+		expect(isSiteAllowed(sites, "https://site.test:8443")).toBe(false);
+		expect(isSiteAllowed(sites, "https://shop.site.test")).toBe(false);
+		expect(isSiteAllowed(["null"], "null")).toBe(false);
+		// Off: gone; the tools allowed by name were never touched.
+		expect(await setAllowedSite(kv, "https://site.test", false)).toEqual([
+			"https://a.test",
+		]);
+		expect(await loadAllowed(kv)).toEqual({ "https://site.test": ["c"] });
+		// What is stored is read as a list of texts, whatever is there.
+		expect(await loadAllowedSites(memoryKv({ allowedSites: "x" }))).toEqual([]);
+		expect(
+			await loadAllowedSites(memoryKv({ allowedSites: ["https://a.test", 1] })),
+		).toEqual(["https://a.test"]);
 	});
 });
 

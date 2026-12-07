@@ -79,8 +79,9 @@ client library and you need nothing else. On a page without it, the tab-mcp brow
 offers your AI app the page's WebMCP tools, if the page has any. It reads a tab only
 after you click its icon there, or after you give it access to all sites. The extension
 also has tools of its own, which work on pages without tools too: `page_info` says
-which page is in front, and `navigate`, `go_back`, `go_forward` and `reload` move the
-tab.
+which page is in front, `navigate`, `go_back`, `go_forward` and `reload` move the
+tab, and `list_tabs` and `use_tab` let the AI app work in another tab it may read, or
+keep to one tab while you switch (a pinned tab).
 
 The extension reads only WebMCP tools. A page with the client library has them unless
 it sets `webmcp: false` (with older versions of the library, only with `webmcp: true`).
@@ -238,7 +239,7 @@ for an AI app you started yourself. See [SECURITY.md](SECURITY.md).
      -e TAB_MCP_PUBLIC_URL=http://localhost:8080 \
      -e TAB_MCP_ALLOWED_ORIGINS=http://localhost:3000 \
      -e TAB_MCP_STORE=memory \
-     ractive/tab-mcp:0.13.3
+     ractive/tab-mcp:0.14.0-rc.2
    ```
 
 2. Install the browser library:
@@ -363,7 +364,7 @@ The relay is one process with a SQLite file. Run it with Docker:
 docker run -d --name tab-mcp -p 127.0.0.1:8080:8080 -v tab-mcp-data:/data \
   -e TAB_MCP_PUBLIC_URL=https://relay.example.com \
   -e TAB_MCP_ALLOWED_ORIGINS=https://app.example.com \
-  ractive/tab-mcp:0.13.3
+  ractive/tab-mcp:0.14.0-rc.2
 ```
 
 Put it behind a reverse proxy or CDN with TLS, and run exactly one instance.
@@ -411,7 +412,7 @@ so a relay is exactly one process.
 **0.25.0**. Until 1.0, a new minor version can still change
 settings, the protocol or the API; the [changelogs](CHANGELOG.md) say what changed.
 
-- Released: relay `@ractive-ch/tab-mcp` 0.13.3 (npm and Docker) and browser library
+- Released: relay `@ractive-ch/tab-mcp` 0.14.0-rc.2 (npm and Docker) and browser library
   `@ractive-ch/tab-mcp-client` 0.25.0, on the npm tag `latest`.
 - The tab-mcp browser extension 0.4.0 is in the [Chrome Web Store](https://chromewebstore.google.com/detail/tab-mcp-browser-extension/jjhddplkjikmbpcobcnfebnglgjomfgh) (public since
   2026-11-16) and, for Firefox, on

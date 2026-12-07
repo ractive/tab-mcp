@@ -5946,9 +5946,33 @@ Against the draft of 24 November 2026 (`registerTool` steps, WebIDL of
   Chrome without WebMCP) copies Chrome 156, not the draft; moving it to the draft is its
   own change.
 
+## DEC-228: after a switch to another tab the panel's switches wait unseen (owner)
+
+2026-11-25. The owner asked why the "Always allow" switches took about a second to show
+"on" again after switching back to a tab. The wait after the layout moved (ES 5, review
+of 2026-11-13) started whenever the tool list changed, so also when the panel moved to
+another tab; for 750 ms the switches were flat and grey (DEC-160), which reads as off.
+
+- The wait stays: a page can time a switch too. A tab it opened by script closes itself
+  when it likes and Chrome brings its opener to the front; `window.open` under a click's
+  activation opens a tab later; and the page in the new tab can hold back the first
+  read of its tools (its `page-info` and `getTools()` answers run on its main thread,
+  up to 5 s). A first version of this change let the list that came with a switch take
+  clicks at once (within a second of the panel seeing the tab) and its review showed
+  each of these paths; the premise "a page cannot switch the active tab" was wrong.
+- The worker sends Chrome's tab id with the tab (`TabView.tabId`). The first list of a
+  tab whose tools were read (`origin` given) since it came to the front, opening the
+  panel included, waits as the panel does after the questions' dialog closed
+  (`quietUntil`): a click does nothing for 750 ms, and nothing looks disabled, so each
+  switch shows at once whether its tool is allowed.
+- A later change of the same tab's tools (`toolchange`, a navigation, a reload) waits in
+  the disabled look as before (DEC-160: flat, no opacity), so a click that did nothing
+  there is explained.
+
 ## DEC-229: signed-in browsers form one group per account (owner)
 
-2026-11-26, [iteration 53](/iterations/iteration-53-signed-in-browsers.md) (planned). The
+2026-11-26, [iteration 53](/iterations/iteration-53-signed-in-browsers.md) (built: DEC-230
+to DEC-233). The
 owner runs eight copies of the extension (Chrome and Firefox, a personal and a work
 profile each, under two macOS users) and pairs each with every AI app, again every 90
 days. Decided in the conversation:
@@ -5966,3 +5990,844 @@ days. Decided in the conversation:
   on purpose (`use_tab`, "Work here"), never as a side effect of switching tabs or
   browsers. `list_tabs`, `use_tab` and an optional `tab` argument.
 - The owner registers the OAuth apps at the three providers.
+
+## DEC-230: Where a call goes in one browser: a pinned tab, or with nothing pinned the tab in front; list_tabs only names tabs the extension may read
+
+2026-11-26, iteration 53, its first pull request: the extension alone, a browser without
+sign-in (the owner decided a mode, `list_tabs`, `use_tab` and the `tab` argument in
+DEC-229; the rest here follows from it). 2026-11-28, the owner, after trying the build:
+the mode goes. "AI apps work in: a pinned tab" under Settings next to "Work here" in the
+card was confusing (two names for one thing, and a mode that pinned by itself at the
+next call); the panel speaks of pinning only, with one toggle.
+
+- **No mode, a pin or none:** either a tab is pinned, and calls without `tab` go there
+  wherever the user is, or nothing is pinned, and they go to the tab in front (exactly
+  the behaviour before). Nothing pins by itself: no call and no `page_<name>` call pins
+  a tab. The user pins with "Pin this tab" or "Pin this tab instead" in the panel and
+  unpins with "Unpin"; an AI app pins with `use_tab` (DEC-229) and cannot unpin. A `page_<name>`
+  tool offered from a tab that is not the pinned one does not run (another tab was
+  pinned after it was offered).
+- **A pinned tab that was closed** (or moved out of a normal window) fails every call
+  without `tab` with that reason and the hint to call `list_tabs`; the pin stays until a
+  tab is pinned again or the user unpins, so a second call does not land in the tab in
+  front either. `webmcp_tools` without `tab` answers empty with that reason, as for any
+  tab it cannot read.
+- **The `tab` argument** (a string, an id from `list_tabs`; the browser's tab id in
+  decimal now, `<member>:<tab>` for a group later) on `page_info`, `webmcp_tools`,
+  `webmcp_call`, `navigate`, `go_back`, `go_forward` and `reload` always wins and never
+  moves the pin. `webmcp_tools` and `webmcp_call` for a tab whose tools are not offered
+  read that tab for the one call and keep the offered `page_<name>` tools those of the
+  target. Every rule of a call holds for the tab it goes to: the questions, "Always
+  allow" per site, the vouch and the claim, the navigation questions, the limits. A
+  navigation checks after its question that the tab is still the call's (the target, or
+  the one `tab` named), as it checked the tab in front before (DEC-121). `webmcp_tools`
+  names its tab as `tab`, the string `list_tabs` gives and `tab` takes, not as a
+  number `tabId` (found in the owner's testing, 2026-11-28).
+- **What `list_tabs` gives (privacy):** only tabs of normal windows the extension may
+  read, the rule of `page_info`: the browser shows the extension an address only for a
+  tab it has host access to or the user clicked its icon on (no `tabs` permission), and
+  of those only http(s) pages that are not the add-on store's (`mayList`, the one place
+  of the rule). For each, the id, title, address (cut to 200 and 2048 characters, at
+  most 100 tabs), whether it is in front and whether it is pinned; and a note: "Calls
+  without a tab argument go to the pinned tab (pinned), wherever the user is." or
+  "Nothing is pinned: calls without a tab argument go to the tab in front (inFront)."
+  (no `mode` field). Of every other tab only the count, without title or address: an
+  AI app learns no more about the user's other tabs than that they exist. With access
+  to all sites `list_tabs` gives the titles and addresses of every http(s) tab; that is
+  what access to all sites means, and the privacy policy says it.
+- **A guessed id says nothing:** a `tab` argument or `use_tab` naming a tab that
+  `list_tabs` would not list gets word for word the answer to an id of no open tab
+  ("No tab 2 is open: it was closed, or the id is not one list_tabs gave. …"). Before,
+  `page_info` with the id of a Firefox browser page answered "Firefox does not let
+  extensions read this tab (a browser page)", which told an AI app that the tab exists
+  and what it is, against the promise of `list_tabs` (found in the owner's testing,
+  2026-11-28). A call without `tab` to the user's own tab in front keeps its specific
+  message (why the extension may not read it, what to do).
+- **Where it is kept:** behind a `TargetStore` that the relay's group record can
+  replace later: the pin (a tab id, nothing of its page) in `chrome.storage.session`
+  (`pinnedTab`), which the browser empties with every browser session (Chrome; Firefox
+  from 115, the extension needs 140), so after a browser start nothing is pinned. The
+  browser's tab ids start anew then, and an old pin could name another tab;
+  `runtime.onStartup` would not do (it does not come when the extension was off at the
+  start, and a call could come before it). Nothing of it is in IndexedDB. This takes
+  the `storage` permission, which the extension did not have before (ext/review-fixes):
+  only for `session`, at its default access level (no content script), and nothing is
+  read from `local` or `sync`. A unit test holds it to `worker/targets.ts`. (Review of
+  PR 255; the owner accepted the permission, 2026-11-26: Chrome and Firefox show no
+  install warning for it, so updates stay silent.)
+- **A named tab stays the call's:** `webmcp_call` with a `tab` argument looks its tool
+  up again after the question in that tab (in the offered tools only while they are
+  still that tab's), so another tab coming to the front or being pinned meanwhile does
+  not stop it; without `tab` the call stays for the target, and a change stops it, as
+  before (review of PR 255).
+- **No reads for a pinned tab on a tab switch:** with a tab pinned, a tab switch, a
+  window's focus or a load in the tab in front reads the pinned tab's tools no more
+  (each read is a moment for Chromium issue 585631961, DEC-177); its own load and
+  toolchange do. The panels show the pinned tab then, so they read no tools of the tab
+  in front either, only its address and title for the line naming it (review of PR 255;
+  the owner, 2026-11-28).
+- **The question names the tab:** a question (a page tool's or a navigation's) for a
+  tab that is not the tab in front says "In another tab: <its title>", with "(pinned)"
+  for the pinned tab; its notification says "in another tab", and the short line for
+  screen readers too. Two tabs of one site are so not taken for each other (review of
+  PR 255).
+- **The panel shows the tab AI apps work in** (the owner, 2026-11-28, after trying it:
+  with Hobby Shop pinned and allbirds.ch in front, the card "Tab in front" listed
+  allbirds.ch's 12 tools and their "Always allow" switches, while the line saying calls
+  go to Hobby Shop sat far below; a user could allow a tool thinking it was for the tab
+  the AI works in). The second card is the target's: the tab in front while nothing is
+  pinned, the pinned tab while one is (the tab `Targets.forCall()` gives, whose tools the
+  bridge already offers as `page_<name>`), with its title, host, badges, the notices
+  (cannot read the tab, no WebMCP, no tools) and its tools and switches. Its heading is
+  "AI apps work in" (the owner kept it over "connected", which the panel uses for an AI
+  app's pairing), the pin toggle before the title. A pinned tab that was closed:
+  "<title> (closed)" (the title the worker last showed; "The pinned tab (closed)" after
+  the worker stopped), no tools, no badge. With a tab pinned and another in front, the
+  card ends with "You are on <host, else title>." and, where `list_tabs` would list that
+  tab, "Pin this tab instead". The waits of DEC-228 are keyed on the tab the card shows:
+  unseen after it changed (a pin, an unpin, a tab switch with nothing pinned), the
+  unavailable look after the same tab's list changed; a tab switch while a tab is
+  pinned changes nothing in them.
+- **The toggle** (owner, 2026-11-28 night, after trying it: "Pin" / "Pinned" beside the
+  heading read as a state and sat apart from the tab it pins): an icon button before the
+  card's title (a pin as inline SVG in the text's colour, crossed out while
+  nothing is pinned, filled while the tab is: `data-pinned`; no `aria-pressed`, since a
+  toggle's name must stay and "Unpin, pressed" says the opposite, review 2026-12-07),
+  named for the action, not the state, as
+  VS Code's and Chrome's extensions menu's pins are: "Pin this tab" or "Unpin", as its
+  accessible name and its tooltip (`title`, the panel's one tooltip). No words on it;
+  the line under the title says what the state means, "Follows the tab in front." or
+  "Stays when you switch tabs.", so nothing is said in the tooltip alone and the state
+  is never a colour alone. "Pin this tab" is unavailable (`aria-disabled`, the panel's unavailable
+  look, no opacity, DEC-160) while the extension may not read the tab shown, whose
+  reason the card already gives. What the toggle does is a line at the card's end
+  (`role="status"`, so a screen reader hears a pin or an unpin). "Pin this tab" and "Pin
+  this tab instead" pin only the tab the panel offers (the worker checks the id against its own
+  view), and like the switches they take no click for 750 ms after they came, the tab
+  they would pin changed or they moved (ES 5); not after the user's own click turned
+  the toggle on the same tab, which would flicker. The panel's commands are
+  `pin {tabId}`, `unpin` and `show-pinned`, checked as the others are. Settings has no
+  such setting any more.
+- **Which tab the notices mean** (owner, 2026-11-28 night): while the card shows a
+  pinned tab that is not in front, its notices say "The pinned tab …" ("The pinned tab
+  offers no WebMCP tools.", no WebMCP, WebMCP given late, built-in library), and where
+  the extension may not read it: "Go to the pinned tab and click the tab-mcp icon there,
+  …", since a click on the icon in the tab in front would not help; otherwise "This
+  page …" as before. One function (`cardSubject`) decides it.
+- **The title goes to the pinned tab** (owner, 2026-11-28 night): while a tab is pinned
+  and another is in front, the card's title is a button styled as a link (the title is
+  its text and its accessible name, "Go to the pinned tab" its description: a label
+  over it hid the title from a screen reader and from voice control, review
+  2026-12-07; once it goes, the focus it had goes to the pin). The panel sends `show-pinned`;
+  the worker brings the tab pinned then to the front and focuses its window
+  (`tabs.update`, `windows.update`, no permission, also in Firefox). Not a link while
+  nothing is pinned, while the pinned tab is closed, or with the pin in another
+  browser (DEC-233). No wait: it grants nothing.
+- **Pages with the client library** are told `whileInFront: false`: an AI app can reach
+  a tab that is not in front whether or not one is pinned (a `tab` argument), so "while
+  this tab is in front" would no longer be true. The client library is unchanged (it
+  reads the flag).
+- **Not here:** sign-in and groups (the relay's part of iteration 53).
+
+## DEC-231: a browser's sign-in and its group at the relay
+
+2026-11-26, iteration 53, second pull request (the relay; DEC-229 decided the feature).
+What the plan left open or did not say, decided here; the conservative choice where the
+owner had not decided, marked (open) where the owner may want otherwise.
+
+- **Settings.** `TAB_MCP_SIGN_IN_APPS` (app ids, for the extension
+  `tab-mcp-extension,tab-mcp-extension-firefox`) and, per provider,
+  `TAB_MCP_SIGN_IN_{GOOGLE,MICROSOFT,GITHUB}_CLIENT_ID` and `_CLIENT_SECRET`, both or
+  neither. Apps without a provider, providers without an app, a client id without its
+  secret, all stop the relay at start (as every wrong setting does). Per app, not per
+  site: Firefox's extension origins cannot be listed (DEC-189). Identity binding's
+  `TAB_MCP_OIDC_*` stay as they are; the hosted relay sets Google's client in both.
+- **Who may sign in.** A session of a listed app, whose `hello` names `signin.v1` in the
+  new `capabilities` list, from an extension origin: the redirect URL must be the
+  extension's own sign-in page, exactly `<origin>/signin.html` (see "In a normal tab"
+  below). Every other session gets
+  today's protocol byte for byte, and the relay does not read its binding (owner,
+  2026-11-26: older extensions must work as today). A capability name is versioned
+  (`signin.v1`); an incompatible change gets a new name.
+- **The flow.** `signin.start` → `signin.url`: the relay's own single-use URL
+  (`/signin?flow=`, 10 minutes), which sets a cookie of its own per flow and redirects
+  to the provider; the callback is `/authorize/callback`, a browser flow's `state`
+  starts with `browser.<provider>.` (identity binding's states have no dot; PR 3's AI
+  app sign-in will take another prefix). Callback: the cookie must match (else an error
+  page, not the redirect: the browser that comes back may be a victim's), the session
+  must still hold its address (else nothing is redeemed), then the code is redeemed and
+  the account checked, but nothing is bound and nothing goes to the session. The browser
+  goes to `redirectUrl?signin=<completion code>` (random, single use, 2 minutes, for
+  that flow and session) or `redirectUrl?signin_error=<reason>` (`provider_error`,
+  `unchecked`, `session_gone`).
+- **Bound only when the extension completes it** (coordinator for the owner,
+  2026-11-26; this replaces the open "confirmation page" item of the first version).
+  The extension sends `signin.complete {code}` over its WebSocket; the relay binds only
+  if the code belongs to a flow that same session started, is unused (any use spends
+  it) and in time, then sends `signin.done` (display name, and for Microsoft `kind`).
+  Else `signin.failed` `code_refused`. A user who finishes a stranger's link lands on
+  the stranger's installation's page: with the same store's build installed their own
+  extension's, which ignores a sign-in it did not start; otherwise (the other store's
+  build, none, Firefox) a page that does not load. The
+  stranger's session never gets the code, nothing is bound, and the display name never
+  leaves the relay. The cookie check stays as well.
+  The stranger gets nothing unless the user also hands over the code (the address
+  they land on); then the stranger's session completes it within the 2 minutes and
+  joins the group.
+- **A page where the networks differ** (review of PR 257, coordinator's decision). The
+  relay compares the network of the request that opens `/signin?flow=` with the
+  session's (`networkKey`, as the limits use: an IPv4 address, an IPv6 /56). The same:
+  straight to the provider. Different: a relay page (no script, the pages' CSP) that
+  names the browser's label and the app, says "Only continue if you started this
+  yourself in the tab-mcp panel of that browser." and warns never to paste or send the
+  address one lands on afterwards to anyone. Continue is `POST /signin` with the page's
+  single-use token, the flow's cookie and this origin (a link alone cannot pass it);
+  Cancel ends the flow and goes to `redirectUrl?signin_error=cancelled`. The callback's
+  network is logged too (`signin.checked` `network`); `signin.done` and `group` carry
+  nothing more. Remaining risk, plainly: a user who continues past the page and sends
+  the code lets the stranger in; on the same network (one office, one household) there
+  is no page.
+- **Providers.** Google and Microsoft share identity binding's ID token checks (`redeemIdToken`, factored out of
+  `oidc.ts`); `prompt=select_account` everywhere, so a browser can choose another
+  account. Google's issuer is accepted with or without `https://`, as Google documents.
+  GitHub supports PKCE S256 for OAuth Apps (its docs, read 2026-11-26), so the flow uses
+  it; `allow_signup=false`; the token is used for one `GET /user` and dropped (not
+  revoked at GitHub).
+- **The key.** SHA-256 over `tab-mcp sign-in`, the provider and the stable id, one per
+  line: Google `iss` (the configured issuer) and `sub`, Microsoft `tid` and `oid` (both
+  GUIDs; the issuer must be `…/{tid}/v2.0` with the token's `tid`), GitHub the numeric
+  `id`. Not keyed, accepted (owner, 2026-11-26): the relay has no secret of its own, and
+  no new required secret is added for this. Consequence, in the threat model (A16):
+  whoever has a copy of the store can check it against GitHub's public user ids and so
+  learn which public GitHub accounts signed in (not which browser: the address id is a
+  hash too); Google's and Microsoft's ids are not public. An optional key setting can
+  come later; changing the hash then ends every binding, which no backwards
+  compatibility needs to save.
+- **The group.** Every live binding with the same key; at most 16 (the plan's proposal,
+  adopted), checked atomically in the store's `putBinding`, the 17th refused with
+  `group_full`. Member ids are random (`m_…`), labels come from `signin.start` (default
+  "Browser"), cleaned like AI app names. Any member renames or removes any member
+  (`member.rename`, `member.remove`); removing oneself is signing out. A browser that
+  signs in again with the same account keeps its member id and label and gets 90 days
+  from then; with another account it moves to that group. The group's state (`group`:
+  members with label, online, sign-in time; `self`; `expiresAt`; `maxMembers`) goes to
+  every online member on every change, a member's connect and disconnect included. No
+  mode, pin or tabs yet (PR 3 adds fields; tabs ignore unknown ones).
+- **Lifetime.** 90 days from the sign-in, the plan's proposal adopted, for DEC-062's
+  reason: it bounds a lost or forgotten browser to a quarter. Not a setting (a test hook
+  shortens it). The relay's sweep tells an online member whose 90 days are over
+  (`signin.ended` `expired`) and drops its binding. A signed-in session counts as used: it is not closed as unpaired after 10
+  minutes (DEC-097), since its group needs it online.
+- **The display name** is sent once, in `signin.done`, and neither stored nor logged; on
+  a reconnect the extension shows what it kept. No e-mail address is ever stored.
+- **Microsoft's kind** (owner's setup, plan commit d3668b1): one address can name a
+  personal account (an alias on outlook.com) and a work account of an Entra tenant with
+  that domain: two accounts (`tid`+`oid`), two groups, the same `preferred_username`.
+  `signin.done` carries `kind`: `personal` when the token's `tid` is the consumer tenant
+  `9188040d-6c67-4c5b-b112-36a304b66dad`, else `work` (work or school). Only there, like
+  the name: the store keeps no kind, and the group state has none (the extension keeps
+  it with the name).
+- **Limits** (A8's style): starts per session 5, then one per 30 s; per network 20,
+  then one per 30 s; one open flow per session (a new start replaces it), at most 3 not
+  yet opened per network, and a flow nobody opened ends with its session (review of PR
+  257: filling the 10 000 in all takes opening each link), 10 000 in all;
+  views of the sign-in URL and its callback per network 60, then one a second (two per
+  sign-in); 16 members; the session's control budget as for every message.
+- **Store.** Optional binding methods on `TokenStore` (all five or none, conformance
+  tests); a relay with sign-in refuses to start with a store without them rather than
+  keeping bindings in memory. SQLite schema 7 adds a `bindings` table; `min_reader_version`
+  stays 6, since an older relay leaves the table alone. The step to 4 (cutting used
+  refresh tokens) now runs only for files before 4, so this step touches no token row.
+- **Store failures.** A binding that cannot be read at `hello` leaves the session signed
+  out until it connects again (logged); one that cannot be written fails the sign-in
+  (`store_unavailable`); a sign-out, rename or removal that cannot be written is refused
+  with `store_unavailable` and changes nothing.
+- **Rename and remove check the store** (review of PR 257): each first reads the
+  sender's own binding, which must still be the member the session holds (else the
+  session is told `signin.ended` `removed` and the message gets `unknown_id`); and a
+  session's binding is read again once it is connected, so a browser removed while its
+  `hello` was answered is told so and is not counted online.
+
+- **In a normal tab, not `launchWebAuthFlow`** (owner, 2026-11-29, after the first sign-ins
+  on 0.14.0-rc.1): Chrome's `launchWebAuthFlow` window is a container of its own
+  (Chromium issues 40081593, 41427764): the user's password manager extension does not
+  run there, their sessions at Google, Microsoft and GitHub do not count, and it has no
+  address bar; Firefox's first loads the URL in a request of its own, which spent the
+  single-use link. The extension now opens the relay's URL in a normal tab, and the
+  relay sends the tab back to the extension's own page, exactly `<origin>/signin.html`
+  (also stricter on Firefox: the installation's own, no longer any extension's). The
+  page is web-accessible, so a web page can open it with a code: the extension accepts
+  one only while a sign-in it started is open and only from the tab it opened for it,
+  takes it out of the address bar, and a code works only for its own session. Its cost
+  (review of PR 263): a web-accessible page at a store build's fixed id lets websites
+  detect the extension; its `matches` are as narrow as the redirect allows. The
+  interstitial's `form-action` names the extension's origin, so Cancel's redirect back
+  is allowed. The extension needs no `identity` permission.
+
+## DEC-232: AI apps connected to a group, and where their calls go
+
+2026-11-26, iteration 53, third pull request (the relay; DEC-229 decided the feature,
+DEC-230 the extension's tab ids, DEC-231 the groups). What the plan left open or did not
+say, decided here; the conservative choice where the owner had not decided, marked
+(open) where the owner may want otherwise.
+
+- **Pairing by sign-in.** The pairing page of an app in `TAB_MCP_SIGN_IN_APPS` (the
+  plan's proposal: only the extension's app ids) offers one "Sign in with …" button per
+  provider beside the code field; providers whose discovery fails are left out of the
+  page. The flow's `state` starts with `account.<provider>.`; it shares the callback,
+  the visit cookie, the CSRF token and the guess limit (charged, given back when it
+  pairs) with identity binding's sign-in. It pairs when the group has at least one live
+  binding, online or not (proposed in the brief, adopted): the page says so beside the
+  buttons ("also those that are not open now"); without one it says how to sign in a
+  browser first (403). A code still pairs with one browser.
+- **The grant.** The token record gets `group` (the binding's group key) and the address
+  id `group:<key>`, which no page can have (base32 has no colon). So `listGrants`,
+  `revoke`, tombstones, reuse detection and `/revoke` need nothing new, and a store that
+  drops `group` fails closed (no page at that address). SQLite schema 8: `tokens.group_key`.
+  `min_reader_version` stays 6 (coordinator for the owner,
+  2026-11-26, review of PR 258; the first version raised it to 8): an older relay reading
+  a group token sees the address id `group:<key>`, which no page has, and answers "not
+  open"; a group grant it refreshes loses its group and then reaches no browser, also
+  after the upgrade again. So a rollback works without the backup; group grants just stop
+  until their AI apps sign in again.
+- **Only the extension's own tools' `tab`** (review of PR 258). The relay reads and
+  rewrites the `tab` argument only of `page_info`, `webmcp_tools`, `webmcp_call`,
+  `navigate`, `go_back`, `go_forward`, `reload` and `use_tab`; any other tool's arguments,
+  a `page_<name>` tool's (the web page's own schema) above all, pass unread and the call
+  goes by the pin and focus rules.
+- **Text, not a parsed copy** (review of PR 258). The `tab` value is spliced into the
+  request text where it stands; the answered-by item and the `_meta` key are inserted
+  into the response text before the closing brackets. No body passes through
+  JSON.parse and JSON.stringify, which would round integers above 2^53 and turn 1e400
+  into null. A body of an unexpected shape passes unchanged.
+- **A grant listing that fails** (review of PR 258) does not hold back the `group`
+  message: it goes with the grants of the last announcement, or none; only a failed
+  `listBindings` suppresses it.
+- **Microsoft's admin approval** (coordinator, for the extension's PR 4). A Microsoft
+  refusal whose `error_description` (on the callback or from the token endpoint) or
+  `error_codes` names AADSTS65001, AADSTS90094 or AADSTS90095 is a reason of its own:
+  a browser's sign-in redirects with `signin_error=admin_approval` (else
+  `provider_error` or `unchecked`, as before), and the pairing page says "This
+  account's organisation requires an administrator to approve tab-mcp relay first."
+  (403). Only the codes are read; the provider's text is never sent on or logged.
+- **Where a call goes.** `tab` `<member>:<tab>` first (the member taken off, also in an
+  `mcp-param-tab` header); else the pin's member; else the member whose window had the
+  focus last, else the one that came online last, and the result says so. Nothing pins
+  by itself. Tool name, `tab` and the result are all the relay reads.
+- **Who holds the pin** (the brief's preference). The relay tells the members the pin in
+  `group` (`pin: {member, tab}`) and does not add `tab` to calls: the pinned member sends
+  calls without `tab`, `page_<name>` tools included, to its pinned tab, and answers a
+  closed pinned tab itself.
+- **`use_tab`** with `<member>:<tab>` pins for the group only once the member's result is
+  no error (the extension pins only a tab it may read), replacing a pin in another
+  member.
+- **Pinned or not, no mode** (owner, 2026-11-28, after trying PR 255: the mode "the
+  tab in front" / "a pinned tab" next to "Work here" was confusing). The first version
+  had a group mode `front`/`pinned` kept in the store (`getGroupMode`/`setGroupMode`, a
+  `groups` table) and a `group.mode` message; they are gone, unreleased. A tab is
+  pinned, in one browser of the group, or nothing is and calls go to the tab in front of
+  the browser used last. `group.pin {tab}` pins a tab of the sending member (the panel's
+  "Pin" and "Pin this tab instead"), `group.unpin` (a message of its own rather than a
+  `group.pin` without a tab, so each message has one meaning) unpins for the whole
+  group, from any member. One pin per group stays (owner, 2026-11-28): one default for
+  calls without `tab`; working in a particular browser is per conversation, the AI app
+  passing a `tab` id from `list_tabs` with every call, which the joined list's note
+  says. The pin is in memory only (the brief: "in memory is fine for the pin"): after
+  a restart nothing is pinned and calls go to the tab in front; nothing of it is in the
+  token store, so the store's binding methods stay DEC-231's five.
+- **No silent fallback.** A `tab` or pin naming an offline member fails with the reason
+  and the `list_tabs` hint after the usual wait for that member (`TAB_MCP_PAGE_WAIT_S`);
+  a pin to a member removed from the group fails too (the pin is kept, not dropped:
+  dropping it would move calls without anyone choosing it). Only a call with nothing
+  pinned falls back.
+- **Who answered.** A last text in a tool result's `content`, "Answered by the browser
+  “<label>” (its tabs are <member>:<id> in list_tabs).", plus `_meta
+  ["ch.ractive.tab-mcp/answeredBy"]` on every result (`tools/list` and `server/discover`
+  get only `_meta`: they have no content the model reads). `structuredContent` stays the
+  member's, so an output schema holds. JSON-RPC errors pass unchanged. In a stream only
+  the response's event is rewritten.
+- **`list_tabs`.** Fanned out to every online member with the AI app's grant, 15 s each
+  (below the keep-alive interval), joined as `{tabs, browsers, more?, note}` with
+  every member listed (offline, busy, no answer: `error`); the members' own `pinned`
+  flags are replaced by the relay's pin, their `inFront` kept per browser; 100 tabs per
+  member, 256 KiB of tabs in all. Fan-out is bounded by the group's 16 members.
+- **`focus`.** No fields, only from a signed-in member, ignored while a tab is pinned; stamped
+  with a strictly increasing relay clock. Not counted against the control budget (a
+  user switching windows fast must not get 4008): a budget of its own, 20, then two a
+  second, dropped past it. `group.focus` names the member calls go to now, the fallback
+  included, and is announced when it changes.
+- **The group's grants** ride in `group.grants` (as `session.grants`); there is no
+  `grant.added`/`grant.removed` for them. `group.grant.revoke` (a new message rather
+  than a second meaning for `grant.revoke`) revokes for the whole group and ends the
+  requests in flight on every member. Signing out or removing members leaves the group's
+  grants: the group lives while one browser is signed in.
+- **Protocol gating.** No new capability name: every new field and message is for
+  `signin.v1` sessions only, and the extension of this iteration may require this relay
+  (owner, 2026-11-26). Page grants, also of signed-in browsers, pass byte for byte.
+- **Second review of PR 258 and PR 259** (2026-11-28). A revoked group grant ends its
+  requests on every session that has one, also on a browser that left the group since
+  (signed out, removed, expired), whose listen stream would otherwise run on. `list_tabs`
+  skips a member whose message limit its body exceeds, listed with "The request is too
+  large for it.". The event stream splitter scans only what is new in each piece. The
+  expiry sweep of group grants goes on past a group whose grants cannot be listed,
+  skips grants no longer the group's after its read, and reports each once. A member
+  that left the group is no longer the browser used last. A `hello` with `revokeAll`
+  ("Disconnect all apps", after which the page replaces its secret) deletes the
+  address's binding, and its group hears of it: else the group kept a member that never
+  came back, for up to 90 days, one of its 16 places. `session.signIn.unknown` says the
+  relay could not read the binding (a store failure): without `member` and `unknown`,
+  the browser is not signed in, and the extension forgets a kept sign-in (DEC-233).
+- **Known limits** (open). A listen stream stays on the member it was opened on; when
+  the target moves to another member the AI app's tool list is stale until it lists
+  again (no `notifications/tools/list_changed` from the relay). Labels come from the
+  last announcement; a member that just joined may be named "Browser" for one call.
+  At most 64 requests per group wait for a member.
+
+## DEC-233: the extension signed in at the relay, and its group
+
+2026-11-26, iteration 53, fourth pull request (the extension; the relay's side is DEC-231
+and DEC-232, the extension's pin DEC-230). What the plan and the relay's
+protocol left to the extension, decided here; the conservative choice where the owner
+had not decided, marked (open) where the owner may want otherwise.
+
+- **The client library carries it** (`relayMessages`): `capabilities` go into `hello`,
+  and `receive(message, send)` gets each session's `session` message as it came, then
+  every message of a type the library does not know, with a `send` for that session
+  (`false` once it is over, a `TypeError` for one of the library's own types). The
+  checks and the sending live in the lazy connection chunk; the core keeps the option
+  and passes it on, 21 bytes gzipped, which took it past its 6.5 KB budget: now 6.75 KB
+  (open: the owner may prefer to keep 6.5 and golf elsewhere). Pages have no use for it.
+- **Pinned or not, one pin per group** (owner, 2026-11-28, after trying PR 255; the first
+  version had the group's mode "the tab in front" / "a pinned tab", `group.mode`, "Work
+  here" and a first call that pinned): a tab of one browser of the group is pinned, or
+  nothing is and calls go to the tab in front of the browser used last. One pin for the
+  group, a default for calls without `tab`; working in a particular browser is per
+  conversation, the AI app passing a `tab` id from `list_tabs` with every call.
+- **When the group's pin is where calls go**: while the session says this browser is
+  signed in (`session.signIn.member`, or after `signin.done`); while not connected, when
+  a sign-in is kept. The browser's own pin (DEC-230) is left as it was and is back after
+  a sign-out. A pin or unpin while not connected is refused with "Turn on AI access to pin
+  or unpin: …": the pin is the same in every browser of the group, and only the relay can
+  change it. A call waits up to 2 s for the session's first `group` before it reads the
+  pin.
+- **Saved at once, confirmed by the relay**: "Pin this tab", "Pin this tab instead" and
+  `use_tab` send `group.pin`, "Unpin" sends `group.unpin` (also for a pin in another browser: it
+  unpins for the whole group), and the local record changes with them, so the next call
+  goes where this one pinned; the relay's `group` that follows confirms it, or puts what
+  it holds in its place.
+- **A pin in another browser fails closed**: a call without `tab` that still reaches this
+  browser runs nothing ("The pinned tab is in another of the user's browsers; nothing was
+  done in a tab of this one." and the `list_tabs` hint), a `page_<name>` call does not
+  run. Calls with `tab` run as before. `list_tabs` here says calls go to a tab pinned in
+  another browser.
+- **The card while the pin is in another browser** (owner-approved, 2026-11-28): headed
+  "AI apps work in"; "A tab in <label>" ("A tab in Chrome · work") in place of the
+  pinned tab's title, the pin button before it filled and pressed ("Unpin" unpins for
+  the whole group), no link to the tab (DEC-230's title link is for a tab of this
+  browser), and no notices about the tab (no tools are shown). There is no title (coordinator, 2026-11-28, no
+  protocol change): the relay names the pinned tab by its id only, and by DEC-232 it
+  carries no titles or addresses of tabs in its group messages, so none of another
+  browser's tab reaches this one; carrying them would make the relay learn and keep the
+  titles of pinned tabs. No tools, switches,
+  badges or access buttons (only the browser that holds the tab shows them); then "You
+  are on <host>." with "Pin this tab instead" where the tab may be pinned, which moves
+  the group's pin here. Otherwise, signed in, the line under the card's title names the
+  browser (owner's review of the panel, 2026-11-29; the first version had a line of its
+  own, "This browser"): nothing pinned, "Follows the tab in front, in this browser." or,
+  another browser used last, "Follows the tab in front, in <label>." (open: the card
+  still shows this browser's tab in front then); pinned in this browser, "Stays when
+  you switch tabs, in this browser."; and the card's note adds "The pin is the same in
+  all your browsers."
+- **Focus**: only while nothing is pinned: on `windows.onFocusChanged` with a window
+  (not `WINDOW_ID_NONE`), once per session after the first `group` if a window of this
+  browser has the focus, and when the pin goes (from this panel's "Unpin" or another
+  browser's) if one has it then (the brief named only the first two). Never while a tab
+  is pinned.
+- **A browser that joined**: announced with a notice in the panel (OK dismisses it) and a
+  notification, against the member ids the extension saw last, which it keeps in
+  IndexedDB so that one that joined while this browser was off is announced at the next
+  connect. The members there at this browser's own sign-in are not news; one that left
+  and signs in again is announced again. The notice is kept in IndexedDB before the
+  member ids it names, until OK, so that a worker that stops in between still shows it;
+  a worker's start clears the notifications of questions, not this one. A click on it
+  opens the panel in the window that had the focus last (the worker keeps that window's
+  id from the focus events, so the call needs no `await` and keeps the click's gesture;
+  second review of PR 259; the first version only closed it).
+- **Microsoft's administrator's approval**: the relay sends
+  `signin_error=admin_approval` for it (PR 258, commit 54bbb8c; before, only
+  `provider_error`). The extension says "Your organisation's administrator has to approve
+  tab-mcp relay first." for `signin_error=admin_approval` or an `AADSTS65001`,
+  `AADSTS90094` or `AADSTS90095` anywhere in the query the sign-in page came back with; for a
+  Microsoft `provider_error` without either it adds that this may be the reason.
+- **What it says** is its own text for every reason of `signin.failed` and of the
+  redirect, never the relay's or the provider's code. "Signed in as <name> with
+  <provider>", for Microsoft with "(personal account)" or "(work or school account)"
+  (open: the brief had "Signed in as <name>" alone; the provider tells a GitHub login
+  from an address).
+- **Where it is in the panel** (owner, 2026-11-29; the first version had a card "Your
+  browsers" below "AI apps work in" with the buttons in it): signing in and the code
+  answer one question, how the AI app gets in, so where the relay offers sign-in,
+  "Connect your AI app" has the two ways under a heading each, after the address:
+  "All your browsers" ("Sign in here, then sign in with the same account on your AI
+  app's sign-in page.", the buttons, the line while it runs, its problem; signed in,
+  "Signed in with <provider> as <name>. On your AI app's sign-in page, choose
+  <provider>." in their place), then "Only this browser" ("Type this code on your AI
+  app's sign-in page:", the code, the fill-in switch). Changed the same day (owner, 2026-11-29: "Either
+  you want to log in or you want to connect manually, but this is now a complete mix
+  and match"): the ways are kept apart. Signed out, the sign-in is a box of its own,
+  "Sign in for all your browsers" ("Optional. Sign in with the same account in each of your browsers. Your AI
+  app then connects once and works in all of them, without a code.", the buttons, the line
+  while it runs, its problem), before "Connect your AI app", which shows the code as
+  without sign-in; the box shows only with "Connect your AI app". Signed in, the box
+  is gone and "Connect your AI app" shows "On your AI app's sign-in page, choose
+  <provider> and sign in as <name>." in place of the code, and a link "Connect an AI
+  app to only this browser" brings the code back, both then under the two headings,
+  until "Connect your AI app" closes; without the link, an AI app for one browser
+  alone would need a sign-out first. Signed in, "Disconnect all apps" reads
+  "Disconnect all apps and sign out" (owner: "I pressed disconnect all AI apps, and
+  then I was also signed out"): it replaces the browser's secret, which is the only
+  way to cut the group's AI apps off from this browser alone. Without sign-in at the relay it is
+  as before, without the headings. "Your browsers" keeps the rest (who is signed in,
+  the members, the join notice, the group's AI apps, Sign out), shows only signed in or
+  with a notice, and is the card right under "AI access", above "AI apps work in"; its
+  intro went. With an AI app connected by code and "Connect your AI app" closed, the
+  sign-in is behind "+ Connect another AI app", which opens it: no line of its own, as
+  connecting the browsers is connecting an AI app once more (coordinator's call; open:
+  the owner may want it more visible).
+- **The panel after the owner's review of its pictures** (2026-11-29,
+  `scripts/panel-gallery.ts`):
+  - "Connect your AI app": the address right after "Add this address to your AI app:",
+    the note on using the AI app outside this profile after "How do I add it?"; a
+    line with nothing to say takes no space (what a Copy said, the host, badges and
+    access line of a tab in another browser; a live region is kept out of the flow
+    instead of hidden). What a Copy did is said by its button ("Copied", in the
+    width it keeps) and, for screen readers, by a status line that takes no room: a
+    line that came and went moved what was under the pointer. Changed the same day
+    (owner, 2026-11-29: "Instead of the 'Copy' links (why not buttons?), use buttons
+    with just the copy icon in it and a tooltip"): every Copy is a bordered button
+    with the copy icon alone, as the pin; its name and its tooltip say what it copies
+    ("Copy address", "Copy code", "Copy Codex command"), and copied, a check takes
+    the icon's place in the same square while the name says "Copied …". The two headings
+    have a rule above each, in small capitals, a level below "Connect your AI app".
+    The provider buttons are one row of equal buttons named by the provider alone
+    ("Google"; their accessible name "Sign in with Google"), wrapping where three do
+    not fit. Signed in, the line in their place is the instruction "On your AI app's
+    sign-in page, choose <provider> and sign in as <name>." (Microsoft with the
+    account's kind); "Signed in as …" is said only in "Your browsers".
+  - One list of the AI apps that reach this browser: the group's AI apps are in the
+    AI access card's list, after this browser's, each with "· all your browsers";
+    their Disconnect ends it for all the browsers and asks "Disconnect from all? Click
+    again". They count as connected for the state line ("Connected · Claude,
+    ChatGPT"), the first look and "+ Connect another AI app". "Your browsers" holds who
+    is signed in, the notices, the members, their note and Sign out.
+  - Every row of AI apps and members alike: the dot and the name, under them the
+    host (with "· all your browsers") or the state small ("this browser · online", "online", "not online"), the buttons at the
+    end, under the name where both do not fit; rows of AI apps and tools wrap the same
+    way instead of cutting names into letters.
+  - "Unpin" dropped a click while it looked ready (the owner saw it once; the
+    browser test, once in about nine runs): the tool list of a tab that came to the
+    card (use_tab pinned it) starts the tools' switches' unseen wait (DEC-228), which
+    held every click that checked the dialog's quiet, the pin's too, while the pin
+    shows no wait for it. That wait now holds only the tools' switches; the dialog's
+    quiet still holds them all.
+  - Review of the panel's changes (2026-11-29): "Disconnect all apps" asks first
+    whenever it disconnects something: an AI app of this browser's, or, signed in
+    (also with no AI app at all), this browser's place in the group, which it leaves
+    with the old secret; the note says so ("This signs this browser out of the group
+    of your browsers: …"). With "Your browsers" above "AI apps work in", its changes
+    of height (a browser joined, a notice, a rename) move the tools' switches: they
+    wait when their list moved with the same tab shown, looked at after every state
+    and after the panel's own changes (an armed button, a rename, "+ Connect another
+    AI app"), as the pin and "Pin this tab instead" do for their places (looked at
+    then too). "Sign out" acts on one click and sits under the members: it waits
+    after it came or moved. The two-click buttons (Remove, Disconnect) keep their
+    armed state by browser or app, not by row: a row that takes an armed one's place
+    is not armed. A sign-in's problem that cannot be shown by the buttons (not
+    connected, or "Connect your AI app" closed) shows in "Your browsers", which shows
+    for it; the worker says it while not connected too, and forgets it at the next
+    connection.
+  - "AI apps work in": the browser is said in the line under the title (above); the
+    note at the card's end says only what that line does not: nothing pinned, "Pin it
+    with the icon before the title to keep AI apps in this tab."; pinned, "Until you
+    unpin it or pin another tab. An AI app can pin a tab too."; pinned in another
+    browser, "Until you unpin it or pin another tab. Unpin unpins it in all your
+    browsers."
+  - The narrowest widths, from the browsers' sources and measured: Chrome's and Edge's
+    side panel are never narrower than 360 px (Chromium's
+    `SidePanelEntry::kSidePanelDefaultContentWidth`, the minimum in `side_panel.cc`;
+    Edge's own figure not found, its PWA sidebar's is 376); Firefox's sidebar shows
+    the extension in 194 px at its narrowest (Firefox 160, the new sidebar, `min-width:
+    var(--size-layout-small)`, 200 px) and in 162 px with the classic one (`min-width:
+    14em` at 12 px, `sidebar.revamp` off and older versions). Below 240 px the cards
+    have less space at their edges; at 162 px only an address that has no place to
+    break (an e-mail address) breaks inside, and the relay's field takes a row of its
+    own, Save under it.
+- **The label**: "<browser> on <system>" (Chrome, Edge by its user agent's `Edg/`, the
+  rest of Chromium as Chrome, Firefox; `runtime.getPlatformInfo().os`), sent with
+  `signin.start`. Rename in the row (a field, Save, Cancel), any member. Remove only
+  for the others (this browser's own is Sign out), asked first ("Remove? Click again",
+  no double click), as the group's Disconnect is.
+- **A new session drops the setting loaded before it** whenever it names this
+  browser's member, and so does a lost connection while a sign-in is kept: the next call
+  waits for the session's `group` (up to 2 s) instead of going by what an earlier worker
+  or session knew (after a restart, nothing pinned); a `group` that moves the target
+  drops it before anything is written (review of PR 259). One `signin.url` is taken per
+  start; a malformed one or another provider's ends the sign-in with a reason. No `focus`
+  is sent while the group's focus is this browser already.
+- **The sign-in buttons wait** 750 ms after they came or moved, in the disabled look,
+  and ignore a click in the quiet after the questions' dialog (ES 5, DEC-228): a sign-in
+  lets the group's AI apps reach this browser. The sign-in's tab opens only an address
+  of the relay's own origin; another `signin.url` is refused and said so.
+- **The sign-in runs in a normal tab** (owner, 2026-11-29; the first version used
+  `identity.launchWebAuthFlow`): that window is a container of its own in Chrome, where
+  the user's password manager does not run, their sessions at Google, Microsoft or
+  GitHub do not count and there is no address bar, and Firefox's loads the address
+  first in a hidden request, which spent the relay's single-use link. Now `signin.start`
+  names `runtime.getURL("signin.html")` as `redirectUrl` (`chrome-extension://<id>/signin.html`,
+  `moz-extension://<uuid>/signin.html`; the relay takes only `<session origin>/signin.html`),
+  and the relay's URL opens in a new tab in front, in the window of the panel the user
+  clicked in. The relay ends the sign-in there with `?signin=` or `?signin_error=`. The
+  page takes the query out of its address at once (`history.replaceState`: out of the
+  address bar and the tab's back and forward entry, not necessarily out of the browser's
+  own history, review of PR 259; the code works once, only for this session, is used
+  within seconds and expires after 2 minutes) and hands it
+  to the worker, which takes it only while a sign-in it started waits for its tab, only
+  from that tab (`sender.tab.id`) and only from the extension's own `signin.html` in the
+  top frame; once. Any other page (a web page can open it, with a code of its own) says
+  "There is no sign-in to finish here. Start it in the tab-mcp panel." and changes
+  nothing. With a code, the page shows "Finishing the sign-in…" until the relay answers:
+  "Signed in. You can close this tab.", then the worker closes the tab and brings the
+  tab and window the sign-in started from to the front; refused, the reason in the
+  panel's words, in the page and the panel, and the tab stays open. Closed before the
+  relay answered (also after the page handed over the code), the sign-in ends as "The
+  sign-in tab was closed before the sign-in finished."; a `signin.done` that still
+  comes signs in. A code the relay would refuse (not 1 to 128 characters of base64url;
+  the relay's are 32) is not sent and ends the sign-in as an error does: the relay
+  answers a malformed one with an `error` without `for`, and the sign-in would wait for
+  nothing. Without an answer to the code in 30 s the sign-in ends with "The relay did
+  not answer the sign-in. Sign in again." (review of PR 259). A new sign-in while one
+  waits closes the old one's tab (the relay ends its link at the new `signin.start`)
+  rather than reusing it: the old tab may be on the provider's page with a half-filled
+  form, and a new tab gives the new tab id one check. A lost connection leaves the tab
+  open; the panel says "The connection to the relay was lost during the sign-in. Sign
+  in again.", and so does the tab's page, now if it waits, or once when it comes (the
+  worker keeps that tab's id in memory; review of PR 259).
+  `signin.html` is the extension's only web-accessible resource, at its static address
+  (no `use_dynamic_url`), for `https://*/*` and the loopback hosts a relay may use over
+  plain http (`http://localhost/*`, `http://127.0.0.1/*`, `http://[::1]/*`); no other
+  http site, no `file:` page (review of PR 263, 2026-11-29: narrowed from `<all_urls>`).
+  Tried in Chrome for Testing 156 and Firefox 160 with the chains of a sign-in (the
+  provider's page navigating or posting, then the relay's 302; the relay's Cancel form
+  posting, then its 303; a chain of 302s from the tab's first load): Chrome checks the
+  navigation's initiator against `matches` (with none, the address that redirects),
+  Firefox the initiator and the address that redirects. Only the relay's origin in
+  `matches` fails the provider's chain in both (Chrome's error page, Firefox's
+  about:blank); only the provider's fails the relay's Cancel in both, and everything in
+  Firefox. A static list of the hosted relay and the three providers' sign-in origins
+  would work for the hosted relay alone: not for a self-hosted or loopback relay (the
+  user's setting), and, not tried, perhaps not behind a company's own sign-in that posts
+  back to the provider. So any https site can still tell the Chrome build is installed
+  by loading the page (its id is the store's); Firefox's address has the installation's
+  random UUID. Only `use_dynamic_url` would end that, which needs a relay that takes a
+  redirect address other than its session's origin (open).
+- **What is kept**: the provider, the name and the kind in IndexedDB, forgotten at
+  sign-out, at `signin.ended`, at a session of a relay that offers no sign-in, and when
+  the relay changes. A session that offers sign-in but names no member for this browser
+  forgets them and says "This browser is no longer signed in: another of your browsers
+  removed it, or 90 days passed. …": the relay sends no `signin.ended` to a browser that
+  was off when it was removed or expired (second review of PR 259). Only with
+  `signIn.unknown` (the relay could not read the binding, a store failure) are they
+  kept, unused and not shown, until the next session says otherwise. "Disconnect all
+  apps" forgets them here, without a notice (also when only connecting with the new
+  secret failed; kept when the old secret could not be taken back), and the relay ends
+  the old address's binding at the `hello` that takes it back (DEC-232): its new secret
+  is a new browser, and the old one would stay a member that never comes back. The
+  first version sent `signin.out` first, which did nothing while not connected and was
+  cut off by the take-back's close while connected.
+- **The group's AI apps count as connected**: for the state line and the icon ("on"),
+  the names pages with the tab-mcp library are told (they reach those pages too), the
+  names in "Recent calls", and in the panel the first look and "+ Connect another AI
+  app" (they are listed with this browser's AI apps).
+- **Permissions and stores**: no new permission: tabs are opened and closed without the
+  `tabs` permission, and `identity` (the first version's, for `launchWebAuthFlow`) is
+  gone; `signin.html` is web accessible. The Chrome Web Store's data usage declares personally identifiable
+  and authentication information for the sign-in (the name the extension keeps, the
+  one-time code), conservatively (open: the owner decides the boxes; the developer keeps
+  neither). The ractive.ch privacy page and the store texts follow PRIVACY.md.
+- **No end-to-end test in the repository yet**: the browser tests run the workspace's
+  relay, which has no sign-in until PR 257 and 258 are merged. A manual run of the
+  extension's worker against the relay of `relay/group-grants` with its fake providers
+  (real WebSockets and HTTP, the flow followed with a cookie jar) passed: the three
+  providers offered, two browsers signed in with one GitHub account in one group, the
+  second announced in the first, the mode set in one shown in the other (before the
+  pin-or-not change, which the unit tests cover), a rename, a
+  removal, a sign-out. The unit tests cover the rest; a browser test follows once the
+  relay is on main.
+
+## DEC-234: "This page offers no WebMCP tools" is a framed note (owner)
+
+2026-11-26. The owner asked for the hint to be more prominent. It was one muted 12 px
+line under the tab's badges, the same as the lines around it, and was easy to miss on a
+page that can be read but offers nothing.
+
+- `#no-tools` is now a note (`.tab-note`): a `--wash` fill with a 1 px `--edge` and the
+  notice's radius, its first sentence in bold `--ink`, then "page_info and the
+  navigation tools still work." muted and small. Every pair is in the contrast tables
+  already (`--ink`, `--ink-2` and `--edge` on `--wash`).
+- Not the warning notice of `#tab-access`: that one says the tab cannot be read and
+  gives the way out. A page without tools is not a fault, and the warning colours stay
+  for what needs doing.
+- `#no-webmcp` and `#late-webmcp` stay muted lines: they are longer explanations and
+  come with their own conditions.
+- 2026-11-29: the owner found much of the panel hard to understand and asked for every
+  user-facing text of the extension in simple language, short and concise. The panel's,
+  the worker's and the sign-in page's texts were written again for someone who has never
+  heard of MCP, relays or WebMCP; behaviour, layout and ids are as before. The note here
+  reads "This page offers no tools." and "AI apps can still see its address and title,
+  and navigate the tab."; the texts say "the tab-mcp server" where they said "the
+  relay" (the Settings field keeps "Relay"), "Recent calls" is "Recent activity", the
+  state with no AI app connected is "Ready · no AI app connected yet", and the note
+  under the address says which tab AI apps work in and what to do when that is the AI
+  app's own website. `#no-webmcp` no longer names Chrome's flag and origin trial (the
+  README does), so it and the note under the address are the same in Firefox.
+- 2026-11-30: the owner asked why the note under the address named the case of the AI
+  app's own website to everyone. It is gone from "Connect your AI app"; the card "AI
+  apps work in" says it where it applies: with nothing pinned and the tab in front on
+  the host of a connected AI app (the app's verified host, "www." aside; no list of AI
+  apps to keep), a `.tab-note` under the badges reads "This is your AI app's own
+  website." and "Here it sees only its own chat. Go to the tab it should work in and
+  click the pin next to its title.". The notes about a page without tools and the line
+  at the card's end "To keep AI apps in this tab, click the pin …" are left out then
+  (the second would say the opposite). No button in the note: "Pin this tab" would pin
+  the AI app's own tab, and a list of the other tabs would be empty without access to
+  all sites. Not shown where the extension may not see the tab's address, while a tab
+  is pinned, or while another browser of the account has the tab AI apps work in.
+  Not for Claude Code either (the owner's Firefox showed it with only Claude Code
+  connected): its client id is on claude.ai, and it runs in a terminal. It is left out
+  by its own name, the one exception (`NOT_A_WEBSITE`): an app of the account comes
+  with name and host only. A rule without names would need the relay to say whether
+  the app returns to its own site or to this computer (its redirect address).
+
+## DEC-235: a tool's "Details" in the panel (owner)
+
+2026-11-30. The owner asked for an info button at the right of each tool row that shows
+the tool's details: its description, and its arguments. The panel listed a tool by its
+title and name alone; what it does and takes was only the AI app's to read
+(`webmcp_tools`).
+
+- Every row of the tool list ends with a button with an "i" alone, after the badge or the
+  "Always allow" switch, named "Details: <tool>" with the tooltip "Details", as the Copy
+  buttons are (an icon alone has its words in its name and tooltip, DEC-230). It is a
+  disclosure (`aria-expanded`, `aria-controls`): a click opens a block under the row, a
+  second closes it. Several can be open.
+- The block: the page's description with its line breaks (no more than 14 lines high,
+  then it scrolls), then "Input" and a field each: its name, its type in plain words
+  ("text", "whole number", "true or false", "list (text)", "one of …"), "required" or
+  "optional", and the page's description of it; the needed fields first. "Takes no
+  input." for a tool without fields, "The page gives no description." without one;
+  nothing about the input of a tool that is not offered.
+- Nested fields (owner, 2026-12-06: "object" alone says nothing; a shop's tools take
+  `ask.query` or `cart.line_items[].item.id`). The fields of an object, or of the
+  objects a list holds, are a list of their own under its field, indented with a rule;
+  "required" there says what that object needs. Five levels deep (`MAX_NESTING`), below
+  that "object" alone. The 40 fields (`MAX_FIELDS`) count for the whole tree; a level is
+  listed whole before what is under its fields, so the top level never gives way to a
+  deep first field, and "And N more." counts every field that found no room. Not
+  followed: `$ref`, and the forms of `anyOf`/`oneOf` (the type names them).
+- Under the row, not in a dialog: the block pushes what is below it down, and what comes
+  under the pointer is then the block's text, which takes no click. The buttons below
+  that moved wait as they do after any move (DEC-228).
+- The details come when asked for, not with the state: a description can be 8000
+  characters and a schema 16 KB, per tool, and the state goes to every panel on every
+  change. The panel sends `tool-details` (tab id, name), the worker answers the panel
+  that asked from the bridge's read of that tab (`worker/tool-details.ts`), without
+  details when it has none. The texts are the page's: cut, invisible characters escaped
+  as in a question, set through `textContent`. The description is the one the AI app
+  gets, without the "From <origin>: " its listing puts first.
+- Another tab or site closes the open blocks; a tool closed and opened is asked again; a
+  worker that restarted before it answered is asked again.
+
+## DEC-236: the panel against a list of "LLM UI smells" (owner)
+
+2026-12-06. The owner had the panel checked against a published list of marks of
+machine-made interfaces (uppercase "eyebrow" labels, copy that explains the machinery,
+badges for the normal state, gradients, boxes in boxes, emoji, slogans, hints that
+repeat their button), and said: keep the halo, try the rest.
+
+- **The halo stays** (DEC-225): it is there on purpose, to show that an AI app is
+  working. It is the one gradient and the one animation of the panel.
+- The tab's badge is "4 tools", in the neutral `--wash` (was "WebMCP · 4 tools" in
+  green): the name of a browser API says nothing to who wants to know whether the page
+  has tools, and green marked the normal state. "Not readable" is as before.
+- `#no-webmcp` and `#late-webmcp` are a first paragraph and a closed `details.why`
+  ("Why?"). The paragraph: what is ("This page cannot offer tools.", "This page offered
+  no tools. If it should have some, give access to all sites, then reload this page.")
+  and what still works. Behind "Why?": https and localhost while AI access is on; that
+  tab-mcp was ready only after the page had loaded. No "(it has no WebMCP)".
+- No line on how to pin at the card's end ("To keep AI apps in this tab, click the pin
+  next to its title."): the pin's name and tooltip say it, and the line under the title
+  says the state. Signed in, "All your browsers share one pin." stays there; signed out
+  the card's end is not there. "You can pin this tab once tab-mcp may read it." stays:
+  it says why the pin does nothing.
+- Sub-headings are plain: `h3` 13 px in ink ("Tools", with a rule above; "Connect your
+  AI app"), `.pairing h4` 12 px in ink, no capitals or letter-spacing ("All your
+  browsers", "Only this browser").
+- "Recent activity": "Not saved anywhere." (was "the list is gone when the extension
+  stops") and "No AI app has done anything yet." (was "since the extension started").
+  The Settings field is "Server (relay)".
+- Kept: "This page has tab-mcp built in." (DEC-207), the one sign in the panel that the
+  page talks to the extension; the paper colour, shared with Sitegloss; the boxes of
+  "Connect your AI app" and "How do I add it?".
+
+## DEC-237: "Always allow all tools on <host>", a site's switch (owner)
+
+2026-12-06. The owner: "Always allow all" allows the tools loaded now; a tool that
+appears on another page of the site is not allowed, which can be explained but is
+unexpected. Advised against making that switch mean the whole site (it would allow
+tools nobody has seen, and the tools that come later in a shop are the ones that place
+an order), the owner chose a separate, explicit switch and named both: "Always allow all
+tools on allbirds.ch" and "Always allow the tools listed below".
+
+- Kept apart from the tools allowed by name: `allowedSites` in the worker's store, a
+  list of exact origins (`worker/allowed.ts`), only http(s) origins (`allowable`). A
+  call is let through when its site is in the list or its tool is allowed by name
+  (`#decide`). On leaves the tools allowed by name as they are; off, those apply again.
+- The panel's command is `set-allowed-site` with the origin. On is taken only for the
+  site whose tools the panels list now, as `set-allowed-all`; off for any origin.
+  `TabView.siteAllowed` tells the panels.
+- In the card, under the heading "Tools" and the line that says what "Always allow"
+  does: the site's switch with the tab's host in its label and "Also the tools this site
+  offers later." under it, then "Always allow the tools listed below" (the "select all"
+  of DEC-184, renamed), then the list.
+- While the site's switch is on, the one for the listed tools and every tool's own are
+  on and take no click (`aria-disabled`, `data-covered`): one place turns it off. A tool
+  the site adds then is covered, and nothing goes off.
+- Where it shows: where the page's tools can be allowed and it lists any, read-only
+  ones too (the site may offer others later), and on any page of a site it is on for,
+  so that it can be turned off there. "Tools" now heads the list wherever one is shown,
+  also where no switch is (an opaque origin).
+- No second step before it turns on: it is a switch like the others, it says what it
+  adds, and it is one click to take back. Not offered in a question: there "Always allow
+  on <host>" stays for the one tool asked about.
+- Per browser, as the tools allowed by name: a signed-in group shares the pin, not what
+  runs without asking.
+- Review of 2026-12-07 (the eleven commits since the sign-in box; nine findings, one
+  medium, all fixed):
+  - The wait of the switches over the list is also for a change of site: the tab's
+    origin is part of what they are shown for. The same tab on another site whose tools
+    have the same names would else put that site's switch under the pointer, ready.
+  - A covered switch is described by the site's label too (`aria-describedby`), so a
+    screen reader says what turns it off.
+  - DEC-235: the panel asks again for the open blocks with every state, as a page can
+    give a tool another description or input under the same name, and draws anew only
+    when the answer differs. A block that opens, closes or changes moves the rows under
+    it: their switches wait 750 ms (DEC-228; the decision said so, the code did not).
+    A schema without named fields that still takes input (`additionalProperties`,
+    `patternProperties`, `anyOf`, `oneOf`, `allOf`, `$ref`) says "Takes input that
+    tab-mcp cannot list here.", not "Takes no input." (`ToolDetails.unlisted`).
+  - DEC-236: the card's end is hidden while it has nothing to say, so its note is said
+    by `#pin-status`, a live region outside it that is always there; `#pin-note` has no
+    role. A region that comes into being with its text is not read out.
+  - Texts: `PRIVACY.md` says "Disconnect all AI apps"; the fill-in problem names
+    "Server (relay)" in Settings; the README says the site's switch shows with
+    read-only tools too.

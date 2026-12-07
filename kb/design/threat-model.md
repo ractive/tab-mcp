@@ -419,6 +419,24 @@ did, by connecting the extension.
 - **The extension's id** is the relay origin `chrome-extension://<id>`. The development
   build's key is kept out of the public repository, so nobody else can load an extension
   with the id the hosted relay allows; the Chrome Web Store keeps its own key.
+- **Signing in at the relay (DEC-233; the relay's side: DEC-231, DEC-232).** The
+  sign-in's tab (a normal tab, not `identity.launchWebAuthFlow`) opens only an address of
+  the relay in use; the one-time code at its end comes to the extension's own
+  `signin.html` and goes back only over the extension's own connection, taken only from
+  the tab of a sign-in the extension started. The page is web accessible (https sites and loopback hosts), so such a site can
+  open it with a code of its own: from another tab, or with no sign-in under way, it
+  changes nothing.
+  Signing in grants (the group's AI apps reach this browser from then on), so its
+  buttons wait 750 ms after they came or moved (ES 5). A browser that joins the group is
+  announced in every panel and with a notification, also one that joined while this
+  browser was off (the member ids it saw are kept): the user's way to notice an account
+  taken over at the provider or a code handed to a stranger, and to remove that browser;
+  the extension cannot prevent either. A member is a man in the middle of the group's
+  calls (it can pin a tab or claim the focus, see the arguments, answer falsely); a call
+  without `tab` that reaches this browser while the pin is in another runs nothing, and
+  the panel names the browser calls go to. While nothing is pinned the relay learns when
+  a window of this browser gains the focus (nothing of the page); while a tab is pinned
+  nothing. The account's name and Microsoft's kind stay in the extension's IndexedDB.
 - **Who may send what (iteration 26).** The connection lives in the service worker,
   which content scripts in every granted tab can message too. Commands (connect, turn
   off, pairing, disconnect an app, disconnect all apps, the relay, the "Always allow" switches,
@@ -508,11 +526,16 @@ did, by connecting the extension.
   that database, in any Chrome version and from the first moment of a browser start, so
   a page's compromised renderer, running code in the content script's world, can neither
   read the secret (and take the extension's place from anywhere) nor allow its own tools.
-  The extension asks for no `storage` permission (ext/review-fixes): without it there is
-  no `chrome.storage` area at all, so nothing a content script could write there (where
-  the owner's development builds once kept the settings) can be picked up, and the
-  `TRUSTED_CONTEXTS` layer is gone with it; an end-to-end test checks that
-  `chrome.storage` is undefined in the content script's world and the worker. A one-off
+  Up to iteration 53 the extension asked for no `storage` permission (ext/review-fixes),
+  so there was no `chrome.storage` area at all. Since DEC-230 it has the permission for
+  `storage.session` alone, the pinned tab's id for one browser session, kept at the
+  default access level (trusted contexts: not a content script's world). It reads
+  nothing from `storage.local` or `sync`, the areas a content script could write, so
+  nothing written there (where the owner's development builds once kept the settings)
+  is picked up; a unit test checks that no code but `worker/targets.ts` uses
+  `chrome.storage`, and that only through `session`. A compromised renderer that got
+  past the access level could at most set the pin, to a tab the extension may read
+  (the questions still ask). A one-off
   import from that area was never kept: its "migrated" marker would live in the
   database it guards. The worker's connection to the database is opened again when
   Chrome closes it under the worker (a deletion, a version change), instead of being
@@ -560,6 +583,64 @@ other than the page's user." A tab assertion's audience is the app's address, so
 single page: whoever holds a person's unused assertion can bind a session of their own as
 that person (DEC-196). The threats and mitigations are in `docs/threat-model.md` (A12)
 and DEC-076 to DEC-079.
+
+### A16: Signed-in browsers and their groups (iteration 53)
+
+The extension can sign in at the relay with Google, Microsoft or GitHub; the relay binds
+its address id to a hash of the account, and every browser of one account is a member of
+that account's group (DEC-229, DEC-231). The relay is the only OAuth client: one callback,
+the flow told apart by its `browser.<provider>.` state, PKCE S256, `nonce` for OpenID
+Connect, Microsoft's issuer checked against the token's own `tid`, GitHub's access token
+used once for `GET /user` and dropped. Only a session that names `signin.v1` in `hello`,
+of an app in `TAB_MCP_SIGN_IN_APPS`, from an extension origin whose redirect URL fits,
+gets any of it.
+
+- An account taken over at the provider puts a browser of its own into the group; once
+  AI apps connect to groups (PR 3), it can receive their calls. Every member sees it and
+  can remove it.
+- The relay's sign-in URL is single use, 10 minutes, cookie-bound to the browser that
+  opened it, and bound to the session that asked for it. The relay binds only when the
+  extension hands back the completion code of the redirect URL (`signin.complete`, 2
+  minutes, once, that session only); the redirect URL is the extension's own sign-in
+  page (`<origin>/signin.html`, the sign-in runs in a normal tab), which accepts a code
+  only for a sign-in it started in the tab it opened for it. A user who finishes someone else's link
+  therefore binds nothing and tells that session nothing, their display name included,
+  unless they also hand over the address they land on (ConsentFix): then the stranger's
+  session can complete it within 2 minutes and join the user's group. A link opened from
+  another network than the session's first shows a relay page that names the browser
+  and the app, says "Only continue if you started this yourself in the tab-mcp panel of
+  that browser." and warns never to send that address; Continue is a form post with a
+  single-use token and the cookie. No page on the same network (review of PR 257,
+  DEC-231).
+- A member sees labels, member ids, sign-in times and who is online, never address ids,
+  tabs or display names; any member can rename or remove any other.
+- The store keeps an unkeyed SHA-256 of prefix, provider and stable id (the relay has no
+  secret to key it with): a copy of the store reveals which public GitHub accounts
+  signed in. No e-mail address or name is stored or logged.
+- Sign-in lasts 90 days; limits per session, per network, flows in all, page views per
+  network, 16 members per group. The full analysis is A16 in `docs/threat-model.md`.
+
+### A17: AI apps connected to a group (iteration 53, PR 3)
+
+An AI app pairs with a group by signing in on the pairing page with the account
+(`account.<provider>.` state, the same providers, PKCE); the grant is the group's
+(`group` on the token record, its address id `group:<key>`), allowed when the group has
+a binding, online or not (DEC-232).
+
+- A member is a man in the middle of the calls the relay sends it: it sees their
+  arguments, answers as it likes, and can steer calls to itself (`group.pin`,
+  `group.unpin`, `focus`, which is its own word stamped with the relay's clock); never a
+  caller, never another member's tabs or calls. Every result names the member that
+  answered; every panel shows the pin and focus.
+- Whoever can sign in to the account (A16) connects an AI app without asking any browser;
+  members see the grant and any member revokes it for the whole group.
+- The relay reads method, tool name, `tab` argument and the result of a group grant's
+  requests (rewrites `tab`, adds the answered-by line); page grants pass byte for byte.
+  It learns focus changes only while nothing is pinned.
+- A `tab` or pin naming an offline or removed member fails with the reason and the
+  `list_tabs` hint; only a call with nothing pinned falls back to the member online last, and says so.
+- Limits: fan-out to at most 16 members, 15 s each; 256 KiB of joined tabs; 64 waiting
+  requests per group; `focus` 20, then 2/s per session, dropped past it.
 
 ### A14: WebMCP callers of mirrored tools (iteration 25)
 
@@ -704,6 +785,13 @@ is A15 in `docs/threat-model.md` (DEC-122 to DEC-126, DEC-164 to DEC-167).
   page wrote them (cut, prefixed, marked); a read-only claim is the page's (A13).
 - The known Claude header bug tolerance (decision log) slightly widens what the relay
   accepts; it is limited to one exact version pair.
+- Browser sign-in (A16): a taken-over provider account adds a browser to the group, and
+  so does a stranger whose link a user finishes and who gets the address the user lands
+  on (warned against on another network, not on the same one); members can rename and
+  remove each other; a store copy reveals which public GitHub accounts signed in.
+- Group grants (A17): a taken-over account connects an AI app to the group without a
+  browser asking; every member sees and may falsify the calls routed to it and can steer
+  calls to itself; results name the member.
 
 # Citations
 

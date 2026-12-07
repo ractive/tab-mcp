@@ -328,6 +328,16 @@ export class Browser {
 				const requestId = params["requestId"];
 				void (async () => {
 					try {
+						// An extension's page in the tab (the sign-in's, DEC-233)
+						// loads its own files: not served.
+						if (!/^https?:/.test(url)) {
+							await this.send(
+								"Fetch.continueRequest",
+								{ requestId },
+								sessionId,
+							);
+							return;
+						}
 						const served = await serve(url);
 						await this.send(
 							"Fetch.fulfillRequest",

@@ -25,12 +25,8 @@ export const PRODUCT = "tab-mcp browser extension";
  * id, the text (or HTML of the extension's own) that replaces Chrome's.
  */
 export const FIREFOX_PANEL_TEXTS: Readonly<Record<string, string>> = {
-	"no-webmcp":
-		"This page has no WebMCP. While AI access is on, tab-mcp gives it its own, and pages with tab-mcp built in then offer their tools. Pages that look for WebMCP only as they load need access to all sites and a reload. Only https pages (and localhost) get it. page_info and the navigation tools still work.",
-	"pairing-profile":
-		"Use the AI app outside this Firefox profile (its desktop app, another browser or another profile): a chat open in a tab here becomes the tab in front while you type in it.",
 	"host-access-note":
-		"Or let it read every page without a click. Firefox asks you first.",
+		"This lets tab-mcp read every page without a click. Firefox asks you first.",
 };
 
 /**

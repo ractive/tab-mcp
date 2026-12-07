@@ -1,7 +1,8 @@
 # tab-mcp browser extension: privacy policy
 
-The tab-mcp browser extension passes the WebMCP tools of the page in front on to an AI app the user
-connects, through a tab-mcp relay, and lets that AI app open pages in that tab. This page
+The tab-mcp browser extension passes the WebMCP tools of the page in front (or of a tab the user
+or the AI app pinned) on to an AI app the user connects, through a tab-mcp relay, and lets
+that AI app open pages in that tab. This page
 says what the extension reads, stores and sends. It is published by Jean-Pierre Bergamin,
 Zurich, Switzerland (james@ractive.ch), and online at
 https://ractive.ch/tab-mcp/privacy/#chrome.
@@ -15,7 +16,10 @@ origins; in Firefox until it goes to another page, a reload included), or every 
 a tab it reads the page's address (with its query and fragment, as the browser shows it),
 title and language, and the tools the page registered itself with WebMCP
 (`document.modelContext`): their names, titles, descriptions, input schemas and
-annotations (such as read-only). Apart
+annotations (such as read-only). When the AI app asks which tabs it may use
+(`list_tabs`), it reads from the browser the address and title of each such tab; the
+browser shows it those of no other tab (the extension has no `tabs` permission), so of
+the others it only counts them. Apart
 from that, what the page's own tools return when the AI app calls them, and the two
 cases below (a page that uses the tab-mcp library, and the relay's pairing page with
 "Fill in the code for me" on), it reads nothing of the page: no page text, no form
@@ -83,7 +87,8 @@ browser's settings, for which relay, so that the panel can say why it is off.
 
 ## What it stores
 
-In the extension's own IndexedDB in the browser, used by its service worker only:
+In the extension's own IndexedDB in the browser, used by its service worker only (the
+pinned tab's id alone in the browser's session storage, as said below):
 
 - the address of the relay the user chose (by default `https://tab-mcp.ractive.ch`);
 - whether AI access is on, and whether another tab or program took its place at the
@@ -94,17 +99,30 @@ In the extension's own IndexedDB in the browser, used by its service worker only
 - the AI apps connected to it, as the relay last listed them: for each, the relay's id of
   its grant, the name the AI app gives itself and its verified host (for example
   `claude.ai`), so that the panel can show them while AI access is off; replaced by the
-  relay's list whenever it connects, emptied by "Disconnect all apps" and when the relay
+  relay's list whenever it connects, emptied by "Disconnect all AI apps" and when the relay
   changes;
 - the tools the user allowed to run without asking, per site: the site's origin and the
-  tool names;
+  tool names; and the sites all of whose tools the user allowed ("Always allow all tools
+  on <host>"): their origins;
+- while a tab is pinned (where AI apps' calls go), the browser's id of that tab (a
+  number, nothing of its page), kept in the browser's session storage
+  (`storage.session`), which the browser empties when it starts again;
 - with "Fill in the code for me" on, the relay it is on for; when it went off because the
   user took the relay's site away in the browser's settings, that relay instead, for the
   panel's note;
 - with "Fill in the code for me" on, the AI apps' hosts the user chose "Always allow"
   for (for example `claude.ai`) and the times of the last fills without a question (at
   most the last 3 per host, for the limit of 3 in 10 minutes); forgotten when the
-  setting goes off or the relay changes.
+  setting goes off or the relay changes;
+- while the browser is signed in at the relay (below): the provider (Google, Microsoft
+  or GitHub), the name the panel shows after "Signed in as" (Google's e-mail address,
+  Microsoft's user name, GitHub's login), for Microsoft whether the account is a
+  personal or a work or school one, and the relay's random ids of the browsers of the
+  account's group it has seen (so that a browser that joined while this one was off is
+  announced), and the notice that names browsers that joined, until it is dismissed;
+  forgotten at sign-out, at "Disconnect all AI apps", when the relay says the browser is no
+  longer signed in (also by a session that names no sign-in of it), and when the relay
+  changes. None of it is sent anywhere.
 
 None of this is synced to a Google account or kept outside the browser, and removing the
 extension deletes it. The grants the relay holds for connected AI apps end when the user
@@ -116,15 +134,22 @@ To the relay the user chose, and only while AI access is on:
 
 - the connection to the relay and the connecting of an AI app (the relay stores a grant for
   each connected AI app; see the relay's own policy below);
-- what the connected AI app asks for: the address, title and language of the tab in front
-  (`page_info`; the address with its query and fragment, so a link that carries a token
-  in it is sent as it is), the list of its WebMCP tools (`webmcp_tools`), for each tool
-  call the tool's name, the arguments the AI app sent and the page's result, and after
-  the AI app opened a page in the tab, went back or forward or reloaded it, or a page
-  tool took the tab to another page, the same as `page_info` for the new page.
+- what the connected AI app asks for: the address, title and language of the tab AI
+  apps work in (the tab in front, or the pinned tab), or of another tab the extension
+  may read that the AI app names (`page_info`; the address with its query and
+  fragment, so a link that carries a token in it is sent as it is), the list of its
+  WebMCP tools (`webmcp_tools`), for each tool call the tool's name, the arguments the
+  AI app sent and the page's result, and after the AI app opened a page in the tab,
+  went back or forward or reloaded it, or a page tool took the tab to another page, the
+  same as `page_info` for the new page;
+- when the AI app lists the tabs (`list_tabs`): the address and title of every tab the
+  extension may read (with "Give access to all sites", every http(s) tab of the
+  browser's normal windows), which one is in front and which one is pinned, and of the
+  other tabs only how many there are. The browser gives the extension nothing else of
+  a tab it may not read, and nothing of such a tab is sent.
 
-The AI app can open pages in the tab in front (`navigate`, `go_back`, `go_forward`,
-`reload`). A page tool that the page does not mark read-only runs only after the user
+The AI app can open pages in the tab AI apps work in, or in another tab the extension
+may read (`navigate`, `go_back`, `go_forward`, `reload`). A page tool that the page does not mark read-only runs only after the user
 allowed it, in the side panel or a notification, or after the user allowed that tool on
 that site. A navigation to another origin runs only after the user allowed it, each time;
 a navigation on the page's own origin runs without a question, as a link on the page
@@ -145,11 +170,43 @@ the call; once AI access goes off, that it went off, and then only that a call
 made before is over. The page's script can send this on to its site, whose own
 privacy policy applies.
 
+## Signing in at the relay
+
+Only where the relay offers it, and only after the user clicks "Sign in with Google",
+"Microsoft" or "GitHub" in the panel. The extension opens a normal tab at the relay's
+own address, which sends the tab on to the provider (the extension reads no account of
+the browser). What the user does there is between
+the user and the provider, under the provider's privacy policy, as for any site's
+"Sign in with …"; the extension sees none of it. The relay asks the provider only for
+what identifies the account (Google: `openid email`; Microsoft: `openid profile`;
+GitHub: no scope, its public profile). The relay sends the tab back to a page of the
+extension's own, which takes the one-time code out of its address at once (out of the
+address bar and the tab's back and forward entry; the browser's own history may still
+list it, but the code works once, only for this extension's connection, is used within
+seconds and expires after two minutes) and hands it to the extension, which sends it back to the relay over its
+connection; only then is the browser signed in, and the tab closes.
+
+What goes to the relay for it, beyond the connection itself: a name for this browser
+("Chrome on macOS" by default, or what the user renames it to), shown to the account's
+other browsers; the code; the user's renames and removals of the group's browsers, the
+browser's id of a tab they pin and that they unpin (a number, nothing of its page); and,
+while nothing is pinned only, that a window of this browser gained the focus (no address, no title, no tab), so that AI apps' calls
+go to the browser in use. The relay sends back the name to show and, for Microsoft, the
+kind of account, once, and the group: its browsers' names and whether they are online,
+where calls go, and the AI apps connected to all of them.
+
+What the relay keeps: a hash of the provider and the account's stable id (never the id
+itself, the e-mail address or the name), the browser's name, when it signed in (a sign-in
+lasts 90 days), and the group's setting of where calls go. The hosted relay's policy says
+more: https://ractive.ch/tab-mcp/privacy/. A browser's own tabs never reach another
+browser of the group.
+
 ## What it does not do
 
 - No analytics, no tracking, no advertising, no crash reports.
 - No data is sold or given to third parties, other than the relay and the AI app the user
-  chose, as above, the relay's host (for the hosted relay bunny.net), and a page that uses
+  chose, as above, the sign-in provider the user chose, which sees the user's sign-in
+  there, the relay's host (for the hosted relay bunny.net), and a page that uses
   the tab-mcp library, which learns what the handshake tells it (above).
 - No use of the data for anything but passing a page's tools to the user's AI app,
   opening pages in the tab for it, and telling a page that uses the tab-mcp library which

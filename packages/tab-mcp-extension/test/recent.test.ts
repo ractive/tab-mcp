@@ -1,5 +1,5 @@
 /**
- * "Recent calls" in the worker (DEC-226): what it keeps of each call, how
+ * "Recent activity" in the worker (DEC-226): what it keeps of each call, how
  * long the list grows, how each call ended, and what it makes of other
  * people's text.
  */

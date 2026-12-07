@@ -40,6 +40,7 @@ import {
 } from "../src/worker/bridge.ts";
 import {
 	createTools,
+	type Listing,
 	listing,
 	MAX_LISTED_SCHEMAS,
 	OWN_TOOL_NAMES,
@@ -986,7 +987,7 @@ describe("PageToolBridge", () => {
 			},
 			() => bridge,
 		).find((t) => t.name === "webmcp_tools");
-		const state = (await listed?.execute({}, options())) as typeof bridge.state;
+		const state = (await listed?.execute({}, options())) as Listing;
 		const offered = {
 			type: "object",
 			properties: {
@@ -1006,7 +1007,9 @@ describe("PageToolBridge", () => {
 		expect(state.tools.find((t) => t.name === "odd")).not.toHaveProperty(
 			"inputSchema",
 		);
-		expect(state.tabId).toBe(1);
+		// The tab as list_tabs names it and tab takes it (DEC-230).
+		expect(state.tab).toBe("1");
+		expect(state).not.toHaveProperty("tabId");
 	});
 
 	test("a page's outputSchema is shown in webmcp_tools, not declared on page_<name> (WM 3, DEC-144)", async () => {
@@ -1163,6 +1166,12 @@ describe("PageToolBridge", () => {
 		expect(listed.tools[1]?.inputSchema).toBeDefined();
 		expect(listed.tools[1]).not.toHaveProperty("outputSchema");
 		expect(listed.tools[1]).not.toHaveProperty("schemaLeftOut");
+		// Another tab's tools (no page_<name> tool): left out, webmcp_call says.
+		const { tool: _, ...other } = tool("c", MAX_LISTED_SCHEMAS + 1, 10);
+		const otherListed = listing({ available: true, tools: [other] });
+		expect(otherListed.tools[0]?.schemaLeftOut).toBe(
+			"The schemas of this page's tools are too large to list together: call webmcp_call with this tab (its error names what does not match).",
+		);
 	});
 
 	test("a read that caught the tab between two pages reads once more by itself (back/forward cache)", async () => {
@@ -1728,8 +1737,10 @@ describe("PageToolBridge", () => {
 		const bridge = new PageToolBridge(reg, chrome);
 		await bridge.refresh();
 		let cancelled = false;
+		let reached = false;
 		state.answer = (signal) =>
 			new Promise(() => {
+				reached = true;
 				signal.addEventListener("abort", () => {
 					cancelled = true;
 				});
@@ -1738,9 +1749,21 @@ describe("PageToolBridge", () => {
 		const running = reg.tools
 			.get("page_slow")
 			?.execute({}, options(controller.signal));
+		// Once the call reached the page (the tool checks first that its tab
+		// is still the one calls go to).
+		while (!reached) await Bun.sleep(1);
 		controller.abort();
 		await expect(Promise.resolve(running)).rejects.toThrow("cancelled");
 		expect(cancelled).toBe(true);
+		// Cancelled before it reached the page: the page gets no call at all.
+		reached = false;
+		const before = new AbortController();
+		const early = reg.tools
+			.get("page_slow")
+			?.execute({}, options(before.signal));
+		before.abort();
+		await expect(Promise.resolve(early)).rejects.toThrow("cancelled");
+		expect(reached).toBe(false);
 	});
 
 	test("stop unregisters everything, and a refresh after it changes nothing", async () => {

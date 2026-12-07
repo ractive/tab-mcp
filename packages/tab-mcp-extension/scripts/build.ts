@@ -37,6 +37,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { PAIRING_SCRIPT } from "../src/fill.ts";
 import { CONTENT_SCRIPT, WEBMCP_MAIN_SCRIPT } from "../src/messages.ts";
+import { SIGN_IN_PAGE } from "../src/protocol.ts";
 import { SITE_MATCHES } from "../src/tabs.ts";
 import { ICON_SIZES } from "./icons.ts";
 import { writeZip, zipNames } from "./zip.ts";
@@ -125,6 +126,31 @@ export async function notices(packages: Iterable<string>): Promise<string> {
 	return parts.join(`\n${"-".repeat(78)}\n\n`);
 }
 
+/**
+ * The sign-in page, reachable from the web (DEC-233): the relay's last
+ * redirect of a sign-in's tab goes to it. Chrome checks the navigation's
+ * initiator against `matches` (the provider's page after the user's click
+ * there, the relay's for its Cancel), Firefox also the address that
+ * redirects (the relay's), so both the providers' origins (any, a relay
+ * offers what it likes, behind them perhaps a company's own sign-in) and
+ * the relay's (any the user sets) must match: every https origin, and the
+ * loopback hosts a relay may use over plain http (`relay.ts`). No other
+ * http site, no `file:` page. The page alone, at its static address (no
+ * `use_dynamic_url`: the relay checks it against the extension's origin);
+ * it takes nothing from a page that is not the tab of a sign-in under way.
+ */
+const SIGN_IN_RESOURCES = [
+	{
+		resources: [SIGN_IN_PAGE],
+		matches: [
+			"https://*/*",
+			"http://localhost/*",
+			"http://127.0.0.1/*",
+			"http://[::1]/*",
+		],
+	},
+];
+
 export function createManifest(
 	version: string,
 	options: { key?: string; test?: boolean },
@@ -149,11 +175,15 @@ export function createManifest(
 			"notifications",
 			"scripting",
 			"sidePanel",
+			// `storage.session` alone: the pinned tab, for one browser session
+			// (DEC-230). Nothing goes into `storage.local` or `sync`.
+			"storage",
 		],
 		// Sites only: http(s), the pages "allowed" and the navigation rules
 		// know (ES 9). Not `file:` pages.
 		optional_host_permissions: SITE_MATCHES,
 		...(options.test ? { host_permissions: SITE_MATCHES } : {}),
+		web_accessible_resources: SIGN_IN_RESOURCES,
 		// Incognito tabs are not offered to the AI app, even where the user
 		// allows the extension there.
 		incognito: "not_allowed",
@@ -206,8 +236,16 @@ export function createFirefoxManifest(
 			default_icon: icons,
 			open_at_install: false,
 		},
-		permissions: ["activeTab", "alarms", "notifications", "scripting"],
+		// `storage` for `storage.session` alone: the pinned tab (DEC-230).
+		permissions: [
+			"activeTab",
+			"alarms",
+			"notifications",
+			"scripting",
+			"storage",
+		],
 		optional_host_permissions: SITE_MATCHES,
+		web_accessible_resources: SIGN_IN_RESOURCES,
 		...(options.test || options.allSites
 			? { host_permissions: SITE_MATCHES }
 			: {}),
@@ -343,6 +381,8 @@ export async function build(options: BuildOptions = {}): Promise<BuildResult> {
 			"esm",
 			how,
 		)),
+		// The page the relay sends a sign-in's tab back to (DEC-233).
+		...(await bundle(`src/${SIGN_IN_PAGE}`, outdir, "esm", how)),
 	]);
 	await Bun.write(join(outdir, NOTICES_FILE), await notices(packages));
 	for (const size of ICON_SIZES) {

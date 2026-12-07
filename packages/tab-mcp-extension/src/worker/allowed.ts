@@ -75,3 +75,43 @@ export async function setAllowedMany(
 	await kv.set({ [KEY]: allowed });
 	return allowed;
 }
+
+const SITES_KEY = "allowedSites";
+
+/**
+ * The sites all of whose page tools run without asking, also the tools the
+ * site offers later: in the side panel "Always allow all tools on <host>",
+ * on (DEC-237). By exact origin, beside the tools allowed by name, which it
+ * leaves as they are: turned off, those apply again.
+ */
+export type AllowedSites = readonly string[];
+
+export async function loadAllowedSites(kv: Kv): Promise<AllowedSites> {
+	const stored = await kv.get(SITES_KEY);
+	return Array.isArray(stored)
+		? stored.filter((s): s is string => typeof s === "string")
+		: [];
+}
+
+export function isSiteAllowed(sites: AllowedSites, origin: string): boolean {
+	return allowable(origin) && sites.includes(origin);
+}
+
+/**
+ * Allow or stop allowing every tool of `origin`; returns the new state. An
+ * origin that cannot be allowed (see `allowable`) changes nothing.
+ */
+export async function setAllowedSite(
+	kv: Kv,
+	origin: string,
+	on: boolean,
+): Promise<AllowedSites> {
+	const sites = await loadAllowedSites(kv);
+	if (!allowable(origin)) return sites;
+	const next = new Set(sites);
+	if (on) next.add(origin);
+	else next.delete(origin);
+	const list = [...next].sort();
+	await kv.set({ [SITES_KEY]: list });
+	return list;
+}

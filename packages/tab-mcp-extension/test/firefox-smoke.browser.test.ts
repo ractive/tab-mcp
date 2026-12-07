@@ -24,6 +24,7 @@ import {
 import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
 import { FIREFOX_ID } from "../scripts/build.ts";
+import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
 import { findFirefox } from "./firefox.ts";
 import {
 	answerInPanel,
@@ -107,6 +108,30 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 					language: "de-CH",
 					webmcp: { available: true, tools: 5 },
 				});
+			},
+		);
+		await step(
+			"list_tabs names the page's tab, in front, not the panel's; page_info and webmcp_tools reach it by its id (DEC-230)",
+			async () => {
+				const listed = (await call(stack, "list_tabs")).structuredContent as {
+					tabs: { tab: string; url: string; inFront?: true }[];
+					note: string;
+				};
+				expect(listed.note).toStartWith("Nothing is pinned");
+				const page = listed.tabs.find(
+					(t) => t.url === `${stack.site}/webmcp.html`,
+				);
+				expect(page?.inFront).toBe(true);
+				expect(
+					listed.tabs.some((t) => t.url.startsWith("moz-extension:")),
+				).toBe(false);
+				const result = await call(stack, "page_info", { tab: page?.tab });
+				expect(result.structuredContent).toMatchObject({
+					url: `${stack.site}/webmcp.html`,
+				});
+				// webmcp_tools names the tab as list_tabs does: a string.
+				const tools = await call(stack, "webmcp_tools", { tab: page?.tab });
+				expect(tools.structuredContent).toMatchObject({ tab: page?.tab });
 			},
 		);
 		await step(
@@ -208,7 +233,7 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 		);
 	});
 
-	test("Recent calls lists a read-only call and a declined one, newest first, once opened (DEC-226)", async () => {
+	test("Recent activity lists a read-only call and a declined one, newest first, once opened (DEC-226)", async () => {
 		await listsTheCalls(
 			(expression) => stack.panel.eval(expression),
 			() => call(stack, "page_get_greeting", { name: "Ada" }),
@@ -300,6 +325,41 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 		expect(real.listed ?? made).toMatchObject(made);
 		expect(typeof real.cleared).toBe("boolean");
 		expect(real.after).toBe(false);
+	});
+
+	test("a web page's redirect reaches the sign-in page, not the panel's; the page takes the code out of its address and, without a sign-in of its tab, finishes nothing (DEC-233)", async () => {
+		const origin = `moz-extension://${UUID}`;
+		const redirect = (to: string) =>
+			`${stack.site}/redirect?to=${encodeURIComponent(to)}`;
+		const tab = await stack.firefox.newTab(
+			redirect(`${origin}/signin.html?signin=forged`),
+		);
+		try {
+			expect(
+				await tab
+					.waitFor<string>(
+						`!document.getElementById("signin-problem")?.hidden && document.getElementById("signin-problem").textContent`,
+					)
+					.catch(async (error: unknown) => {
+						const now = await tab.eval<string>(
+							"location.href + ' ' + document.body?.innerText",
+						);
+						throw new Error(`${String(error)}; the tab: ${now}`);
+					}),
+			).toBe(NO_SIGN_IN_HERE);
+			expect(await tab.eval<string>("location.href")).toBe(
+				`${origin}/signin.html`,
+			);
+			// Not web accessible: Firefox refuses the redirect.
+			await tab
+				.navigate(redirect(`${origin}/sidepanel/index.html`))
+				.catch(() => {});
+			expect(await tab.eval<string>("location.href").catch(() => "")).not.toBe(
+				`${origin}/sidepanel/index.html`,
+			);
+		} finally {
+			await tab.close();
+		}
 	});
 
 	test("the page can break only its own object: a replaced getter leaves the extension's tools", async () => {

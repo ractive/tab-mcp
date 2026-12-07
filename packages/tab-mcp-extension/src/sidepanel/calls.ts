@@ -1,5 +1,5 @@
 /**
- * "Recent calls" (DEC-226): the last calls of AI apps through the
+ * "Recent activity" (DEC-226): the last calls of AI apps through the
  * extension, newest first, in the AI access card. The worker sends the
  * list when the section opens and each change while it is open. Every
  * text is the worker's, already cut and on one line, and is set as text,
@@ -17,11 +17,10 @@ export const MAX_SHOWN = 100;
  */
 export const ARGS_LINE = 36;
 
-export const CALLS_TITLE = "Recent calls";
-export const CALLS_EMPTY =
-	"No AI app has called a tool since the extension started.";
+export const CALLS_TITLE = "Recent activity";
+export const CALLS_EMPTY = "No AI app has done anything yet.";
 export const CALLS_NOTE =
-	"The last 100 calls of your AI apps, newest first, with their arguments cut. Not saved: they are gone when the extension stops.";
+	"The last 100 things your AI apps did, newest first, with long input cut short. Not saved anywhere.";
 
 /** The summary's text: the title and the count. */
 export const summaryText = (count: number) => `${CALLS_TITLE} (${count})`;
@@ -44,7 +43,7 @@ export function outcomeText(call: CallView): string {
 		case "failed":
 			return call.error ? `${by}Failed: ${call.error}` : `${by}Failed`;
 		case "declined":
-			return "Declined by you";
+			return "Not allowed by you";
 		case "unanswered":
 			return "Not answered in time";
 		case "cancelled":

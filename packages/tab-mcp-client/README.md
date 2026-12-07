@@ -57,7 +57,7 @@ docker run --rm -p 8080:8080 \
   -e TAB_MCP_PUBLIC_URL=http://localhost:8080 \
   -e TAB_MCP_ALLOWED_ORIGINS=http://localhost:3000 \
   -e TAB_MCP_STORE=memory \
-  ractive/tab-mcp:0.13.3
+  ractive/tab-mcp:0.14.0-rc.2
 ```
 
 For production, see
@@ -396,8 +396,10 @@ that an AI app reaches it through the extension:
   snapshot's `extension`): while the extension serves the page,
   `{ name, apps, whileInFront }`. `apps` are the AI apps connected to the
   extension now, each `{ name, host }` (the AI app's own name and the host the relay
-  verified), empty while none is. `whileInFront` is `true`: the extension serves only the
-  tab in front of its window, so say "while this tab is in front". `undefined` without
+  verified), empty while none is. `whileInFront`: `true` when the extension serves only
+  the tab in front of its window, so you can say "while this tab is in front". Older
+  extensions always say `true`; newer ones say `false`, as an AI app can work in a
+  pinned tab or name any tab the extension may read (DEC-230). `undefined` without
   the extension, while its AI access is off, and without WebMCP. While AI access is off,
   the extension answers no page and sends it nothing (DEC-221); a page it served hears
   once that it stopped. It does not tell its version. The connect dialog says
@@ -1696,6 +1698,29 @@ counts as new.
 - **Opt-in.** Off by default, also for an extension with access to all sites (that grant
   was for something else): `enabled()` is false until the user turns it on, and the
   content script is not registered while it is off.
+
+**Messages of the protocol the library does not speak** (`relayMessages`, DEC-233): an
+extension that takes part in more of the tab–relay protocol than pages do (the tab-mcp
+browser extension's sign-in at the relay and its group of browsers) names what it
+understands in `hello` and gets the messages the library does not know:
+
+```ts
+const mcp = new TabMcp({
+  relay, server, app: "my-extension",
+  relayMessages: {
+    capabilities: ["signin.v1"],
+    // Each session's `session` message as it came, then every unknown type, in order;
+    // `send` answers on that session (false once it is over).
+    receive(message, send) {
+      if (message.type === "signin.url") { /* … */ send({ type: "signin.complete", code }); }
+    },
+  },
+});
+```
+
+The objects are the relay's: check every field. `send` refuses the library's own types
+(`hello`, `grant.revoke`, …) with a `TypeError`; capabilities the relay would refuse make
+`connect()` reject. A relay that does not know a capability answers as before.
 
 ## Security
 
