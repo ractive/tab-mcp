@@ -67,7 +67,7 @@ jobs:
           bun-version: 1.4.5
       # The pinned test browsers, as in ci.yml.
       - name: The pinned test Firefox
-        run: bunx @puppeteer/browsers@3.2.7 install firefox@stable_160.0.1 --path ~/.cache/puppeteer
+        run: bunx @puppeteer/browsers@3.3.1 install firefox@stable_160.0.1 --path ~/.cache/puppeteer
       - uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         id: chrome
         with:

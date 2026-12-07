@@ -79,7 +79,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NPM_VERSION: 12.2.1
+  NPM_VERSION: 12.2.3
   NODE_VERSION: "26"
   BUN_VERSION: 1.4.5
   # Chrome for Testing, pinned so a Chrome release cannot change a run; bump
@@ -209,7 +209,7 @@ jobs:
         with:
           chrome-version: ${{ env.CHROME_VERSION }}
       # The pinned test Firefox, as in ci.yml (test/browsers.ts).
-      - run: bunx @puppeteer/browsers@3.2.7 install firefox@stable_160.0.1 --path ~/.cache/puppeteer
+      - run: bunx @puppeteer/browsers@3.3.1 install firefox@stable_160.0.1 --path ~/.cache/puppeteer
         if: github.event_name != 'pull_request'
       - run: bun run verify:all
         if: github.event_name != 'pull_request'
@@ -386,7 +386,7 @@ jobs:
         with:
           chrome-version: ${{ env.CHROME_VERSION }}
       # The pinned test Firefox, as in ci.yml (test/browsers.ts).
-      - run: bunx @puppeteer/browsers@3.2.7 install firefox@stable_160.0.1 --path ~/.cache/puppeteer
+      - run: bunx @puppeteer/browsers@3.3.1 install firefox@stable_160.0.1 --path ~/.cache/puppeteer
         if: github.event_name != 'pull_request'
       - run: bun run verify:all
         if: github.event_name != 'pull_request'
