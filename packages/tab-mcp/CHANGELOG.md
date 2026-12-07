@@ -9,6 +9,13 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
+## Unreleased
+
+### Changed
+
+- Bun 1.4.5: the Docker image runs on it (was 1.4.4), and the npm package needs Bun
+  1.4.5 or newer, the version CI tests.
+
 ## [0.14.0-rc.2][relay-0.14.0-rc.2] - 2026-11-29
 
 ### Added
