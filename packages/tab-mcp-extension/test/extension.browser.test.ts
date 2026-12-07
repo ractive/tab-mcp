@@ -2399,7 +2399,11 @@ describe.skipIf(chrome === undefined)(
 					);
 					expect([hidden, button]).toEqual([false, "Give access to all sites"]);
 					// The extension's icon in the line, loaded, 16 px; and at the
-					// panel's narrowest width nothing reaches past its edge.
+					// panel's narrowest width nothing reaches past its edge. The
+					// line is drawn before its image has loaded: wait for it.
+					await stack.panel.waitFor(
+						`(() => { const i = document.querySelector("#tab-access img"); return !!i && i.complete; })()`,
+					);
 					expect(
 						await stack.panel.eval(
 							`(() => { const i = document.querySelector("#tab-access img"); return [i.complete && i.naturalWidth > 0, i.getBoundingClientRect().width, i.alt, i.getAttribute("aria-hidden")]; })()`,
