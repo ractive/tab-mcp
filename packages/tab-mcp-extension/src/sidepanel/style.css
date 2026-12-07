@@ -1266,15 +1266,15 @@ button.pin {
 	stroke-linejoin: round;
 }
 
-button.pin[aria-pressed="false"] .pin-shape {
+button.pin[data-pinned="false"] .pin-shape {
 	mask: url(#pin-cut);
 }
 
-button.pin[aria-pressed="true"] .pin-head {
+button.pin[data-pinned="true"] .pin-head {
 	fill: currentColor;
 }
 
-button.pin[aria-pressed="true"] .pin-slash {
+button.pin[data-pinned="true"] .pin-slash {
 	display: none;
 }
 

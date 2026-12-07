@@ -76,12 +76,12 @@ host, badges, notices (the extension may not read it, no WebMCP, no tools), tool
 tab AI apps' calls go to, never of a tab they do not work in. Before the title, an icon
 button with a pin, named for what a click does (its name and tooltip): "Pin this tab"
 while nothing is pinned (the pin outlined; unavailable where the extension may not read
-that tab, whose reason the card already gives) and "Unpin", pressed, while a tab is
-pinned (the pin filled). Under the title a line says what the state means, "Follows the
+that tab, whose reason the card already gives) and "Unpin" while a tab is
+pinned (the pin filled; no pressed toggle, as its name says what a click does). Under the title a line says what the state means, "Follows the
 tab in front." or "Stays when you switch tabs.", so the state is said in words, never in
 the tooltip or a colour alone. A pinned tab that was closed shows "<title> (closed)" and
 no tools; "Unpin" unpins it. With a tab pinned and another tab in front, the title is a
-link-styled button, "Go to the pinned tab", that brings the pinned tab to the front and
+link-styled button (its name the title, its description "Go to the pinned tab") that brings the pinned tab to the front and
 focuses its window (`tabs.update`, `windows.update`, no permission); the card's notices
 then say "The pinned tab …" instead of "This page …" ("The pinned tab offers no
 tools.", and where the extension may not read it, to go to the pinned tab and click the

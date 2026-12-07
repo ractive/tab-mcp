@@ -1548,7 +1548,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			url: `${SITE}/webmcp.html`,
 		});
 		await stack.panel.waitFor(
-			`document.getElementById("pin").getAttribute("aria-pressed") === "true" && document.getElementById("pin").getAttribute("aria-label") === "Unpin" && document.getElementById("pin-state").textContent === "Stays when you switch tabs." && !document.getElementById("go-pinned").hidden && !document.getElementById("pin-instead").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(SITE).host)} && [...document.querySelectorAll("#tools li")].some((li) => li.textContent.includes("get_greeting")) && document.getElementById("front-line").textContent === ${JSON.stringify(`You are on ${new URL(OTHER).host}.`)}`,
+			`document.getElementById("pin").dataset.pinned === "true" && document.getElementById("pin").getAttribute("aria-label") === "Unpin" && document.getElementById("pin-state").textContent === "Stays when you switch tabs." && !document.getElementById("go-pinned").hidden && !document.getElementById("pin-instead").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(SITE).host)} && [...document.querySelectorAll("#tools li")].some((li) => li.textContent.includes("get_greeting")) && document.getElementById("front-line").textContent === ${JSON.stringify(`You are on ${new URL(OTHER).host}.`)}`,
 		);
 		// The other tab is still in front: calls go to the pinned one, its
 		// page tools are offered.

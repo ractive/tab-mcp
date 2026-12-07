@@ -892,8 +892,14 @@ function showTab(s: PanelState): void {
 	// The pinned tab while another is in front: its title goes there.
 	setText($("tab-title-text"), shown.goPinned ? "" : shown.title);
 	$("tab-title-text").hidden = shown.goPinned;
-	setText($("go-pinned"), shown.goPinned ? shown.title : "");
-	$("go-pinned").hidden = !shown.goPinned;
+	// Its name is the title it shows; what a click does is its description.
+	const go = $("go-pinned");
+	const goHadFocus = document.activeElement === go;
+	setText(go, shown.goPinned ? shown.title : "");
+	go.hidden = !shown.goPinned;
+	// Clicked, the pinned tab is in front and the link goes: the focus it
+	// had stays in the card, on the pin, not at the document's start.
+	if (goHadFocus && go.hidden) $("pin").focus();
 	// What the notices call the tab: "This page", or "The pinned tab" while
 	// it is not the one in front (`cardSubject`, the one place).
 	const subject = cardSubject(s.target);
@@ -1028,9 +1034,11 @@ function showTarget(s: PanelState): void {
 	$("target").hidden = shown.note === "" && shown.frontLine === undefined;
 	setText($("front-line"), shown.frontLine ?? "");
 	const pin = $("pin");
-	pin.setAttribute("aria-pressed", String(shown.pinned));
-	// Named for what a click does (owner, 2026-11-28); the line under the
-	// title says the state, so nothing is in the tooltip alone.
+	// Named for what a click does (owner, 2026-11-28), so not a pressed
+	// toggle ("Unpin, pressed" says the opposite); the icon follows
+	// `data-pinned`, and the line under the title says the state, so nothing
+	// is in the tooltip alone.
+	pin.setAttribute("data-pinned", String(shown.pinned));
 	if (pin.getAttribute("aria-label") !== shown.pinLabel) {
 		pin.setAttribute("aria-label", shown.pinLabel);
 		pin.title = shown.pinLabel;

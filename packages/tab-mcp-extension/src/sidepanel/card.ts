@@ -143,8 +143,8 @@ const CLICK_ICON = FIREFOX
 // A pinned tab that is not in front: the click is there, not here (the
 // card's title goes to it).
 const CLICK_ICON_PINNED = FIREFOX
-	? "Go to the pinned tab and click the tab-mcp icon there, in Firefox's toolbar or extensions panel, to let it read it. Firefox asks again on every new page."
-	: `Go to the pinned tab and click the tab-mcp icon there, in ${BROWSER}'s toolbar or puzzle-piece menu, to let it read it.`;
+	? "Go to the pinned tab and click the tab-mcp icon there, in Firefox's toolbar or extensions panel, to let it read that page. Firefox asks again on every new page."
+	: `Go to the pinned tab and click the tab-mcp icon there, in ${BROWSER}'s toolbar or puzzle-piece menu, to let it read that tab.`;
 const BROWSER_PAGE = `${BROWSER} does not let extensions read browser pages.`;
 
 /**

@@ -6068,8 +6068,10 @@ next call); the panel speaks of pinning only, with one toggle.
   pinned changes nothing in them.
 - **The toggle** (owner, 2026-11-28 night, after trying it: "Pin" / "Pinned" beside the
   heading read as a state and sat apart from the tab it pins): an icon button before the
-  card's title (`aria-pressed`, a pin as inline SVG in the text's colour, outlined while
-  nothing is pinned, filled while the tab is), named for the action, not the state, as
+  card's title (a pin as inline SVG in the text's colour, crossed out while
+  nothing is pinned, filled while the tab is: `data-pinned`; no `aria-pressed`, since a
+  toggle's name must stay and "Unpin, pressed" says the opposite, review 2026-12-07),
+  named for the action, not the state, as
   VS Code's and Chrome's extensions menu's pins are: "Pin this tab" or "Unpin", as its
   accessible name and its tooltip (`title`, the panel's one tooltip). No words on it;
   the line under the title says what the state means, "Follows the tab in front." or
@@ -6091,8 +6093,10 @@ next call); the panel speaks of pinning only, with one toggle.
   …", since a click on the icon in the tab in front would not help; otherwise "This
   page …" as before. One function (`cardSubject`) decides it.
 - **The title goes to the pinned tab** (owner, 2026-11-28 night): while a tab is pinned
-  and another is in front, the card's title is a button styled as a link (accessible
-  name "Go to the pinned tab", the title as its text). The panel sends `show-pinned`;
+  and another is in front, the card's title is a button styled as a link (the title is
+  its text and its accessible name, "Go to the pinned tab" its description: a label
+  over it hid the title from a screen reader and from voice control, review
+  2026-12-07; once it goes, the focus it had goes to the pin). The panel sends `show-pinned`;
   the worker brings the tab pinned then to the front and focuses its window
   (`tabs.update`, `windows.update`, no permission, also in Firefox). Not a link while
   nothing is pinned, while the pinned tab is closed, or with the pin in another

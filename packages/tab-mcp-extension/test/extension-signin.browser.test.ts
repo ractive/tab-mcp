@@ -382,7 +382,7 @@ describe.skipIf(chrome === undefined)(
 				await second.panel.waitFor(READY("#pin"));
 				await second.panel.click("#pin");
 				await second.panel.waitFor(
-					`document.getElementById("pin").getAttribute("aria-pressed") === "true"`,
+					`document.getElementById("pin").dataset.pinned === "true"`,
 				);
 				const label = await a.panel.waitFor<string>(
 					`(() => { const t = document.getElementById("tab-title-text").textContent; return t.startsWith("A tab in ") && t; })()`,
@@ -395,14 +395,14 @@ describe.skipIf(chrome === undefined)(
 				expect(label).toBe(`A tab in ${own?.split(" this browser")[0]}`);
 				// Pinned in the group: the first's button says so too.
 				await a.panel.waitFor(
-					`document.getElementById("pin").getAttribute("aria-pressed") === "true"`,
+					`document.getElementById("pin").dataset.pinned === "true"`,
 				);
 			});
 			await step("Unpin in the first unpins in the second", async () => {
 				await a.panel.waitFor(READY("#pin"));
 				await a.panel.click("#pin");
 				await second.panel.waitFor(
-					`document.getElementById("pin").getAttribute("aria-pressed") === "false"`,
+					`document.getElementById("pin").dataset.pinned === "false"`,
 				);
 				await a.panel.waitFor(
 					`!document.getElementById("tab-title-text").textContent.startsWith("A tab in ")`,
