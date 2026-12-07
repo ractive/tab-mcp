@@ -5969,6 +5969,28 @@ another tab; for 750 ms the switches were flat and grey (DEC-160), which reads a
   the disabled look as before (DEC-160: flat, no opacity), so a click that did nothing
   there is explained.
 
+## DEC-229: signed-in browsers form one group per account (owner)
+
+2026-11-26, [iteration 53](/iterations/iteration-53-signed-in-browsers.md) (built: DEC-230
+to DEC-233). The
+owner runs eight copies of the extension (Chrome and Firefox, a personal and a work
+profile each, under two macOS users) and pairs each with every AI app, again every 90
+days. Decided in the conversation:
+
+- The extension can sign in at the relay with Google, GitHub or Microsoft (personal and
+  Entra ID work accounts); every browser signed in with the same account is one group,
+  and an AI app that signs in on the pairing page gets one grant for the group. Chosen
+  over linking codes between browsers: "a nicer design".
+- Codes stay for people who do not want to sign in; such a browser is on its own.
+- No linking of accounts across providers for now.
+- Backwards compatible where it matters: older extensions keep working with the new
+  relay, and existing addresses and grants stay. The new extension need not work with
+  an older relay; the hosted relay is deployed first.
+- One mode per group, "the tab in front" (default) or "a pinned tab"; the target changes
+  on purpose (`use_tab`, "Work here"), never as a side effect of switching tabs or
+  browsers. `list_tabs`, `use_tab` and an optional `tab` argument.
+- The owner registers the OAuth apps at the three providers.
+
 ## DEC-230: Where a call goes in one browser: a pinned tab, or with nothing pinned the tab in front; list_tabs only names tabs the extension may read
 
 2026-11-26, iteration 53, its first pull request: the extension alone, a browser without
