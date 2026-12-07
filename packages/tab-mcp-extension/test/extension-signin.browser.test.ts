@@ -31,7 +31,9 @@ import { join } from "node:path";
 import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
+import { LIST_TABS_HINT } from "../../tab-mcp/src/signin/route.ts";
 import { build } from "../scripts/build.ts";
+import { CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
 import { TAB_CLOSED } from "../src/worker/signin.ts";
 import {
 	Browser,
@@ -43,9 +45,13 @@ import {
 import {
 	ACCOUNT_VIEW,
 	type AccountView,
+	callTool,
 	gate,
+	groupClient,
+	listTabs,
 	PAGE_ANSWER,
 	READY,
+	SELF_ID,
 	type SignInRelay,
 	signInButton,
 	startSignInRelay,
@@ -195,6 +201,9 @@ const inFront = (side: Side) =>
 	);
 
 const SIGNED_IN = "Signed in as alice@gmail.example with Google";
+
+/** The name the first Chrome is renamed to. */
+const NEW_NAME = "work Chrome";
 
 describe.skipIf(chrome === undefined)(
 	"signing in at the relay (Chrome)",
@@ -399,6 +408,116 @@ describe.skipIf(chrome === undefined)(
 					`!document.getElementById("tab-title-text").textContent.startsWith("A tab in ")`,
 				);
 			});
+		}, 90_000);
+
+		test("Rename in the first names it so in the second and for the AI app; Remove there signs the second out, and the AI app no longer reaches it", async () => {
+			const second = b;
+			if (second === undefined) throw new Error("no second Chrome");
+			const app = await groupClient(relay, "tab-mcp-extension");
+			try {
+				const self = await a.panel.eval<string>(SELF_ID);
+				const other = await second.panel.eval<string>(SELF_ID);
+				/** The second's tab, as the AI app's list_tabs names it. */
+				let otherTab = "";
+				await step("the AI app reaches both through the relay", async () => {
+					const listed = await listTabs(app);
+					expect(listed.browsers.map((x) => x.member).sort()).toEqual(
+						[self, other].sort(),
+					);
+					otherTab =
+						listed.tabs.find((t) => t.tab.startsWith(`${other}:`))?.tab ?? "";
+					expect(otherTab).not.toBe("");
+					const info = await callTool(app, "page_info", { tab: otherTab });
+					expect(info.isError).toBeFalsy();
+					expect(info.structuredContent).toMatchObject({
+						url: `${SITE}/plain.html`,
+					});
+				});
+				await step("Rename in the first: its field, Save", async () => {
+					await a.panel.click(`button[data-rename="${self}"]`);
+					const field = `#members li[data-member="${self}"] input`;
+					await a.panel.waitFor(
+						`document.activeElement === document.querySelector(${JSON.stringify(field)})`,
+					);
+					// The field holds the old name, typed over as a person would.
+					await a.panel.eval(`document.activeElement.select()`);
+					await a.panel.send("Input.insertText", { text: NEW_NAME });
+					await a.panel.click(
+						`#members li[data-member="${self}"] button[type="submit"]`,
+					);
+					const shown = await untilView(a, relay, (v) =>
+						v.members.includes(`${NEW_NAME} this browser · online`),
+					);
+					expect(shown.members).toHaveLength(2);
+				});
+				await step("the second lists the first by its new name", async () => {
+					const shown = await untilView(second, relay, (v) =>
+						v.members.includes(`${NEW_NAME} online`),
+					);
+					expect(shown.members).toHaveLength(2);
+				});
+				await step("the AI app's list_tabs names it so", async () => {
+					const listed = await listTabs(app);
+					expect(listed.browsers).toContainEqual(
+						expect.objectContaining({ member: self, browser: NEW_NAME }),
+					);
+					const own = listed.tabs.filter((t) => t.tab.startsWith(`${self}:`));
+					expect(own.length).toBeGreaterThan(0);
+					expect(own.every((t) => t.browser === NEW_NAME)).toBe(true);
+				});
+				await step("Remove in the first asks first, in the panel", async () => {
+					const remove = `button[data-remove="${other}"]`;
+					await a.panel.click(remove);
+					expect(
+						await a.panel.eval(
+							`[document.querySelector(${JSON.stringify(remove)}).textContent, document.querySelector(${JSON.stringify(remove)}).hasAttribute("data-armed"), document.getElementById("members-note").textContent]`,
+						),
+					).toEqual([
+						"Remove? Click again",
+						true,
+						"Removing a browser signs it out: AI apps connected to all your browsers can no longer reach it. If it signs in again, you are told here.",
+					]);
+					// The second click confirms only after the panel's delay: a
+					// double click's second click would not.
+					await Bun.sleep(CONFIRM_DELAY_MS + 100);
+					await a.panel.click(remove);
+				});
+				await step("the second is signed out and says why", async () => {
+					const shown = await untilView(
+						second,
+						relay,
+						(v) => v.signedIn === null,
+					);
+					expect(shown).toMatchObject({
+						card: true,
+						notice:
+							"One of your other browsers removed this one. It is no longer signed in.",
+						members: [],
+						signOut: false,
+						problem: null,
+					});
+				});
+				await step("the first lists only itself", async () => {
+					const shown = await untilView(
+						a,
+						relay,
+						(v) => v.members.length === 1,
+					);
+					expect(shown.members).toEqual([`${NEW_NAME} this browser · online`]);
+				});
+				await step("the AI app no longer reaches the second", async () => {
+					const listed = await listTabs(app);
+					expect(listed.browsers.map((x) => x.member)).toEqual([self]);
+					expect(
+						listed.tabs.filter((t) => t.tab.startsWith(`${other}:`)),
+					).toEqual([]);
+					const info = await callTool(app, "page_info", { tab: otherTab });
+					expect(info.isError).toBe(true);
+					expect(info.content[0]?.text).toContain(LIST_TABS_HINT);
+				});
+			} finally {
+				await app.close();
+			}
 		}, 90_000);
 	},
 );

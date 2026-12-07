@@ -9,9 +9,15 @@
  * callback and the extension's own `signin.html`.
  */
 
+import {
+	Client,
+	StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import { groupAddress } from "../../tab-mcp/src/address.ts";
 import { createLogger } from "../../tab-mcp/src/log.ts";
 import { createTestRelay, type Relay } from "../../tab-mcp/src/relay.ts";
 import { MemoryTokenStore } from "../../tab-mcp/src/store/memory.ts";
+import { issueAccessToken } from "../../tab-mcp/src/test-token.ts";
 import {
 	type FakeProviders,
 	startFakeProviders,
@@ -19,6 +25,8 @@ import {
 
 export interface SignInRelay {
 	relay: Relay;
+	/** The relay's token store: the bindings of the signed-in browsers, the tokens. */
+	store: MemoryTokenStore;
 	/** For the panel's relay setting: `http://127.0.0.1:<port>`. */
 	url: string;
 	fakes: FakeProviders;
@@ -32,13 +40,14 @@ export interface SignInRelay {
 export async function startSignInRelay(): Promise<SignInRelay> {
 	const fakes = await startFakeProviders();
 	const logs: string[] = [];
+	const store = new MemoryTokenStore();
 	const relay = createTestRelay(
 		{
 			development: true,
 			port: 0,
 			host: "127.0.0.1",
 			allowedOrigins: "*",
-			store: new MemoryTokenStore(),
+			store,
 			logger: createLogger("info", (line) => {
 				logs.push(line);
 				if (logs.length > 200) logs.shift();
@@ -57,6 +66,7 @@ export async function startSignInRelay(): Promise<SignInRelay> {
 	const github = { ...fakes.github };
 	return {
 		relay,
+		store,
 		url: relay.url,
 		fakes,
 		logs,
@@ -75,6 +85,69 @@ export async function startSignInRelay(): Promise<SignInRelay> {
 			await fakes.stop();
 		},
 	};
+}
+
+/**
+ * An AI app connected to all the browsers signed in with the account of the
+ * page of `app` connected now (a group grant, DEC-232): its token written
+ * straight into the relay's store, as if it had signed in with the account
+ * on the AI app's sign-in page (the relay's own tests do that part).
+ */
+export async function groupClient(
+	signIn: SignInRelay,
+	app: string,
+): Promise<Client> {
+	const [page] = signIn.relay.pagesOf(app);
+	const binding =
+		page === undefined
+			? undefined
+			: await signIn.store.getBinding(page, Date.now());
+	if (binding === undefined)
+		throw new Error(`no page of "${app}" is signed in at the relay`);
+	const { token } = await issueAccessToken(
+		signIn.store,
+		{
+			addressId: groupAddress(binding.group),
+			app,
+			clientId: "https://client.example/cimd.json",
+			clientName: "Group test AI",
+			group: binding.group,
+		},
+		{ ttlMs: 3_600_000 },
+	);
+	const client = new Client(
+		{ name: "signin-e2e", version: "1.0.0" },
+		{ versionNegotiation: { mode: { pin: "2026-07-28" } } },
+	);
+	await client.connect(
+		new StreamableHTTPClientTransport(new URL(signIn.relay.addressFor(app)), {
+			requestInit: { headers: { authorization: `Bearer ${token}` } },
+		}),
+	);
+	return client;
+}
+
+export interface CallResult {
+	content: { type: string; text?: string }[];
+	structuredContent?: Record<string, unknown>;
+	isError?: boolean;
+}
+
+export const callTool = (
+	client: Client,
+	name: string,
+	args: Record<string, unknown> = {},
+) => client.callTool({ name, arguments: args }) as Promise<CallResult>;
+
+/** The group's list_tabs, as the relay joins the browsers' answers. */
+export async function listTabs(client: Client): Promise<{
+	tabs: { tab: string; browser: string }[];
+	browsers: { member: string; browser: string; online: boolean }[];
+}> {
+	const result = await callTool(client, "list_tabs");
+	if (result.isError)
+		throw new Error(`list_tabs failed: ${JSON.stringify(result.content)}`);
+	return result.structuredContent as Awaited<ReturnType<typeof listTabs>>;
 }
 
 /** A promise and what settles it: `fakes.hold` until the test lets go. */
@@ -110,6 +183,9 @@ export const ACCOUNT_VIEW = `(() => {
 		signOut: !document.getElementById("sign-out").hidden,
 	};
 })()`;
+
+/** This browser's member id, from its own row in "Your browsers". */
+export const SELF_ID = `[...document.querySelectorAll("#members li")].find((li) => li.textContent.includes("this browser"))?.dataset.member`;
 
 export interface AccountView {
 	card: boolean;
