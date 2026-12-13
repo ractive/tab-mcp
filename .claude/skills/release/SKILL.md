@@ -103,7 +103,7 @@ old client is refused by a new relay and a new client by an old one.
 3. The `Release` workflow publishes (client: npm; relay: npm, ghcr.io, Docker Hub). Watch it:
    `gh run list -w release.yml -L 1`, then `gh run watch <id> --exit-status`. The pack jobs
    run `bun run verify:all` (verify, then the browser tests). A failure there is to be read,
-   not rerun: a test that looked flaky there had a real cause.
+   not rerun: a failure that looks flaky has a cause, and that cause is what to fix.
 4. Done when the registry lists the version, asked directly, as `npm view` answers from a
    cache for minutes: `curl -s https://registry.npmjs.org/@ractive-ch%2Ftab-mcp-client` and
    its `dist-tags` (wait with an until-loop). For the client, the CDN build answers 200:
