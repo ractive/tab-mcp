@@ -9,14 +9,7 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
-## Unreleased
-
-### Changed
-
-- Bun 1.4.5: the Docker image runs on it (was 1.4.4), and the npm package needs Bun
-  1.4.5 or newer, the version CI tests.
-
-## [0.14.0-rc.2][relay-0.14.0-rc.2] - 2026-11-29
+## [0.14.0][relay-0.14.0] - 2026-12-13
 
 ### Added
 
@@ -70,6 +63,8 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
   the older relay answers their requests as for a page that is not open, and a group
   grant it refreshes loses its group for good. Their AI apps then sign in again on the
   pairing page; page grants are not affected.
+- Bun 1.4.5: the Docker image runs on it (was 1.4.4), and the npm package needs Bun
+  1.4.5 or newer, the version CI tests.
 
 ## [0.13.3][relay-0.13.3] - 2026-11-23
 
@@ -835,7 +830,7 @@ CI-signed tarball (no GitHub release, no Docker image). It runs on Bun 1.4.3 or 
 - `/healthz` with the version, and JSON-line logs that never contain request or response
   bodies.
 
-[relay-0.14.0-rc.2]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.14.0-rc.2
+[relay-0.14.0]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.14.0
 [relay-0.13.3]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.3
 [relay-0.13.2]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.2
 [relay-0.13.1]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.1
