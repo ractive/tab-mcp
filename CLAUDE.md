@@ -20,18 +20,6 @@ Default to using Bun instead of Node.js.
 - Prefer `Bun.file` over `node:fs`'s readFile/writeFile
 - Bun.$`ls` instead of execa.
 
-## Testing
-
-Use `bun test` to run tests.
-
-```ts#index.test.ts
-import { test, expect } from "bun:test";
-
-test("hello world", () => {
-  expect(1).toBe(1);
-});
-```
-
 ## Type checking
 
 Use `bun check` to type check the project. It reads `tsconfig.json` and reports the same errors as `tsc`.
@@ -41,75 +29,9 @@ Use `bun check` to type check the project. It reads `tsconfig.json` and reports 
 
 ## Frontend
 
-Use HTML imports with `Bun.serve()`. Don't use `vite`. HTML imports fully support React, CSS, Tailwind.
-
-Server:
-
-```ts#index.ts
-import index from "./index.html"
-
-Bun.serve({
-  routes: {
-    "/": index,
-    "/api/users/:id": {
-      GET: (req) => {
-        return new Response(JSON.stringify({ id: req.params.id }));
-      },
-    },
-  },
-  // optional websocket support
-  websocket: {
-    open: (ws) => {
-      ws.send("Hello, world!");
-    },
-    message: (ws, message) => {
-      ws.send(message);
-    },
-    close: (ws) => {
-      // handle close
-    }
-  },
-  development: {
-    hmr: true,
-    console: true,
-  }
-})
-```
-
-HTML files can import .tsx, .jsx or .js files directly and Bun's bundler will transpile & bundle automatically. `<link>` tags can point to stylesheets and Bun's CSS bundler will bundle.
-
-```html#index.html
-<html>
-  <body>
-    <h1>Hello, world!</h1>
-    <script type="module" src="./frontend.tsx"></script>
-  </body>
-</html>
-```
-
-With the following `frontend.tsx`:
-
-```tsx#frontend.tsx
-import React from "react";
-import { createRoot } from "react-dom/client";
-
-// import .css files directly and it works
-import './index.css';
-
-const root = createRoot(document.body);
-
-export default function Frontend() {
-  return <h1>Hello, world!</h1>;
-}
-
-root.render(<Frontend />);
-```
-
-Then, run index.ts
-
-```sh
-bun --hot ./index.ts
-```
+Use HTML imports with `Bun.serve()`, as `examples/react-todo/server.ts` does. Don't use
+`vite`. HTML files import .tsx, .jsx, .js and stylesheets directly, and Bun's bundler
+bundles them.
 
 For more information, read the Bun API docs in `node_modules/bun-types/docs/**.mdx`.
 
@@ -119,7 +41,8 @@ tab-mcp: a relay that lets AI apps call MCP tools offered by a web page in a
 browser tab. Bun workspaces: `packages/tab-mcp` (relay, `@ractive-ch/tab-mcp`),
 `packages/tab-mcp-client` (browser library, `@ractive-ch/tab-mcp-client`),
 `packages/tab-mcp-extension` (the tab-mcp browser extension, Chrome Web Store from
-`extension-v0.1.0`), `test/e2e` (end-to-end test with its test page).
+`extension-v0.1.0`), `examples/react-todo` (the React example, `bun run
+example:react`), `test/e2e` (end-to-end test with its test page).
 
 - Commands: `bun run verify` (Biome CI, type check, tests; no browser, about a
   minute and a half) before every commit, docs included (tests read them). A
