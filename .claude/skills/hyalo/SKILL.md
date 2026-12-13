@@ -375,7 +375,7 @@ vault-relative one before continuing.
 
 ## Setup (run once per project)
 
-ALWAYS run `which hyalo` as your very first step. Do not skip this.
+Before the first hyalo command in a project, check that it is installed with `which hyalo`.
 
 - **Not on PATH?** Inform the user: "The `hyalo` CLI is not installed. You can install it
   from https://github.com/ractive/hyalo." Fall back to Read/Edit/Grep/Glob.
