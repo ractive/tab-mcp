@@ -33,7 +33,9 @@ Use HTML imports with `Bun.serve()`, as `examples/react-todo/server.ts` does. Do
 `vite`. HTML files import .tsx, .jsx, .js and stylesheets directly, and Bun's bundler
 bundles them.
 
-For more information, read the Bun API docs in `node_modules/bun-types/docs/**.mdx`.
+For more information, read the Bun API docs in
+`node_modules/.bun/bun-types@<version>/node_modules/bun-types/docs/**/*.mdx` (Bun's
+isolated linker; `bun-types` comes in through `@types/bun`).
 
 ## This project
 
