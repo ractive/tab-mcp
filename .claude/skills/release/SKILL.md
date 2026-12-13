@@ -86,7 +86,7 @@ old client is refused by a new relay and a new client by an old one.
 6. Wait for CI (`gh pr checks <n> --watch`): `verify`, the required check, passes only when
    `fast` and `browser` passed. Then
    `gh pr merge <n> --merge --delete-branch --author-email james@ractive.ch` (it also
-   removed the branch's local worktree here, gh 2.105; `git worktree list` shows). `client-pack` and `relay-pack`
+   removes the branch's local worktree; `git worktree list` shows). `client-pack` and `relay-pack`
    check the published file list and `exports` against `scripts/npm-pack.ts`: a new entry
    point or chunk name must be added there.
 
@@ -103,8 +103,7 @@ old client is refused by a new relay and a new client by an old one.
 3. The `Release` workflow publishes (client: npm; relay: npm, ghcr.io, Docker Hub). Watch it:
    `gh run list -w release.yml -L 1`, then `gh run watch <id> --exit-status`. The pack jobs
    run `bun run verify:all` (verify, then the browser tests). A failure there is to be read,
-   not rerun: the one known flaky test in `extension.browser.test.ts` had a cause, fixed in
-   pull request 227 (closing tabs waits until they are gone).
+   not rerun: a test that looked flaky there had a real cause.
 4. Done when the registry lists the version, asked directly, as `npm view` answers from a
    cache for minutes: `curl -s https://registry.npmjs.org/@ractive-ch%2Ftab-mcp-client` and
    its `dist-tags` (wait with an until-loop). For the client, the CDN build answers 200:
