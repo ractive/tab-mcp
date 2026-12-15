@@ -54,9 +54,9 @@
 		}
 	},
 	"devDependencies": {
-		"@modelcontextprotocol/client": "2.4.0",
+		"@modelcontextprotocol/client": "2.5.0",
 		"@modelcontextprotocol/conformance": "0.2.0-alpha.12",
-		"@modelcontextprotocol/server": "2.4.0",
+		"@modelcontextprotocol/server": "2.5.0",
 		"@ractive-ch/tab-mcp": "workspace:*",
 		"@types/react": "19.3.3",
 		"@types/react-dom": "19.3.0",
