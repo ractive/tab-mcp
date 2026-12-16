@@ -95,6 +95,14 @@ import {
 } from "./fill.ts";
 import { type Kv, openKv } from "./kv.ts";
 import { LateWebMCP, mayGiveLate } from "./late-webmcp.ts";
+import {
+	type ManagedRelay,
+	managedProblemText,
+	managedRelay,
+	readManagedRelay,
+	relayToUse,
+	sameManaged,
+} from "./managed.ts";
 import { goInTab, navigationTools, settledPage } from "./navigation.ts";
 import { notificationApi } from "./notifications.ts";
 import { argsToSend, Questions, type QuestionsHost } from "./questions.ts";
@@ -103,11 +111,13 @@ import { CachedSecretStorage } from "./secret.ts";
 import {
 	loadAiOn,
 	loadGrants,
+	loadManagedSeen,
 	loadRelay,
 	loadReplaced,
 	type Replaced,
 	saveAiOn,
 	saveGrants,
+	saveManagedSeen,
 	saveRelay,
 	saveReplaced,
 } from "./settings.ts";
@@ -321,6 +331,11 @@ export class Connection {
 	/** The sites all of whose tools run without asking (DEC-237). */
 	#allowedSites: AllowedSites = [];
 	#relay: string;
+	/**
+	 * The relay address the organization set by policy (DEC-238), if it set
+	 * one: valid, it is `#relay`; not valid, the extension does not connect.
+	 */
+	#managed: ManagedRelay | undefined;
 	#mcp: TabMcp;
 	#bridge: PageToolBridge;
 	#listening = new AbortController();
@@ -394,8 +409,10 @@ export class Connection {
 		grants: GrantView[],
 		fill: FillSetting,
 		signedIn: StoredSignIn = {},
+		managed?: ManagedRelay,
 	) {
 		this.#kv = kv;
+		this.#managed = managed;
 		this.#fill = fill;
 		this.#aiOn = aiOn;
 		this.#grants = grants;
@@ -432,11 +449,14 @@ export class Connection {
 
 	/**
 	 * The connection, connected again if the user left AI access on and the
-	 * address was not taken over meanwhile.
+	 * address was not taken over meanwhile. A relay address the organization
+	 * set, or took away, while the browser was closed changes the relay as
+	 * it would while it runs (DEC-238).
 	 */
 	static async start(): Promise<Connection> {
-		// The settings live in IndexedDB, out of content scripts' reach; the
-		// extension has no `storage` permission (no chrome.storage at all).
+		// The settings live in IndexedDB, out of content scripts' reach; of
+		// chrome.storage the extension uses `session` (the pinned tab) and
+		// reads `managed` (the organization's relay address).
 		const kv = await openKv();
 		// A previous worker's questions died with it: their notifications
 		// would answer nothing.
@@ -446,12 +466,14 @@ export class Connection {
 			icons,
 			allowed,
 			allowedSites,
-			relay,
+			userRelay,
 			on,
 			replaced,
 			grants,
 			fill,
 			signedIn,
+			seenRelay,
+			managed,
 		] = await Promise.all([
 			CachedSecretStorage.load(kv),
 			iconsFor(),
@@ -463,7 +485,13 @@ export class Connection {
 			loadGrants(kv),
 			FillSetting.load(kv),
 			SignIn.stored(kv),
+			loadManagedSeen(kv),
+			readManagedRelay(),
 		]);
+		// The relay the stored settings belong to: the organization's as the
+		// worker last saw it, if it was valid, else the user's.
+		const seen = seenRelay === undefined ? undefined : managedRelay(seenRelay);
+		const relay = relayToUse(seen, userRelay) ?? userRelay;
 		const connection = new Connection(
 			storage,
 			icons,
@@ -475,8 +503,10 @@ export class Connection {
 			grants,
 			fill,
 			signedIn,
+			seen,
 		);
 		connection.#allowedSites = allowedSites;
+		if (managed?.relay !== seen?.relay) await connection.#applyManaged(managed);
 		connection.#showBadge();
 		// Where a click on a joined browser's notification opens the panel
 		// until a window gains the focus.
@@ -491,8 +521,10 @@ export class Connection {
 		// The alarm too, not only once connected: after an update (which
 		// clears alarms) with the relay out of reach, the first connect fails
 		// and the library does not retry it; the alarm does (EQ 14).
-		if (on) await chrome.alarms.create(ALARM, { periodInMinutes: 1 });
-		if (on && replaced === undefined) connection.#connect();
+		if (connection.#aiOn)
+			await chrome.alarms.create(ALARM, { periodInMinutes: 1 });
+		if (connection.#aiOn && connection.#replaced === undefined)
+			connection.#connect();
 		return connection;
 	}
 
@@ -767,6 +799,11 @@ export class Connection {
 	}
 
 	#connect(): void {
+		// Not to any relay while the organization's address is not valid.
+		if (this.#managedProblem() !== undefined) {
+			this.#changed();
+			return;
+		}
 		this.#problem = undefined;
 		// The extension's rule, not the library's: only the panel's button or
 		// a start with AI access left on gets here.
@@ -828,6 +865,56 @@ export class Connection {
 		await before.disconnect();
 		this.syncFill();
 		this.#changed();
+	}
+
+	// --- The organization's relay address (DEC-238) ---
+
+	/**
+	 * Why the extension does not connect: the relay address the organization
+	 * set is not valid. `undefined` while it is, or none is set.
+	 */
+	#managedProblem(): string | undefined {
+		const managed = this.#managed;
+		return managed?.problem === undefined
+			? undefined
+			: managedProblemText(managed);
+	}
+
+	/**
+	 * The organization's policy changed (`storage.onChanged`, area
+	 * "managed"): read it again, after the panel commands before it.
+	 */
+	managedChanged(): void {
+		this.#queue(async () => this.#applyManaged(await readManagedRelay())).catch(
+			() => {},
+		);
+	}
+
+	/**
+	 * Use the organization's relay address `next` (`undefined`: it set
+	 * none). Another relay is a change as the user's in the panel is: AI
+	 * access goes off for the relay before, and the user turns it on for
+	 * this one (pairing is per relay anyway). An address that is not valid
+	 * ends the connection, and none is made until the organization corrects
+	 * it or takes it away; the user's own address is not used meanwhile.
+	 */
+	async #applyManaged(next: ManagedRelay | undefined): Promise<void> {
+		if (sameManaged(next, this.#managed)) return;
+		this.#managed = next;
+		await saveManagedSeen(this.#kv, next?.relay);
+		const relay = relayToUse(next, await loadRelay(this.#kv));
+		if (relay === undefined) {
+			await this.#setAiOn(false);
+			await this.#mcp.disconnect();
+			this.#changed();
+			return;
+		}
+		if (relay === this.#relay) {
+			this.#changed();
+			return;
+		}
+		await this.#setAiOn(false);
+		await this.#useRelay(relay);
 	}
 
 	// --- Chrome's events ---
@@ -897,7 +984,8 @@ export class Connection {
 					on &&
 					replaced === undefined &&
 					this.#mcp.state === "disconnected" &&
-					this.#replaced === undefined
+					this.#replaced === undefined &&
+					this.#managedProblem() === undefined
 				)
 					this.#connect();
 			},
@@ -1024,6 +1112,12 @@ export class Connection {
 					this.#questions.panelClosed(panel.windowId);
 				return;
 			case "connect":
+				// Refused while the organization's address is not valid: the
+				// panel shows why (`state.problem`).
+				if (this.#managedProblem() !== undefined) {
+					this.#changed();
+					return;
+				}
 				// The user's click takes the address back.
 				await this.#setReplaced(undefined);
 				await this.#setAiOn(true);
@@ -1060,10 +1154,19 @@ export class Connection {
 				});
 				return;
 			case "disconnect-all":
+				// It connects to the relay: not while the organization's
+				// address is not valid.
+				if (this.#managedProblem() !== undefined) {
+					this.#changed();
+					return;
+				}
 				await this.#disconnectAll();
 				return;
 			case "set-relay":
+				// The organization's address is not the user's to change, valid
+				// or not (DEC-238).
 				if (
+					this.#managed !== undefined ||
 					relayProblem(command.relay) !== undefined ||
 					command.relay === this.#relay
 				)
@@ -1767,10 +1870,12 @@ export class Connection {
 		const status = this.#status();
 		const address = mcp.session?.address;
 		const code = mcp.pairingCode?.code;
-		const problem = this.#problem;
+		const problem = this.#managedProblem() ?? this.#problem;
 		const signIn = this.#signIn.view();
+		const managed = this.#managed;
 		return {
 			relay: this.#relay,
+			...(managed !== undefined ? { managedRelay: { ...managed } } : {}),
 			status,
 			...(address !== undefined ? { address } : {}),
 			grants: this.#grants,

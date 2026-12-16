@@ -1,7 +1,8 @@
 /**
  * The settings the worker keeps in its IndexedDB (`kv.ts`): the relay the
- * user chose, whether AI access is on, whether the address was taken over,
- * and the paired AI apps as last listed.
+ * user chose, the one the organization had set (DEC-238), whether AI
+ * access is on, whether the address was taken over, and the paired AI apps
+ * as last listed.
  */
 
 import type { GrantView } from "../protocol.ts";
@@ -9,6 +10,7 @@ import { DEFAULT_RELAY, relayProblem } from "../relay.ts";
 import type { Kv } from "./kv.ts";
 
 const RELAY = "relay";
+const MANAGED_SEEN = "managedRelay";
 const AI_ON = "aiOn";
 const REPLACED = "replaced";
 const GRANTS = "grants";
@@ -25,6 +27,25 @@ export async function loadRelay(kv: Kv): Promise<string> {
 
 export async function saveRelay(kv: Kv, relay: string): Promise<void> {
 	await kv.set({ [RELAY]: relay });
+}
+
+/**
+ * The address the organization had set when the worker last looked
+ * (DEC-238), `undefined` for none: a start that finds another one (the
+ * policy changed while the browser was closed) changes the relay as a
+ * change while it runs does.
+ */
+export async function loadManagedSeen(kv: Kv): Promise<string | undefined> {
+	const stored = await kv.get(MANAGED_SEEN);
+	return typeof stored === "string" ? stored : undefined;
+}
+
+export async function saveManagedSeen(
+	kv: Kv,
+	relay: string | undefined,
+): Promise<void> {
+	if (relay === undefined) await kv.remove(MANAGED_SEEN);
+	else await kv.set({ [MANAGED_SEEN]: relay });
 }
 
 /** Whether the user left AI access on (connect again at the next start). */

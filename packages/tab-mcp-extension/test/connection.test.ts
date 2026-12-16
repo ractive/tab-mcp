@@ -20,6 +20,7 @@ import type { AllowedTools } from "../src/worker/allowed.ts";
 import { Connection, clearNotifications } from "../src/worker/connection.ts";
 import { FillSetting } from "../src/worker/fill.ts";
 import { memoryKv } from "../src/worker/kv.ts";
+import type { ManagedRelay } from "../src/worker/managed.ts";
 import { ARGS_CUT_NOTE } from "../src/worker/questions.ts";
 import { CachedSecretStorage } from "../src/worker/secret.ts";
 import { NO_LONGER_SIGNED_IN, SignIn } from "../src/worker/signin.ts";
@@ -45,6 +46,11 @@ interface Fake {
 	pageCalls: string[];
 	/** `chrome.storage.session`: the pinned tab (DEC-230). */
 	session: Map<string, unknown>;
+	/**
+	 * `chrome.storage.managed`: the organization's policy (DEC-238), none
+	 * by default; an error is what its `get` rejects with.
+	 */
+	managed?: Record<string, unknown> | Error;
 	/** Tabs closed: `tabs.get` finds no tab of these ids. */
 	closed?: Set<number>;
 	/** The tab in front, if not the one of `SITE` (one of `moreTabs`). */
@@ -201,10 +207,18 @@ function fakeChrome(fake: Fake) {
 				},
 				remove: async (key: string) => void fake.session.delete(key),
 			},
+			managed: {
+				get: async () => {
+					if (fake.managed instanceof Error) throw fake.managed;
+					return { ...fake.managed };
+				},
+			},
 		},
 		// A function's injection (the probe for Chrome's id of the page that
 		// was read) finds the content script of "doc-1" in "chrome-doc-1".
 		scripting: {
+			// None registered (the relay's pairing page, DEC-203).
+			getRegisteredContentScripts: async () => [],
 			executeScript: async (details: { func?: unknown }) => {
 				fake.calls.push(`scripting.executeScript ${JSON.stringify([details])}`);
 				return details.func === undefined
@@ -455,6 +469,11 @@ async function connection(
 		stored?: Record<string, unknown>;
 		/** Notifications there when the worker starts. */
 		shown?: string[];
+		/**
+		 * The organization's relay address as the worker last saw it
+		 * (DEC-238); valid, it is the relay the connection starts with.
+		 */
+		seen?: ManagedRelay;
 	} = {},
 ) {
 	const fake: Fake = {
@@ -490,13 +509,16 @@ async function connection(
 		await CachedSecretStorage.load(kv),
 		[],
 		options.allowed ?? {},
-		RELAY,
+		options.seen?.problem === undefined && options.seen !== undefined
+			? options.seen.relay
+			: RELAY,
 		undefined,
 		kv,
 		options.aiOn ?? false,
 		[],
 		await FillSetting.load(kv, async () => true),
 		await SignIn.stored(kv),
+		options.seen,
 	);
 	return { c, kv, fake };
 }
@@ -2201,5 +2223,139 @@ describe("a question's notification (no panel)", () => {
 		c.notificationDismissed(fake.notifications[1] as string);
 		await until(() => page.closed, "the page's port closed");
 		expect(page.sent).toEqual([]);
+	});
+});
+
+describe("the relay address the organization sets (DEC-238)", () => {
+	const COMPANY = "https://tab-mcp.company.example";
+
+	afterEach(() => {
+		FakeSocket.relay = undefined;
+	});
+
+	/** A connection with AI access on, connected to `RELAY`, and its panel. */
+	async function connectedToRelay() {
+		FakeSocket.relay = {};
+		const made = await connection({ aiOn: true });
+		const panel = fakePanel();
+		const receive = made.c.addPanel(panel.port);
+		receive({ type: "connect" });
+		await until(
+			() => ["waiting", "on"].includes(panel.state()?.status ?? ""),
+			"connected",
+		);
+		return { ...made, panel, receive };
+	}
+
+	test("a valid one replaces the user's: AI access goes off for the relay before, the panel shows it fixed, and the user turns AI access on for it", async () => {
+		const { c, kv, fake, panel, receive } = await connectedToRelay();
+		fake.managed = { relay: `  ${COMPANY}  ` };
+		c.managedChanged();
+		await until(() => panel.state()?.relay === COMPANY, "the new relay");
+		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+		expect(panel.state()?.status).toBe("off");
+		expect(panel.state()?.problem).toBeUndefined();
+		expect(kv.data.get("aiOn")).toBe(false);
+		// The user's own address stays stored, for when the policy goes.
+		expect(kv.data.get("relay")).toBe(RELAY);
+		expect(kv.data.get("managedRelay")).toBe(COMPANY);
+		// The user's change of the address is refused by the worker.
+		receive({ type: "set-relay", relay: "https://mine.example" });
+		await Bun.sleep(20);
+		expect(panel.state()?.relay).toBe(COMPANY);
+		expect(kv.data.get("relay")).toBe(RELAY);
+		// A click on the switch connects to the organization's relay.
+		receive({ type: "connect" });
+		await until(
+			() => ["waiting", "on"].includes(panel.state()?.status ?? ""),
+			"connected to the organization's relay",
+		);
+		expect(
+			FakeSocket.last?.url.startsWith("wss://tab-mcp.company.example/"),
+		).toBe(true);
+		receive({ type: "stop" });
+		await until(() => panel.state()?.status === "off", "off");
+	});
+
+	test("one that is not valid ends the connection, keeps AI access off with the reason in the panel, and is no fallback to the user's", async () => {
+		const { c, kv, fake, panel, receive } = await connectedToRelay();
+		fake.managed = { relay: "http://tab-mcp.company.example" };
+		c.managedChanged();
+		await until(
+			() => panel.state()?.managedRelay !== undefined,
+			"the organization's address",
+		);
+		await until(() => panel.state()?.status === "off", "disconnected");
+		const state = panel.state();
+		expect(state?.managedRelay).toEqual({
+			relay: "http://tab-mcp.company.example",
+			problem:
+				"Plain http: works only for localhost; use https: for other hosts.",
+		});
+		expect(state?.problem).toBe(
+			"The server address set by your organization does not work: “http://tab-mcp.company.example”. Plain http: works only for localhost; use https: for other hosts. AI access stays off until your organization corrects it.",
+		);
+		expect(kv.data.get("aiOn")).toBe(false);
+		// Neither the panel's switch, the alarm nor Disconnect all AI apps
+		// connects, to any relay; nor may the user set another address.
+		const connects = connected.mock.calls.length;
+		const sockets = FakeSocket.made.length;
+		receive({ type: "connect" });
+		receive({ type: "disconnect-all" });
+		receive({ type: "set-relay", relay: "https://mine.example" });
+		c.keepUp();
+		await Bun.sleep(30);
+		expect(connected.mock.calls.length).toBe(connects);
+		expect(FakeSocket.made.length).toBe(sockets);
+		expect(panel.state()?.status).toBe("off");
+		expect(panel.state()?.problem).toContain("does not work");
+		expect(kv.data.get("relay")).toBe(RELAY);
+		// Corrected: the organization's relay, AI access for the user to turn on.
+		fake.managed = { relay: COMPANY };
+		c.managedChanged();
+		await until(() => panel.state()?.relay === COMPANY, "the corrected relay");
+		expect(panel.state()?.problem).toBeUndefined();
+		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+	});
+
+	test("taken away: the user's own address again, AI access off", async () => {
+		const { c, kv, fake } = await connection({
+			aiOn: true,
+			seen: { relay: COMPANY },
+		});
+		const panel = fakePanel();
+		c.addPanel(panel.port);
+		expect(panel.state()?.relay).toBe(COMPANY);
+		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+		fake.managed = {};
+		c.managedChanged();
+		await until(() => panel.state()?.relay === RELAY, "the user's relay");
+		expect(panel.state()?.managedRelay).toBeUndefined();
+		expect(kv.data.has("managedRelay")).toBe(false);
+		expect(kv.data.get("aiOn")).toBe(false);
+	});
+
+	test("the same address again, or managed storage that cannot be read with none set before, changes nothing", async () => {
+		const { c, kv, fake } = await connection({
+			aiOn: true,
+			seen: { relay: COMPANY },
+		});
+		const panel = fakePanel();
+		c.addPanel(panel.port);
+		fake.managed = { relay: COMPANY };
+		c.managedChanged();
+		await Bun.sleep(20);
+		expect(panel.state()?.relay).toBe(COMPANY);
+		expect(kv.data.has("aiOn")).toBe(false);
+
+		const other = await connection({ aiOn: true });
+		const otherPanel = fakePanel();
+		other.c.addPanel(otherPanel.port);
+		other.fake.managed = new Error("Managed storage manifest not found");
+		other.c.managedChanged();
+		await Bun.sleep(20);
+		expect(otherPanel.state()?.relay).toBe(RELAY);
+		expect(otherPanel.state()?.managedRelay).toBeUndefined();
+		expect(other.kv.data.has("aiOn")).toBe(false);
 	});
 });

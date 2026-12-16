@@ -1879,6 +1879,94 @@ describe("the Firefox build's panel", () => {
 	});
 });
 
+describe("the relay address the organization set (DEC-238)", () => {
+	const COMPANY = "https://tab-mcp.company.example";
+	const submit = (panel: Awaited<ReturnType<typeof openPanel>>) =>
+		panel
+			.$<HTMLFormElement>("#relay-form")
+			?.dispatchEvent(
+				new (g["Event"] as typeof Event)("submit", { cancelable: true }),
+			);
+
+	test("the user's own: editable, Save, no note; a change is sent", async () => {
+		const panel = await openPanel();
+		panel.show(stateWith([]));
+		const input = panel.$<HTMLInputElement>("#relay");
+		expect(input?.value).toBe("https://relay.example");
+		expect(input?.readOnly).toBe(false);
+		expect(panel.$("#relay-save")?.hidden).toBe(false);
+		expect(panel.$("#relay-managed")?.hidden).toBe(true);
+		if (input === null) throw new Error("no field");
+		input.value = "https://mine.example";
+		panel.take();
+		submit(panel);
+		expect(panel.take()).toEqual([
+			{ type: "set-relay", relay: "https://mine.example" },
+		]);
+	});
+
+	test("valid: shown fixed, with “Set by your organization.”; nothing is sent", async () => {
+		const panel = await openPanel();
+		panel.show({
+			...stateWith([]),
+			relay: COMPANY,
+			managedRelay: { relay: COMPANY },
+		});
+		const input = panel.$<HTMLInputElement>("#relay");
+		expect(input?.value).toBe(COMPANY);
+		expect(input?.readOnly).toBe(true);
+		expect(panel.$("#relay-save")?.hidden).toBe(true);
+		expect(panel.$("#relay-managed")?.hidden).toBe(false);
+		expect(panel.$("#relay-managed")?.textContent).toBe(
+			"Set by your organization.",
+		);
+		expect(panel.$<HTMLInputElement>("#ai-switch")?.disabled).toBe(false);
+		if (input === null) throw new Error("no field");
+		input.value = "https://mine.example";
+		panel.take();
+		submit(panel);
+		expect(panel.take()).toEqual([]);
+	});
+
+	test("not valid: the organization's address as set, fixed; AI access cannot be turned on, and the problem line says why", async () => {
+		const panel = await openPanel();
+		const problem =
+			"The server address set by your organization does not work: “http://tab-mcp.company.example”. Plain http: works only for localhost; use https: for other hosts. AI access stays off until your organization corrects it.";
+		panel.show({
+			...stateWith([]),
+			status: "off",
+			grants: [],
+			managedRelay: {
+				relay: "http://tab-mcp.company.example",
+				problem:
+					"Plain http: works only for localhost; use https: for other hosts.",
+			},
+			problem,
+		});
+		expect(panel.$<HTMLInputElement>("#relay")?.value).toBe(
+			"http://tab-mcp.company.example",
+		);
+		expect(panel.$<HTMLInputElement>("#relay")?.readOnly).toBe(true);
+		expect(panel.$("#relay-managed")?.hidden).toBe(false);
+		expect(panel.$<HTMLInputElement>("#ai-switch")?.disabled).toBe(true);
+		expect(panel.$<HTMLButtonElement>("#connect")?.disabled).toBe(true);
+		expect(panel.$("#problem")?.hidden).toBe(false);
+		expect(panel.$("#problem")?.textContent).toBe(problem);
+		// The intro names the organization's server, not the one before.
+		expect(panel.$("#intro")?.textContent).toContain(
+			"server at tab-mcp.company.example.",
+		);
+		// Taken away: the user's own address, to change again.
+		panel.show(stateWith([]));
+		expect(panel.$<HTMLInputElement>("#relay")?.value).toBe(
+			"https://relay.example",
+		);
+		expect(panel.$<HTMLInputElement>("#relay")?.readOnly).toBe(false);
+		expect(panel.$("#relay-managed")?.hidden).toBe(true);
+		expect(panel.$<HTMLInputElement>("#ai-switch")?.disabled).toBe(false);
+	});
+});
+
 describe("Disconnect all AI apps (DEC-233)", () => {
 	test("asks first with only AI apps of the group, and says this browser leaves the group", async () => {
 		const panel = await openPanel();

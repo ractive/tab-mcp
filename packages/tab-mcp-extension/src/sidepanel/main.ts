@@ -289,7 +289,12 @@ function showConnection(s: PanelState): void {
 	setText($("state-text"), view.stateText);
 	$("state").classList.toggle("visually-hidden", !view.stateShown);
 	$("intro").hidden = !view.intro;
-	setText($("intro"), view.intro ? introText(s.relay) : "");
+	// The organization's address, also one that is not valid (DEC-238): not
+	// the relay used before it.
+	setText(
+		$("intro"),
+		view.intro ? introText(s.managedRelay?.relay ?? s.relay) : "",
+	);
 	$("grants-note").hidden = view.grantsNote === "";
 	setText($("grants-note"), view.grantsNote);
 	// Also while connecting or retrying, so the user can stop it.
@@ -1128,10 +1133,32 @@ function showFillNotice(s: PanelState): void {
 	setText(notice, s.fillNotice?.text ?? "");
 }
 
+/**
+ * The relay address in the settings: the user's, to change; or the one the
+ * organization set (DEC-238), fixed, valid or not, with a note that says so.
+ */
+function showRelay(s: PanelState, before: PanelState | undefined): void {
+	const shown = s.managedRelay?.relay ?? s.relay;
+	const input = $("relay") as HTMLInputElement;
+	const managed = s.managedRelay !== undefined;
+	if (shown !== (before?.managedRelay?.relay ?? before?.relay)) {
+		input.value = shown;
+	}
+	input.readOnly = managed;
+	$("relay-save").hidden = managed;
+	$("relay-managed").hidden = !managed;
+	if (managed) $("relay-problem").hidden = true;
+	// No AI access while the organization's address is not valid: the
+	// problem line says why.
+	const blocked = s.managedRelay?.problem !== undefined;
+	($("ai-switch") as HTMLInputElement).disabled = blocked;
+	($("connect") as HTMLButtonElement).disabled = blocked;
+}
+
 function show(s: PanelState): void {
-	const relayChanged = state?.relay !== s.relay;
+	const before = state;
 	state = s;
-	if (relayChanged) ($("relay") as HTMLInputElement).value = s.relay;
+	showRelay(s, before);
 	showing = true;
 	try {
 		showConnection(s);
@@ -1392,6 +1419,8 @@ $("disallow-all").addEventListener("click", () => {
 
 $("relay-form").addEventListener("submit", (event) => {
 	event.preventDefault();
+	// The organization's address is fixed (the worker refuses it too).
+	if (state?.managedRelay !== undefined) return;
 	const value = ($("relay") as HTMLInputElement).value.trim();
 	const why = relayProblem(value);
 	$("relay-problem").hidden = why === undefined;

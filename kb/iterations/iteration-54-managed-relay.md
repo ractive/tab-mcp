@@ -1,0 +1,112 @@
+---
+type: iteration
+title: "Iteration 54: the relay address by policy"
+status: in-progress
+description: >-
+  A company IT department that runs its own tab-mcp relay sets the browser extension's
+  relay address by policy when it allows the extension (Intune; Chrome, Edge and
+  Firefox on Windows and macOS). One setting, `relay`, in the extension's managed
+  storage: valid, it replaces the user's address and the panel shows it fixed; not
+  valid, the extension does not connect and the panel says why; changed or taken away,
+  the relay changes as a user's change does. Decision DEC-238.
+timestamp: 2026-12-16T21:00:00+01:00
+tags: [iteration, extension, enterprise, relay]
+---
+# Iteration 54: the relay address by policy
+
+The owner, 2026-12-16: a company's IT department runs its own relay and wants to set
+the extension's relay address by policy when it allows the extension through Intune
+(Edge, Chrome, Firefox; Windows and macOS). Only one setting for now, `relay`; nothing
+else (no sign-in switch). Decision: DEC-238.
+
+## The design
+
+- **Managed storage.** The manifest's `storage.managed_schema` names
+  `managed-schema.json` (one string property, `relay`), in the Chrome/Edge build and in
+  the Firefox build (Firefox needs no schema and does not check against one; web-ext
+  lint accepts the key). Chrome and Edge read the policy from `3rdparty` (registry, or a
+  configuration profile on macOS) and pass on only values that match the schema;
+  Firefox from its `3rdparty` → `Extensions` → `tab-mcp@ractive.ch` policy.
+- **The worker** (`src/worker/managed.ts`) reads `storage.managed.get("relay")`. A get
+  that rejects or throws (no policy: Firefox rejects then; no managed storage) is "not
+  set"; `null` or a missing key too. A string is trimmed and checked with `relayProblem`.
+  - Set and valid: the relay, whatever the user chose. The user's address stays stored.
+  - Set and not valid (also an empty string, or not a string): no connection to any
+    relay; "connect", the alarm's keep-up and "Disconnect all AI apps" (which connects)
+    are refused; the panel's problem line says why. No fallback to the user's address.
+  - A change (`storage.onChanged`, area `managed`, read again through the panel
+    commands' queue) goes the way of the user's change in Settings: AI access off for
+    the relay before, `#useRelay` (grants, sign-in, fill-in reset), and the user turns
+    AI access on. Not valid: AI access off and disconnected.
+  - At a start, the address the worker saw last (`managedRelay` in IndexedDB) is
+    compared with the one there now: a policy that changed while the browser was closed
+    is a change as above, so the stored grants and sign-in of the relay before do not
+    show for the new one.
+  - `set-relay` from a panel is refused while any address is set by policy.
+- **The panel**: `PanelState.managedRelay` (`{ relay, problem? }`). Settings shows the
+  organization's address in a read-only field, no Save, and "Set by your
+  organization."; the intro names its host. Not valid: the AI access switch and "Turn
+  on AI access" are disabled, and the problem line says "The server address set by your
+  organization does not work: “<address>”. <why> AI access stays off until your
+  organization corrects it."
+
+## Tasks
+
+- [x] `managed-schema.json`, `storage.managed_schema` in both manifests, the file in
+  every build (`scripts/build.ts`).
+- [x] Worker: `worker/managed.ts`, `Connection` (`#applyManaged`, `managedChanged`, the
+  refusals, the start's comparison), `managedRelay` in `settings.ts`, the listener in
+  `background.ts`.
+- [x] Panel: the fixed field and its note, the disabled switch (with forced colours),
+  the intro; `PanelState.managedRelay`; two states in `scripts/panel-gallery.ts`.
+- [x] Unit tests: `managed.test.ts` (valid, absent, rejecting, throwing, not valid,
+  which relay, the text), `connection.test.ts` (valid replaces, not valid refuses
+  everything, taken away, unchanged and unreadable), `sidepanel.test.ts` (the three
+  panel states), `build.test.ts` (schema in manifests and builds), the storage guard in
+  `unit.test.ts`.
+- [x] No browser test: Chrome for Testing reads policy only from the platform's policy
+  locations (registry, configuration profiles, `/etc/opt/chrome/policies` on Linux), and
+  Firefox's `policies.json` lives in a `distribution` folder next to its binary; both
+  would change the pinned test browsers' installations.
+- [x] Docs: the extension README's "For administrators: the relay address by policy",
+  `docs/self-hosting.md` (the extension's origins and the policy), `CHANGELOG.md`,
+  `PRIVACY.md`.
+- [ ] Review, pull request, release with the next extension version.
+
+## What the documentation says
+
+Checked 2026-12-16 (links under Citations):
+
+- Chromium [1]: Windows
+  `HKLM\Software\Policies\Google\Chrome\3rdparty\extensions\<id>\policy` (HKCU too),
+  macOS preference domain `com.google.Chrome.extensions.<id>`.
+- Chrome for Developers [2]: the schema's format; "If a policy value does not conform to
+  the schema then it won't be published by the `storage.managed` API."
+- Microsoft Edge: no Microsoft Learn reference documents the `3rdparty` form. A Microsoft
+  Q&A answer [3] names
+  `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge\3rdparty\extensions\[ExtensionID]\policy`.
+  The macOS form (`com.microsoft.Edge.extensions.<id>`, Chromium's pattern) is not
+  documented by Microsoft; a community thread [4] reports it not working (2021). The
+  README says so and points to `edge://policy`.
+- Mozilla policy templates [5]: `3rdparty` → `Extensions` → `<id>` in `policies.json`
+  and in the macOS plist; macOS needs `EnterprisePoliciesEnabled` in
+  `org.mozilla.firefox` [6].
+- Firefox Extension Workshop [7]: "Unlike Chrome, Firefox does not require a
+  managed_schema"; Windows key `Software\Policies\Mozilla\Firefox\3rdparty\Extensions\<id>`.
+- MDN [8]: "Firefox does not define a schema for managed storage".
+
+Not verified in official documentation: Intune click paths (the docs say only "deliver
+the registry value or profile with Intune"); whether Firefox fires `storage.onChanged`
+for `managed` (its policies are read at start, so a change takes effect at the next
+start, where the worker's comparison catches it).
+
+# Citations
+
+1. [Chromium: Configuring Apps and Extensions by Policy](https://www.chromium.org/administrators/configuring-policy-for-extensions/)
+2. [Chrome for Developers: manifest key storage](https://developer.chrome.com/docs/extensions/reference/manifest/storage)
+3. [Microsoft Q&A: Edge extension policy-setting configuration and StorageArea.get()](https://learn.microsoft.com/en-us/answers/questions/1461058/microsoft-edge-extension-policy-setting-configurat)
+4. [Microsoft Tech Community: policy to set managed storage for an extension in Chromium Edge for Mac](https://techcommunity.microsoft.com/discussions/edgeinsiderenterprise/policy-to-set-managed-storage-for-an-extension-in-chromium-edge-for-mac/2005001)
+5. [Mozilla policy templates: 3rdparty](https://github.com/mozilla/policy-templates/blob/master/docs/index.md#3rdparty)
+6. [Mozilla policy templates: macOS](https://github.com/mozilla/policy-templates/blob/master/mac/README.md)
+7. [Firefox Extension Workshop: enterprise development](https://extensionworkshop.com/documentation/enterprise/enterprise-development/)
+8. [MDN: manifest key storage](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/storage)

@@ -186,6 +186,17 @@ by any origin you allow, so reserve every app whose address you hand out. Detail
 refused and logged as `tab.refused` with reason `origin`; a page that names an app its
 origin may not serve, with reason `app_not_allowed`.
 
+### The tab-mcp browser extension in your organization
+
+For your users' tab-mcp browser extension, allow its origins: the Chrome Web Store's
+`chrome-extension://jjhddplkjikmbpcobcnfebnglgjomfgh` and Microsoft Edge Add-ons'
+`chrome-extension://dajcihibbfmlghajafpckpgefkkjgogn` (best as sites with the app
+`tab-mcp-extension`, see [Browser extensions](configuration.md#browser-extensions)), and
+for Firefox `moz-extension://*` in `TAB_MCP_ALLOWED_ORIGINS` (which admits any Firefox
+extension, logged as `relay.firefox_extensions`). The extension's relay address can be
+set by policy, so that your users need not type it and cannot change it:
+[For administrators: the relay address by policy](../packages/tab-mcp-extension/README.md#for-administrators-the-relay-address-by-policy).
+
 ## Without Docker
 
 The relay is also on npm as `@ractive-ch/tab-mcp`. It needs [Bun](https://bun.sh) 1.4.5

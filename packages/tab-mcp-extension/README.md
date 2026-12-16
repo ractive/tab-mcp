@@ -542,7 +542,7 @@ relay that does not know it answers as before. Codes keep working, signed in or 
 | `sidePanel` | The side panel: the connection's state, pairing, the tab's tools, the questions. |
 | `notifications` | Ask before a tool that is not read-only runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
-| `storage` | `storage.session` alone: the pinned tab's id, for one browser session (DEC-230). Nothing goes into `storage.local` or `sync`. |
+| `storage` | `storage.session`: the pinned tab's id, for one browser session (DEC-230). `storage.managed`, read only: the relay address an organization set by policy ([For administrators](#for-administrators-the-relay-address-by-policy), DEC-238). Nothing goes into `storage.local` or `sync`. |
 | `http://*/*`, `https://*/*` (optional) | Only after "Give access to all sites": read every tab of an http(s) site without a click. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. |
 
 The manifest sets `"incognito": "not_allowed"`: Incognito tabs are never offered to an AI
@@ -558,10 +558,12 @@ them, the "Fill in the code for me" setting with its hosts, where AI apps work a
 in, the account's name and kind and the ids of the group's browsers it saw (the
 full list is in [PRIVACY.md](PRIVACY.md#what-it-stores)) are in IndexedDB, used by the
 service worker only, which content scripts (in the page's origin) cannot reach. The
-`storage` permission is for the pinned tab's id alone, in `storage.session`, which the
+`storage` permission is for the pinned tab's id, in `storage.session`, which the
 browser empties with every browser session (tab ids start anew then) and which content
-scripts cannot reach either; `storage.local` and `sync`, which they could, hold nothing
-(up to iteration 53 the extension had no `storage` permission at all).
+scripts cannot reach either, and for reading the relay address an organization set in
+`storage.managed`, which the browser fills from policy; `storage.local` and `sync`, which
+content scripts could write, hold nothing (up to iteration 53 the extension had no
+`storage` permission at all).
 
 Chrome's own WebMCP is on only where a site takes part in Chrome's
 [origin trial](https://developer.chrome.com/blog/ai-webmcp-origin-trial) (Chrome 149 to
@@ -605,6 +607,82 @@ cannot be reserved for it: no list can name one Firefox extension.
   source maps or the test build's hooks. `--test` builds the end-to-end tests' build (no
   key, host access at install, and the hooks through which the tests answer
   notifications, which no other build has).
+
+## For administrators: the relay address by policy
+
+An organization that runs its own relay ([self-hosting](../../docs/self-hosting.md)) can
+set the extension's relay address by policy (DEC-238), for example when it allows the
+extension through Microsoft Intune or another device management. There is one setting:
+
+| Setting | Type | Value |
+|---|---|---|
+| `relay` | string | The relay's address, `https://…` (for example `https://tab-mcp.example.com`). |
+
+- **Set and valid**: the extension uses it instead of the user's choice. In the panel's
+  Settings the address is shown, fixed, with "Set by your organization."; the user cannot
+  change it (the extension refuses a change, not only the panel).
+- **Set, but not a valid address** (not an address, or `http:` for a host other than
+  `localhost`): the extension does not connect, to that relay or any other, and AI access
+  cannot be turned on. The panel shows the address as set and says: "The server address
+  set by your organization does not work: “<address>”. <why> AI access stays off until your
+  organization corrects it." It does not fall back to the user's own address.
+- **Not set** (or the browser has no policy for the extension): the user's choice, as
+  without policy.
+- **Changed or taken away**: the extension changes the relay as a user's change in
+  Settings does: AI access goes off for the relay before, the AI apps paired through it
+  are not paired with the new one, and the user turns AI access on and pairs again. Also
+  when the policy changed while the browser was closed. Taken away, the user's own address
+  (as it was before) applies again.
+
+The relay must allow the extension's origin (`docs/self-hosting.md`, "Sites and allowed
+origins"). The extension's ids:
+
+| Browser | Id |
+|---|---|
+| Chrome (Chrome Web Store) | `jjhddplkjikmbpcobcnfebnglgjomfgh` |
+| Microsoft Edge (Edge Add-ons) | `dajcihibbfmlghajafpckpgefkkjgogn` |
+| Firefox (addons.mozilla.org) | `tab-mcp@ractive.ch` |
+
+Where each browser reads it (deliver the registry value, the configuration profile or the
+`policies.json` with Intune or your device management; the extension reads what the
+browser shows in `chrome://policy`, `edge://policy` or `about:policies`):
+
+- **Chrome on Windows**: the string value `relay` (`REG_SZ`) under
+  `HKLM\Software\Policies\Google\Chrome\3rdparty\extensions\jjhddplkjikmbpcobcnfebnglgjomfgh\policy`
+  (or `HKCU`).
+- **Chrome on macOS**: the key `relay` (a string) in the preference domain
+  `com.google.Chrome.extensions.jjhddplkjikmbpcobcnfebnglgjomfgh`, from a configuration
+  profile.
+- **Edge on Windows**: the string value `relay` under
+  `HKLM\Software\Policies\Microsoft\Edge\3rdparty\extensions\dajcihibbfmlghajafpckpgefkkjgogn\policy`
+  (or `HKCU`).
+- **Edge on macOS**: Microsoft documents no form. Edge is Chromium, whose form is the
+  preference domain `com.microsoft.Edge.extensions.dajcihibbfmlghajafpckpgefkkjgogn` with
+  the key `relay`; check in `edge://policy` that it arrived.
+- **Firefox**: the policy `3rdparty` → `Extensions` → `tab-mcp@ractive.ch` → `relay`. In
+  `policies.json`:
+
+  ```json
+  {
+    "policies": {
+      "3rdparty": {
+        "Extensions": {
+          "tab-mcp@ractive.ch": { "relay": "https://tab-mcp.example.com" }
+        }
+      }
+    }
+  }
+  ```
+
+  On Windows the same under the registry key
+  `Software\Policies\Mozilla\Firefox\3rdparty\Extensions\tab-mcp@ractive.ch` (value
+  `relay`); on macOS in the preference domain `org.mozilla.firefox` (a `3rdparty`
+  dictionary with `Extensions`, then the add-on's id), with `EnterprisePoliciesEnabled`
+  set to true. Firefox needs no schema; it reads the policy when it starts.
+
+The manifest's `storage.managed_schema` (`src/managed-schema.json`) describes the setting
+for Chrome and Edge, which pass on only values that match it. Sources: DEC-238 in the
+knowledge base (`kb/decision-log.md`).
 
 ## In Firefox
 

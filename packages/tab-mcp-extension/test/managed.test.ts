@@ -1,0 +1,107 @@
+/**
+ * The relay address an organization sets by policy (DEC-238): reading the
+ * browser's managed storage, and which relay that makes the one to use.
+ * The worker's part, a change while it runs, is in connection.test.ts.
+ */
+
+import { describe, expect, test } from "bun:test";
+import {
+	type ManagedArea,
+	managedProblemText,
+	readManagedRelay,
+	relayToUse,
+	sameManaged,
+} from "../src/worker/managed.ts";
+
+const COMPANY = "https://tab-mcp.company.example";
+const USER = "https://relay.example";
+
+/** Managed storage that holds `items`, or rejects with `error`. */
+const area = (items: Record<string, unknown> | Error): ManagedArea => ({
+	get: async (keys: string) => {
+		expect(keys).toBe("relay");
+		if (items instanceof Error) throw items;
+		return items;
+	},
+});
+
+describe("reading the organization's relay address", () => {
+	test("a valid one, trimmed", async () => {
+		expect(await readManagedRelay(area({ relay: ` ${COMPANY}\n` }))).toEqual({
+			relay: COMPANY,
+		});
+		expect(await readManagedRelay(area({ relay: "wss://relay.test" }))).toEqual(
+			{ relay: "wss://relay.test" },
+		);
+	});
+
+	test("none set: nothing in managed storage, or no managed storage", async () => {
+		expect(await readManagedRelay(area({}))).toBeUndefined();
+		expect(await readManagedRelay(area({ relay: null }))).toBeUndefined();
+		expect(await readManagedRelay(undefined)).toBeUndefined();
+	});
+
+	test("managed storage that rejects (Firefox without a policy) or throws counts as none", async () => {
+		expect(
+			await readManagedRelay(
+				area(new Error("Managed storage manifest not found")),
+			),
+		).toBeUndefined();
+		const throwing: ManagedArea = {
+			get: () => {
+				throw new TypeError("storage.managed is not supported");
+			},
+		};
+		expect(await readManagedRelay(throwing)).toBeUndefined();
+	});
+
+	test("one that is not valid: as set, with why", async () => {
+		expect(await readManagedRelay(area({ relay: "tab-mcp.company" }))).toEqual({
+			relay: "tab-mcp.company",
+			problem: "Not an address.",
+		});
+		expect(await readManagedRelay(area({ relay: "" }))).toEqual({
+			relay: "",
+			problem: "Not an address.",
+		});
+		expect(
+			await readManagedRelay(area({ relay: "http://tab-mcp.company.example" })),
+		).toEqual({
+			relay: "http://tab-mcp.company.example",
+			problem:
+				"Plain http: works only for localhost; use https: for other hosts.",
+		});
+		expect(await readManagedRelay(area({ relay: 42 }))).toEqual({
+			relay: "42",
+			problem: "Not an address.",
+		});
+	});
+});
+
+describe("the relay to use", () => {
+	test("the organization's when valid, none when not, else the user's", () => {
+		expect(relayToUse({ relay: COMPANY }, USER)).toBe(COMPANY);
+		expect(
+			relayToUse({ relay: "ftp://x", problem: "Not an address." }, USER),
+		).toBeUndefined();
+		expect(relayToUse(undefined, USER)).toBe(USER);
+	});
+
+	test("a change is a change of the address or of its validity", () => {
+		expect(sameManaged(undefined, undefined)).toBe(true);
+		expect(sameManaged({ relay: COMPANY }, { relay: COMPANY })).toBe(true);
+		expect(sameManaged({ relay: COMPANY }, undefined)).toBe(false);
+		expect(sameManaged({ relay: COMPANY }, { relay: USER })).toBe(false);
+	});
+
+	test("the panel's words for one that is not valid name it and the reason", () => {
+		expect(
+			managedProblemText({
+				relay: "ftp://x",
+				problem: "Use an https: (or wss:) address.",
+			}),
+		).toBe(
+			"The server address set by your organization does not work: “ftp://x”. Use an https: (or wss:) address. AI access stays off until your organization corrects it.",
+		);
+	});
+});

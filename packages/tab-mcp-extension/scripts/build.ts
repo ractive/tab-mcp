@@ -151,6 +151,13 @@ const SIGN_IN_RESOURCES = [
 	},
 ];
 
+/**
+ * The schema of the extension's managed storage (DEC-238): its one setting,
+ * `relay`, the relay address an organization sets by policy. Chrome and
+ * Edge read the policy only for keys the schema has; at the build's root.
+ */
+export const MANAGED_SCHEMA = "managed-schema.json";
+
 export function createManifest(
 	version: string,
 	options: { key?: string; test?: boolean },
@@ -175,10 +182,13 @@ export function createManifest(
 			"notifications",
 			"scripting",
 			"sidePanel",
-			// `storage.session` alone: the pinned tab, for one browser session
-			// (DEC-230). Nothing goes into `storage.local` or `sync`.
+			// `storage.session`: the pinned tab, for one browser session
+			// (DEC-230); `storage.managed`, read only: the relay address an
+			// organization set (DEC-238). Nothing goes into `storage.local` or
+			// `sync`.
 			"storage",
 		],
+		storage: { managed_schema: MANAGED_SCHEMA },
 		// Sites only: http(s), the pages "allowed" and the navigation rules
 		// know (ES 9). Not `file:` pages.
 		optional_host_permissions: SITE_MATCHES,
@@ -236,7 +246,9 @@ export function createFirefoxManifest(
 			default_icon: icons,
 			open_at_install: false,
 		},
-		// `storage` for `storage.session` alone: the pinned tab (DEC-230).
+		// `storage` for `storage.session`: the pinned tab (DEC-230); and
+		// `storage.managed`, read only: the relay address an organization set
+		// by enterprise policy (`3rdparty`, DEC-238).
 		permissions: [
 			"activeTab",
 			"alarms",
@@ -244,6 +256,10 @@ export function createFirefoxManifest(
 			"scripting",
 			"storage",
 		],
+		// Firefox takes the policy without a schema (its `3rdparty` policy)
+		// and does not check against one; web-ext lint accepts the key, and
+		// one manifest key for every browser keeps the setting described.
+		storage: { managed_schema: MANAGED_SCHEMA },
 		optional_host_permissions: SITE_MATCHES,
 		web_accessible_resources: SIGN_IN_RESOURCES,
 		...(options.test || options.allSites
@@ -385,6 +401,10 @@ export async function build(options: BuildOptions = {}): Promise<BuildResult> {
 		...(await bundle(`src/${SIGN_IN_PAGE}`, outdir, "esm", how)),
 	]);
 	await Bun.write(join(outdir, NOTICES_FILE), await notices(packages));
+	await Bun.write(
+		join(outdir, MANAGED_SCHEMA),
+		Bun.file(join(ROOT, "src", MANAGED_SCHEMA)),
+	);
 	for (const size of ICON_SIZES) {
 		const name = `icon-${size}.png`;
 		await Bun.write(

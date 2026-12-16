@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	build,
+	MANAGED_SCHEMA,
 	sourceDate,
 	storeProblems,
 	storeZipName,
@@ -37,6 +38,23 @@ test("the store build has no key, no host_permissions and no source maps", async
 		);
 }, 60_000);
 
+test("the managed storage's schema (DEC-238): in the manifest and the build, one string setting, relay", async () => {
+	const { outdir, manifest } = await build({
+		outdir: join(dir, "managed"),
+		store: true,
+	});
+	expect(manifest["storage"]).toEqual({ managed_schema: MANAGED_SCHEMA });
+	expect(manifest["permissions"]).toContain("storage");
+	const schema = (await Bun.file(join(outdir, MANAGED_SCHEMA)).json()) as {
+		type: string;
+		properties: Record<string, { type: string; description: string }>;
+	};
+	expect(schema.type).toBe("object");
+	expect(Object.keys(schema.properties)).toEqual(["relay"]);
+	expect(schema.properties["relay"]?.type).toBe("string");
+	expect(schema.properties["relay"]?.description).toContain("https");
+}, 60_000);
+
 test("the Chrome build carries none of the Firefox build's code (iteration 44)", async () => {
 	const { outdir } = await build({ outdir: join(dir, "chrome"), store: true });
 	for (const name of ["content.js", "background.js"]) {
@@ -62,6 +80,9 @@ test("the Firefox build: an event page, a sidebar, the add-on id", async () => {
 	});
 	expect(manifest["side_panel"]).toBeUndefined();
 	expect(manifest["permissions"]).not.toContain("sidePanel");
+	// The managed storage's schema too (DEC-238; Firefox ignores it).
+	expect(manifest["storage"]).toEqual({ managed_schema: MANAGED_SCHEMA });
+	expect(await Bun.file(join(outdir, MANAGED_SCHEMA)).exists()).toBe(true);
 	// The sign-in runs in a tab (DEC-233): no `identity`, the page web accessible.
 	expect(manifest["permissions"]).not.toContain("identity");
 	expect(manifest["web_accessible_resources"]).toEqual([
@@ -250,6 +271,7 @@ test("the store zip lists the store build's files, without source maps", async (
 	expect(names).toContain("sidepanel/index.html");
 	expect(names).toContain("signin.html");
 	expect(names).toContain("LICENSES.txt");
+	expect(names).toContain(MANAGED_SCHEMA);
 	expect(names.filter((name) => name.endsWith(".map"))).toEqual([]);
 	// The zipped manifest is the store build's: no key, no host access.
 	// unzip (macOS and the CI runners have it) checks every entry's CRC.
