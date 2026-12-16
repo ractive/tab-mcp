@@ -628,7 +628,9 @@ extension through Microsoft Intune or another device management. There is one se
   organization corrects it." It does not fall back to the user's own address.
 - **Not set** (or the browser has no policy for the extension): the user's choice, as
   without policy. A policy the browser fails to read for another reason changes
-  nothing: the address seen last holds.
+  nothing: the address seen last holds. If the extension has never read the policy
+  (just installed or updated), the user's address holds until a read succeeds; the
+  extension tries again every minute.
 - **Changed or taken away**: the extension changes the relay as a user's change in
   Settings does: AI access goes off for the relay before, the AI apps paired through it
   are not paired with the new one, and the user turns AI access on and pairs again. Also
