@@ -1920,12 +1920,28 @@ describe("the relay address the organization set (DEC-238)", () => {
 		expect(panel.$("#relay-managed")?.textContent).toBe(
 			"Set by your organization.",
 		);
-		expect(panel.$<HTMLInputElement>("#ai-switch")?.disabled).toBe(false);
+		// The note is the field's description (review of PR 276).
+		expect(input?.getAttribute("aria-describedby")).toBe("relay-managed");
+		expect(panel.$("#ai-switch")?.hasAttribute("aria-disabled")).toBe(false);
 		if (input === null) throw new Error("no field");
 		input.value = "https://mine.example";
 		panel.take();
 		submit(panel);
 		expect(panel.take()).toEqual([]);
+	});
+
+	test("a policy equal to the address shown replaces the user's unsaved draft (review of PR 276)", async () => {
+		const panel = await openPanel();
+		panel.show(stateWith([]));
+		const input = panel.$<HTMLInputElement>("#relay");
+		if (input === null) throw new Error("no field");
+		input.value = "https://draft.example";
+		panel.show({
+			...stateWith([]),
+			managedRelay: { relay: "https://relay.example" },
+		});
+		expect(input.value).toBe("https://relay.example");
+		expect(input.readOnly).toBe(true);
 	});
 
 	test("not valid: the organization's address as set, fixed; AI access cannot be turned on, and the problem line says why", async () => {
@@ -1948,8 +1964,19 @@ describe("the relay address the organization set (DEC-238)", () => {
 		);
 		expect(panel.$<HTMLInputElement>("#relay")?.readOnly).toBe(true);
 		expect(panel.$("#relay-managed")?.hidden).toBe(false);
-		expect(panel.$<HTMLInputElement>("#ai-switch")?.disabled).toBe(true);
-		expect(panel.$<HTMLButtonElement>("#connect")?.disabled).toBe(true);
+		// No click on what would connect; each points to the reason and stays
+		// in the keyboard's order (review of PR 276).
+		for (const id of ["#ai-switch", "#connect", "#disconnect-all"]) {
+			expect(panel.$(id)?.getAttribute("aria-disabled")).toBe("true");
+			expect(panel.$(id)?.getAttribute("aria-describedby")).toBe("problem");
+		}
+		panel.take();
+		panel.$<HTMLInputElement>("#ai-switch")?.click();
+		expect(panel.$<HTMLInputElement>("#ai-switch")?.checked).toBe(false);
+		panel.$<HTMLButtonElement>("#connect")?.click();
+		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
+		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
+		expect(panel.take()).toEqual([]);
 		expect(panel.$("#problem")?.hidden).toBe(false);
 		expect(panel.$("#problem")?.textContent).toBe(problem);
 		// The intro names the organization's server, not the one before.
@@ -1963,7 +1990,33 @@ describe("the relay address the organization set (DEC-238)", () => {
 		);
 		expect(panel.$<HTMLInputElement>("#relay")?.readOnly).toBe(false);
 		expect(panel.$("#relay-managed")?.hidden).toBe(true);
-		expect(panel.$<HTMLInputElement>("#ai-switch")?.disabled).toBe(false);
+		expect(panel.$("#relay")?.hasAttribute("aria-describedby")).toBe(false);
+		for (const id of ["#ai-switch", "#connect", "#disconnect-all"]) {
+			expect(panel.$(id)?.hasAttribute("aria-disabled")).toBe(false);
+			expect(panel.$(id)?.hasAttribute("aria-describedby")).toBe(false);
+		}
+	});
+
+	test("taken over while the organization's address is not valid: no takeover box, whose Disconnect would need the refused connection (review of PR 276)", async () => {
+		const panel = await openPanel();
+		const blocked = {
+			...stateWith([]),
+			status: "off" as const,
+			replaced: { sibling: false },
+			managedRelay: {
+				relay: "ftp://x",
+				problem: "Use an https: (or wss:) address.",
+			},
+			problem: "The server address set by your organization does not work.",
+		};
+		panel.show(blocked);
+		expect(panel.$("#replaced")?.hidden).toBe(true);
+		panel.show({
+			...stateWith([]),
+			status: "off",
+			replaced: { sibling: false },
+		});
+		expect(panel.$("#replaced")?.hidden).toBe(false);
 	});
 });
 

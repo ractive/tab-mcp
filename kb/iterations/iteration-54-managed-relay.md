@@ -71,7 +71,34 @@ else (no sign-in switch). Decision: DEC-238.
 - [x] Docs: the extension README's "For administrators: the relay address by policy",
   `docs/self-hosting.md` (the extension's origins and the policy), `CHANGELOG.md`,
   `PRIVACY.md`.
-- [ ] Review, pull request, release with the next extension version.
+- [x] Review of PR 276 (eight findings, two medium; below).
+- [ ] Release with the next extension version.
+
+## Review of PR 276
+
+1. The relay the per-relay settings (paired apps, sign-in, filling in) belong to is kept
+   (`relayInUse`, written by `#useRelay`) and a start takes it up again. Before, a start
+   with a stored address that was not valid built the connection for the user's relay
+   with the organization's relay's apps, and a removal then reset nothing. A start
+   also switches when the relay the policy and the user's address ask for is not the one
+   in use (a switch a failure left halfway).
+2. Only Firefox's "Managed storage manifest not found" (its rejection without policy,
+   `ext-storage.js`) counts as none; any other failure is `UNREADABLE` and changes
+   nothing, at a start (the address seen last holds) and while running.
+3. `#applyManaged` commits the policy (in memory and stored) only after the switch is
+   done, so a failure halfway is tried again by the next change or start; `keepUp` runs
+   through the commands' queue, never in the middle of a switch.
+4. The address seen last is kept whole (`{ relay, problem? }`): a value that was not
+   text stays not valid after a restart, even where its text is an address.
+5. A policy equal to the address shown replaces the user's unsaved draft in the field.
+6. The field is described by "Set by your organization." (`aria-describedby`); the AI
+   access switch, "Turn on AI access" and "Disconnect all AI apps" are `aria-disabled`
+   and described by the problem line while the address is not valid.
+7. While it is not valid, "Disconnect all AI apps" takes no click, and the takeover box
+   (whose button would need the refused connection) is hidden.
+8. The README says the forms follow the browsers' documentation and have not been
+   tested with a real policy yet, and names "Reload policies" in `chrome://policy` and
+   `edge://policy`.
 
 ## What the documentation says
 
@@ -119,3 +146,5 @@ needs a restart [10], where the worker's comparison at the start catches it.
 8. [MDN: manifest key storage](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/storage)
 9. [Microsoft Learn: multimedia redirection, the browser extension's registry settings](https://learn.microsoft.com/en-us/azure/virtual-desktop/multimedia-redirection-video-playback-calls)
 10. [MDN: storage.managed](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/storage/managed)
+11. [Chrome Enterprise Help: View a device's current Chrome policies ("Reload policies")](https://support.google.com/chrome/a/answer/9024365)
+12. [Firefox source: ext-storage.js, "Managed storage manifest not found"](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/extensions/parent/ext-storage.js)

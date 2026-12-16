@@ -6868,3 +6868,9 @@ relay's https address; nothing else. Iteration 54.
 - No browser test: setting a policy in the pinned test browsers would change their
   installations (Chrome reads platform policy locations, Firefox a `distribution`
   folder next to its binary). Unit tests cover the worker and the panel.
+- Review of PR 276: managed storage that fails to read for another reason than
+  Firefox's "Managed storage manifest not found" is unknown, not none: the address seen
+  last holds (a passing error must not switch to the user's relay and drop the
+  organization's relay's pairings). The relay the stored per-relay settings belong to
+  is kept (`relayInUse`) and taken up at a start; the policy counts as applied only
+  once the switch is done; the address seen last is kept whole, its validity with it.

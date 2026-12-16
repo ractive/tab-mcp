@@ -386,17 +386,17 @@ input:is([type="text"], [type="url"]) {
 }
 
 /* AI access while the organization's relay address is not valid (DEC-238): flat, no click. */
-.switch:has(input:disabled) {
+.switch:has(input[aria-disabled="true"]) {
 	cursor: default;
 }
 
-.switch input:disabled {
+.switch input[aria-disabled="true"] {
 	background: var(--wash);
 	box-shadow: inset 0 0 0 1px var(--rule);
 	cursor: default;
 }
 
-.switch input:disabled::after {
+.switch input[aria-disabled="true"]::after {
 	background: var(--ink-2);
 }
 
@@ -1585,12 +1585,12 @@ html [hidden] {
 		background: GrayText;
 	}
 
-	.switch input:disabled {
+	.switch input[aria-disabled="true"] {
 		border-color: GrayText;
 		box-shadow: none;
 	}
 
-	.switch input:disabled::after {
+	.switch input[aria-disabled="true"]::after {
 		background: GrayText;
 	}
 

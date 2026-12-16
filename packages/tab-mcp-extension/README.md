@@ -627,7 +627,8 @@ extension through Microsoft Intune or another device management. There is one se
   set by your organization does not work: “<address>”. <why> AI access stays off until your
   organization corrects it." It does not fall back to the user's own address.
 - **Not set** (or the browser has no policy for the extension): the user's choice, as
-  without policy.
+  without policy. A policy the browser fails to read for another reason changes
+  nothing: the address seen last holds.
 - **Changed or taken away**: the extension changes the relay as a user's change in
   Settings does: AI access goes off for the relay before, the AI apps paired through it
   are not paired with the new one, and the user turns AI access on and pairs again. Also
@@ -645,7 +646,9 @@ origins"). The extension's ids:
 
 Where each browser reads it (deliver the registry value, the configuration profile or the
 `policies.json` with Intune or your device management; the extension reads what the
-browser shows in `chrome://policy`, `edge://policy` or `about:policies`):
+browser shows in `chrome://policy`, `edge://policy` or `about:policies`). These forms
+follow the browsers' documentation (cited in iteration 54 in the knowledge base); they
+have not yet been tested with a real policy, so check the first rollout on one machine:
 
 - **Chrome on Windows**: the string value `relay` (`REG_SZ`) under
   `HKLM\Software\Policies\Google\Chrome\3rdparty\extensions\jjhddplkjikmbpcobcnfebnglgjomfgh\policy`
@@ -682,8 +685,11 @@ browser shows in `chrome://policy`, `edge://policy` or `about:policies`):
   `relay`); on macOS in the preference domain `org.mozilla.firefox` (a `3rdparty`
   dictionary with `Extensions`, then the add-on's id), with `EnterprisePoliciesEnabled`
   set to true. Firefox needs no schema. It loads the policy into managed storage when
-  it starts: a changed policy takes effect after a restart of Firefox (Chrome and Edge
-  pick it up while they run).
+  it starts: a changed policy takes effect after a restart of Firefox.
+
+Chrome and Edge load policy changes while they run, at their own intervals; "Reload
+policies" in `chrome://policy` or `edge://policy` loads them at once, and the extension
+follows (AI access goes off for the relay before; the user turns it on again).
 
 The manifest's `storage.managed_schema` (`src/managed-schema.json`) describes the setting
 for Chrome and Edge, which pass on only values that match it. Sources: DEC-238 in the

@@ -98,10 +98,10 @@ import { LateWebMCP, mayGiveLate } from "./late-webmcp.ts";
 import {
 	type ManagedRelay,
 	managedProblemText,
-	managedRelay,
 	readManagedRelay,
 	relayToUse,
 	sameManaged,
+	UNREADABLE,
 } from "./managed.ts";
 import { goInTab, navigationTools, settledPage } from "./navigation.ts";
 import { notificationApi } from "./notifications.ts";
@@ -113,12 +113,14 @@ import {
 	loadGrants,
 	loadManagedSeen,
 	loadRelay,
+	loadRelayInUse,
 	loadReplaced,
 	type Replaced,
 	saveAiOn,
 	saveGrants,
 	saveManagedSeen,
 	saveRelay,
+	saveRelayInUse,
 	saveReplaced,
 } from "./settings.ts";
 import {
@@ -453,11 +455,12 @@ export class Connection {
 	 * set, or took away, while the browser was closed changes the relay as
 	 * it would while it runs (DEC-238).
 	 */
-	static async start(): Promise<Connection> {
+	static async start(stored?: Kv): Promise<Connection> {
 		// The settings live in IndexedDB, out of content scripts' reach; of
 		// chrome.storage the extension uses `session` (the pinned tab) and
-		// reads `managed` (the organization's relay address).
-		const kv = await openKv();
+		// reads `managed` (the organization's relay address). The tests give
+		// their own store.
+		const kv = stored ?? (await openKv());
 		// A previous worker's questions died with it: their notifications
 		// would answer nothing.
 		await clearNotifications();
@@ -472,8 +475,9 @@ export class Connection {
 			grants,
 			fill,
 			signedIn,
-			seenRelay,
-			managed,
+			seen,
+			managedNow,
+			inUse,
 		] = await Promise.all([
 			CachedSecretStorage.load(kv),
 			iconsFor(),
@@ -487,11 +491,12 @@ export class Connection {
 			SignIn.stored(kv),
 			loadManagedSeen(kv),
 			readManagedRelay(),
+			loadRelayInUse(kv),
 		]);
-		// The relay the stored settings belong to: the organization's as the
-		// worker last saw it, if it was valid, else the user's.
-		const seen = seenRelay === undefined ? undefined : managedRelay(seenRelay);
-		const relay = relayToUse(seen, userRelay) ?? userRelay;
+		// The relay the stored per-relay settings belong to (the paired apps,
+		// the sign-in, filling in): the one in use last; before the first
+		// change of relay, the one the settings then said.
+		const relay = inUse ?? relayToUse(seen, userRelay) ?? userRelay;
 		const connection = new Connection(
 			storage,
 			icons,
@@ -506,7 +511,17 @@ export class Connection {
 			seen,
 		);
 		connection.#allowedSites = allowedSites;
-		if (managed?.relay !== seen?.relay) await connection.#applyManaged(managed);
+		// The policy now (as seen last, where it cannot be read), and the
+		// relay it and the user's address ask for: a policy that changed while
+		// the browser was closed, or a switch that a failure left halfway,
+		// changes the relay as a change while it runs does.
+		const managed = managedNow === UNREADABLE ? seen : managedNow;
+		const wanted = relayToUse(managed, userRelay);
+		if (
+			!sameManaged(managed, seen) ||
+			(wanted !== undefined && wanted !== relay)
+		)
+			await connection.#applyManaged(managed);
 		connection.#showBadge();
 		// Where a click on a joined browser's notification opens the panel
 		// until a window gains the focus.
@@ -853,6 +868,8 @@ export class Connection {
 		const old = await this.#fill.reset();
 		if (old !== undefined) await this.#giveBackAccess(old);
 		this.#relay = relay;
+		// What follows (the apps, the sign-in) is this relay's from now on.
+		await saveRelayInUse(this.#kv, relay);
 		await this.#setReplaced(undefined);
 		// Apps paired through the relay before are not paired with this one,
 		// and its sign-in is not this one's.
@@ -882,12 +899,15 @@ export class Connection {
 
 	/**
 	 * The organization's policy changed (`storage.onChanged`, area
-	 * "managed"): read it again, after the panel commands before it.
+	 * "managed"): read it again, after the panel commands before it. A
+	 * policy that cannot be read changes nothing.
 	 */
 	managedChanged(): void {
-		this.#queue(async () => this.#applyManaged(await readManagedRelay())).catch(
-			() => {},
-		);
+		this.#queue(async () => {
+			const next = await readManagedRelay();
+			if (next === UNREADABLE || sameManaged(next, this.#managed)) return;
+			await this.#applyManaged(next);
+		}).catch(() => {});
 	}
 
 	/**
@@ -896,25 +916,24 @@ export class Connection {
 	 * access goes off for the relay before, and the user turns it on for
 	 * this one (pairing is per relay anyway). An address that is not valid
 	 * ends the connection, and none is made until the organization corrects
-	 * it or takes it away; the user's own address is not used meanwhile.
+	 * it or takes it away; the user's own address is not used meanwhile, and
+	 * the relay in use keeps its settings (`relayInUse`), so that a
+	 * correction to it changes nothing and one to another relay resets them.
+	 * The policy counts as applied only once the switch is done: a failure
+	 * halfway leaves it as it was, and the next change or start tries again.
 	 */
 	async #applyManaged(next: ManagedRelay | undefined): Promise<void> {
-		if (sameManaged(next, this.#managed)) return;
-		this.#managed = next;
-		await saveManagedSeen(this.#kv, next?.relay);
 		const relay = relayToUse(next, await loadRelay(this.#kv));
 		if (relay === undefined) {
 			await this.#setAiOn(false);
 			await this.#mcp.disconnect();
-			this.#changed();
-			return;
+		} else if (relay !== this.#relay) {
+			await this.#setAiOn(false);
+			await this.#useRelay(relay);
 		}
-		if (relay === this.#relay) {
-			this.#changed();
-			return;
-		}
-		await this.#setAiOn(false);
-		await this.#useRelay(relay);
+		this.#managed = next;
+		await saveManagedSeen(this.#kv, next);
+		this.#changed();
 	}
 
 	// --- Chrome's events ---
@@ -978,18 +997,22 @@ export class Connection {
 
 	/** The worker woke for the alarm: connect if the connection is down. */
 	keepUp(): void {
-		void Promise.all([loadAiOn(this.#kv), loadReplaced(this.#kv)]).then(
-			([on, replaced]) => {
-				if (
-					on &&
-					replaced === undefined &&
-					this.#mcp.state === "disconnected" &&
-					this.#replaced === undefined &&
-					this.#managedProblem() === undefined
-				)
-					this.#connect();
-			},
-		);
+		// Through the queue: never in the middle of a change of relay (the
+		// organization's, DEC-238, or the user's), which awaits its writes.
+		this.#queue(async () => {
+			const [on, replaced] = await Promise.all([
+				loadAiOn(this.#kv),
+				loadReplaced(this.#kv),
+			]);
+			if (
+				on &&
+				replaced === undefined &&
+				this.#mcp.state === "disconnected" &&
+				this.#replaced === undefined &&
+				this.#managedProblem() === undefined
+			)
+				this.#connect();
+		}).catch(() => {});
 	}
 
 	/**

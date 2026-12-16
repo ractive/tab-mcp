@@ -2258,7 +2258,8 @@ describe("the relay address the organization sets (DEC-238)", () => {
 		expect(kv.data.get("aiOn")).toBe(false);
 		// The user's own address stays stored, for when the policy goes.
 		expect(kv.data.get("relay")).toBe(RELAY);
-		expect(kv.data.get("managedRelay")).toBe(COMPANY);
+		expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
+		expect(kv.data.get("relayInUse")).toBe(COMPANY);
 		// The user's change of the address is refused by the worker.
 		receive({ type: "set-relay", relay: "https://mine.example" });
 		await Bun.sleep(20);
@@ -2357,5 +2358,159 @@ describe("the relay address the organization sets (DEC-238)", () => {
 		expect(otherPanel.state()?.relay).toBe(RELAY);
 		expect(otherPanel.state()?.managedRelay).toBeUndefined();
 		expect(other.kv.data.has("aiOn")).toBe(false);
+	});
+
+	/** A fake Chrome of its own, whose managed storage holds `managed`. */
+	function chromeWith(managed: Fake["managed"]): Fake {
+		const fake: Fake = {
+			tools: [],
+			focused: true,
+			calls: [],
+			notifications: [],
+			notificationOptions: [],
+			pageCalls: [],
+			session: new Map(),
+			...(managed !== undefined ? { managed } : {}),
+		};
+		g.chrome = fakeChrome(fake);
+		return fake;
+	}
+
+	/** A worker start on `kv`, as the browser makes one, and its panel. */
+	async function start(kv: ReturnType<typeof memoryKv>) {
+		const c = await Connection.start(kv);
+		const panel = fakePanel();
+		c.addPanel(panel.port);
+		return { c, panel };
+	}
+
+	const CLAUDE = { grantId: "g1", name: "Claude", host: "claude.ai" };
+	const BAD = "http://tab-mcp.company.example";
+
+	test("valid, then not valid, a restart, then taken away: the organization's relay's apps are dropped for the user's relay (review of PR 276)", async () => {
+		const fake = chromeWith({ relay: COMPANY });
+		const kv = memoryKv({ relay: RELAY });
+		const first = await start(kv);
+		expect(first.panel.state()?.relay).toBe(COMPANY);
+		expect(kv.data.get("relayInUse")).toBe(COMPANY);
+		// An AI app paired through the organization's relay.
+		await kv.set({ grants: [CLAUDE] });
+		fake.managed = { relay: BAD };
+		first.c.managedChanged();
+		await until(
+			() => first.panel.state()?.managedRelay?.problem !== undefined,
+			"not valid",
+		);
+		// The relay in use and its settings stay, for a correction.
+		expect(kv.data.get("relayInUse")).toBe(COMPANY);
+		expect(kv.data.get("grants")).toEqual([CLAUDE]);
+
+		const second = await start(kv);
+		expect(second.panel.state()?.relay).toBe(COMPANY);
+		expect(second.panel.state()?.grants).toEqual([CLAUDE]);
+		expect(second.panel.state()?.problem).toContain("does not work");
+		fake.managed = {};
+		second.c.managedChanged();
+		await until(
+			() => second.panel.state()?.relay === RELAY,
+			"the user's relay",
+		);
+		expect(second.panel.state()?.grants).toEqual([]);
+		expect(kv.data.get("grants")).toEqual([]);
+		expect(kv.data.get("relayInUse")).toBe(RELAY);
+		expect(kv.data.has("managedRelay")).toBe(false);
+	});
+
+	test("not valid, a restart, then corrected to the same relay: its apps stay", async () => {
+		const fake = chromeWith({ relay: COMPANY });
+		const kv = memoryKv({ relay: RELAY });
+		const first = await start(kv);
+		await kv.set({ grants: [CLAUDE] });
+		fake.managed = { relay: BAD };
+		first.c.managedChanged();
+		await until(
+			() => first.panel.state()?.managedRelay?.problem !== undefined,
+			"not valid",
+		);
+		const second = await start(kv);
+		fake.managed = { relay: COMPANY };
+		second.c.managedChanged();
+		await until(
+			() => second.panel.state()?.managedRelay?.problem === undefined,
+			"corrected",
+		);
+		expect(second.panel.state()?.relay).toBe(COMPANY);
+		expect(second.panel.state()?.grants).toEqual([CLAUDE]);
+		expect(kv.data.get("grants")).toEqual([CLAUDE]);
+	});
+
+	test("a policy that cannot be read keeps the organization's relay, at a start and while running; Firefox's 'no policy' is none (review of PR 276)", async () => {
+		const warn = spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const fake = chromeWith({ relay: COMPANY });
+			const kv = memoryKv({ relay: RELAY });
+			const first = await start(kv);
+			await kv.set({ grants: [CLAUDE] });
+			fake.managed = new Error("An unexpected error occurred");
+			first.c.managedChanged();
+			await Bun.sleep(20);
+			expect(first.panel.state()?.relay).toBe(COMPANY);
+			expect(first.panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+			const second = await start(kv);
+			expect(second.panel.state()?.relay).toBe(COMPANY);
+			expect(second.panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+			expect(second.panel.state()?.grants).toEqual([CLAUDE]);
+			expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
+			// Firefox where no policy gives the extension managed storage.
+			fake.managed = new Error("Managed storage manifest not found");
+			const third = await start(kv);
+			expect(third.panel.state()?.relay).toBe(RELAY);
+			expect(third.panel.state()?.managedRelay).toBeUndefined();
+			expect(third.panel.state()?.grants).toEqual([]);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	test("a value that is not text stays not valid after a restart, also one whose text is an address (review of PR 276)", async () => {
+		chromeWith({ relay: [COMPANY] });
+		const kv = memoryKv({ relay: RELAY });
+		const first = await start(kv);
+		expect(first.panel.state()?.managedRelay).toEqual({
+			relay: COMPANY,
+			problem: "Not an address.",
+		});
+		expect(kv.data.get("managedRelay")).toEqual({
+			relay: COMPANY,
+			problem: "Not an address.",
+		});
+		const second = await start(kv);
+		expect(second.panel.state()?.relay).toBe(RELAY);
+		expect(second.panel.state()?.managedRelay?.problem).toBe("Not an address.");
+		expect(second.panel.state()?.status).toBe("off");
+	});
+
+	test("a switch that fails halfway leaves the policy unapplied, and the next change applies it (review of PR 276)", async () => {
+		const { c, kv, fake } = await connection({ aiOn: true });
+		const panel = fakePanel();
+		c.addPanel(panel.port);
+		const set = kv.set.bind(kv);
+		let fail = true;
+		kv.set = async (entries) => {
+			if (fail && "aiOn" in entries) throw new Error("the disk is full");
+			return set(entries);
+		};
+		fake.managed = { relay: COMPANY };
+		c.managedChanged();
+		await until(() => panel.state()?.problem !== undefined, "the failure");
+		expect(panel.state()?.problem).toContain("the disk is full");
+		expect(panel.state()?.relay).toBe(RELAY);
+		expect(panel.state()?.managedRelay).toBeUndefined();
+		expect(kv.data.has("managedRelay")).toBe(false);
+		fail = false;
+		c.managedChanged();
+		await until(() => panel.state()?.relay === COMPANY, "applied");
+		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+		expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
 	});
 });

@@ -4,13 +4,16 @@
  * The worker's part, a change while it runs, is in connection.test.ts.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
+	FIREFOX_NO_POLICY,
 	type ManagedArea,
 	managedProblemText,
 	readManagedRelay,
 	relayToUse,
 	sameManaged,
+	storedManaged,
+	UNREADABLE,
 } from "../src/worker/managed.ts";
 
 const COMPANY = "https://tab-mcp.company.example";
@@ -41,23 +44,42 @@ describe("reading the organization's relay address", () => {
 		expect(await readManagedRelay(undefined)).toBeUndefined();
 		// Firefox may also resolve with nothing where no policy is set.
 		const empty: ManagedArea = {
-			get: async () => undefined as unknown as Record<string, unknown>,
+			get: async () => undefined,
 		};
 		expect(await readManagedRelay(empty)).toBeUndefined();
 	});
 
-	test("managed storage that rejects (Firefox without a policy) or throws counts as none", async () => {
+	test("Firefox's rejection where no policy is set counts as none", async () => {
 		expect(
-			await readManagedRelay(
-				area(new Error("Managed storage manifest not found")),
-			),
+			await readManagedRelay(area(new Error(FIREFOX_NO_POLICY))),
 		).toBeUndefined();
-		const throwing: ManagedArea = {
-			get: () => {
-				throw new TypeError("storage.managed is not supported");
-			},
-		};
-		expect(await readManagedRelay(throwing)).toBeUndefined();
+	});
+
+	test("any other failure is not none: the policy is unknown (review of PR 276)", async () => {
+		const warn = spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			expect(
+				await readManagedRelay(area(new Error("An unexpected error occurred"))),
+			).toBe(UNREADABLE);
+			const throwing: ManagedArea = {
+				get: () => {
+					throw new TypeError("storage.managed.get is not a function");
+				},
+			};
+			expect(await readManagedRelay(throwing)).toBe(UNREADABLE);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	test("kept in storage whole: a value that was not text stays not valid", () => {
+		expect(storedManaged({ relay: COMPANY })).toEqual({ relay: COMPANY });
+		expect(
+			storedManaged({ relay: COMPANY, problem: "Not an address." }),
+		).toEqual({ relay: COMPANY, problem: "Not an address." });
+		expect(storedManaged(COMPANY)).toBeUndefined();
+		expect(storedManaged({ relay: 1 })).toBeUndefined();
+		expect(storedManaged(null)).toBeUndefined();
 	});
 
 	test("one that is not valid: as set, with why", async () => {

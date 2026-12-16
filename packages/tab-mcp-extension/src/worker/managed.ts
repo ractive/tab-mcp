@@ -14,7 +14,7 @@ export const MANAGED_RELAY_KEY = "relay";
 
 /** `storage.managed`, the part the worker uses. */
 export interface ManagedArea {
-	get(keys: string): Promise<Record<string, unknown>>;
+	get(keys: string): Promise<Record<string, unknown> | undefined>;
 }
 
 /**
@@ -36,25 +36,57 @@ export function managedArea(): ManagedArea | undefined {
 }
 
 /**
- * The relay the organization set, or `undefined` where it set none. Managed
- * storage that fails to read counts as none: no policy (Firefox rejects
- * then), a browser without managed storage.
+ * Managed storage could not be read for another reason than "no policy":
+ * the policy is unknown, so nothing changes (the address seen last holds).
+ */
+export const UNREADABLE = "unreadable";
+
+/**
+ * What Firefox rejects `storage.managed.get` with where no policy and no
+ * native manifest gives the extension managed storage
+ * (`toolkit/components/extensions/parent/ext-storage.js`): no policy.
+ */
+export const FIREFOX_NO_POLICY = "Managed storage manifest not found";
+
+/**
+ * The relay the organization set, `undefined` where it set none, or
+ * `UNREADABLE`. None: no `relay` (Chrome and Edge give `{}` without a
+ * policy), Firefox's "no policy" rejection, a browser without managed
+ * storage. Any other failure is `UNREADABLE`, not none: reading it as a
+ * removed policy would switch to the user's relay and drop the
+ * organization's relay's pairings on a passing error.
  */
 export async function readManagedRelay(
 	area: ManagedArea | undefined = managedArea(),
-): Promise<ManagedRelay | undefined> {
+): Promise<ManagedRelay | undefined | typeof UNREADABLE> {
 	if (area === undefined) return undefined;
-	let items: Record<string, unknown>;
+	let items: Record<string, unknown> | undefined;
 	try {
 		items = await area.get(MANAGED_RELAY_KEY);
-	} catch {
-		return undefined;
+	} catch (error) {
+		const text = error instanceof Error ? error.message : String(error);
+		if (text.includes(FIREFOX_NO_POLICY)) return undefined;
+		console.warn("tab-mcp: the organization's policy could not be read", error);
+		return UNREADABLE;
 	}
 	const value = items?.[MANAGED_RELAY_KEY];
 	if (value === undefined || value === null) return undefined;
 	if (typeof value !== "string")
 		return { relay: String(value), problem: "Not an address." };
 	return managedRelay(value.trim());
+}
+
+/**
+ * A managed value as kept in storage (`settings.ts`): the address as set
+ * and, if it is not valid, why. Kept whole, not re-judged from the
+ * address: a value that was not text (`["https://…"]`) stays not valid.
+ */
+export function storedManaged(value: unknown): ManagedRelay | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const { relay, problem } = value as Record<string, unknown>;
+	if (typeof relay !== "string") return undefined;
+	if (problem === undefined) return managedRelay(relay);
+	return typeof problem === "string" ? { relay, problem } : undefined;
 }
 
 /** The organization's address `relay`, with why it is not valid if it is not. */
