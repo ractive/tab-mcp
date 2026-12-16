@@ -419,7 +419,7 @@ settings, the protocol or the API; the [changelogs](CHANGELOG.md) say what chang
   [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tabmcp-browser-extension/dajcihibbfmlghajafpckpgefkkjgogn)
   and, for Firefox, on
   [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tab-mcp-browser-extension/).
-  A development build loaded unpacked has the store's id, which the hosted
+  A development build loaded unpacked has the Chrome Web Store's id, which the hosted
   relay allows ([README](packages/tab-mcp-extension/README.md)).
 - tab-mcp speaks only MCP revision 2026-07-28 and accepts only AI apps that register
   through OAuth Client ID Metadata Documents. Claude Code, claude.ai, Claude Desktop,

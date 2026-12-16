@@ -268,7 +268,7 @@ Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/
 [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tabmcp-browser-extension/dajcihibbfmlghajafpckpgefkkjgogn);
 Firefox: from
 [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tab-mcp-browser-extension/),
-see [In Firefox](#in-firefox)), or build it and load it unpacked (development; it has the store's id, so the two can't
+see [In Firefox](#in-firefox)), or build it and load it unpacked (development; it has the Chrome Web Store's id, so the two can't
 share a Chrome profile):
 
 ```sh
