@@ -653,9 +653,12 @@ browser shows in `chrome://policy`, `edge://policy` or `about:policies`):
 - **Chrome on macOS**: the key `relay` (a string) in the preference domain
   `com.google.Chrome.extensions.jjhddplkjikmbpcobcnfebnglgjomfgh`, from a configuration
   profile.
-- **Edge on Windows**: the string value `relay` under
-  `HKLM\Software\Policies\Microsoft\Edge\3rdparty\extensions\dajcihibbfmlghajafpckpgefkkjgogn\policy`
-  (or `HKCU`).
+- **Edge on Windows**: the string value `relay` (`REG_SZ`) under
+  `HKLM\Software\Policies\Microsoft\Edge\3rdparty\extensions\dajcihibbfmlghajafpckpgefkkjgogn\policy`,
+  the form Microsoft uses for its own extensions' settings ("You can configure the
+  registry using an enterprise deployment tool such as Intune, Configuration Manager, or
+  Group Policy"); a value set through the Microsoft Edge management service in the cloud
+  is not this one.
 - **Edge on macOS**: Microsoft documents no form. Edge is Chromium, whose form is the
   preference domain `com.microsoft.Edge.extensions.dajcihibbfmlghajafpckpgefkkjgogn` with
   the key `relay`; check in `edge://policy` that it arrived.
@@ -678,7 +681,9 @@ browser shows in `chrome://policy`, `edge://policy` or `about:policies`):
   `Software\Policies\Mozilla\Firefox\3rdparty\Extensions\tab-mcp@ractive.ch` (value
   `relay`); on macOS in the preference domain `org.mozilla.firefox` (a `3rdparty`
   dictionary with `Extensions`, then the add-on's id), with `EnterprisePoliciesEnabled`
-  set to true. Firefox needs no schema; it reads the policy when it starts.
+  set to true. Firefox needs no schema. It loads the policy into managed storage when
+  it starts: a changed policy takes effect after a restart of Firefox (Chrome and Edge
+  pick it up while they run).
 
 The manifest's `storage.managed_schema` (`src/managed-schema.json`) describes the setting
 for Chrome and Edge, which pass on only values that match it. Sources: DEC-238 in the

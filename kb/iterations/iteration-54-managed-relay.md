@@ -82,9 +82,12 @@ Checked 2026-12-16 (links under Citations):
   macOS preference domain `com.google.Chrome.extensions.<id>`.
 - Chrome for Developers [2]: the schema's format; "If a policy value does not conform to
   the schema then it won't be published by the `storage.managed` API."
-- Microsoft Edge: no Microsoft Learn reference documents the `3rdparty` form. A Microsoft
-  Q&A answer [3] names
-  `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Edge\3rdparty\extensions\[ExtensionID]\policy`.
+- Microsoft Edge: no Edge policy reference documents the `3rdparty` form, but Microsoft's
+  own multimedia-redirection extension is configured with it [9]: key
+  `HKLM\SOFTWARE\Policies\Microsoft\Edge\3rdparty\extensions\<id>\policy`, type
+  `REG_SZ`, "You can configure the registry using an enterprise deployment tool such as
+  Intune, Configuration Manager, or Group Policy." A Microsoft Q&A answer [3] names the
+  same path.
   The macOS form (`com.microsoft.Edge.extensions.<id>`, Chromium's pattern) is not
   documented by Microsoft; a community thread [4] reports it not working (2021). The
   README says so and points to `edge://policy`.
@@ -93,12 +96,16 @@ Checked 2026-12-16 (links under Citations):
   `org.mozilla.firefox` [6].
 - Firefox Extension Workshop [7]: "Unlike Chrome, Firefox does not require a
   managed_schema"; Windows key `Software\Policies\Mozilla\Firefox\3rdparty\Extensions\<id>`.
-- MDN [8]: "Firefox does not define a schema for managed storage".
+- MDN [8]: "Firefox does not define a schema for managed storage". MDN [10]: "In
+  Firefox, a browser restart is required to load changes to the JSON manifest or policy
+  into managed storage. In other browsers, the loading of changes is dynamic."
+- Chrome for Developers [2]: "The storage.onChanged event is fired whenever a policy
+  change is detected."
 
 Not verified in official documentation: Intune click paths (the docs say only "deliver
-the registry value or profile with Intune"); whether Firefox fires `storage.onChanged`
-for `managed` (its policies are read at start, so a change takes effect at the next
-start, where the worker's comparison catches it).
+the registry value or profile with Intune"); Edge's macOS form; whether 3rdparty values
+from the registry need a domain-joined or enrolled machine. A Firefox policy change
+needs a restart [10], where the worker's comparison at the start catches it.
 
 # Citations
 
@@ -110,3 +117,5 @@ start, where the worker's comparison catches it).
 6. [Mozilla policy templates: macOS](https://github.com/mozilla/policy-templates/blob/master/mac/README.md)
 7. [Firefox Extension Workshop: enterprise development](https://extensionworkshop.com/documentation/enterprise/enterprise-development/)
 8. [MDN: manifest key storage](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/storage)
+9. [Microsoft Learn: multimedia redirection, the browser extension's registry settings](https://learn.microsoft.com/en-us/azure/virtual-desktop/multimedia-redirection-video-playback-calls)
+10. [MDN: storage.managed](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/storage/managed)

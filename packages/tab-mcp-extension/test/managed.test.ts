@@ -39,6 +39,11 @@ describe("reading the organization's relay address", () => {
 		expect(await readManagedRelay(area({}))).toBeUndefined();
 		expect(await readManagedRelay(area({ relay: null }))).toBeUndefined();
 		expect(await readManagedRelay(undefined)).toBeUndefined();
+		// Firefox may also resolve with nothing where no policy is set.
+		const empty: ManagedArea = {
+			get: async () => undefined as unknown as Record<string, unknown>,
+		};
+		expect(await readManagedRelay(empty)).toBeUndefined();
 	});
 
 	test("managed storage that rejects (Firefox without a policy) or throws counts as none", async () => {
