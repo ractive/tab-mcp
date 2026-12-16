@@ -27,8 +27,9 @@ this. How the extension, the relay and the client library fit together, with a p
   it](#install-and-use-it)); the Firefox build from
   [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tab-mcp-browser-extension/)
   (Firefox 140 or later), or built from this repository and loaded as a temporary add-on
-  ([In Firefox](#in-firefox)). Every release is also submitted to Microsoft Edge Add-ons
-  (DEC-194), but that listing is not public yet (in review, checked on 2026-11-23).
+  ([In Firefox](#in-firefox)). For Edge, the Chrome build is in
+  [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tabmcp-browser-extension/dajcihibbfmlghajafpckpgefkkjgogn)
+  (DEC-194; it has an id of its own there, which the hosted relay allows too).
 
 Privacy policy: [PRIVACY.md](PRIVACY.md).
 
@@ -263,7 +264,9 @@ The page's tools are the page's word:
 ## Install and use it
 
 Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/tab-mcp-browser-extension/jjhddplkjikmbpcobcnfebnglgjomfgh)
-(Firefox: from
+(Edge: from
+[Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tabmcp-browser-extension/dajcihibbfmlghajafpckpgefkkjgogn);
+Firefox: from
 [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tab-mcp-browser-extension/),
 see [In Firefox](#in-firefox)), or build it and load it unpacked (development; it has the store's id, so the two can't
 share a Chrome profile):
