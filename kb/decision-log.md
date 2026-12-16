@@ -6874,3 +6874,8 @@ relay's https address; nothing else. Iteration 54.
   organization's relay's pairings). The relay the stored per-relay settings belong to
   is kept (`relayInUse`) and taken up at a start; the policy counts as applied only
   once the switch is done; the address seen last is kept whole, its validity with it.
+- Second review of PR 276: a switch ends the connection to the relay before first,
+  before any write; until a policy is applied or a switch is done, nothing connects,
+  and the alarm or the user's "connect" does it again; `relayInUse` is the switch's
+  last write; a policy that cannot be read is read again by the alarm (rather than
+  holding the user's relay off until a read succeeds).

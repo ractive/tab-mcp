@@ -72,6 +72,7 @@ else (no sign-in switch). Decision: DEC-238.
   `docs/self-hosting.md` (the extension's origins and the policy), `CHANGELOG.md`,
   `PRIVACY.md`.
 - [x] Review of PR 276 (eight findings, two medium; below).
+- [x] Second review of PR 276 (three findings, one medium; below).
 - [ ] Release with the next extension version.
 
 ## Review of PR 276
@@ -133,6 +134,24 @@ Not verified in official documentation: Intune click paths (the docs say only "d
 the registry value or profile with Intune"); Edge's macOS form; whether 3rdparty values
 from the registry need a domain-joined or enrolled machine. A Firefox policy change
 needs a restart [10], where the worker's comparison at the start catches it.
+
+## Second review of PR 276
+
+1. A switch of relay ends the connection to the relay before first, before any write
+   (`#applyManaged` for a policy that replaces or forbids the relay, `#useRelay` for
+   every switch), so a write that fails leaves no connection to it. Until the policy
+   is applied (`#pendingManaged`) or the switch done (`#switchTo`) nothing connects:
+   `#connect`, "connect", "Disconnect all AI apps" and the alarm are refused, and so
+   is "set-relay" while a policy is pending. The alarm (created on a failure) and the
+   user's "connect" do it again (`#retryPending`); a failure at a start no longer stops
+   the start. A failed write of AI access from the library's "user" disconnect is shown,
+   not left unhandled.
+2. `relayInUse` is the last write of `#useRelay`: a failure before it leaves the relay
+   before in it, and the next start switches again.
+3. A policy that cannot be read (at a start or while running) is read again by the
+   alarm (created for it), and applied once it can be read. Chosen over not connecting
+   until a read succeeds: the user's relay works meanwhile as it did before the
+   policy, and a policy that comes switches it within a minute.
 
 # Citations
 

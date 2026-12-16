@@ -2513,4 +2513,135 @@ describe("the relay address the organization sets (DEC-238)", () => {
 		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
 		expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
 	});
+
+	/** `kv` whose writes of `key` fail while `failing.on`. */
+	function failWrites(kv: ReturnType<typeof memoryKv>, key: string) {
+		const failing = { on: true };
+		const set = kv.set.bind(kv);
+		kv.set = async (entries) => {
+			if (failing.on && key in entries) throw new Error(`no write of ${key}`);
+			return set(entries);
+		};
+		return failing;
+	}
+
+	const sockets = () => FakeSocket.made.length;
+
+	test("a policy for another relay whose switch fails: the old relay's connection ends first, nothing connects, and the alarm does it again (second review of PR 276)", async () => {
+		const { c, kv, fake, panel, receive } = await connectedToRelay();
+		const old = FakeSocket.last;
+		const failing = failWrites(kv, "grants");
+		fake.managed = { relay: COMPANY };
+		c.managedChanged();
+		await until(
+			() => panel.state()?.problem === "no write of grants",
+			"the failure",
+		);
+		expect(old?.readyState).toBe(FakeSocket.CLOSED);
+		expect(panel.state()?.status).toBe("off");
+		expect(panel.state()?.relay).toBe(RELAY);
+		expect(panel.state()?.managedRelay).toBeUndefined();
+		// The stored settings stay the relay before's (finding 2).
+		expect(kv.data.has("relayInUse")).toBe(false);
+		expect(fake.calls.some((call) => call.startsWith("alarms.create"))).toBe(
+			true,
+		);
+		// Neither the switch, the alarm nor another address connects meanwhile.
+		const connects = connected.mock.calls.length;
+		const made = sockets();
+		receive({ type: "connect" });
+		receive({ type: "set-relay", relay: "https://mine.example" });
+		receive({ type: "disconnect-all" });
+		c.keepUp();
+		await Bun.sleep(30);
+		expect(connected.mock.calls.length).toBe(connects);
+		expect(sockets()).toBe(made);
+		expect(kv.data.get("relay")).toBe(RELAY);
+		// The disk works again: the alarm finishes the switch.
+		failing.on = false;
+		c.keepUp();
+		await until(() => panel.state()?.relay === COMPANY, "switched");
+		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+		expect(kv.data.get("relayInUse")).toBe(COMPANY);
+		expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
+		expect(panel.state()?.problem).toBeUndefined();
+		// And the user connects to it.
+		receive({ type: "connect" });
+		await until(
+			() => ["waiting", "on"].includes(panel.state()?.status ?? ""),
+			"connected to the organization's relay",
+		);
+		expect(
+			FakeSocket.last?.url.startsWith("wss://tab-mcp.company.example/"),
+		).toBe(true);
+		receive({ type: "stop" });
+		await until(() => panel.state()?.status === "off", "off");
+	});
+
+	test("a policy that is not valid while the write of AI access fails: disconnected all the same, and connecting is refused (second review of PR 276)", async () => {
+		const { c, kv, fake, panel, receive } = await connectedToRelay();
+		const old = FakeSocket.last;
+		const failing = failWrites(kv, "aiOn");
+		fake.managed = { relay: BAD };
+		c.managedChanged();
+		await until(
+			() => panel.state()?.problem === "no write of aiOn",
+			"the failure",
+		);
+		expect(old?.readyState).toBe(FakeSocket.CLOSED);
+		expect(panel.state()?.status).toBe("off");
+		const connects = connected.mock.calls.length;
+		receive({ type: "connect" });
+		c.keepUp();
+		await Bun.sleep(30);
+		expect(connected.mock.calls.length).toBe(connects);
+		failing.on = false;
+		c.keepUp();
+		await until(
+			() => panel.state()?.managedRelay?.problem !== undefined,
+			"applied",
+		);
+		expect(kv.data.get("aiOn")).toBe(false);
+		expect(panel.state()?.problem).toContain("does not work");
+	});
+
+	test("a switch at a start that fails halfway leaves the relay before in relayInUse, and the next start does it again (second review of PR 276)", async () => {
+		chromeWith({ relay: COMPANY });
+		const kv = memoryKv({ relay: RELAY, grants: [CLAUDE] });
+		const failing = failWrites(kv, "grants");
+		const first = await start(kv);
+		expect(first.panel.state()?.problem).toBe("no write of grants");
+		expect(first.panel.state()?.status).toBe("off");
+		expect(kv.data.has("relayInUse")).toBe(false);
+		expect(kv.data.get("grants")).toEqual([CLAUDE]);
+		failing.on = false;
+		const second = await start(kv);
+		expect(second.panel.state()?.relay).toBe(COMPANY);
+		expect(second.panel.state()?.grants).toEqual([]);
+		expect(kv.data.get("grants")).toEqual([]);
+		expect(kv.data.get("relayInUse")).toBe(COMPANY);
+	});
+
+	test("a policy that cannot be read at the first start is read again by the alarm, and applied (second review of PR 276)", async () => {
+		const warn = spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const fake = chromeWith(new Error("An unexpected error occurred"));
+			const kv = memoryKv({ relay: RELAY });
+			const { c, panel } = await start(kv);
+			expect(panel.state()?.relay).toBe(RELAY);
+			expect(fake.calls.some((call) => call.startsWith("alarms.create"))).toBe(
+				true,
+			);
+			c.keepUp();
+			await Bun.sleep(20);
+			expect(panel.state()?.relay).toBe(RELAY);
+			fake.managed = { relay: COMPANY };
+			c.keepUp();
+			await until(() => panel.state()?.relay === COMPANY, "read and applied");
+			expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+			expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
+		} finally {
+			warn.mockRestore();
+		}
+	});
 });

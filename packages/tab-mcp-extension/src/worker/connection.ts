@@ -338,6 +338,15 @@ export class Connection {
 	 * one: valid, it is `#relay`; not valid, the extension does not connect.
 	 */
 	#managed: ManagedRelay | undefined;
+	/**
+	 * A policy being applied, or one whose switch failed: until it is
+	 * applied, nothing connects, and the alarm tries again (`keepUp`).
+	 */
+	#pendingManaged: { next: ManagedRelay | undefined } | undefined;
+	/** The relay a switch (`#useRelay`) is on its way to, or failed to reach. */
+	#switchTo: string | undefined;
+	/** The policy could not be read (`UNREADABLE`): the alarm reads it again. */
+	#managedUnread = false;
 	#mcp: TabMcp;
 	#bridge: PageToolBridge;
 	#listening = new AbortController();
@@ -515,13 +524,22 @@ export class Connection {
 		// relay it and the user's address ask for: a policy that changed while
 		// the browser was closed, or a switch that a failure left halfway,
 		// changes the relay as a change while it runs does.
+		// A policy that cannot be read now is read again by the alarm.
+		if (managedNow === UNREADABLE) {
+			connection.#managedUnread = true;
+			connection.#retryLater();
+		}
 		const managed = managedNow === UNREADABLE ? seen : managedNow;
 		const wanted = relayToUse(managed, userRelay);
+		// A failure here does not stop the start: nothing connects until the
+		// alarm or the user's "connect" has done it again.
 		if (
 			!sameManaged(managed, seen) ||
 			(wanted !== undefined && wanted !== relay)
 		)
-			await connection.#applyManaged(managed);
+			await connection.#applyManaged(managed).catch((error: unknown) => {
+				connection.#problem = message(error);
+			});
 		connection.#showBadge();
 		// Where a click on a joined browser's notification opens the panel
 		// until a window gains the focus.
@@ -776,7 +794,13 @@ export class Connection {
 				} else {
 					this.#relaySend = undefined;
 					this.#signIn.disconnected();
-					if (reason === "user") void this.#setAiOn(false);
+					// A failed write is shown, not left unhandled (it can fail
+					// with the writes of a switch of relay, DEC-238).
+					if (reason === "user")
+						this.#setAiOn(false).catch((error: unknown) => {
+							this.#problem = message(error);
+							this.#changed();
+						});
 				}
 				this.#changed();
 			},
@@ -814,8 +838,9 @@ export class Connection {
 	}
 
 	#connect(): void {
-		// Not to any relay while the organization's address is not valid.
-		if (this.#managedProblem() !== undefined) {
+		// Not to any relay while the organization's address is not valid, or
+		// a policy or a switch of relay is not done (DEC-238).
+		if (this.#halted()) {
 			this.#changed();
 			return;
 		}
@@ -852,34 +877,46 @@ export class Connection {
 
 	/**
 	 * Use `relay` from now on. The connection to the one before is ended
-	 * whatever its state: left retrying, it would connect again unseen.
+	 * first, whatever its state (left retrying, it would connect again
+	 * unseen), before any write: a write that fails leaves no connection to
+	 * it. The switch counts as done only with its last write, `relayInUse`;
+	 * until then (`#switchTo`) nothing connects, and the alarm or the user's
+	 * next "connect" does it again (DEC-238).
 	 */
 	async #useRelay(relay: string): Promise<void> {
 		const before = this.#mcp;
-		// The old connection's events end here: a grant it reports during the
-		// writes below must not come back as the new relay's list.
-		this.#listening.abort();
-		this.#bridge.stop();
-		// The pages of the relay before are not this one's, and filling in is
-		// off for the new one until turned on there; the old relay's site is
-		// given back (DEC-203).
-		this.#filler.reset();
-		this.#releasePairing();
-		const old = await this.#fill.reset();
-		if (old !== undefined) await this.#giveBackAccess(old);
-		this.#relay = relay;
-		// What follows (the apps, the sign-in) is this relay's from now on.
-		await saveRelayInUse(this.#kv, relay);
-		await this.#setReplaced(undefined);
-		// Apps paired through the relay before are not paired with this one,
-		// and its sign-in is not this one's.
-		await this.#setGrants([]);
-		this.#relaySend = undefined;
-		await this.#signIn.reset();
-		this.#problem = undefined;
-		[this.#mcp, this.#bridge] = this.#create(relay);
-		this.#watch(this.#mcp);
-		await before.disconnect();
+		this.#switchTo = relay;
+		try {
+			// The old connection's events end here: a grant it reports during
+			// the writes below must not come back as the new relay's list.
+			this.#listening.abort();
+			this.#bridge.stop();
+			await before.disconnect();
+			// The pages of the relay before are not this one's, and filling in
+			// is off for the new one until turned on there; the old relay's
+			// site is given back (DEC-203).
+			this.#filler.reset();
+			this.#releasePairing();
+			const old = await this.#fill.reset();
+			if (old !== undefined) await this.#giveBackAccess(old);
+			await this.#setReplaced(undefined);
+			// Apps paired through the relay before are not paired with this
+			// one, and its sign-in is not this one's.
+			await this.#setGrants([]);
+			this.#relaySend = undefined;
+			await this.#signIn.reset();
+			this.#relay = relay;
+			this.#problem = undefined;
+			[this.#mcp, this.#bridge] = this.#create(relay);
+			this.#watch(this.#mcp);
+			// Last: the stored settings are this relay's only now. A failure
+			// before leaves the relay before in it, and a start switches again.
+			await saveRelayInUse(this.#kv, relay);
+		} catch (error) {
+			this.#retryLater();
+			throw error;
+		}
+		this.#switchTo = undefined;
 		this.syncFill();
 		this.#changed();
 	}
@@ -900,14 +937,56 @@ export class Connection {
 	/**
 	 * The organization's policy changed (`storage.onChanged`, area
 	 * "managed"): read it again, after the panel commands before it. A
-	 * policy that cannot be read changes nothing.
+	 * policy that cannot be read changes nothing now; the alarm reads it
+	 * again.
 	 */
 	managedChanged(): void {
-		this.#queue(async () => {
-			const next = await readManagedRelay();
-			if (next === UNREADABLE || sameManaged(next, this.#managed)) return;
-			await this.#applyManaged(next);
-		}).catch(() => {});
+		this.#queue(() => this.#readManaged()).catch(() => {});
+	}
+
+	/** Read the policy, and apply it if it changed (or a switch to it is due). */
+	async #readManaged(): Promise<void> {
+		const next = await readManagedRelay();
+		if (next === UNREADABLE) {
+			this.#managedUnread = true;
+			this.#retryLater();
+			return;
+		}
+		this.#managedUnread = false;
+		if (this.#pendingManaged === undefined && sameManaged(next, this.#managed))
+			return;
+		await this.#applyManaged(next);
+	}
+
+	/**
+	 * Nothing connects: the organization's address is not valid, or a
+	 * policy or a switch of relay is not done yet.
+	 */
+	#halted(): boolean {
+		return (
+			this.#managedProblem() !== undefined ||
+			this.#pendingManaged !== undefined ||
+			this.#switchTo !== undefined
+		);
+	}
+
+	/** The alarm, so that `keepUp` does again what failed or was not read. */
+	#retryLater(): void {
+		void chrome.alarms.create(ALARM, { periodInMinutes: 1 }).catch(() => {});
+	}
+
+	/**
+	 * What a failure or an unreadable policy left: done again (from
+	 * `keepUp` and the user's "connect"). With nothing left and AI access
+	 * off, the alarm goes.
+	 */
+	async #retryPending(): Promise<void> {
+		if (this.#managedUnread) await this.#readManaged();
+		if (this.#pendingManaged !== undefined)
+			await this.#applyManaged(this.#pendingManaged.next);
+		else if (this.#switchTo !== undefined) await this.#useRelay(this.#switchTo);
+		if (!this.#managedUnread && !this.#halted() && !this.#aiOn)
+			await chrome.alarms.clear(ALARM);
 	}
 
 	/**
@@ -919,20 +998,33 @@ export class Connection {
 	 * it or takes it away; the user's own address is not used meanwhile, and
 	 * the relay in use keeps its settings (`relayInUse`), so that a
 	 * correction to it changes nothing and one to another relay resets them.
-	 * The policy counts as applied only once the switch is done: a failure
-	 * halfway leaves it as it was, and the next change or start tries again.
+	 * The connection to a relay the policy replaces or forbids ends before
+	 * any write; the policy counts as applied only once all is done, and
+	 * until then (`#pendingManaged`) nothing connects and the alarm tries
+	 * again.
 	 */
 	async #applyManaged(next: ManagedRelay | undefined): Promise<void> {
-		const relay = relayToUse(next, await loadRelay(this.#kv));
-		if (relay === undefined) {
-			await this.#setAiOn(false);
-			await this.#mcp.disconnect();
-		} else if (relay !== this.#relay) {
-			await this.#setAiOn(false);
-			await this.#useRelay(relay);
+		this.#pendingManaged = { next };
+		try {
+			const relay =
+				next === undefined
+					? await loadRelay(this.#kv)
+					: relayToUse(next, this.#relay);
+			const change = relay !== this.#relay || this.#switchTo !== undefined;
+			if (relay === undefined || change) await this.#mcp.disconnect();
+			if (relay === undefined) await this.#setAiOn(false);
+			else if (change) {
+				await this.#setAiOn(false);
+				await this.#useRelay(relay);
+			}
+			await saveManagedSeen(this.#kv, next);
+		} catch (error) {
+			this.#retryLater();
+			this.#changed();
+			throw error;
 		}
 		this.#managed = next;
-		await saveManagedSeen(this.#kv, next);
+		this.#pendingManaged = undefined;
 		this.#changed();
 	}
 
@@ -1000,6 +1092,8 @@ export class Connection {
 		// Through the queue: never in the middle of a change of relay (the
 		// organization's, DEC-238, or the user's), which awaits its writes.
 		this.#queue(async () => {
+			// First what a failure or an unreadable policy left (DEC-238).
+			await this.#retryPending();
 			const [on, replaced] = await Promise.all([
 				loadAiOn(this.#kv),
 				loadReplaced(this.#kv),
@@ -1009,7 +1103,7 @@ export class Connection {
 				replaced === undefined &&
 				this.#mcp.state === "disconnected" &&
 				this.#replaced === undefined &&
-				this.#managedProblem() === undefined
+				!this.#halted()
 			)
 				this.#connect();
 		}).catch(() => {});
@@ -1135,9 +1229,11 @@ export class Connection {
 					this.#questions.panelClosed(panel.windowId);
 				return;
 			case "connect":
-				// Refused while the organization's address is not valid: the
-				// panel shows why (`state.problem`).
-				if (this.#managedProblem() !== undefined) {
+				// What failed before is done again first. Refused while the
+				// organization's address is not valid (the panel shows why,
+				// `state.problem`) or what failed fails again.
+				await this.#retryPending();
+				if (this.#halted()) {
 					this.#changed();
 					return;
 				}
@@ -1178,8 +1274,8 @@ export class Connection {
 				return;
 			case "disconnect-all":
 				// It connects to the relay: not while the organization's
-				// address is not valid.
-				if (this.#managedProblem() !== undefined) {
+				// address is not valid, or a switch is not done.
+				if (this.#halted()) {
 					this.#changed();
 					return;
 				}
@@ -1190,8 +1286,9 @@ export class Connection {
 				// or not (DEC-238).
 				if (
 					this.#managed !== undefined ||
+					this.#pendingManaged !== undefined ||
 					relayProblem(command.relay) !== undefined ||
-					command.relay === this.#relay
+					(command.relay === this.#relay && this.#switchTo === undefined)
 				)
 					return;
 				// AI access was on for the relay before, not for this one: the
