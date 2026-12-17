@@ -6840,8 +6840,8 @@ Intune (Edge, Chrome, Firefox; Windows and macOS). One setting for now, `relay`,
 relay's https address; nothing else. Iteration 54.
 
 - The extension's managed storage (`storage.managed`), described by
-  `managed-schema.json` (`storage.managed_schema` in both manifests; Firefox needs no
-  schema). Chrome and Edge read it from their `3rdparty` extension policy, Firefox from
+  `managed-schema.json` (`storage.managed_schema` in the Chrome/Edge manifest; Firefox
+  needs no schema and warns about the key, so its manifest has none). Chrome and Edge read it from their `3rdparty` extension policy, Firefox from
   `3rdparty` → `Extensions` → `tab-mcp@ractive.ch`. The extension reads it, writes
   nothing there.
 - Set and valid (`relayProblem` finds nothing): the relay, whatever the user chose. The

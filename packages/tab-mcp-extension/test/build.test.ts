@@ -80,9 +80,9 @@ test("the Firefox build: an event page, a sidebar, the add-on id", async () => {
 	});
 	expect(manifest["side_panel"]).toBeUndefined();
 	expect(manifest["permissions"]).not.toContain("sidePanel");
-	// The managed storage's schema too (DEC-238; Firefox ignores it).
-	expect(manifest["storage"]).toEqual({ managed_schema: MANAGED_SCHEMA });
-	expect(await Bun.file(join(outdir, MANAGED_SCHEMA)).exists()).toBe(true);
+	// No managed storage schema (DEC-238): Firefox warns about the key.
+	expect(manifest["storage"]).toBeUndefined();
+	expect(await Bun.file(join(outdir, MANAGED_SCHEMA)).exists()).toBe(false);
 	// The sign-in runs in a tab (DEC-233): no `identity`, the page web accessible.
 	expect(manifest["permissions"]).not.toContain("identity");
 	expect(manifest["web_accessible_resources"]).toEqual([

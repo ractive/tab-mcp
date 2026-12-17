@@ -22,9 +22,10 @@ else (no sign-in switch). Decision: DEC-238.
 ## The design
 
 - **Managed storage.** The manifest's `storage.managed_schema` names
-  `managed-schema.json` (one string property, `relay`), in the Chrome/Edge build and in
-  the Firefox build (Firefox needs no schema and does not check against one; web-ext
-  lint accepts the key). Chrome and Edge read the policy from `3rdparty` (registry, or a
+  `managed-schema.json` (one string property, `relay`), in the Chrome/Edge build only:
+  Firefox needs no schema, and it warns about the key when it loads the extension
+  ("Warning processing storage: An unexpected property", seen by the owner on
+  2026-12-17; web-ext lint did not). Chrome and Edge read the policy from `3rdparty` (registry, or a
   configuration profile on macOS) and pass on only values that match the schema;
   Firefox from its `3rdparty` → `Extensions` → `tab-mcp@ractive.ch` policy.
 - **The worker** (`src/worker/managed.ts`) reads `storage.managed.get("relay")`. A get
@@ -52,8 +53,8 @@ else (no sign-in switch). Decision: DEC-238.
 
 ## Tasks
 
-- [x] `managed-schema.json`, `storage.managed_schema` in both manifests, the file in
-  every build (`scripts/build.ts`).
+- [x] `managed-schema.json`, `storage.managed_schema` in the Chrome/Edge manifest, the
+  file in that build (`scripts/build.ts`); neither in the Firefox build.
 - [x] Worker: `worker/managed.ts`, `Connection` (`#applyManaged`, `managedChanged`, the
   refusals, the start's comparison), `managedRelay` in `settings.ts`, the listener in
   `background.ts`.

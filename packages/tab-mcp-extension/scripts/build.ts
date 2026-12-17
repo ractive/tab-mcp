@@ -256,10 +256,9 @@ export function createFirefoxManifest(
 			"scripting",
 			"storage",
 		],
-		// Firefox takes the policy without a schema (its `3rdparty` policy)
-		// and does not check against one; web-ext lint accepts the key, and
-		// one manifest key for every browser keeps the setting described.
-		storage: { managed_schema: MANAGED_SCHEMA },
+		// No `storage.managed_schema`: Firefox takes the policy without a
+		// schema (its `3rdparty` policy) and warns about the key when it
+		// loads the extension (Firefox bug 1771731).
 		optional_host_permissions: SITE_MATCHES,
 		web_accessible_resources: SIGN_IN_RESOURCES,
 		...(options.test || options.allSites
@@ -401,10 +400,12 @@ export async function build(options: BuildOptions = {}): Promise<BuildResult> {
 		...(await bundle(`src/${SIGN_IN_PAGE}`, outdir, "esm", how)),
 	]);
 	await Bun.write(join(outdir, NOTICES_FILE), await notices(packages));
-	await Bun.write(
-		join(outdir, MANAGED_SCHEMA),
-		Bun.file(join(ROOT, "src", MANAGED_SCHEMA)),
-	);
+	// The managed storage's schema, for Chrome and Edge only (DEC-238).
+	if (!options.firefox)
+		await Bun.write(
+			join(outdir, MANAGED_SCHEMA),
+			Bun.file(join(ROOT, "src", MANAGED_SCHEMA)),
+		);
 	for (const size of ICON_SIZES) {
 		const name = `icon-${size}.png`;
 		await Bun.write(
