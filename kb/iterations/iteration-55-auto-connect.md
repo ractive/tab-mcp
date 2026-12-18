@@ -1,17 +1,8 @@
 ---
 type: iteration
 title: "Iteration 55: one group per verified e-mail address, and auto-connect"
-status: planned
-description: >-
-  Two steps. First, a browser's sign-in is keyed by a verified e-mail address, not by
-  the provider's account: every browser signed in with the same verified address, with
-  Google, Microsoft or GitHub, is one group (an HMAC of the address with a relay secret;
-  the relay keeps nothing else of it). Second, auto-connect: Claude (Team, Enterprise)
-  and ChatGPT (Business, Enterprise, beta) sign a short identity assertion (ID-JAG) for
-  each member of an organisation; the relay accepts it at /token as a JWT-bearer grant
-  and connects the AI app to the group of the asserted address, if that group trusts
-  the issuer (the operator lists it on a company relay; the user adds it in the
-  extension on the hosted relay). Plan only (DEC-239, proposed).
+status: in-progress
+description: "Two steps. First, a browser's sign-in is keyed by a verified e-mail address, not by the provider's account: every browser signed in with the same verified address, with Google, Microsoft or GitHub, is one group (an HMAC of the address with a relay secret; the relay keeps nothing else of it). Second, auto-connect: Claude (Team, Enterprise) and ChatGPT (Business, Enterprise, beta) sign a short identity assertion (ID-JAG) for each member of an organisation; the relay accepts it at /token as a JWT-bearer grant and connects the AI app to the group of the asserted address, if that group trusts the issuer (the operator lists it on a company relay; the user adds it in the extension on the hosted relay). Approved by the owner 2026-12-18 (DEC-239)."
 timestamp: 2026-12-18T12:00:00+01:00
 tags: [iteration, relay, extension, oauth, pairing, security]
 ---
@@ -63,14 +54,25 @@ On the first version of this plan (PR 277):
   4. Auto-connect only while the group's latest sign-in is at most 30 days old.
   5. The relay stores only the HMAC; the address goes to the extension for display.
   6. Keyed hash with a relay secret (above).
-  7. Undecided: the proposal stays (an operator's identity-provider issuer must name
-     `domains`, else the relay refuses to start), recommended, not decided.
+  7. An operator's identity-provider issuer must name `domains`, else the relay refuses
+     to start (decided with the updated plan, below).
   8. An ID-JAG without `resource` is refused.
   9. GitHub: every verified address is offered, the user chooses.
   10. Microsoft personal accounts can auto-connect.
   11. Claude's express admin setup: not in the first version; a later step for company
       relays (below, "Later").
   12. Privacy texts and consent screens change.
+
+On the updated plan (2026-12-18, "implement the auto connect etc."), the three questions
+it still asked:
+
+1. **Accounts without a verified address cannot sign in** (an Entra tenant that has not
+   verified its domain, or until the relay's Microsoft app registration emits
+   `xms_edov`): accepted. They use another provider or codes.
+2. **A new `TAB_MCP_HASH_KEY`**: the relay keeps a check value of the key in the store
+   and, when the key changed, ends every binding with `rekeyed`: yes.
+3. **An operator's identity-provider issuer without `domains`** (one that is not a
+   Claude or OpenAI issuer) stops the relay from starting: yes (PR 3).
 
 ## Goal
 
@@ -322,9 +324,8 @@ browser sign-in and `TAB_MCP_HASH_KEY`.
   ```
 
   `issuer` exact; `name` shown in the panel; `domains` the e-mail domains it may assert;
-  `clients` optional. Recommended, not decided (owner): an issuer that is not a vendor's
-  (not matching a built-in Claude or OpenAI form) must name `domains`, else the relay
-  refuses to start.
+  `clients` optional. An issuer that is not a vendor's (not matching a built-in Claude or
+  OpenAI form) must name `domains`, else the relay refuses to start (owner, 2026-12-18).
 - `TAB_MCP_ID_JAG_USER_ISSUERS`: patterns of issuers a user may add, a JSON array:
 
   ```json
@@ -556,17 +557,6 @@ kept in the store rather than in an environment variable. It does not fit the ho
 relay, where each user trusts their own organisation and there is no administrator.
 Not confirmed: whether the "Connect" button shows for a custom connector, and whether
 ChatGPT has an equivalent.
-
-## Open questions for the owner
-
-1. **Accounts without a verified address cannot sign in** (an Entra tenant that has not
-   verified its domain, or until the relay's Microsoft app registration emits
-   `xms_edov`): they use another provider or codes. Proposal: accept that.
-2. **A new `TAB_MCP_HASH_KEY`** rekeys every group: should the relay notice a changed
-   key (keep a short check value in the store) and end every binding with `rekeyed`,
-   rather than leave old bindings that match nothing? Proposal: yes.
-3. Undecided from before (7): an operator's identity-provider issuer must name
-   `domains`, else the relay refuses to start (recommended).
 
 ## Tasks
 

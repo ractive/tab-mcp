@@ -6832,11 +6832,14 @@ tools on allbirds.ch" and "Always allow the tools listed below".
     "Server (relay)" in Settings; the README says the site's switch shows with
     read-only tools too.
 
-## DEC-239: a sign-in group is a verified e-mail address; auto-connect reaches it from an issuer it trusts (proposed)
+## DEC-239: a sign-in group is a verified e-mail address; auto-connect reaches it from an issuer it trusts (owner)
 
-2026-12-18, [iteration 55](/iterations/iteration-55-auto-connect.md). **Proposed, not
-decided** until the owner approves the updated plan; the owner's answers of 2026-12-18
-are in it. Nothing is built. **Supersedes DEC-231's account key** (once decided).
+2026-12-18, [iteration 55](/iterations/iteration-55-auto-connect.md). **Accepted**: the
+owner approved the updated plan on 2026-12-18 ("implement the auto connect etc."), with
+the answers to its last three questions: accounts without a verified address cannot sign
+in; the relay keeps a check value of `TAB_MCP_HASH_KEY` in the store and, when the key
+changed, ends every binding with `rekeyed`; an operator's identity-provider issuer
+without `domains` stops the relay from starting. **Supersedes DEC-231's account key.**
 
 Claude (Team, Enterprise) and ChatGPT (Business, Enterprise, beta) sign a short ID-JAG
 per member (MCP Enterprise-Managed Authorization, 2026-07-28;
@@ -6864,7 +6867,7 @@ and has verified it itself.
   (DEC-232) for the group `HMAC(E)` only if a member added a trust for `I` and a member
   signed in within the last 30 days (owner). Company relay: `TAB_MCP_ID_JAG_ISSUERS`
   (exact issuers, `domains`, `clients`), one click per user (owner); an identity
-  provider's issuer without `domains` refused at start (recommended, not decided).
+  provider's issuer without `domains` refused at start (owner).
   Hosted relay: `TAB_MCP_ID_JAG_USER_ISSUERS`, only Anthropic's and OpenAI's own issuer
   forms (owner).
 - **The grant.** `private_key_jwt` required (draft -06 §4.4; Claude then uses
