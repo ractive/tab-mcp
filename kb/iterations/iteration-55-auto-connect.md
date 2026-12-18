@@ -43,8 +43,12 @@ On the first version of this plan (PR 277):
   that the address is what identifies the user and must match their other browsers'.
 - **The address goes to the extension for display** ("Signed in as <address> with
   <provider>"); the relay stores only the HMAC.
-- **No migration**: sign-in is not in the stores yet and only the owner used it.
-  Existing groups end; browsers sign in again.
+- **Existing sign-ins keep working** (owner, 2026-12-18, replacing "no migration": "is
+  this backwards compatible? Existing logins should still work"): bindings and group
+  grants of before stay in their account's group and work as before; they are merged
+  into the address's group at the next sign-in with that account (a browser's, or an AI
+  app's on the pairing page), member ids, labels and group grants included. A
+  `signin.v2` extension is told (`legacy`) and may offer to sign in again.
 - **Risk**: "Don't be over-concerned. If someone owns an e-mail address of someone else,
   it's game over anyway." No safeguards beyond "verified only" (and the 30 days below).
 - Answers to the open questions:
@@ -326,10 +330,21 @@ stay for them.
     any of the three."
   - The sign-in refused: "This account has no verified e-mail address, so tab-mcp cannot
     tell who you are. Verify one at <provider>, or sign in with another provider."
-- **No migration** (owner). SQLite schema 9 deletes every binding and every group grant
-  (`tokens` rows with a `group_key`): their keys were account keys and would never be
-  matched again. Members connected at the upgrade get `signin.ended` with a new reason
-  `rekeyed` ("Sign in again"), and sign in again.
+- **Existing sign-ins keep working** (owner, 2026-12-18; this replaced "no migration").
+  SQLite schema 9 keeps every binding and group grant and marks the bindings `legacy`
+  (a column with default 1, so a rollback relay's rows are legacy too); their groups
+  keep their account keys (DEC-231 `accountKey`, now `legacyAccountKey`). They work as
+  before: a `signin.v1` extension sees no difference, a `signin.v2` one gets `legacy:
+  true` in `session.signIn` and `group`. The providers still compute the account's old
+  key at every sign-in (GitHub reads `GET /user` for the id again), only to find legacy
+  rows: once the address's group key `E` is known (after the GitHub pick), the store's
+  `mergeLegacyGroup(old key, E)` moves, in one transaction, every live legacy binding of
+  the old key into `E` (member ids and labels kept, `legacy` dropped) and every group
+  grant of the old key to `E` (`group_key` and address id `group:E`). Same account, same
+  person. The moved members get a `group` without `legacy`; AI apps paired with the old
+  group keep working without pairing again. The pairing page's sign-in merges too. More
+  than 16 together: nothing moves (`signin.merge_full`), the sign-in goes on. A new
+  `TAB_MCP_HASH_KEY` still ends every binding, legacy included (`rekeyed`).
 
 ### Part 2: auto-connect
 
@@ -400,9 +415,11 @@ browser sign-in and `TAB_MCP_HASH_KEY`.
 - `TokenRecord.issuer?`: the ID-JAG's issuer, marking an auto-connect grant. A store that
   drops it shows the grant as a pairing-page group grant; removing the trust then does
   not find it, but its token ends within the hour (no refresh token).
-- SQLite schema 9 (also Part 1): bindings and group grants deleted, a `trusts` table
-  (key `(group_key, issuer)`), `tokens.issuer`. `min_reader_version` stays 6: an older
-  relay ignores the table and the column.
+- SQLite, after Part 1's schema 9 (the bindings' `legacy` column, `hash_key`): a
+  `trusts` table (key `(group_key, issuer)`), `tokens.issuer`. `min_reader_version` stays
+  6: an older relay ignores the table and the column. Trusts are only ever keyed by an
+  address's group: a session whose binding is `legacy` cannot add one (below), and a
+  merge has none to move.
 
 #### Grants
 
@@ -488,9 +505,10 @@ with neither is answered byte for byte as today.
 | `signin.pick` | T→R | `email` | The choice; must be one of `emails`, in time. Answered with `signin.done` or `signin.failed` (`code_refused`). |
 | `signin.done` | R→T | `displayName` | Now the verified address. |
 | `signin.failed`, `signin_error=` | R→T | reason `no_verified_email` | The provider gave no verified address. |
-| `signin.ended` | R→T | reason `rekeyed` | The relay's groups were rekeyed (schema 9, or a new `TAB_MCP_HASH_KEY`): sign in again. |
-| `group` | R→T | `members[].provider`, `autoConnect?: {fresh, trusts: [{issuer, name, addedAt, addedBy}], maxTrusts}` | Which provider each browser signed in with; the group's trusts, and `fresh`: a member signed in during the last 30 days. |
-| `trust.add` | T→R | `issuer` | Allow auto-connect from this issuer. Answered by `group` to every member (with a notice there), or `trust.failed` with `reason`: `not_allowed` (no pattern or operator issuer matches), `full` (8), `store_unavailable`. |
+| `signin.ended` | R→T | reason `rekeyed` | The relay's groups were rekeyed (a new `TAB_MCP_HASH_KEY`): sign in again. |
+| `session`, `group` | R→T | `signIn.legacy?`, `legacy?` | `signin.v2` only (PR 1): the browser's sign-in is from before groups were addresses (its account's group); it works, and signing in again joins the address's group. |
+| `group` | R→T | `members[].provider`, `autoConnect?: {fresh, trusts: [{issuer, name, addedAt, addedBy}], maxTrusts}` | Which provider each browser signed in with; the group's trusts, and `fresh`: a member signed in during the last 30 days. A `legacy` group gets no `autoConnect` (an ID-JAG names an address and never reaches it). |
+| `trust.add` | T→R | `issuer` | Allow auto-connect from this issuer. Answered by `group` to every member (with a notice there), or `trust.failed` with `reason`: `not_allowed` (no pattern or operator issuer matches), `full` (8), `legacy` (this browser's sign-in is from before groups were addresses: the panel says "Sign in again first"), `store_unavailable`. |
 | `trust.remove` | T→R | `issuer` | Stop it: the trust and its grants end. Answered by `group`. |
 
 `group.grants` entries of an auto-connect grant gain `autoConnect: {issuer, name}`; the
@@ -634,7 +652,8 @@ ChatGPT has an equivalent.
 - [x] `signin.v2`; `signin.choose` / `signin.pick`; the pairing page's choice;
       `signin.done.displayName` the address; `group.members[].provider`;
       `signin.ended` `rekeyed`
-- [x] SQLite schema 9 (bindings and group grants deleted); memory store the same
+- [x] SQLite schema 9 (bindings of before kept, `legacy`; merged with their group grants
+      at the account's next sign-in, `mergeLegacyGroup`); memory store the same
 - [x] `docs/protocol.md`, `docs/configuration.md`, `docs/self-hosting.md` ("set the key
       once"), threat model A16
 

@@ -124,6 +124,13 @@ export interface SessionMessage {
 		 * `unknown`, it is not signed in.
 		 */
 		unknown?: true;
+		/**
+		 * `signin.v2` only (DEC-239): this browser signed in before groups
+		 * were e-mail addresses, so its group is its account's (as `group`'s
+		 * `legacy`). It stays signed in; a sign-in again joins the group of
+		 * the account's e-mail address.
+		 */
+		legacy?: true;
 	};
 }
 /** The URL to open for a sign-in, in a normal tab; single use. */
@@ -236,6 +243,13 @@ export interface GroupMessage {
 	focus?: string;
 	/** The AI apps connected to the whole group (group grants), oldest first. */
 	grants: GrantInfo[];
+	/**
+	 * `signin.v2` only (DEC-239): the group is an account's group of before
+	 * groups were e-mail addresses. It works as before; the next sign-in
+	 * with that account, from any browser, moves it into the address's group
+	 * (the next `group` message has no `legacy`).
+	 */
+	legacy?: true;
 }
 export interface PingMessage {
 	type: "ping";

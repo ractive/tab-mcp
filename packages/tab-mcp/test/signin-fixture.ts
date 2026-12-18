@@ -108,7 +108,7 @@ export interface FakeProviders {
 	 * meanwhile). Recorded in `authorizeRequests` before the wait.
 	 */
 	hold: Promise<void> | undefined;
-	/** Requests to GitHub's `GET /user/emails` (with the token each carried). */
+	/** Requests to GitHub's API: `<path> <token>` (`/user/emails`, `/user`). */
 	readonly githubUserRequests: string[];
 	stop(): Promise<void>;
 }
@@ -364,18 +364,22 @@ export async function startFakeProviders(): Promise<FakeProviders> {
 						scope: issued.scope,
 					});
 				}
+				case "/ghapi/user":
 				case "/ghapi/user/emails": {
 					const token = (req.headers.get("authorization") ?? "").replace(
 						/^Bearer /,
 						"",
 					);
-					githubUserRequests.push(token);
+					githubUserRequests.push(`${url.pathname.slice(6)} ${token}`);
 					const account = ghTokens.get(token);
 					if (account === undefined || req.headers.get("user-agent") === null) {
 						return Response.json(
 							{ message: "Bad credentials" },
 							{ status: 401 },
 						);
+					}
+					if (url.pathname === "/ghapi/user") {
+						return Response.json({ id: account.id, login: account.login });
 					}
 					// The scope the user granted: without `user:email`, GitHub
 					// answers 404 here.

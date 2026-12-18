@@ -1,10 +1,12 @@
 import { Database } from "bun:sqlite";
+import { groupAddress } from "../address.ts";
 import { summarizeGrants } from "./memory.ts";
 import {
 	type BindingRecord,
 	type BindingSelector,
 	type GrantSummary,
 	type HashKeyCheck,
+	type LegacyMerge,
 	REKEYED_PREFIX,
 	type RevokeOptions,
 	type RevokeSelector,
@@ -29,13 +31,13 @@ const SCHEMA_VERSION = 9;
  * its group and then reaches no browser, so after a rollback group grants
  * stop until their AI apps sign in again, and nothing else is lost.
  * Version 9 (DEC-239) keys groups by a verified e-mail address: the
- * bindings and group grants of before are ended (no migration, owner), and
- * the `hash_key` table holds the key's check value. It stays 6 too: an older
- * relay ignores the table, sees ended bindings as groups of one that match
- * nothing, and makes account-keyed bindings again, which a relay of version
- * 9 started on the same file later cannot tell from its own (same key):
- * they stay in groups of their own until the browsers sign in again or
- * their 90 days end.
+ * bindings of before keep working, marked `legacy` (owner, 2026-12-18:
+ * existing sign-ins keep working), until their account signs in again;
+ * the `hash_key` table holds the key's check value. It stays 6 too: an
+ * older relay ignores the table and the column, its bindings get the
+ * column's default (`legacy`), and its account-keyed sign-ins work for it
+ * as before; a relay of version 9 started on the file again merges them at
+ * their account's next sign-in.
  */
 const MIN_READER_VERSION = 6;
 /** The reuse window of used refresh tokens (DEC-091), for the version 4 step. */
@@ -90,6 +92,7 @@ interface BindingRow {
 	label: string;
 	created_at: number;
 	expires_at: number;
+	legacy: number;
 }
 
 function toBinding(row: BindingRow): BindingRecord {
@@ -102,6 +105,7 @@ function toBinding(row: BindingRow): BindingRecord {
 		label: row.label,
 		createdAt: row.created_at,
 		expiresAt: row.expires_at,
+		...(row.legacy === 1 ? { legacy: true as const } : {}),
 	};
 }
 
@@ -223,10 +227,20 @@ export class SqliteTokenStore implements TokenStore {
 				this.#db.run("ALTER TABLE tokens ADD COLUMN group_key TEXT");
 			}
 			// Version 9: groups are verified e-mail addresses (DEC-239). The
-			// bindings of before were keyed by account: each is ended
-			// (rekeyed, so the browser hears why when it connects), and the
-			// group grants go, as no group of theirs exists any more.
-			if (row.user_version < 9) this.#rekey();
+			// bindings of before are keyed by account and keep working: they
+			// are marked `legacy`, and their account's next sign-in moves them
+			// and the group's grants into the address's group
+			// (`mergeLegacyGroup`). The column's default is 1, so a binding
+			// that an older relay writes into this file (a rollback) is one
+			// of them too; this relay always writes it.
+			const bindingColumns = this.#db
+				.query("PRAGMA table_info(bindings)")
+				.all() as { name: string }[];
+			if (!bindingColumns.some((c) => c.name === "legacy")) {
+				this.#db.run(
+					"ALTER TABLE bindings ADD COLUMN legacy INTEGER NOT NULL DEFAULT 1",
+				);
+			}
 			this.#db.run(`CREATE TABLE IF NOT EXISTS hash_key (
 				id INTEGER PRIMARY KEY CHECK (id = 1),
 				check_value TEXT NOT NULL
@@ -283,6 +297,50 @@ export class SqliteTokenStore implements TokenStore {
 			if (row === null) return "first";
 			this.#rekey();
 			return "changed";
+		})();
+	}
+
+	/** An account's group of before joins its address's group, in one transaction (DEC-239). */
+	async mergeLegacyGroup(
+		from: string,
+		to: string,
+		maxMembers: number,
+		now: number,
+	): Promise<LegacyMerge | "full"> {
+		return this.#db.transaction((): LegacyMerge | "full" => {
+			const moving = this.#db
+				.query(
+					`SELECT * FROM bindings WHERE group_key = $from AND legacy = 1
+					AND expires_at > $now ORDER BY created_at, member_id`,
+				)
+				.all({ from, now }) as BindingRow[];
+			const there = this.#db
+				.query(
+					`SELECT count(*) AS n FROM bindings WHERE group_key = $to
+					AND expires_at > $now`,
+				)
+				.get({ to, now }) as { n: number };
+			if (moving.length > 0 && moving.length + there.n > maxMembers) {
+				return "full";
+			}
+			this.#db
+				.query(
+					`UPDATE bindings SET group_key = $to, legacy = 0
+					WHERE group_key = $from AND legacy = 1 AND expires_at > $now`,
+				)
+				.run({ from, to, now });
+			const tokens = this.#db
+				.query(
+					`UPDATE tokens SET group_key = $to, address_id = $address
+					WHERE group_key = $from`,
+				)
+				.run({ from, to, address: groupAddress(to) }).changes;
+			return {
+				bindings: moving.map((row) =>
+					toBinding({ ...row, group_key: to, legacy: 0 }),
+				),
+				tokens,
+			};
 		})();
 	}
 
@@ -447,9 +505,9 @@ export class SqliteTokenStore implements TokenStore {
 			this.#db
 				.query(
 					`INSERT OR REPLACE INTO bindings (address_id, group_key, member_id,
-					provider, app, label, created_at, expires_at)
+					provider, app, label, created_at, expires_at, legacy)
 					VALUES ($address_id, $group, $member_id, $provider, $app, $label,
-					$created_at, $expires_at)`,
+					$created_at, $expires_at, $legacy)`,
 				)
 				.run({
 					address_id: record.addressId,
@@ -460,6 +518,7 @@ export class SqliteTokenStore implements TokenStore {
 					label: record.label,
 					created_at: record.createdAt,
 					expires_at: record.expiresAt,
+					legacy: record.legacy === true ? 1 : 0,
 				});
 			return "ok" as const;
 		})();

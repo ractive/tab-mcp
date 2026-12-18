@@ -36,6 +36,7 @@ const METHODS = [
 	"claimNonce",
 	...BINDING_METHODS,
 	"checkHashKey",
+	"mergeLegacyGroup",
 ] as const;
 
 /** Whether a store keeps browsers' sign-ins: all five binding methods (DEC-231). */

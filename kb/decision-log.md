@@ -6839,7 +6839,9 @@ owner approved the updated plan on 2026-12-18 ("implement the auto connect etc."
 the answers to its last three questions: accounts without a verified address cannot sign
 in; the relay keeps a check value of `TAB_MCP_HASH_KEY` in the store and, when the key
 changed, ends every binding with `rekeyed`; an operator's identity-provider issuer
-without `domains` stops the relay from starting. **Supersedes DEC-231's account key.**
+without `domains` stops the relay from starting. Later the same day the owner asked that
+existing sign-ins keep working: they are merged at the account's next sign-in (below).
+**Supersedes DEC-231's account key.**
 
 Claude (Team, Enterprise) and ChatGPT (Business, Enterprise, beta) sign a short ID-JAG
 per member (MCP Enterprise-Managed Authorization, 2026-07-28;
@@ -6856,8 +6858,14 @@ and has verified it itself.
   another provider in another browser splits the group. `TAB_MCP_HASH_KEY` is required
   with sign-in and set once (a new key splits every group). The relay stores only the
   HMAC; the address goes to the extension for display ("Signed in as <address> with
-  <provider>"). No migration: schema 9 drops the account-keyed bindings and group
-  grants, and browsers sign in again (sign-in was not in the stores).
+  <provider>"). **Existing sign-ins keep working** (owner, 2026-12-18, replacing "no
+  migration": "is this backwards compatible? Existing logins should still work"):
+  schema 9 keeps the account-keyed bindings (marked `legacy`) and their group grants,
+  which work as before; the next sign-in with that account (a browser's, or an AI app's
+  on the pairing page) moves the account's group into its address's group in one
+  transaction (`mergeLegacyGroup`), member ids, labels and group grants included, so no
+  AI app pairs again. The providers still compute the account's old key, only to find
+  those rows. A legacy group cannot be reached by an ID-JAG and cannot hold trusts.
 - **Verified**: Google `email_verified`; GitHub a verified address from `user:email`, the
   user choosing when there are several (`signin.choose` / `signin.pick`); Microsoft
   personal accounts always (to confirm in the spike), work accounts only with

@@ -53,6 +53,7 @@ import { RateLimiter } from "../ratelimit.ts";
 import { clientHost, type TabSession } from "../session.ts";
 import {
 	type BindingRecord,
+	type LegacyMerge,
 	REKEYED_PREFIX,
 	type TokenStore,
 } from "../store/types.ts";
@@ -147,6 +148,8 @@ export interface Membership {
 	memberId: string;
 	provider: string;
 	expiresAt: number;
+	/** A sign-in of before groups were e-mail addresses: the group is its account's (DEC-239). */
+	legacy: boolean;
 }
 
 interface Flow {
@@ -385,6 +388,65 @@ export class BrowserSignIn {
 		return emailGroupKey(this.#hashKey, email);
 	}
 
+	/**
+	 * An account signed in (a browser, or an AI app on the pairing page) and
+	 * its e-mail address's group is `group`: the account's group of before
+	 * (`legacyKey`, DEC-231), if it still has sign-ins or group grants, joins
+	 * it (DEC-239: existing sign-ins keep working, owner 2026-12-18). Its
+	 * members keep their member ids and labels and hear of their new group;
+	 * its AI apps keep their grants. Too many members for one group, a store
+	 * without `mergeLegacyGroup`, or a store failure: the group of before
+	 * stays as it is (logged), and the sign-in goes on.
+	 */
+	async mergeLegacy(legacyKey: string, group: string): Promise<void> {
+		const store = this.#host.store;
+		if (store.mergeLegacyGroup === undefined) return;
+		await this.#keyChecked;
+		let merged: LegacyMerge | "full";
+		try {
+			merged = await store.mergeLegacyGroup(
+				legacyKey,
+				group,
+				MAX_MEMBERS,
+				Date.now(),
+			);
+		} catch (error) {
+			this.#host.logger.error("store.error", {
+				op: "mergeLegacyGroup",
+				...errorFields(error),
+			});
+			return;
+		}
+		if (merged === "full") {
+			this.#host.logger.warn("signin.merge_full", {});
+			return;
+		}
+		if (merged.bindings.length === 0 && merged.tokens === 0) return;
+		this.#host.logger.info("signin.merged", {
+			members: merged.bindings.length,
+			tokens: merged.tokens,
+		});
+		for (const b of merged.bindings) {
+			const s = this.#host.sessionOf(b.addressId);
+			if (s?.member?.memberId === b.memberId) this.#follow(s, b);
+		}
+		// The group of before's pin and focus carry over where the address's
+		// group has none; requests that wait for its members end (their
+		// AI app's next request goes to the address's group).
+		const old = this.#groups.get(legacyKey);
+		if (old !== undefined) {
+			const state = this.#state(group);
+			if (state.pin === undefined && old.pin !== undefined) {
+				state.pin = old.pin;
+			}
+			for (const [m, t] of old.focusAt) state.focusAt.set(m, t);
+			for (const [m, t] of old.onlineAt) state.onlineAt.set(m, t);
+			this.#groups.delete(legacyKey);
+		}
+		for (const wake of [...(this.#waiters.get(legacyKey) ?? [])]) wake(true);
+		await this.#announce(group);
+	}
+
 	#limited(limit: string, key: string): void {
 		this.#host.logger.warn("signin.rate_limited", {
 			limit,
@@ -494,7 +556,7 @@ export class BrowserSignIn {
 				}
 			}
 		}
-		const member = session.member;
+		let member = session.member;
 		const addressId = session.addressId;
 		if (member === undefined || addressId === undefined) return;
 		let live: BindingRecord | undefined;
@@ -508,6 +570,12 @@ export class BrowserSignIn {
 			return; // unknown: not counted online until it connects again
 		}
 		if (!session.ready || session.member !== member) return;
+		if (live !== undefined && movedMember(live, member)) {
+			// Its account signed in meanwhile, and its group of before joined
+			// the address's (DEC-239): it is the same member there.
+			member = membership(live);
+			session.member = member;
+		}
 		if (!sameMember(live, member)) {
 			this.#end(session, "removed");
 			return;
@@ -554,8 +622,24 @@ export class BrowserSignIn {
 			Date.now(),
 		);
 		if (sameMember(live, member)) return true;
-		if (session.member === member) this.#end(session, "removed");
+		if (session.member !== member) return false;
+		if (live !== undefined && movedMember(live, member)) {
+			// Moved by a merge meanwhile (DEC-239): it follows its binding;
+			// this message, sent for the group of before, is dropped.
+			this.#follow(session, live);
+			return false;
+		}
+		this.#end(session, "removed");
 		return false;
+	}
+
+	/** A session's binding moved into another group (a merge): its membership follows. */
+	#follow(session: TabSession, live: BindingRecord): void {
+		const before = session.member;
+		const wasOnline =
+			before !== undefined && this.#leave(session, before.group);
+		session.member = membership(live);
+		if (wasOnline) this.#join(session, live.group);
 	}
 
 	#join(session: TabSession, group: string): void {
@@ -654,6 +738,7 @@ export class BrowserSignIn {
 				...(state.pin === undefined ? {} : { pin: { ...state.pin } }),
 				...(focus === undefined ? {} : { focus }),
 				grants,
+				...(s.signInV2 && member.legacy ? { legacy: true } : {}),
 			};
 			s.send(message);
 		}
@@ -1589,9 +1674,13 @@ export class BrowserSignIn {
 		const { provider, addressId } = flow;
 		if (!this.#current(flow)) return false;
 		await this.#keyChecked;
+		const group = this.groupKey(email);
+		// The account's sign-ins of before (this browser's among them) join
+		// the address's group first, so this browser keeps its member id.
+		await this.mergeLegacy(account.legacyKey, group);
+		if (!this.#current(flow)) return false;
 		const now = Date.now();
 		const store = this.#host.store;
-		const group = this.groupKey(email);
 		let result: "ok" | "full";
 		let record: BindingRecord;
 		let before: BindingRecord | undefined;
@@ -1747,6 +1836,19 @@ export class BrowserSignIn {
 const STORE_TEXT =
 	"the relay cannot change the sign-in right now; try again shortly";
 
+/**
+ * Whether the store's binding is the session's legacy member, moved into
+ * its address's group by a merge (`mergeLegacyGroup` keeps the member id).
+ */
+function movedMember(live: BindingRecord, member: Membership): boolean {
+	return (
+		member.legacy &&
+		live.legacy !== true &&
+		live.memberId === member.memberId &&
+		!live.group.startsWith(REKEYED_PREFIX)
+	);
+}
+
 /** Whether the store's binding is the member a session holds. */
 function sameMember(
 	live: BindingRecord | undefined,
@@ -1774,6 +1876,7 @@ function membership(b: BindingRecord): Membership {
 		memberId: b.memberId,
 		provider: b.provider,
 		expiresAt: b.expiresAt,
+		legacy: b.legacy === true,
 	};
 }
 

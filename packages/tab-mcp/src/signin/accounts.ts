@@ -53,6 +53,11 @@ export interface AccountPairingHost {
 	publicUrl(): string;
 	/** The group of a verified address: its HMAC with the relay's hash key (DEC-239). */
 	groupKey(email: string): string;
+	/**
+	 * The account's group of before (`legacyKey`, DEC-231) joins the
+	 * address's group `group`, as at a browser's sign-in (DEC-239).
+	 */
+	mergeLegacy(legacyKey: string, group: string): Promise<void>;
 }
 
 interface Flow {
@@ -69,6 +74,8 @@ interface Choice {
 	browserId: string;
 	provider: SignInProvider;
 	emails: string[];
+	/** The account's group key of before (DEC-231), for `mergeLegacy`. */
+	legacyKey: string;
 	expiresAt: number;
 }
 
@@ -310,9 +317,11 @@ ${options}
 			);
 		}
 		let emails: string[];
+		let legacyKey: string;
 		try {
-			emails = (await provider.complete(code, this.#secrets(state, flow)))
-				.emails;
+			const account = await provider.complete(code, this.#secrets(state, flow));
+			emails = account.emails;
+			legacyKey = account.legacyKey;
 		} catch (e) {
 			const reason =
 				e instanceof OidcError || e instanceof JwtError ? e.reason : "exchange";
@@ -342,11 +351,12 @@ ${options}
 				browserId,
 				provider,
 				emails,
+				legacyKey,
 				expiresAt: Date.now() + CHOICE_TTL_MS,
 			});
 			return { requestId, result: { ok: "choose" } };
 		}
-		return { requestId, result: await this.#group(first) };
+		return { requestId, result: await this.#group(first, legacyKey) };
 	}
 
 	/**
@@ -375,12 +385,18 @@ ${options}
 				reason: "choice_refused",
 			};
 		}
-		return this.#group(chosen);
+		return this.#group(chosen, choice.legacyKey);
 	}
 
-	/** The group of a verified address, if a browser is signed in with it. */
-	async #group(email: string): Promise<PairingResult> {
+	/**
+	 * The group of a verified address, if a browser is signed in with it.
+	 * The account's group of before joins it first (DEC-239), so an AI app
+	 * reaches browsers that signed in with this account before groups were
+	 * addresses.
+	 */
+	async #group(email: string, legacyKey: string): Promise<PairingResult> {
 		const key = this.#host.groupKey(email);
+		await this.#host.mergeLegacy(legacyKey, key);
 		let members: number;
 		try {
 			const list = this.#host.store.listBindings;
