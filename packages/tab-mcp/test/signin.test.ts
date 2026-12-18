@@ -1117,7 +1117,11 @@ describe("one group per verified address, across providers (DEC-239)", () => {
 		const v1 = await extension(ctx);
 		await signIn(v1, "github");
 		const seen2 = await groupWhere(v2, (g) => g.members.length === 2);
-		expect(seen2.members.map((m) => m.provider)).toEqual(["google", "github"]);
+		// Two sign-ins in one millisecond tie on `signedInAt` and are then in
+		// member id order (random): look them up by id.
+		const providers = new Map(seen2.members.map((m) => [m.id, m.provider]));
+		expect(providers.get(seen2.self)).toBe("google");
+		expect([...providers.values()].sort()).toEqual(["github", "google"]);
 		const seen1 = await groupWhere(v1, (g) => g.members.length === 2);
 		expect(seen1.members.every((m) => !("provider" in m))).toBe(true);
 		expect(seen1.provider).toBe("github");
