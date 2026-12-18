@@ -32,6 +32,7 @@ import {
 	createTestRelay,
 	type Relay,
 } from "../src/relay.ts";
+import { legacyAccountKey } from "../src/signin/providers.ts";
 import { MemoryTokenStore } from "../src/store/memory.ts";
 import type { TokenStore } from "../src/store/types.ts";
 import { LogCapture, mcpPost, rpc, ScriptedTab, waitFor } from "./helpers.ts";
@@ -302,6 +303,44 @@ async function member(
 ): Promise<Member> {
 	const m = new Member(ctx, capabilities);
 	await m.tab.connect();
+	await signIn(m);
+	return m;
+}
+
+/**
+ * A member of the account's group of before e-mail groups (DEC-239): its
+ * address has a legacy binding before it connects.
+ */
+async function legacyMember(ctx: Ctx, memberId: string): Promise<Member> {
+	const m = new Member(ctx);
+	const now = Date.now();
+	await ctx.store.putBinding?.(
+		{
+			addressId: m.tab.addressId,
+			group: legacyAccountKey("google", [
+				fakes.endpoints.googleIssuer ?? "",
+				defaultAccounts().google.sub,
+			]),
+			memberId,
+			provider: "google",
+			app: APP,
+			label: "Old",
+			createdAt: now,
+			expiresAt: now + 3_600_000,
+			legacy: true,
+		},
+		16,
+		now,
+	);
+	const session = await m.tab.connect();
+	expect(session.signIn).toMatchObject({ member: memberId, legacy: true });
+	m.memberId = memberId;
+	await m.group((g) => g.legacy === true);
+	return m;
+}
+
+/** Sign a connected member in with Google (the fakes' account). */
+async function signIn(m: Member): Promise<void> {
 	m.tab.send({
 		type: "signin.start",
 		provider: "google",
@@ -330,7 +369,6 @@ async function member(
 	const done = (await m.tab.next("signin.done")) as { member: string };
 	m.memberId = done.member;
 	await m.group((g) => g.members.some((x) => x.id === m.memberId && x.online));
-	return m;
 }
 
 /** Add a trust from a member and wait for the group to show it. */
@@ -1081,6 +1119,67 @@ describe("stopping auto-connect", () => {
 		await m.tab.next("signin.ended");
 		// Ended before `signin.ended` is sent.
 		expect(await ctx.store.listTrusts?.(testGroupKey(ALICE))).toEqual([]);
+		expect((await call(ctx, token)).status).toBe(401);
+	});
+});
+
+describe("sign-ins of before e-mail groups (DEC-239)", () => {
+	test("a browser still in its account's group of before: its group has no autoConnect, trust.add says sign in again, trust.remove knows no trust, and no assertion maps to that group", async () => {
+		const ctx = start();
+		const m = await legacyMember(ctx, "m_old");
+		// The relay's offer, as to a browser not signed in.
+		const session = m.tab.session as SessionMessage;
+		expect(session.signIn?.autoConnect?.user).toHaveLength(1);
+		const g = await m.group();
+		expect(g.legacy).toBe(true);
+		expect(g.autoConnect).toBeUndefined();
+		m.tab.send({ type: "trust.add", issuer: org1 });
+		expect(await m.tab.next("trust.failed")).toMatchObject({
+			issuer: org1,
+			reason: "legacy",
+		});
+		m.tab.send({ type: "trust.remove", issuer: org1 });
+		expect(await m.tab.next("error")).toMatchObject({
+			code: "unknown_id",
+			for: "trust.remove",
+			issuer: org1,
+		});
+		expect(await ctx.store.listTrusts?.(testGroupKey(ALICE))).toEqual([]);
+		expect(await refused(ctx, await idJag(ctx))).toMatchObject(INVALID);
+		expect(reasons(ctx)).toEqual(["issuer_not_trusted"]);
+	});
+
+	test("joining an address's group that trusts an issuer: its auto-connect token keeps working, the browsers of before see the trust, and the next assertion is answered", async () => {
+		const ctx = start();
+		const a = await member(ctx);
+		await trust(a, org1);
+		const first = await exchange(ctx, await idJag(ctx));
+		expect(first.status).toBe(200);
+		const token = String(first.body["access_token"]);
+		await a.group((g) => g.grants.length === 1);
+		const old = await legacyMember(ctx, "m_old");
+		await signIn(old);
+		expect(old.memberId).toBe("m_old");
+		const g = await old.group(
+			(x) =>
+				x.legacy === undefined &&
+				x.autoConnect?.trusts.some((t) => t.issuer === org1) === true,
+		);
+		expect(g.self).toBe("m_old");
+		expect(g.members.map((x) => x.id).sort()).toEqual(
+			[a.memberId, "m_old"].sort(),
+		);
+		expect(g.grants).toHaveLength(1);
+		await a.group((x) => x.members.length === 2);
+		expect((await call(ctx, token)).status).toBe(200);
+		const next = await exchange(ctx, await idJag(ctx));
+		expect(next.status).toBe(200);
+		expect((await call(ctx, String(next.body["access_token"]))).status).toBe(
+			200,
+		);
+		// The browser of before may now stop it.
+		old.tab.send({ type: "trust.remove", issuer: org1 });
+		await a.group((x) => x.autoConnect?.trusts.length === 0);
 		expect((await call(ctx, token)).status).toBe(401);
 	});
 });

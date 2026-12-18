@@ -635,8 +635,11 @@ again). Page grants and connections made with a code are not touched. Change it 
 it leaked: whoever has the key and a copy of the store can test guessed addresses
 against it.
 
-The release that made groups e-mail addresses (SQLite schema 9) ends the sign-ins and
-group grants of before in the same way, once, at the first start: no migration.
+The release that made groups e-mail addresses (SQLite schema 9) keeps the sign-ins and
+group grants of before: they stay in their accounts' groups and work as before, and the
+next sign-in with each account moves its group into the group of its e-mail address,
+with its browsers and its AI apps. A first start with the key does not end them; only a
+later change of the key does.
 
 ### Auto-connect
 

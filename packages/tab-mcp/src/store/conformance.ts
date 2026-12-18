@@ -460,6 +460,100 @@ export function tokenStoreConformance(
 			).toBeUndefined();
 		});
 
+		test("bindings, if implemented: legacy is stored and returned unchanged, absent when false (DEC-239)", async () => {
+			if (!hasBindings(store)) return;
+			const old = binding({ addressId: "addr-old", legacy: true });
+			const made = binding({ addressId: "addr-new", group: "group-b" });
+			for (const r of [old, made]) await store.putBinding(r, 16, now);
+			expect(await store.getBinding(old.addressId, now)).toEqual(old);
+			const got = await store.getBinding(made.addressId, now);
+			expect(got).toEqual(made);
+			expect(got !== undefined && "legacy" in got).toBe(false);
+			expect(await store.listBindings(old.group, now)).toEqual([old]);
+		});
+
+		test("mergeLegacyGroup, if implemented: an account's group of before joins its address's group, with its group grants, in one step (DEC-239)", async () => {
+			if (store.mergeLegacyGroup === undefined) return;
+			expect(hasBindings(store)).toBe(true);
+			if (!hasBindings(store)) return;
+			const from = "account-key";
+			const to = "email-key";
+			const old1 = binding({ addressId: "addr-1", group: from, legacy: true });
+			const old2 = binding({
+				addressId: "addr-2",
+				group: from,
+				legacy: true,
+				createdAt: now - 10,
+			});
+			const ended = binding({
+				addressId: "addr-3",
+				group: from,
+				legacy: true,
+				expiresAt: now,
+			});
+			const there = binding({ addressId: "addr-4", group: to });
+			for (const r of [old1, old2, ended, there]) {
+				await store.putBinding(r, 16, now - 20);
+			}
+			const grant = record({
+				grantId: "g_old",
+				addressId: `group:${from}`,
+				group: from,
+			});
+			const page = record({ grantId: "g_page" });
+			await store.put(grant);
+			await store.put(page);
+
+			// Too many for one group: nothing moves.
+			expect(await store.mergeLegacyGroup(from, to, 2, now)).toBe("full");
+			expect(await store.getBinding(old1.addressId, now)).toEqual(old1);
+			expect((await store.get(grant.hash))?.group).toBe(from);
+
+			const merged = await store.mergeLegacyGroup(from, to, 16, now);
+			if (merged === "full") throw new Error("not full");
+			const { legacy: _1, ...moved1 } = old1;
+			const { legacy: _2, ...moved2 } = old2;
+			expect(merged.tokens).toBe(1);
+			expect(
+				[...merged.bindings].sort((a, b) =>
+					a.addressId.localeCompare(b.addressId),
+				),
+			).toEqual([
+				{ ...moved1, group: to },
+				{ ...moved2, group: to },
+			]);
+			expect(await store.getBinding(old1.addressId, now)).toEqual({
+				...moved1,
+				group: to,
+			});
+			expect(
+				(await store.listBindings(to, now)).map((b) => b.addressId).sort(),
+			).toEqual(["addr-1", "addr-2", "addr-4"]);
+			expect(await store.listBindings(from, now)).toEqual([]);
+			expect(await store.get(grant.hash)).toEqual({
+				...grant,
+				group: to,
+				addressId: `group:${to}`,
+			});
+			expect(
+				(await store.listGrants(`group:${to}`, now)).map((g) => g.grantId),
+			).toEqual(["g_old"]);
+			expect(await store.get(page.hash)).toEqual(page);
+			// Done once: nothing more to move.
+			expect(await store.mergeLegacyGroup(from, to, 16, now)).toEqual({
+				bindings: [],
+				tokens: 0,
+			});
+			// Bindings without `legacy` are never moved.
+			const notOld = binding({ addressId: "addr-5", group: "other" });
+			await store.putBinding(notOld, 16, now);
+			expect(await store.mergeLegacyGroup("other", to, 16, now)).toEqual({
+				bindings: [],
+				tokens: 0,
+			});
+			expect(await store.getBinding(notOld.addressId, now)).toEqual(notOld);
+		});
+
 		test("markUsed succeeds once, then fails", async () => {
 			const r = record({ kind: "refresh" });
 			await store.put(r);

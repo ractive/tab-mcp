@@ -346,8 +346,13 @@ TAB_MCP_HASH_KEY=…                             # openssl rand -base64 32, set 
 - **The hash key.** Set `TAB_MCP_HASH_KEY` once and keep it. A relay that starts with
   another key than the store was used with notices it (the check value) and ends every
   browser's sign-in (`rekeyed`) and every group grant; the browsers sign in again, the
-  AI apps connected to a group pair again. The upgrade to groups by address (SQLite
-  schema 9, no migration) does the same once.
+  AI apps connected to a group pair again.
+- **Sign-ins of before.** The upgrade to groups by address (SQLite schema 9) keeps every
+  browser's sign-in and every AI app's connection to a group: they stay in their
+  account's group of before and work as before. The next sign-in with that account (a
+  browser's, or an AI app's on the pairing page) moves the whole group of before, its
+  browsers and its AI apps, into the group of the account's e-mail address. Nothing new
+  is keyed by account.
 - **AI apps connected to the group** (DEC-232). The pairing page of these apps also
   offers "Sign in with …" for the same providers beside the code field: an AI app whose
   user signs in there is connected to every browser signed in with that verified address

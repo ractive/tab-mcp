@@ -43,6 +43,7 @@ export type {
 	BindingSelector,
 	GrantSummary,
 	HashKeyCheck,
+	LegacyMerge,
 	RevokeOptions,
 	RevokeSelector,
 	TokenKind,

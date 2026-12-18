@@ -1144,6 +1144,8 @@ function startRelay(
 								store,
 								publicUrl: () => publicUrl,
 								groupKey: (email) => signIn.groupKey(email),
+								mergeLegacy: (legacyKey, group) =>
+									signIn.mergeLegacy(legacyKey, group),
 							},
 							(app) => signInAllowed(config, app),
 						),

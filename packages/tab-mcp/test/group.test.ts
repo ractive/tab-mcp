@@ -6,6 +6,7 @@
  * members are scripted extensions that answer tunnelled requests the way
  * the tab-mcp browser extension does.
  */
+import { Database } from "bun:sqlite";
 import {
 	afterAll,
 	afterEach,
@@ -14,7 +15,14 @@ import {
 	expect,
 	test,
 } from "bun:test";
-import { groupAddress } from "../src/address.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	addressIdFromSecret,
+	groupAddress,
+	newSecret,
+} from "../src/address.ts";
 import type {
 	GroupMessage,
 	HttpRequestMessage,
@@ -26,8 +34,10 @@ import {
 	type Relay,
 	type RelayTestHooks,
 } from "../src/relay.ts";
+import { legacyAccountKey } from "../src/signin/providers.ts";
 import { ANSWERED_BY_META, editResponse } from "../src/signin/route.ts";
 import { MemoryTokenStore } from "../src/store/memory.ts";
+import { SqliteTokenStore } from "../src/store/sqlite.ts";
 import { issueAccessToken } from "../src/test-token.ts";
 import {
 	LogCapture,
@@ -1334,6 +1344,52 @@ describe("pairing an AI app with a group by signing in", () => {
 		expect(lastText(again)).toContain("Answered by");
 	});
 
+	test("an AI app's sign-in with an account whose browsers signed in before groups were addresses: their group joins the address's, and the AI app is connected to it (DEC-239)", async () => {
+		const ctx = start();
+		const legacy = legacyAccountKey("google", [
+			fakes.endpoints.googleIssuer ?? "",
+			defaultAccounts().google.sub,
+		]);
+		const a = new Member(ctx, "A", [], {
+			capabilities: ["signin.v1", "signin.v2"],
+		});
+		const now = Date.now();
+		await ctx.store.putBinding(
+			{
+				addressId: a.tab.addressId,
+				group: legacy,
+				memberId: "m_before",
+				provider: "google",
+				app: APP,
+				label: "A",
+				createdAt: now,
+				expiresAt: now + 3_600_000,
+				legacy: true,
+			},
+			16,
+			now,
+		);
+		const session = await a.tab.connect();
+		expect(session.signIn).toMatchObject({ member: "m_before", legacy: true });
+		await a.group((g) => g.legacy === true && g.members.length === 1);
+		const { browser, page, verifier } = await openPage(ctx);
+		const redirect = await browser.submit(page, { action: "account.google" });
+		const back = await viaProvider(browser, redirect.location ?? "");
+		expect(back.status).toBe(303);
+		await exchange(ctx, back.location, verifier);
+		const email = testGroupKey("alice@gmail.example");
+		const moved = await ctx.store.getBinding(a.tab.addressId, Date.now());
+		expect(moved).toMatchObject({ group: email, memberId: "m_before" });
+		expect(moved !== undefined && "legacy" in moved).toBe(false);
+		const g = await a.group(
+			(x) => x.legacy === undefined && x.grants.length === 1,
+		);
+		expect(g.self).toBe("m_before");
+		expect(
+			await ctx.store.listGrants(groupAddress(email), Date.now()),
+		).toHaveLength(1);
+	});
+
 	test("Microsoft's refusal for an administrator's approval says so on the page, never in Microsoft's words (DEC-232)", async () => {
 		const ctx = start({
 			signIn: {
@@ -1509,5 +1565,108 @@ describe("pairing an AI app with a group by signing in", () => {
 		});
 		const { page } = await openPage(ctx);
 		expect(page.html).not.toContain("Sign in with");
+	});
+});
+
+describe("sign-ins of before groups were addresses keep working (DEC-239, owner 2026-12-18)", () => {
+	const dir = mkdtempSync(join(tmpdir(), "tab-mcp-legacy-"));
+	afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+	test("a schema 8 file opens under 9: its browsers stay signed in and its AI app's grant still reaches them; the account's next sign-in moves them and the grant into the address's group", async () => {
+		const path = join(dir, "v8.db");
+		await new SqliteTokenStore(path).close();
+		// The file as a relay of schema 8 left it.
+		const v8 = new Database(path, { strict: true });
+		v8.run("ALTER TABLE bindings DROP COLUMN legacy");
+		v8.run("DROP TABLE hash_key");
+		v8.run("PRAGMA user_version = 8");
+		const legacy = legacyAccountKey("google", [
+			fakes.endpoints.googleIssuer ?? "",
+			defaultAccounts().google.sub,
+		]);
+		const secrets = { A: newSecret(), B: newSecret() };
+		const until = Date.now() + 3_600_000;
+		for (const [name, id] of [
+			["A", "m_a"],
+			["B", "m_b"],
+		] as const) {
+			v8.query(
+				`INSERT INTO bindings (address_id, group_key, member_id, provider, app, label, created_at, expires_at)
+				VALUES ($address, $group, $member, 'google', $app, $label, 1, $until)`,
+			).run({
+				address: addressIdFromSecret(secrets[name], APP),
+				group: legacy,
+				member: id,
+				app: APP,
+				label: name,
+				until,
+			});
+		}
+		v8.close();
+		const sqlite = new SqliteTokenStore(path);
+		const { token } = await issueAccessToken(
+			sqlite,
+			{
+				addressId: groupAddress(legacy),
+				app: APP,
+				clientId: "https://client.example/cimd.json",
+				clientName: "Test client",
+				group: legacy,
+			},
+			{ ttlMs: 3_600_000 },
+		);
+		const ctx = start({ store: sqlite });
+		const a = new Member(ctx, "A", [], {
+			secret: secrets.A,
+			capabilities: ["signin.v1"],
+		});
+		const b = new Member(ctx, "B", [], {
+			secret: secrets.B,
+			capabilities: ["signin.v1", "signin.v2"],
+		});
+		// A signin.v1 extension sees no difference; a signin.v2 one is told.
+		expect((await a.tab.connect()).signIn).toEqual({
+			providers: expect.any(Array),
+			member: "m_a",
+		});
+		expect((await b.tab.connect()).signIn).toMatchObject({
+			member: "m_b",
+			legacy: true,
+		});
+		const seenByA = await a.group((g) => g.members.every((x) => x.online));
+		expect("legacy" in seenByA).toBe(false);
+		await b.group((g) => g.legacy === true && g.members.every((x) => x.online));
+		// The AI app of before reaches them.
+		const before = await call(ctx, token, "page_info", { tab: "m_b:7" });
+		expect(before.structuredContent?.["browser"]).toBe("B");
+
+		// A third browser signs in with the same Google account.
+		const c = await member(ctx, "C");
+		const email = testGroupKey("alice@gmail.example");
+		for (const m of [a, b]) {
+			const moved = await sqlite.getBinding(m.tab.addressId, Date.now());
+			expect(moved?.group).toBe(email);
+			expect(moved !== undefined && "legacy" in moved).toBe(false);
+		}
+		expect(await sqlite.listBindings(legacy, Date.now())).toEqual([]);
+		const seenByB = await b.group(
+			(g) => g.members.length === 3 && g.grants.length === 1,
+		);
+		expect("legacy" in seenByB).toBe(false);
+		expect(seenByB.self).toBe("m_b");
+		await a.group((g) => g.members.length === 3);
+		await c.group((g) => g.members.length === 3 && g.grants.length === 1);
+		expect(
+			ctx.logs.events("signin.merged").map((e) => [e["members"], e["tokens"]]),
+		).toEqual([[2, 1]]);
+		// The same token: its grant is the address's group's now.
+		const after = await call(ctx, token, "page_info", { tab: "m_a:7" });
+		expect(after.structuredContent?.["browser"]).toBe("A");
+		expect(
+			await sqlite.listGrants(groupAddress(email), Date.now()),
+		).toHaveLength(1);
+		expect(await sqlite.listGrants(groupAddress(legacy), Date.now())).toEqual(
+			[],
+		);
 	});
 });

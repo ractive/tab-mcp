@@ -913,7 +913,14 @@ describe("signing in with GitHub", () => {
 		tab.send({ type: "signin.complete", code });
 		const done = (await tab.next("signin.done")) as SignInDoneMessage;
 		expect(done.displayName).toBe("alice@github.example");
-		expect(fakes.githubUserRequests).toHaveLength(1);
+		// One token, used for the addresses and for the user's id (the
+		// account's key of before, to find its sign-ins of before), then dropped.
+		expect(fakes.githubUserRequests.map((r) => r.split(" ")[0]).sort()).toEqual(
+			["/user", "/user/emails"],
+		);
+		expect(
+			new Set(fakes.githubUserRequests.map((r) => r.split(" ")[1])).size,
+		).toBe(1);
 		const form = fakes.tokenRequests.at(-1)?.form;
 		expect(form?.get("code_verifier")?.length).toBeGreaterThan(40);
 		expect(

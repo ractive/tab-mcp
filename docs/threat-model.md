@@ -36,8 +36,9 @@ See the [protocol](protocol.md) for the details.
 5. **A pairing code while it is valid.** The address is the same for every page of an
    app, so the code alone decides which page an AI app is paired with (A1).
 6. **The token store** (a SQLite file by default): token hashes and grant details, and
-   with browser sign-in the bindings: a keyed hash of each signed-in e-mail address, the
-   browsers' labels and when they signed in (A16).
+   with browser sign-in the bindings: a keyed hash of each signed-in e-mail address (for
+   a sign-in of before DEC-239, an unkeyed hash of the account until it is merged or
+   ends), the browsers' labels and when they signed in (A16).
 7. **A browser's sign-in:** its place in its e-mail address's group (A16).
 8. **The hash key** (`TAB_MCP_HASH_KEY`): with it, a copy of the store can be checked
    against guessed e-mail addresses (A16).
@@ -1262,14 +1263,24 @@ to the group reaches (A17).
   or logged. A copy of the store without the key tells nothing about the addresses; with
   the key, a guessed address can be checked (not which browser: the address id is a hash
   too). The key lives in the operator's secrets, as the providers' client secrets.
+- **Sign-ins of before.** Bindings and group grants made before groups were addresses
+  keep working (owner, 2026-12-18), in their account's group, keyed as before by an
+  unkeyed hash of the provider and the account's id: until they end, a copy of the store
+  tells which public GitHub accounts signed in, as before. The next sign-in with that
+  account, a browser's or an AI app's on the pairing page, moves the whole group into
+  the address's group, with its AI apps. Whoever signs in with the account is the person
+  the group of before was already open to, so the move opens nothing new to them; it
+  joins the account's browsers to the browsers of every other account with the same
+  verified address, which is the point of DEC-239. The account's key of before is only
+  looked up, never written. An ID-JAG (auto-connect, A18) names an address, so it can
+  never reach a group of before.
 - **A new key.** The store keeps a check value of the key (an HMAC of a fixed text, not
-  the key). When the relay starts with another key, every binding ends: each browser is
-  told `rekeyed` (an older extension: that it is no longer signed in) when it next
-  connects, and every group grant is deleted, so the group's AI apps must pair again.
-  This is the way to end every sign-in at once (owner, 2026-12-18). A key that is lost is
-  the same as a new one. Left over, plainly: a relay older than schema 9 that opens the
-  same file (a rollback) writes account-keyed bindings the new relay cannot tell apart:
-  they stay groups of one account each, as before, until they end.
+  the key). When the relay starts with another key, every binding ends, those of before
+  included: each browser is told `rekeyed` (an older extension: that it is no longer
+  signed in) when it next connects, and every group grant is deleted, so the group's AI
+  apps must pair again. This is the way to end every sign-in at once (owner,
+  2026-12-18). A key that is lost is the same as a new one. A rollback to a relay of
+  schema 8 writes bindings by account again; the store marks them as bindings of before.
 - **Lifetime.** A sign-in lasts 90 days from the sign-in (as a grant, DEC-062), then the
   browser must sign in again; signing out or being removed ends it at once.
 - **Limits.** Sign-in starts per session (5, then one every 30 s) and per network (20,
@@ -1477,7 +1488,8 @@ each default.
   stranger whose sign-in link a user finishes and who then gets the address the user
   landed on within 2 minutes; the relay's page warns where the link was opened from
   another network, not from the same one. A copy of the store together with the hash key
-  lets one check guessed e-mail addresses (A16).
+  lets one check guessed e-mail addresses; while sign-ins of before last, a copy alone
+  tells which public GitHub accounts signed in (A16).
 - With group grants: whoever gets the group's address verified at a provider connects an AI app to every
   browser of the group without any browser being asked, and every member receives the
   calls sent to it in clear text and can answer them falsely, steer calls to itself (the

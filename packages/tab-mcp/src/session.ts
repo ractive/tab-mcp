@@ -723,7 +723,13 @@ export class TabSession {
 								? this.signInUnknown
 									? { unknown: true }
 									: {}
-								: { member: this.member.memberId }),
+								: {
+										member: this.member.memberId,
+										// A sign-in of before groups were addresses (DEC-239).
+										...(this.signInV2 && this.member.legacy
+											? { legacy: true }
+											: {}),
+									}),
 							...(this.signInV2 ? signIn.autoConnectOffer() : {}),
 						},
 					}

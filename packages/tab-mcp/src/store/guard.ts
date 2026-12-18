@@ -45,6 +45,7 @@ const METHODS = [
 	...BINDING_METHODS,
 	"checkHashKey",
 	...TRUST_METHODS,
+	"mergeLegacyGroup",
 ] as const;
 
 /** Whether a store keeps browsers' sign-ins: all five binding methods (DEC-231). */
