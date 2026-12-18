@@ -21,7 +21,8 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
   Google's `email_verified`; a Microsoft personal account's sign-in name; a Microsoft
   work account's `email` only with `xms_edov` (the tenant verified the domain); GitHub's
   verified addresses from `GET /user/emails`. An account without one cannot sign in
-  (`signin_error=no_verified_email`, and on the pairing page a text that says so).
+  (`signin_error=no_verified_email` for a `signin.v2` extension, `provider_error` for
+  an older one, and on the pairing page a text that says so).
 - **Breaking:** `TAB_MCP_HASH_KEY` is required with `TAB_MCP_SIGN_IN_APPS`: at least 32
   random bytes, base64 or base64url. The relay does not start without it. A group is
   the HMAC-SHA256 of the normalised address (trimmed, lower case) with this key; the

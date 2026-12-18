@@ -240,7 +240,9 @@ budget of its own ([Group grants](#group-grants)).
    `error_description` or `error_codes`; relay 0.14 on, DEC-232), `unchecked` (the code
    or the account did not check out), `no_verified_email` (DEC-239: the provider
    vouched for no e-mail address of the account; for a `signin.v1` session also a
-   GitHub account whose primary address is not verified), `session_gone` (the session
+   GitHub account whose primary address is not verified; sent only to a `signin.v2`
+   session: a `signin.v1` session gets `provider_error` instead, which its extension
+   shows as the provider's refusal rather than "Try again"), `session_gone` (the session
    that started the sign-in is gone, or another session of its address replaced it;
    nothing is redeemed then), `cancelled` (Cancel on the relay's page). Either URL loads the extension's sign-in page in the tab. The provider's own
    description is never passed on; a tab shows its own text for each reason.
