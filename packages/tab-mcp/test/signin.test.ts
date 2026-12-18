@@ -1670,10 +1670,11 @@ describe("the group", () => {
 			expect(text).not.toContain(t.addressId);
 			expect(text).not.toContain(t.addressId.slice(0, 8));
 		}
-		expect(seenByA.members.map((m) => m.label)).toEqual([
-			"Chrome on macOS",
-			"Firefox on Windows",
-		]);
+		// Two sign-ins in one millisecond tie on `signedInAt` and are then in
+		// member id order (random): look them up by id.
+		const labels = new Map(seenByA.members.map((m) => [m.id, m.label]));
+		expect(labels.get(seenByA.self)).toBe("Chrome on macOS");
+		expect(labels.get(seenByB.self)).toBe("Firefox on Windows");
 	});
 
 	test("any member renames any member; labels are cleaned", async () => {
