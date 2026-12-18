@@ -8,7 +8,13 @@ import {
 	type RevokeSelector,
 	type TokenRecord,
 	type TokenStore,
+	type TrustRecord,
 } from "./types.ts";
+
+/** A trust's key in the map: group and issuer, which holds no newline. */
+function trustKey(group: string, issuer: string): string {
+	return `${group}\n${issuer}`;
+}
 
 function copy(record: TokenRecord): TokenRecord {
 	return { ...record, scopes: [...record.scopes] };
@@ -44,6 +50,7 @@ export function summarizeGrants(
 			createdAt: r.grantCreatedAt,
 		};
 		if (r.subject !== undefined) summary.subject = r.subject;
+		if (r.issuer !== undefined) summary.issuer = r.issuer;
 		grants.set(r.grantId, summary);
 	}
 	return [...grants.values()].sort(
@@ -98,6 +105,8 @@ export class MemoryTokenStore implements TokenStore {
 	readonly #bindings = new Map<string, BindingRecord>();
 	/** The check value of the relay's hash key (DEC-239). */
 	#hashKeyCheck: string | undefined;
+	/** Groups' trusts of issuers (iteration 55), by `trustKey`. */
+	readonly #trusts = new Map<string, TrustRecord>();
 
 	async put(record: TokenRecord): Promise<boolean> {
 		if (this.#revokedGrants.has(record.grantId)) return false;
@@ -166,6 +175,10 @@ export class MemoryTokenStore implements TokenStore {
 		this.#nonces.sweep(now);
 		for (const [id, b] of this.#bindings) {
 			if (b.expiresAt <= now) this.#bindings.delete(id);
+		}
+		const live = new Set([...this.#bindings.values()].map((b) => b.group));
+		for (const [key, t] of this.#trusts) {
+			if (!live.has(t.group)) this.#trusts.delete(key);
 		}
 		let n = 0;
 		for (const [hash, r] of this.#records) {
@@ -265,10 +278,52 @@ export class MemoryTokenStore implements TokenStore {
 		for (const [hash, r] of this.#records) {
 			if (r.group !== undefined) this.#records.delete(hash);
 		}
+		this.#trusts.clear();
 		return "changed";
 	}
 
+	async putTrust(
+		record: TrustRecord,
+		maxPerGroup: number,
+	): Promise<"ok" | "exists" | "full"> {
+		const key = trustKey(record.group, record.issuer);
+		if (this.#trusts.has(key)) return "exists";
+		let n = 0;
+		for (const t of this.#trusts.values()) if (t.group === record.group) n++;
+		if (n >= maxPerGroup) return "full";
+		this.#trusts.set(key, { ...record });
+		return "ok";
+	}
+
+	async getTrust(
+		group: string,
+		issuer: string,
+	): Promise<TrustRecord | undefined> {
+		const t = this.#trusts.get(trustKey(group, issuer));
+		return t === undefined ? undefined : { ...t };
+	}
+
+	async listTrusts(group: string): Promise<TrustRecord[]> {
+		return [...this.#trusts.values()]
+			.filter((t) => t.group === group)
+			.sort(
+				(a, b) => a.createdAt - b.createdAt || a.issuer.localeCompare(b.issuer),
+			)
+			.map((t) => ({ ...t }));
+	}
+
+	async deleteTrust(
+		group: string,
+		issuer: string,
+	): Promise<TrustRecord | undefined> {
+		const key = trustKey(group, issuer);
+		const t = this.#trusts.get(key);
+		this.#trusts.delete(key);
+		return t === undefined ? undefined : { ...t };
+	}
+
 	async close(): Promise<void> {
+		this.#trusts.clear();
 		this.#bindings.clear();
 		this.#nonces.clear();
 		this.#records.clear();

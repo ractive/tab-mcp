@@ -220,6 +220,53 @@ whoever runs an identity provider can put any address in `email`".
   listed plugin. The ID-JAG's claims are not documented by OpenAI; Supabase requires
   `email` and accepts ChatGPT's, so it carries one (indirect).
 
+### Spike findings (PR 0, 2026-12-18)
+
+From the owner's Claude Team organisation. A throwaway capture server (metadata like the relay's, `/token` always `access_denied`)
+behind an ngrok address, added by the owner as a custom connector; "Test connection" in
+the Auto-connect setup. Results:
+
+- **Custom connectors get Auto-connect**: "Add custom connector" detected OAuth from the
+  metadata and offered "Sign-in method: Auto-connect" for an arbitrary URL. Identity
+  source "Claude (Claude-issued)"; "Your identity provider" needs SSO. Claude's consent
+  text: it sends "each member's email address, a unique identifier, and sign-in details,
+  such as how and when they last signed in", and "checks organization membership only".
+- **Issuer and keys**: `https://identity.anthropic.com/issuers/iss_…` (one per
+  organisation). `<iss>/.well-known/openid-configuration` answers, `issuer` equals `iss`,
+  `jwks_uri` `<iss>/jwks.json`, `id_token_signing_alg_values_supported: ["ES256"]`,
+  `claims_supported` iss, sub, aud, exp, iat, jti, client_id, email, scope, aud_tenant
+  (no `resource` listed, but it is sent). The key set has one EC P-256 ES256 key and two
+  RSA RS256 keys, each with `kid`.
+- **Requests before the token**: `POST /mcp` (401), `GET
+  /.well-known/oauth-protected-resource/mcp`, `GET /.well-known/oauth-authorization-server`,
+  user agent `python-httpx`.
+- **The token request**: form `POST /token`, `grant_type` jwt-bearer, `client_id`
+  `https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client`, `resource` =
+  the protected resource metadata's `resource` (the `/mcp` URL), `scope=tools`,
+  `client_assertion_type` jwt-bearer, no other fields.
+- **The ID-JAG**: header `alg: ES256`, `typ: oauth-id-jag+jwt`, `kid`. Claims: `iss`,
+  `sub` (opaque), `aud` an array of one, the authorization server's `issuer` (origin, no
+  path), `client_id` (the confidential client), `email` (the member's Claude address),
+  `resource` (as the parameter), `scope: "tools"`, `jti`, `iat`, `exp` = `iat` + 45 s,
+  **`nbf` = `iat` − 15 s** (not in the plan: check it with the skew), and also `acr`,
+  `amr`, `auth_time` (the member's last Claude sign-in; ignore). No `aud_tenant` with
+  Tenant ID empty.
+- **The client assertion** (private_key_jwt): header **`typ: client-authentication+jwt`**,
+  `alg: ES256`, `kid`; claims `iss` = `sub` = the client id, `aud` the authorization
+  server's `issuer` as a string, `jti`, `iat`, `nbf`, `exp` = `iat` + 150 s. The relay's
+  private_key_jwt check must accept this `typ` (and a missing one, for other clients).
+- **Errors**: Claude shows the JSON answer to the admin verbatim (`http_status`,
+  `error`, `error_description`), so `error_description` texts must be written for an
+  admin.
+- **The member's address is the organisation's**: the owner's Claude Team organisation
+  is the work one, so the ID-JAG carries the work address. Auto-connect reaches the
+  owner's browsers only if they sign in with that address, here a Microsoft work
+  account: that needs `xms_edov` in the relay's Microsoft app registration, and a work
+  tenant may refuse user consent to a third-party app (then IT must consent or the user
+  signs in with Google under the same address).
+- Not checked: the Microsoft personal and work account claims (after PR 1, with the app
+  registration's optional claims), ChatGPT.
+
 ### Verified e-mail per provider
 
 | Provider | What proves the address | Change at sign-in |
@@ -562,13 +609,13 @@ ChatGPT has an equivalent.
 
 ### PR 0: the spike (Claude Team organisation)
 
-- [ ] On a test relay: `TAB_MCP_ID_JAG_ISSUERS` for the owner's Claude organisation, the
+- [x] On a test relay: `TAB_MCP_ID_JAG_ISSUERS` for the owner's Claude organisation, the
       grant and checks of PR 3 with a hard-coded group; confirm the unknowns: the
       Auto-connect row for a custom connector, the discovery document, `alg`, the
       `client_id` Claude presents, `resource`, lifetime, the connection test's texts
 - [ ] Microsoft personal account: `email` with the `email` scope, equal to the sign-in
       name; a work account with and without `xms_edov`
-- [ ] Record the findings in this file before PR 1
+- [x] Record the findings in this file before PR 1
 
 ### PR 1: relay, groups by verified e-mail address
 
@@ -593,14 +640,32 @@ ChatGPT has an equivalent.
 
 ### PR 3: relay, auto-connect
 
-- [ ] Settings `TAB_MCP_ID_JAG_ISSUERS`, `TAB_MCP_ID_JAG_USER_ISSUERS` (parsing,
+- [x] Settings `TAB_MCP_ID_JAG_ISSUERS`, `TAB_MCP_ID_JAG_USER_ISSUERS` (parsing,
       patterns, refusals at start)
-- [ ] Trust store methods (memory, SQLite), conformance tests; `trust.add`,
+- [x] Trust store methods (memory, SQLite), conformance tests; `trust.add`,
       `trust.remove`, `session.signIn.autoConnect`, `group.autoConnect`
-- [ ] `/token` `jwt-bearer` with the steps above; issuer discovery and JWKS cache;
+- [x] `/token` `jwt-bearer` with the steps above; issuer discovery and JWKS cache;
       replay store; grants with `TokenRecord.issuer`; removing a trust revokes them
-- [ ] Metadata; logs `oauth.id_jag_granted` / `oauth.id_jag_refused`
-- [ ] Threat model A18, `docs/protocol.md`, `docs/self-hosting.md`
+- [x] Metadata; logs `oauth.id_jag_granted` / `oauth.id_jag_refused`
+- [x] Threat model A18, `docs/protocol.md`, `docs/self-hosting.md`
+
+PR 3 as built (where it differs from the design above):
+
+- The checks run in the developer guide's order: issuer, keys, signature, `typ`, `aud`,
+  `client_id`, `sub`, times, replay, resource. `typ` and `alg` are checked with the
+  signature, `nbf` too (Claude sends `iat` − 15 s), all with the 60 s skew.
+- Before any fetch, a user pattern's issuer must be trusted by the group of the
+  (unverified) `email` claim, not just by some group: the guide's "find the workspace
+  first". So an issuer no group of that address trusts, also after `trust.remove`, gets
+  `invalid_grant` with the same text as a bad signature, not `access_denied`, and the
+  answer tells no one which issuers a group trusts. An operator issuer passes the first
+  step on the setting and gets `access_denied` at the group step.
+- A store failure in the replay check is `temporarily_unavailable` (503), not
+  `invalid_grant`. An unknown `kid` fetches the keys again after 5 s (the identity
+  JWKS's interval), not 30 s.
+- `putTrust` also answers `"exists"` (the seed stays). A group's trusts end when its last
+  binding ends (sign-out, removal), at once, besides `deleteExpired`.
+- SQLite schema 10 (PR 1 took 9).
 
 ### PR 4: extension, auto-connect
 
@@ -663,8 +728,9 @@ ChatGPT has an equivalent.
   `connection.test.ts`; browser tests (`extension` filter, Chrome and Firefox) of the
   GitHub choice and of Settings > Auto-connect against a relay with fake providers and a
   fake issuer.
-- Manual: the owner's Claude organisation, Claude-issued, "Test connection" with and
-  without a trusting browser; a Microsoft work and a personal account and a GitHub
+- Manual: Okta's ID-JAG sandbox (<https://xaa.dev>) can issue test assertions for a
+  relay on a public address; no test depends on it. The owner's Claude organisation,
+  Claude-issued, "Test connection" with and without a trusting browser; a Microsoft work and a personal account and a GitHub
   account with two addresses signing in with the new scopes.
 
 # Citations

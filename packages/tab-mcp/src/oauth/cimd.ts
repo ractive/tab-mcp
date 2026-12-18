@@ -279,6 +279,8 @@ export class ClientMetadataFetcher {
 	});
 	readonly #refreshes = knownBudget();
 	readonly #keys = knownBudget();
+	/** Issuers' discovery documents and key sets (iteration 55). */
+	readonly #issuers = knownBudget();
 	readonly #allowedHosts: readonly string[];
 	readonly #logger: Logger | undefined;
 	readonly #timeoutMs: number;
@@ -418,15 +420,45 @@ export class ClientMetadataFetcher {
 	}
 
 	/**
+	 * A document of an issuer of identity assertions (iteration 55): its
+	 * discovery document or its key set, under the same SSRF rules and a
+	 * budget of its own. Only an issuer that matched a trust or an operator's
+	 * entry exactly is ever fetched. Not limited to `TAB_MCP_CLIENT_ID_HOSTS`
+	 * (an issuer is no client). Throws `ClientMetadataError`.
+	 */
+	async fetchIssuerDocument(target: string): Promise<unknown> {
+		const url = parseJwksUri(target, this.#urls);
+		if (url === undefined) {
+			throw new ClientMetadataError(
+				"invalid_issuer_url",
+				"The issuer's URL is not accepted.",
+			);
+		}
+		if (isIpLiteral(url.hostname) && !this.#urls.allowsAddress(url.hostname)) {
+			throw this.#notLoaded("private_address", url);
+		}
+		this.#admit(url, this.#now(), "issuers", undefined);
+		const signal = AbortSignal.timeout(this.#timeoutMs);
+		const address = await this.#vettedAddress(url, signal);
+		const response = await this.#fetchJson(
+			url,
+			address,
+			["application/json", "application/jwk-set+json"],
+			signal,
+		);
+		return response.doc;
+	}
+
+	/**
 	 * Charge a fetch to its host, its domain and the global limit; per host
 	 * and per domain only once the global limit admits it, so refusals cost
 	 * the others nothing (DEC-089). `budget`: new client ids, refreshes of
-	 * known ones, or keys (review of PR 65).
+	 * known ones, keys (review of PR 65), or issuers' documents.
 	 */
 	#admit(
 		url: URL,
 		now: number,
-		budget: "new" | "refresh" | "keys",
+		budget: "new" | "refresh" | "keys" | "issuers",
 		requester: string | undefined,
 	): void {
 		const { perHost, perDomain, global } =
@@ -434,11 +466,13 @@ export class ClientMetadataFetcher {
 				? this.#refreshes
 				: budget === "keys"
 					? this.#keys
-					: {
-							perHost: this.#perHost,
-							perDomain: this.#perDomain,
-							global: this.#global,
-						};
+					: budget === "issuers"
+						? this.#issuers
+						: {
+								perHost: this.#perHost,
+								perDomain: this.#perDomain,
+								global: this.#global,
+							};
 		const key = limitKey(url.hostname);
 		if (!perHost.available(url.host, now) || !perDomain.available(key, now)) {
 			throw new ClientMetadataError(

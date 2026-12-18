@@ -11,9 +11,10 @@ import {
 	type TokenKind,
 	type TokenRecord,
 	type TokenStore,
+	type TrustRecord,
 } from "./types.ts";
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 /**
  * The oldest schema a relay must know to use a file of this version safely,
  * kept in the file's `meta` table (review of PR 65). A relay refuses a file
@@ -36,6 +37,10 @@ const SCHEMA_VERSION = 9;
  * 9 started on the same file later cannot tell from its own (same key):
  * they stay in groups of their own until the browsers sign in again or
  * their 90 days end.
+ * Version 10 (iteration 55) adds the `trusts` table and the tokens'
+ * `issuer` (auto-connect). It stays 6: an older relay ignores the table,
+ * and reads an auto-connect grant as a pairing-page group grant, which it
+ * never refreshes (it has no refresh token).
  */
 const MIN_READER_VERSION = 6;
 /** The reuse window of used refresh tokens (DEC-091), for the version 4 step. */
@@ -57,6 +62,7 @@ interface Row {
 	subject: string | null;
 	client_auth: string | null;
 	group_key: string | null;
+	issuer: string | null;
 }
 
 function toRecord(row: Row): TokenRecord {
@@ -78,6 +84,7 @@ function toRecord(row: Row): TokenRecord {
 	if (row.client_auth === "private_key_jwt")
 		record.clientAuth = "private_key_jwt";
 	if (row.group_key !== null) record.group = row.group_key;
+	if (row.issuer !== null) record.issuer = row.issuer;
 	return record;
 }
 
@@ -90,6 +97,24 @@ interface BindingRow {
 	label: string;
 	created_at: number;
 	expires_at: number;
+}
+
+interface TrustRow {
+	group_key: string;
+	issuer: string;
+	grant_seed: string;
+	member_id: string;
+	created_at: number;
+}
+
+function toTrust(row: TrustRow): TrustRecord {
+	return {
+		group: row.group_key,
+		issuer: row.issuer,
+		grantSeed: row.grant_seed,
+		memberId: row.member_id,
+		createdAt: row.created_at,
+	};
 }
 
 function toBinding(row: BindingRow): BindingRecord {
@@ -179,7 +204,8 @@ export class SqliteTokenStore implements TokenStore {
 				subject TEXT,
 				client_auth TEXT,
 				app TEXT NOT NULL DEFAULT '',
-				group_key TEXT
+				group_key TEXT,
+				issuer TEXT
 			) STRICT`);
 			// Version 3: the subject of identity-bound grants (DEC-077).
 			const columns = this.#db.query("PRAGMA table_info(tokens)").all() as {
@@ -222,6 +248,19 @@ export class SqliteTokenStore implements TokenStore {
 			if (!columns.some((c) => c.name === "group_key")) {
 				this.#db.run("ALTER TABLE tokens ADD COLUMN group_key TEXT");
 			}
+			// Version 10: groups' trusts of issuers, and the issuer of an
+			// auto-connect grant (iteration 55).
+			this.#db.run(`CREATE TABLE IF NOT EXISTS trusts (
+				group_key TEXT NOT NULL,
+				issuer TEXT NOT NULL,
+				grant_seed TEXT NOT NULL,
+				member_id TEXT NOT NULL,
+				created_at INTEGER NOT NULL,
+				PRIMARY KEY (group_key, issuer)
+			) STRICT`);
+			if (!columns.some((c) => c.name === "issuer")) {
+				this.#db.run("ALTER TABLE tokens ADD COLUMN issuer TEXT");
+			}
 			// Version 9: groups are verified e-mail addresses (DEC-239). The
 			// bindings of before were keyed by account: each is ended
 			// (rekeyed, so the browser hears why when it connects), and the
@@ -259,12 +298,13 @@ export class SqliteTokenStore implements TokenStore {
 		})();
 	}
 
-	/** End every binding (`REKEYED_PREFIX`) and delete every group grant. */
+	/** End every binding (`REKEYED_PREFIX`), delete every group grant and every trust. */
 	#rekey(): void {
 		this.#db
 			.query("UPDATE bindings SET group_key = $prefix || member_id")
 			.run({ prefix: REKEYED_PREFIX });
 		this.#db.run("DELETE FROM tokens WHERE group_key IS NOT NULL");
+		this.#db.run("DELETE FROM trusts");
 	}
 
 	/** Kept, compared and, if another, rekeyed in one transaction (DEC-239). */
@@ -309,10 +349,10 @@ export class SqliteTokenStore implements TokenStore {
 			.query(
 				`INSERT OR REPLACE INTO tokens (hash, kind, grant_id, address_id, client_id,
 				client_name, scopes, grant_created_at, issued_at, expires_at, used_at, subject,
-				client_auth, app, group_key)
+				client_auth, app, group_key, issuer)
 				VALUES ($hash, $kind, $grant_id, $address_id, $client_id, $client_name,
 				$scopes, $grant_created_at, $issued_at, $expires_at, $used_at, $subject,
-				$client_auth, $app, $group_key)`,
+				$client_auth, $app, $group_key, $issuer)`,
 			)
 			.run({
 				hash: r.hash,
@@ -330,6 +370,7 @@ export class SqliteTokenStore implements TokenStore {
 				client_auth: r.clientAuth ?? null,
 				app: r.app,
 				group_key: r.group ?? null,
+				issuer: r.issuer ?? null,
 			});
 	}
 
@@ -404,6 +445,12 @@ export class SqliteTokenStore implements TokenStore {
 		this.#db.query("DELETE FROM nonces WHERE expires_at <= $now").run({ now });
 		this.#db
 			.query("DELETE FROM bindings WHERE expires_at <= $now")
+			.run({ now });
+		this.#db
+			.query(
+				`DELETE FROM trusts WHERE NOT EXISTS (SELECT 1 FROM bindings
+				WHERE bindings.group_key = trusts.group_key AND bindings.expires_at > $now)`,
+			)
 			.run({ now });
 		return this.#db
 			.query("DELETE FROM tokens WHERE expires_at <= $now")
@@ -518,6 +565,71 @@ export class SqliteTokenStore implements TokenStore {
 						.get({ group: selector.group, member_id: selector.memberId })
 		) as BindingRow | null;
 		return row === null ? undefined : toBinding(row);
+	}
+
+	/** Counted and inserted in one transaction, so a group's last place goes once. */
+	async putTrust(
+		record: TrustRecord,
+		maxPerGroup: number,
+	): Promise<"ok" | "exists" | "full"> {
+		return this.#db.transaction(() => {
+			const exists = this.#db
+				.query(
+					"SELECT 1 FROM trusts WHERE group_key = $group AND issuer = $issuer",
+				)
+				.get({ group: record.group, issuer: record.issuer });
+			if (exists !== null) return "exists" as const;
+			const row = this.#db
+				.query("SELECT count(*) AS n FROM trusts WHERE group_key = $group")
+				.get({ group: record.group }) as { n: number };
+			if (row.n >= maxPerGroup) return "full" as const;
+			this.#db
+				.query(
+					`INSERT INTO trusts (group_key, issuer, grant_seed, member_id, created_at)
+					VALUES ($group, $issuer, $seed, $member, $created)`,
+				)
+				.run({
+					group: record.group,
+					issuer: record.issuer,
+					seed: record.grantSeed,
+					member: record.memberId,
+					created: record.createdAt,
+				});
+			return "ok" as const;
+		})();
+	}
+
+	async getTrust(
+		group: string,
+		issuer: string,
+	): Promise<TrustRecord | undefined> {
+		const row = this.#db
+			.query(
+				"SELECT * FROM trusts WHERE group_key = $group AND issuer = $issuer",
+			)
+			.get({ group, issuer }) as TrustRow | null;
+		return row === null ? undefined : toTrust(row);
+	}
+
+	async listTrusts(group: string): Promise<TrustRecord[]> {
+		const rows = this.#db
+			.query(
+				"SELECT * FROM trusts WHERE group_key = $group ORDER BY created_at, issuer",
+			)
+			.all({ group }) as TrustRow[];
+		return rows.map(toTrust);
+	}
+
+	async deleteTrust(
+		group: string,
+		issuer: string,
+	): Promise<TrustRecord | undefined> {
+		const row = this.#db
+			.query(
+				"DELETE FROM trusts WHERE group_key = $group AND issuer = $issuer RETURNING *",
+			)
+			.get({ group, issuer }) as TrustRow | null;
+		return row === null ? undefined : toTrust(row);
 	}
 
 	async close(): Promise<void> {

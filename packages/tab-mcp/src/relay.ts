@@ -4,6 +4,7 @@ import { groupAddress, groupOf, shortAddress } from "./address.ts";
 import { readBodyWithDeadline } from "./body.ts";
 import {
 	ANY_FIREFOX_EXTENSION,
+	autoConnectConfigured,
 	isAppId,
 	largestMessageBytes,
 	MIN_MESSAGE_BYTES,
@@ -50,6 +51,7 @@ import {
 import { clientHost, STORE_UNAVAILABLE_TEXT, TabSession } from "./session.ts";
 import { AccountPairing } from "./signin/accounts.ts";
 import { BrowserSignIn, type GroupTarget } from "./signin/browser.ts";
+import { IssuerSettings } from "./signin/issuers.ts";
 import type { SignInEndpoints } from "./signin/providers.ts";
 import {
 	ANSWERED_BY_META,
@@ -70,7 +72,7 @@ import {
 	toolResult,
 	withTab,
 } from "./signin/route.ts";
-import { guardStore, hasBindings } from "./store/guard.ts";
+import { guardStore, hasBindings, hasTrusts } from "./store/guard.ts";
 import { MemoryTokenStore } from "./store/memory.ts";
 import { SqliteTokenStore } from "./store/sqlite.ts";
 import type { TokenRecord, TokenStore } from "./store/types.ts";
@@ -618,6 +620,21 @@ function startRelay(
 		}
 	}
 
+	/** Auto-connect's issuers (iteration 55), when a `TAB_MCP_ID_JAG_*` setting is set. */
+	const issuers = autoConnectConfigured(config)
+		? new IssuerSettings(
+				config.idJagIssuers,
+				config.idJagUserIssuers,
+				config.development,
+			)
+		: undefined;
+	if (issuers !== undefined && !hasTrusts(store)) {
+		if (ownsStore) void store.close?.();
+		throw new Error(
+			"auto-connect (TAB_MCP_ID_JAG_ISSUERS, TAB_MCP_ID_JAG_USER_ISSUERS) needs a token store with trusts (putTrust, getTrust, listTrusts, deleteTrust)",
+		);
+	}
+
 	/** Browsers' sign-in and their groups (DEC-231), when configured. */
 	let signIn: BrowserSignIn | undefined;
 	if (config.signIn !== undefined) {
@@ -642,6 +659,7 @@ function startRelay(
 					}
 					grantRemoved(groupAddress(group), grantId, reason);
 				},
+				...(issuers === undefined ? {} : { issuers }),
 			},
 			{
 				...(hooks?.signInEndpoints === undefined
@@ -1124,6 +1142,14 @@ function startRelay(
 							},
 							(app) => signInAllowed(config, app),
 						),
+						...(issuers === undefined
+							? {}
+							: {
+									autoConnect: {
+										issuers,
+										groupKey: (email: string) => signIn.groupKey(email),
+									},
+								}),
 					}),
 		},
 		hooks,
