@@ -20,6 +20,7 @@ import type { SignInClient, SignInProviderId } from "../config.ts";
 import { sha256Base64url } from "../crypto.ts";
 import { fetchJson, HttpJsonError, JwksCache } from "../jwt.ts";
 import { OidcError, ProviderDiscovery, redeemIdToken } from "../oauth/oidc.ts";
+import { MAX_CHOICES } from "../protocol.ts";
 import { isEmailAddress, normaliseEmail } from "./email.ts";
 
 /** Where the providers live; only tests point them elsewhere (loopback fakes). */
@@ -54,6 +55,27 @@ export interface SignInAccount {
 	 * same `preferred_username`, so the name alone does not tell them apart.
 	 */
 	kind?: "personal" | "work";
+	/**
+	 * The account's group key of before (DEC-231, `legacyAccountKey`): only
+	 * to find this account's sign-ins and group grants made before groups
+	 * were e-mail addresses, and move them into its address's group
+	 * (DEC-239). Nothing new is keyed by it.
+	 */
+	legacyKey: string;
+}
+
+/**
+ * The group key of an account before DEC-239 (DEC-231): a hash of a fixed
+ * prefix, the provider and the account's stable id (Google: issuer and
+ * `sub`; Microsoft: `tid` and `oid`; GitHub: the numeric user id). Bindings
+ * and group grants of before carry it; it can go once the last of them has
+ * ended (90 days after the release that keys groups by address).
+ */
+export function legacyAccountKey(
+	provider: SignInProviderId,
+	parts: string[],
+): string {
+	return sha256Base64url(["tab-mcp sign-in", provider, ...parts].join("\n"));
 }
 
 /** One flow's secrets, made by the relay when the browser starts. */
@@ -86,9 +108,6 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_ID = 255;
 const MAX_API_RESPONSE_BYTES = 65_536;
 
-/** GitHub's e-mail addresses read at most (one page). */
-const MAX_GITHUB_EMAILS = 100;
-
 /** The provider vouched for no address: the sign-in is refused. */
 export function noVerifiedEmail(provider: string): OidcError {
 	return new OidcError(
@@ -103,9 +122,9 @@ function isTrue(value: unknown): boolean {
 }
 
 /** The account of one verified address, trimmed. */
-function oneAddress(address: string): SignInAccount {
+function oneAddress(address: string, legacyKey: string): SignInAccount {
 	const email = address.trim();
-	return { emails: [email], primary: email };
+	return { emails: [email], primary: email, legacyKey };
 }
 
 function claim(payload: Record<string, unknown>, name: string): string {
@@ -218,12 +237,12 @@ function google(
 		development,
 		issuerMatches: (p) => p["iss"] === issuer || p["iss"] === bare,
 		account: (p) => {
-			claim(p, "sub");
+			const sub = claim(p, "sub");
 			const email = p["email"];
 			if (!isEmailAddress(email) || !isTrue(p["email_verified"])) {
 				throw noVerifiedEmail("Google");
 			}
-			return oneAddress(email);
+			return oneAddress(email, legacyAccountKey("google", [issuer, sub]));
 		},
 	});
 }
@@ -277,7 +296,7 @@ function microsoft(
 					: undefined;
 			if (!isEmailAddress(email)) throw noVerifiedEmail("Microsoft");
 			return {
-				...oneAddress(email),
+				...oneAddress(email, legacyAccountKey("microsoft", [tid, oid])),
 				kind: personal ? "personal" : "work",
 			};
 		},
@@ -288,7 +307,9 @@ function microsoft(
  * GitHub, an OAuth App with the scope `user:email` (read-only access to the
  * account's addresses): the code (with PKCE, which GitHub supports with
  * S256) for an access token, then one `GET /user/emails` for the addresses
- * marked `verified`, the primary first. The token is not kept.
+ * marked `verified`, the primary first, and one `GET /user` for the numeric
+ * id (the account's key of before, `legacyAccountKey`). The token is not
+ * kept.
  */
 class GitHubSignIn implements SignInProvider {
 	readonly id = "github" as const;
@@ -356,10 +377,49 @@ class GitHubSignIn implements SignInProvider {
 		if (typeof token !== "string" || token === "" || token.length > 4096) {
 			throw new OidcError("no_access_token", "GitHub sent no access token");
 		}
-		let listed: unknown;
+		// The addresses, and the user's numeric id for the account's key of
+		// before (DEC-231; the login name can change).
+		const [listed, user] = await Promise.all([
+			this.#get(`/user/emails?per_page=${MAX_CHOICES}`, token),
+			this.#get("/user", token),
+		]);
+		const id = ((user ?? {}) as Record<string, unknown>)["id"];
+		if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+			throw new OidcError("user_id", "GitHub's user has no numeric id");
+		}
+		const legacyKey = legacyAccountKey("github", [String(id)]);
+		if (!Array.isArray(listed)) {
+			throw new OidcError("user_emails", "GitHub sent no list of addresses");
+		}
+		const emails: string[] = [];
+		const seen = new Set<string>();
+		let primary: string | undefined;
+		for (const entry of listed.slice(0, MAX_CHOICES)) {
+			const e = (entry ?? {}) as Record<string, unknown>;
+			const email = e["email"];
+			if (e["verified"] !== true || !isEmailAddress(email)) continue;
+			const address = email.trim();
+			const key = normaliseEmail(address);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			if (e["primary"] === true && primary === undefined) {
+				primary = address;
+				emails.unshift(address);
+			} else {
+				emails.push(address);
+			}
+		}
+		if (emails.length === 0) throw noVerifiedEmail("GitHub");
+		return primary === undefined
+			? { emails, legacyKey }
+			: { emails, primary, legacyKey };
+	}
+
+	/** One GET of GitHub's API with the sign-in's access token. */
+	async #get(path: string, token: string): Promise<unknown> {
 		try {
-			listed = await fetchJson(
-				`${this.#api}/user/emails?per_page=${MAX_GITHUB_EMAILS}`,
+			return await fetchJson(
+				`${this.#api}${path}`,
 				{
 					headers: {
 						accept: "application/vnd.github+json",
@@ -376,29 +436,6 @@ class GitHubSignIn implements SignInProvider {
 			}
 			throw e;
 		}
-		if (!Array.isArray(listed)) {
-			throw new OidcError("user_emails", "GitHub sent no list of addresses");
-		}
-		const emails: string[] = [];
-		const seen = new Set<string>();
-		let primary: string | undefined;
-		for (const entry of listed.slice(0, MAX_GITHUB_EMAILS)) {
-			const e = (entry ?? {}) as Record<string, unknown>;
-			const email = e["email"];
-			if (e["verified"] !== true || !isEmailAddress(email)) continue;
-			const address = email.trim();
-			const key = normaliseEmail(address);
-			if (seen.has(key)) continue;
-			seen.add(key);
-			if (e["primary"] === true && primary === undefined) {
-				primary = address;
-				emails.unshift(address);
-			} else {
-				emails.push(address);
-			}
-		}
-		if (emails.length === 0) throw noVerifiedEmail("GitHub");
-		return primary === undefined ? { emails } : { emails, primary };
 	}
 }
 

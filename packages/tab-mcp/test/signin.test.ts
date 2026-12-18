@@ -749,7 +749,7 @@ describe("signing in with Microsoft", () => {
 
 	test("a work account without xms_edov, or without email, has no verified address: refused (DEC-239)", async () => {
 		const ctx = start();
-		const tab = await extension(ctx);
+		const tab = await extension(ctx, { capabilities: ["signin.v2"] });
 		const work = defaultAccounts().microsoft;
 		const { xms_edov: _edov, ...withoutEdov } = work;
 		const { email: _email, ...withoutEmail } = work;
@@ -802,7 +802,10 @@ describe("signing in with Microsoft", () => {
 			preferred_username: "+41 79 000 00 00",
 		};
 		const { answer } = await throughProvider(
-			await beginSignIn(await extension(ctx), "microsoft"),
+			await beginSignIn(
+				await extension(ctx, { capabilities: ["signin.v2"] }),
+				"microsoft",
+			),
 		);
 		expect(answer.location).toBe(redirectError("no_verified_email"));
 	});
@@ -910,7 +913,14 @@ describe("signing in with GitHub", () => {
 		tab.send({ type: "signin.complete", code });
 		const done = (await tab.next("signin.done")) as SignInDoneMessage;
 		expect(done.displayName).toBe("alice@github.example");
-		expect(fakes.githubUserRequests).toHaveLength(1);
+		// One token, used for the addresses and for the user's id (the
+		// account's key of before, to find its sign-ins of before), then dropped.
+		expect(fakes.githubUserRequests.map((r) => r.split(" ")[0]).sort()).toEqual(
+			["/user", "/user/emails"],
+		);
+		expect(
+			new Set(fakes.githubUserRequests.map((r) => r.split(" ")[1])).size,
+		).toBe(1);
 		const form = fakes.tokenRequests.at(-1)?.form;
 		expect(form?.get("code_verifier")?.length).toBeGreaterThan(40);
 		expect(
@@ -1072,7 +1082,12 @@ describe("signing in with GitHub", () => {
 		const { answer } = await throughProvider(
 			await beginSignIn(other, "github"),
 		);
-		expect(answer.location).toBe(redirectError("no_verified_email"));
+		// A signin.v1 extension does not know no_verified_email (it would say
+		// "Try again"): it gets provider_error; the log keeps the reason.
+		expect(answer.location).toBe(redirectError("provider_error"));
+		expect(ctx.logs.events("signin.failed").at(-1)?.["reason"]).toBe(
+			"no_verified_email",
+		);
 	});
 
 	test("GitHub's refusal of the code (HTTP 200 with error) binds nobody", async () => {
@@ -1109,7 +1124,11 @@ describe("one group per verified address, across providers (DEC-239)", () => {
 		const v1 = await extension(ctx);
 		await signIn(v1, "github");
 		const seen2 = await groupWhere(v2, (g) => g.members.length === 2);
-		expect(seen2.members.map((m) => m.provider)).toEqual(["google", "github"]);
+		// Two sign-ins in one millisecond tie on `signedInAt` and are then in
+		// member id order (random): look them up by id.
+		const providers = new Map(seen2.members.map((m) => [m.id, m.provider]));
+		expect(providers.get(seen2.self)).toBe("google");
+		expect([...providers.values()].sort()).toEqual(["github", "google"]);
 		const seen1 = await groupWhere(v1, (g) => g.members.length === 2);
 		expect(seen1.members.every((m) => !("provider" in m))).toBe(true);
 		expect(seen1.provider).toBe("github");
@@ -1122,7 +1141,7 @@ describe("one group per verified address, across providers (DEC-239)", () => {
 
 	test("Google without email_verified is refused (no_verified_email)", async () => {
 		const ctx = start();
-		const tab = await extension(ctx);
+		const tab = await extension(ctx, { capabilities: ["signin.v2"] });
 		for (const google of [
 			{ sub: "g-alice", email: "alice@gmail.example", email_verified: false },
 			{ sub: "g-alice", email: "alice@gmail.example" },
@@ -1141,6 +1160,105 @@ describe("one group per verified address, across providers (DEC-239)", () => {
 			email_verified: "true",
 		};
 		await signIn(tab, "google");
+	});
+
+	test("no_verified_email goes only to signin.v2; a signin.v1 extension gets provider_error (its text: the provider refused, not 'Try again')", async () => {
+		const ctx = start();
+		fakes.google = {
+			sub: "g-alice",
+			email: "alice@gmail.example",
+			email_verified: false,
+		};
+		const v2 = await extension(ctx, {
+			capabilities: ["signin.v1", "signin.v2"],
+		});
+		const v1 = await extension(ctx);
+		expect(
+			(await throughProvider(await beginSignIn(v2, "google"))).answer.location,
+		).toBe(redirectError("no_verified_email"));
+		expect(
+			(await throughProvider(await beginSignIn(v1, "google"))).answer.location,
+		).toBe(redirectError("provider_error"));
+		// The operator's log says why, for both.
+		expect(ctx.logs.events("signin.failed").map((e) => e["reason"])).toEqual([
+			"no_verified_email",
+			"no_verified_email",
+		]);
+	});
+});
+
+describe("only the latest sign-in's choice can be picked", () => {
+	const twoAddresses = () => {
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: githubEmails(["alice@github.example", "alice@work.example"]),
+		};
+	};
+	const choose = async (tab: ScriptedTab) => {
+		tab.send({
+			type: "signin.complete",
+			code: await checkedCode(tab, "github"),
+		});
+		await tab.next("signin.choose");
+	};
+	const refused = async (tab: ScriptedTab) =>
+		((await tab.next("signin.failed")) as SignInFailedMessage).reason;
+
+	test("a new sign-in abandons the choice: a late pick is refused and the newer binding stays", async () => {
+		const ctx = start();
+		twoAddresses();
+		const tab = await extension(ctx, { capabilities: ["signin.v2"] });
+		await choose(tab);
+		const done = await signIn(tab, "google");
+		const group = testGroupKey(done.displayName);
+		tab.send({ type: "signin.pick", email: "alice@work.example" });
+		expect(await refused(tab)).toBe("code_refused");
+		expect(
+			(await ctx.store.getBinding?.(tab.addressId, Date.now()))?.group,
+		).toBe(group);
+	});
+
+	test("a sign-in that is only started abandons it too", async () => {
+		const ctx = start();
+		twoAddresses();
+		const tab = await extension(ctx, { capabilities: ["signin.v2"] });
+		await choose(tab);
+		await beginSignIn(tab, "google");
+		tab.send({ type: "signin.pick", email: "alice@work.example" });
+		expect(await refused(tab)).toBe("code_refused");
+		expect(await ctx.store.getBinding?.(tab.addressId, Date.now())).toBe(
+			undefined,
+		);
+	});
+
+	test("signing out abandons it: a late pick does not sign the browser in again", async () => {
+		const ctx = start();
+		twoAddresses();
+		const tab = await extension(ctx, { capabilities: ["signin.v2"] });
+		await choose(tab);
+		tab.send({ type: "signin.out" });
+		await tab.next("signin.ended");
+		tab.send({ type: "signin.pick", email: "alice@work.example" });
+		expect(await refused(tab)).toBe("code_refused");
+		expect(await ctx.store.getBinding?.(tab.addressId, Date.now())).toBe(
+			undefined,
+		);
+	});
+
+	test("a second completion code abandons the first one's choice", async () => {
+		const ctx = start();
+		twoAddresses();
+		const tab = await extension(ctx, { capabilities: ["signin.v2"] });
+		await choose(tab);
+		// A code that is refused still ends the earlier choice.
+		tab.send({ type: "signin.complete", code: "not-a-code" });
+		expect(await refused(tab)).toBe("code_refused");
+		tab.send({ type: "signin.pick", email: "alice@work.example" });
+		expect(await refused(tab)).toBe("code_refused");
+		expect(await ctx.store.getBinding?.(tab.addressId, Date.now())).toBe(
+			undefined,
+		);
 	});
 });
 
@@ -1559,10 +1677,11 @@ describe("the group", () => {
 			expect(text).not.toContain(t.addressId);
 			expect(text).not.toContain(t.addressId.slice(0, 8));
 		}
-		expect(seenByA.members.map((m) => m.label)).toEqual([
-			"Chrome on macOS",
-			"Firefox on Windows",
-		]);
+		// Two sign-ins in one millisecond tie on `signedInAt` and are then in
+		// member id order (random): look them up by id.
+		const labels = new Map(seenByA.members.map((m) => [m.id, m.label]));
+		expect(labels.get(seenByA.self)).toBe("Chrome on macOS");
+		expect(labels.get(seenByB.self)).toBe("Firefox on Windows");
 	});
 
 	test("any member renames any member; labels are cleaned", async () => {

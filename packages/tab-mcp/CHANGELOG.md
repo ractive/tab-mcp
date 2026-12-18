@@ -17,11 +17,16 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
   (DEC-239). Every browser signed in with the same verified address, with Google,
   Microsoft or GitHub, is in one group, and an AI app that signs in on the pairing page
   with that address is connected to it. A Microsoft personal and a work account with
-  the same address, two groups before, are now one. Only verified addresses count:
+  the same address, two groups before, are now one. Existing sign-ins keep working:
+  browsers signed in before stay in their account's group, with its AI apps, until the
+  next sign-in with that account (a browser's, or an AI app's on the pairing page)
+  moves the whole group into the address's group, member ids, labels and group grants
+  included. Only verified addresses count:
   Google's `email_verified`; a Microsoft personal account's sign-in name; a Microsoft
   work account's `email` only with `xms_edov` (the tenant verified the domain); GitHub's
   verified addresses from `GET /user/emails`. An account without one cannot sign in
-  (`signin_error=no_verified_email`, and on the pairing page a text that says so).
+  (`signin_error=no_verified_email` for a `signin.v2` extension, `provider_error` for
+  an older one, and on the pairing page a text that says so).
 - **Breaking:** `TAB_MCP_HASH_KEY` is required with `TAB_MCP_SIGN_IN_APPS`: at least 32
   random bytes, base64 or base64url. The relay does not start without it. A group is
   the HMAC-SHA256 of the normalised address (trimmed, lower case) with this key; the
@@ -32,9 +37,12 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
   `user:email` (was none). A Microsoft app registration for work accounts needs the
   optional ID token claims `email` and `xms_edov`, and `removeUnverifiedEmailClaim`
   ([configuration](https://github.com/ractive/tab-mcp/blob/main/docs/configuration.md)).
-- **Breaking:** the SQLite store is at schema 9, with a `hash_key` table. Opening an
-  older file ends every browser's sign-in and deletes every group grant (groups were
-  accounts); page grants stay. Relays from schema 6 on can still open the file.
+- The SQLite store is at schema 9: the bindings' `legacy` column (the bindings of
+  before get it, and keep working) and a `hash_key` table. No token or binding is
+  deleted. Relays from schema 6 on can still open the file; bindings a relay of schema 8
+  writes into it count as bindings of before.
+- GitHub sign-in reads `GET /user/emails` and `GET /user` (the numeric id, only to find
+  the account's sign-ins of before).
 - `signin.done.displayName` is the e-mail address the browser signed in with.
 
 ### Added
@@ -44,11 +52,13 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
   `signin.pick` names one of them (within 2 minutes); `group.members[].provider`; and
   `signin.ended` with the reason `rekeyed` when the relay's hash key changed. A
   `signin.v1` session gets the GitHub account's primary verified address and a
-  `session` without `member` after a new key, as before.
+  `session` without `member` after a new key, as before. A `signin.v2` session signed
+  in before groups were addresses gets `legacy: true` in `session.signIn` and `group`.
 - On the pairing page, a GitHub account with several verified addresses picks the one
   whose group the AI app connects to.
-- The token store's optional `checkHashKey` (with conformance tests), and the exports
-  `REKEYED_PREFIX` and `HashKeyCheck`.
+- The token store's optional `checkHashKey` and `mergeLegacyGroup`, and
+  `BindingRecord.legacy` (with conformance tests), and the exports `REKEYED_PREFIX`,
+  `HashKeyCheck` and `LegacyMerge`.
 
 ## [0.14.0][relay-0.14.0] - 2026-12-13
 

@@ -12,8 +12,12 @@ import { createHmac } from "node:crypto";
 /** The fewest bytes a hash key may have (`openssl rand -base64 32`). */
 export const MIN_HASH_KEY_BYTES = 32;
 
-/** The longest address accepted (RFC 5321's path limit). */
-const MAX_EMAIL = 254;
+/**
+ * The longest address accepted (RFC 5321's path limit), also in
+ * `signin.choose` and `signin.pick` (`protocol.ts` re-exports it; this
+ * module imports nothing of the relay's, so the config can use it).
+ */
+export const MAX_EMAIL = 254;
 
 /** Something before and after one `@`, no white space, no control characters. */
 const EMAIL = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;

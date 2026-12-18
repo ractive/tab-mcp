@@ -13,6 +13,7 @@ import {
 	type PairingKind,
 } from "./config.ts";
 import { MAX_JWT_BYTES } from "./jwt.ts";
+import { MAX_EMAIL } from "./signin/email.ts";
 
 export const SUBPROTOCOL = "tab-mcp.v1";
 
@@ -33,10 +34,13 @@ export const SIGN_IN_CAPABILITY = "signin.v1";
  */
 export const SIGN_IN_V2_CAPABILITY = "signin.v2";
 
-/** The longest e-mail address in `signin.choose` and `signin.pick`. */
-export const MAX_EMAIL = 254;
+/** The longest e-mail address in `signin.choose` and `signin.pick` (defined in `signin/email.ts`). */
+export { MAX_EMAIL };
 
-/** Most addresses in one `signin.choose` (GitHub's verified addresses, one page). */
+/**
+ * Most addresses in one `signin.choose`: the GitHub provider reads at most
+ * this many of the account's addresses (one page of `GET /user/emails`).
+ */
 export const MAX_CHOICES = 100;
 
 /** Most capabilities in one `hello`; each is 1-32 of `a-z`, `0-9`, `.`, `-`. */
@@ -120,6 +124,13 @@ export interface SessionMessage {
 		 * `unknown`, it is not signed in.
 		 */
 		unknown?: true;
+		/**
+		 * `signin.v2` only (DEC-239): this browser signed in before groups
+		 * were e-mail addresses, so its group is its account's (as `group`'s
+		 * `legacy`). It stays signed in; a sign-in again joins the group of
+		 * the account's e-mail address.
+		 */
+		legacy?: true;
 	};
 }
 /** The URL to open for a sign-in, in a normal tab; single use. */
@@ -232,6 +243,13 @@ export interface GroupMessage {
 	focus?: string;
 	/** The AI apps connected to the whole group (group grants), oldest first. */
 	grants: GrantInfo[];
+	/**
+	 * `signin.v2` only (DEC-239): the group is an account's group of before
+	 * groups were e-mail addresses. It works as before; the next sign-in
+	 * with that account, from any browser, moves it into the address's group
+	 * (the next `group` message has no `legacy`).
+	 */
+	legacy?: true;
 }
 export interface PingMessage {
 	type: "ping";

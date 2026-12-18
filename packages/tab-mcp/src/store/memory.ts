@@ -1,8 +1,10 @@
+import { groupAddress } from "../address.ts";
 import {
 	type BindingRecord,
 	type BindingSelector,
 	type GrantSummary,
 	type HashKeyCheck,
+	type LegacyMerge,
 	REKEYED_PREFIX,
 	type RevokeOptions,
 	type RevokeSelector,
@@ -266,6 +268,31 @@ export class MemoryTokenStore implements TokenStore {
 			if (r.group !== undefined) this.#records.delete(hash);
 		}
 		return "changed";
+	}
+
+	async mergeLegacyGroup(
+		from: string,
+		to: string,
+		maxMembers: number,
+		now: number,
+	): Promise<LegacyMerge | "full"> {
+		const live = [...this.#bindings.values()].filter((b) => b.expiresAt > now);
+		const moving = live.filter((b) => b.group === from && b.legacy === true);
+		const there = live.filter((b) => b.group === to).length;
+		if (moving.length > 0 && moving.length + there > maxMembers) return "full";
+		for (const b of moving) {
+			b.group = to;
+			delete b.legacy;
+		}
+		let tokens = 0;
+		for (const r of this.#records.values()) {
+			if (r.group === from) {
+				r.group = to;
+				r.addressId = groupAddress(to);
+				tokens++;
+			}
+		}
+		return { bindings: moving.map((b) => ({ ...b })), tokens };
 	}
 
 	async close(): Promise<void> {
