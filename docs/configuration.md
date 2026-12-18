@@ -382,8 +382,9 @@ TAB_MCP_ID_JAG_ISSUERS='[
 
 - **Who allows it.** Always a user: in the extension (Settings > Auto-connect) a
   signed-in browser adds the issuer URL its organisation's admin gives them, or allows an
-  issuer of `TAB_MCP_ID_JAG_ISSUERS`. The relay keeps the trust with the group (at most 8
-  per group). The relay grants a token only when the asserted address's group trusts the
+  issuer of `TAB_MCP_ID_JAG_ISSUERS`. The relay checks that the issuer publishes its
+  discovery document and keys before it keeps the trust with the group (at most 8 per
+  group). The relay grants a token only when the asserted address's group trusts the
   issuer, the settings still allow it, and a browser of the group signed in during the
   last 30 days.
 - **`TAB_MCP_ID_JAG_USER_ISSUERS`.** `pattern` is an `https:` URL in which `*` stands for
@@ -411,7 +412,9 @@ TAB_MCP_ID_JAG_ISSUERS='[
   `/token` answers it `unsupported_grant_type` as before. The metadata never names an
   issuer.
 - **Stopping it.** A member removes the trust in the extension ("Stop auto-connect"):
-  its tokens end at once. Signing out the group's last browser ends its trusts too.
+  its tokens end at once. Signing out the group's last browser ends its trusts too. The
+  AI app revoking its own token ends that connection's tokens; its next assertion
+  connects again.
   Removing an issuer from the settings refuses its next assertion; tokens already issued
   run out within `TAB_MCP_ACCESS_TOKEN_TTL_S`.
 - **Store.** A store of your own needs the trust methods ([token store](token-store.md)),

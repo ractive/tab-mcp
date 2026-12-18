@@ -136,6 +136,11 @@ export interface SignInHost {
 	 * setting is set; the store then has the trust methods (`hasTrusts`).
 	 */
 	readonly issuers?: IssuerSettings;
+	/**
+	 * Whether an issuer publishes keys now (the authorization server's
+	 * `checkIssuer`): `trust.add` stores only an issuer that does.
+	 */
+	checkIssuer?(issuer: string): Promise<"ok" | "not_found" | "unavailable">;
 }
 
 type TrustMethods = Required<
@@ -285,6 +290,12 @@ const TRUST_FAILURE_TEXT: Record<TrustFailure, string> = {
 	not_allowed:
 		"This relay does not accept auto-connect from that address. Copy the Issuer URL from your organisation's auto-connect setup (Claude: Organization settings > Connectors > the connector > Auto-connect).",
 	full: `This e-mail address already allows auto-connect from ${MAX_TRUSTS} organisations. Remove one first.`,
+	not_found:
+		"No issuer answers at that address: tab-mcp found no discovery document naming it (<issuer>/.well-known/openid-configuration) with its keys. Check the Issuer URL you copied from your organisation's auto-connect setup.",
+	unavailable:
+		"That issuer cannot be reached right now. Try again in a few minutes.",
+	rate_limited:
+		"Too many organisations were added in a short time. Try again in a minute.",
 	store_unavailable: "The relay cannot save this right now. Try again shortly.",
 };
 
@@ -361,6 +372,15 @@ export class BrowserSignIn {
 		capacity: 60,
 		refillPerSecond: 1,
 		onLimited: (key) => this.#limited("signin_views", key),
+	});
+
+	/**
+	 * Issuers a group may try to add (each one fetched): 10, then one a
+	 * minute (review of #279). A trust the group has costs nothing.
+	 */
+	readonly #trustAddsPerGroup = new RateLimiter({
+		capacity: 10,
+		refillPerSecond: 1 / 60,
 	});
 
 	constructor(host: SignInHost, testMode: SignInTestMode = {}) {
@@ -802,6 +822,18 @@ export class BrowserSignIn {
 			if (!(await this.#stillMember(session, member))) {
 				session.refused("unknown_id", "this browser is not signed in", about);
 				return;
+			}
+			// A new issuer must publish keys before it is stored: a wrong URL
+			// is told at once, and a made-up one never becomes a trust whose
+			// assertions make the relay fetch (review of #279).
+			if ((await store.getTrust(member.group, issuer)) === undefined) {
+				const trusts = await store.listTrusts(member.group);
+				if (trusts.length >= MAX_TRUSTS) return fail("full");
+				if (!this.#trustAddsPerGroup.take(member.group)) {
+					return fail("rate_limited");
+				}
+				const check = (await this.#host.checkIssuer?.(issuer)) ?? "ok";
+				if (check !== "ok") return fail(check);
 			}
 			result = await store.putTrust(
 				{
@@ -2028,6 +2060,7 @@ export class BrowserSignIn {
 	sweep(now: number): void {
 		this.#sweep(now);
 		this.#focusPerSession.sweep(now);
+		this.#trustAddsPerGroup.sweep(now);
 		for (const [group, set] of [...this.#online]) {
 			let changed = false;
 			for (const s of [...set]) {

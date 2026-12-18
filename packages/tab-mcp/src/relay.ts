@@ -659,7 +659,12 @@ function startRelay(
 					}
 					grantRemoved(groupAddress(group), grantId, reason);
 				},
-				...(issuers === undefined ? {} : { issuers }),
+				...(issuers === undefined
+					? {}
+					: {
+							issuers,
+							checkIssuer: (issuer: string) => auth.checkIssuer(issuer),
+						}),
 			},
 			{
 				...(hooks?.signInEndpoints === undefined

@@ -58,6 +58,12 @@ const VENDOR_ISSUERS: readonly RegExp[] = [
 	new RegExp(`^https://auth\\.openai\\.com/issuers/${SEGMENT}$`),
 ];
 
+/** The hosts of the AI vendors' issuers: every organisation's issuer of one vendor is on one. */
+export const VENDOR_ISSUER_HOSTS: ReadonlySet<string> = new Set([
+	"identity.anthropic.com",
+	"auth.openai.com",
+]);
+
 export function isVendorIssuer(issuer: string): boolean {
 	return VENDOR_ISSUERS.some((re) => re.test(issuer));
 }

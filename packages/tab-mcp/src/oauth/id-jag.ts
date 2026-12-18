@@ -14,7 +14,7 @@
 
 import { JwksCache, type KeySource } from "../jwt.ts";
 import { hashToken } from "../tokens.ts";
-import { limitKey } from "./cimd.ts";
+import { ClientMetadataError } from "./cimd.ts";
 import { DomainCache } from "./domain-cache.ts";
 
 /** The grant type (RFC 7523 §2.1). */
@@ -35,7 +35,9 @@ export const FRESH_SIGN_IN_MS: number = 30 * 86_400_000;
 export const MAX_TRUSTS = 8;
 const MAX_JTI = 256;
 const MAX_ISSUERS = 1000;
-const MAX_ISSUERS_PER_DOMAIN = 100;
+/** The first wait after an issuer's fetch failed; it doubles up to `MAX_BACKOFF_MS`. */
+const BACKOFF_MS = 30_000;
+const MAX_BACKOFF_MS = 15 * 60_000;
 
 /** Why an assertion was refused: the reason for the log, the answer for the client. */
 export class IdJagRefusal extends Error {
@@ -62,7 +64,7 @@ export class IdJagRefusal extends Error {
  * tell anyone whether a group trusts an issuer.
  */
 export const NOT_ACCEPTED_TEXT =
-	"tab-mcp does not accept this identity assertion: its issuer is not one this relay accepts for the asserted e-mail address, or its signature does not verify with the issuer's published keys. A tab-mcp user allows auto-connect from their organisation in the tab-mcp browser extension (Settings > Auto-connect), signed in with the e-mail address of their account.";
+	"tab-mcp does not accept this identity assertion: its issuer is not one this relay accepts for the asserted e-mail address, or its signature does not verify with the issuer's published keys (or they could not be loaded right now). A tab-mcp user allows auto-connect from their organisation in the tab-mcp browser extension (Settings > Auto-connect), signed in with the e-mail address of their account.";
 
 /** `access_denied`: a valid assertion for an address with no place here (draft §4.4.3). */
 export const NO_GROUP_TEXT =
@@ -84,39 +86,102 @@ export interface UntrustedIdJag {
  * `/.well-known/oauth-authorization-server<path>`) must name the issuer
  * exactly and an https `jwks_uri`, read again with every fetch of the keys;
  * the keys as `JwksCache` keeps them (10 minutes, an unknown `kid` looked
- * for again, the last good keys for an hour after a failure). At most 1000
- * issuers, 100 per domain.
+ * for again, the last good keys for an hour after a failure).
+ *
+ * Every Claude organisation's issuer is on one host, so nothing here is
+ * per host or domain (review of #279): at most 1000 issuers, each its own
+ * slot, least recently used first out; fetches are charged to the issuer
+ * (`load` gets it). An issuer whose documents fail waits before the next
+ * try, 30 s doubling to 15 minutes, and one that fails `check` (at
+ * `trust.add`) leaves no key set behind, so made-up issuers cannot push
+ * out real ones. A refusal by the fetch's rate limits is no failure of the
+ * issuer: it neither starts a wait nor tries the second discovery address.
  */
 export class IssuerKeySets {
-	readonly #sets = new DomainCache<JwksCache>(
-		MAX_ISSUERS,
-		MAX_ISSUERS_PER_DOMAIN,
-	);
-	readonly #load: (url: string) => Promise<unknown>;
+	readonly #sets = new DomainCache<JwksCache>(MAX_ISSUERS, 1);
+	/** Issuers whose last fetch failed, oldest first: the wait and its error. */
+	readonly #failing = new Map<
+		string,
+		{ count: number; until: number; error: unknown }
+	>();
+	readonly #load: (url: string, issuer: string) => Promise<unknown>;
 	readonly #now: () => number;
 
 	constructor(
-		load: (url: string) => Promise<unknown>,
+		load: (url: string, issuer: string) => Promise<unknown>,
 		now: () => number = Date.now,
 	) {
 		this.#load = load;
 		this.#now = now;
 	}
 
+	/** How many issuers have a key set (for tests). */
+	get size(): number {
+		return this.#sets.size;
+	}
+
 	for(issuer: string): KeySource {
 		const known = this.#sets.get(issuer);
 		if (known !== undefined) return known;
-		const set = new JwksCache(() => this.#jwksUri(issuer), {
-			load: this.#load,
-			now: this.#now,
-		});
-		this.#sets.set(
-			issuer,
-			limitKey(new URL(issuer).hostname),
-			set,
-			this.#now(),
+		const set = new JwksCache(
+			() => this.#guarded(issuer, () => this.#jwksUri(issuer)),
+			{
+				load: async (url) => {
+					const doc = await this.#guarded(issuer, () =>
+						this.#load(url, issuer),
+					);
+					this.#failing.delete(issuer);
+					return doc;
+				},
+				now: this.#now,
+			},
 		);
+		this.#sets.set(issuer, issuer, set, this.#now());
 		return set;
+	}
+
+	/**
+	 * Whether the issuer publishes keys now (`trust.add` asks before it
+	 * stores a trust): `"ok"`, `"not_found"` (no discovery document that
+	 * names it, or no keys: a wrong URL) or `"unavailable"` (not reachable
+	 * now, or the fetch limits refused). An issuer that fails keeps no key
+	 * set; its wait stays.
+	 */
+	async check(issuer: string): Promise<"ok" | IssuerProblem> {
+		try {
+			const keys = await this.for(issuer).keys(undefined);
+			if (keys.length > 0) return "ok";
+			this.#sets.delete(issuer);
+			return "not_found";
+		} catch (error) {
+			this.#sets.delete(issuer);
+			return issuerProblem(error);
+		}
+	}
+
+	/** Run a fetch of the issuer's unless it is waiting after a failure; a failure starts or doubles the wait. */
+	async #guarded<T>(issuer: string, fetch: () => Promise<T>): Promise<T> {
+		const now = this.#now();
+		const failed = this.#failing.get(issuer);
+		if (failed !== undefined && now < failed.until) throw failed.error;
+		try {
+			return await fetch();
+		} catch (error) {
+			if (!isRateLimited(error)) {
+				const count = (failed?.count ?? 0) + 1;
+				const wait = Math.min(
+					BACKOFF_MS * 2 ** Math.min(count - 1, 10),
+					MAX_BACKOFF_MS,
+				);
+				this.#failing.delete(issuer);
+				this.#failing.set(issuer, { count, until: now + wait, error });
+				if (this.#failing.size > MAX_ISSUERS) {
+					const oldest = this.#failing.keys().next().value;
+					if (oldest !== undefined) this.#failing.delete(oldest);
+				}
+			}
+			throw error;
+		}
 	}
 
 	async #jwksUri(issuer: string): Promise<string> {
@@ -130,9 +195,14 @@ export class IssuerKeySets {
 		for (const candidate of candidates) {
 			let doc: unknown;
 			try {
-				doc = await this.#load(candidate);
+				doc = await this.#load(candidate, issuer);
 			} catch (error) {
-				last = error;
+				// Refused by the limits: the second address would be too.
+				if (isRateLimited(error)) throw error;
+				// One address down outweighs another's 404: try again later.
+				if (last === undefined || issuerProblem(error) === "unavailable") {
+					last = error;
+				}
 				continue;
 			}
 			const d = (doc ?? {}) as Record<string, unknown>;
@@ -149,6 +219,33 @@ export class IssuerKeySets {
 		}
 		throw last instanceof Error ? last : new Error("no discovery document");
 	}
+}
+
+/** Why an issuer's keys cannot be had. */
+export type IssuerProblem = "not_found" | "unavailable";
+
+function isRateLimited(error: unknown): boolean {
+	return (
+		error instanceof ClientMetadataError &&
+		(error.reason === "rate_limited" || error.reason === "requester_limited")
+	);
+}
+
+/**
+ * A fetch that failed for now (the limits, a timeout, the network, a 5xx
+ * or 429) is `"unavailable"`; anything else (404, not JSON, another
+ * issuer, no `jwks_uri`, no keys, an address the relay does not fetch) is
+ * `"not_found"`: the URL is wrong.
+ */
+export function issuerProblem(error: unknown): IssuerProblem {
+	if (!(error instanceof ClientMetadataError)) return "not_found";
+	if (isRateLimited(error)) return "unavailable";
+	const d = error.detail;
+	return d.startsWith("fetch_failed:") ||
+		d.startsWith("status_5") ||
+		d === "status_429"
+		? "unavailable"
+		: "not_found";
 }
 
 /** The issuer and address of an assertion, read without trusting it. */
@@ -344,13 +441,30 @@ export function resourceApp(
 	return [...apps.values()][0] as string;
 }
 
-/** The id of an auto-connect grant: one per trust (its seed) and client. */
+/**
+ * Grant ids one trust and client may take in turn: a client's `/revoke`
+ * leaves the grant id revoked (a tombstone, for the grant's lifetime), and
+ * the next assertion takes the next id, so revoking ends the tokens but not
+ * auto-connect (review of #279). Past these, auto-connect from that client
+ * needs the trust added anew (a new seed).
+ */
+export const MAX_GRANT_GENERATIONS = 32;
+
+/**
+ * The id of an auto-connect grant: one per trust (its seed), client and
+ * generation (0 until the client revokes it).
+ */
 export function autoConnectGrantId(
 	grantSeed: string,
 	clientId: string,
+	generation = 0,
 ): string {
-	return `g_${hashToken(JSON.stringify(["id-jag grant", grantSeed, clientId])).slice(0, 16)}`;
+	return `g_${hashToken(JSON.stringify(["id-jag grant", grantSeed, clientId, generation])).slice(0, 16)}`;
 }
+
+/** The client revoked its grant of this trust too often (`MAX_GRANT_GENERATIONS`). */
+export const REVOKED_TOO_OFTEN_TEXT =
+	"This AI app ended its auto-connect connection to these browsers too often recently, so tab-mcp does not connect it again on its own. A user of the browsers can stop and allow auto-connect from this organisation again in the tab-mcp browser extension (Settings > Auto-connect).";
 
 /** A short, stable mark of an issuer for the log: never the URL's path. */
 export function issuerMark(issuer: string): {

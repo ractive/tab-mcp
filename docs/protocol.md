@@ -458,8 +458,8 @@ types, and its `session` and `group` messages have none of the fields below.
 |---|---|---|---|
 | `session` | R→T | `signIn.autoConnect?: {operator: [{issuer, name}], user: [{name, example}]}` | What this relay accepts: its operator's issuers (offered with "Allow"), and the kinds of issuer a user may add, with an example URL (`https://identity.anthropic.com/issuers/…`). Absent: no auto-connect on this relay. |
 | `group` | R→T | `autoConnect?: {fresh, trusts: [{issuer, name, addedAt, addedBy}], maxTrusts}`, `grants[].autoConnect?: {issuer, name}` | The group's trusts, oldest first (`addedAt` ISO time, `addedBy` the member id that added it), at most `maxTrusts` (8). `fresh`: a member signed in during the last 30 days; without it no assertion is accepted and the extension asks to sign in again. A grant made through a trust names it in `autoConnect`. |
-| `trust.add` | T→R | `issuer` | Allow auto-connect from this issuer (1-2048 characters): it must be an operator issuer or match a user pattern. Answered by `group` to every member, or `trust.failed`. Adding one that is there changes nothing. |
-| `trust.failed` | R→T | `issuer`, `reason`, `message` | `reason`: `not_allowed` (the relay does not accept that issuer), `full` (8 trusts), `store_unavailable`. `message` is a fixed text per reason. |
+| `trust.add` | T→R | `issuer` | Allow auto-connect from this issuer (1-2048 characters): it must be an operator issuer or match a user pattern, and publish its keys now: before it stores a new trust the relay reads the issuer's discovery document (naming the same issuer) and key set. Answered by `group` to every member, or `trust.failed`. Adding one that is there changes nothing and fetches nothing. A group may try 10 new issuers at once, then one a minute. |
+| `trust.failed` | R→T | `issuer`, `reason`, `message` | `reason`: `not_allowed` (the relay does not accept that issuer), `not_found` (no issuer answers at that URL: no discovery document naming it, or no keys; a wrong or mistyped URL), `unavailable` (the issuer cannot be reached now, or the relay's fetch limits refused: try again later), `rate_limited` (the group tried too many new issuers: 10, then one a minute), `full` (8 trusts), `store_unavailable`. `message` is a fixed text per reason. |
 | `trust.remove` | T→R | `issuer` | Stop auto-connect from this issuer: the trust ends, and its grants are revoked as by `group.grant.revoke` (tokens end at once, calls in flight `-31009`). Answered by `group`. A trust the group does not have: `error` `unknown_id` with `for` and `issuer`. |
 
 `group.grant.revoke` of a grant with `autoConnect` removes its trust too (the panel's
@@ -482,7 +482,12 @@ a `resource` parameter the claim does not name is `invalid_target`), `scope` (`t
 Then the group: it trusts the issuer, a member signed in during the last 30 days, and an
 operator issuer's `domains` hold, else `access_denied`. The answer is
 `{access_token, token_type: "Bearer", expires_in, scope: "tools"}`, without a refresh
-token; every token for one trust and client joins one grant. The metadata lists the grant
+token; every token for one trust and client joins one grant. The client's `/revoke` of
+such a token ends that grant's tokens, not auto-connect: the next assertion gets a token
+of a new grant (the members' control is the trust). For a user's issuer every failure
+before the signature verified, keys that cannot be loaded included, gets the one
+`invalid_grant` answer of an issuer the address's group does not trust; an operator's
+issuer whose keys cannot be loaded is `temporarily_unavailable` (503). The metadata lists the grant
 in `grant_types_supported` and `authorization_grant_profiles_supported:
 ["urn:ietf:params:oauth:grant-profile:id-jag"]`; a relay without the settings answers
 the grant `unsupported_grant_type`, byte for byte as before.

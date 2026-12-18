@@ -1367,16 +1367,29 @@ Whoever controls someone's mailbox has won anyway (A16); what this adds:
 - **Fetches.** The relay fetches an issuer's documents only after `iss` matched an
   operator issuer, or a user pattern whose asserted address's group trusts it, exactly,
   with the rules of client metadata fetches (A3), so an arbitrary assertion makes it fetch
-  nothing.
-- **What answers tell.** An issuer the relay does not accept for the asserted address
-  and a bad signature get the same `invalid_grant` text, and `access_denied` has one text,
-  given only for a valid assertion of a trusted issuer. The time of the answer can tell
-  an authenticated client whether the asserted address's group trusts an issuer (only
-  then are keys fetched, once per 10 minutes); it names no address the client did not
-  already have. Logs name the issuer's host and a hash, never the address.
+  nothing. A trust is stored only for an issuer that publishes a discovery document and
+  keys when it is added, and a group may try 10 new issuers, then one a minute, so a
+  signed-in attacker cannot make trusts of made-up issuers. Cache slots (1000) and fetch
+  limits are per issuer, since every Claude organisation's issuer is on one host; the AI
+  vendors' issuer hosts get a host limit for many organisations. An issuer whose fetch
+  fails waits 30 seconds, doubling to 15 minutes, and one that fails when added keeps no
+  cache slot, so made-up or broken issuers neither use up the others' fetches nor push
+  their keys out of the cache. What remains: a party with many signed-in addresses that
+  adds many real issuers (each needs a real organisation) can use the vendor host's
+  share; the keys already cached keep working meanwhile.
+- **What answers tell.** For a user's issuer, every failure before the signature
+  verified (the group does not trust the issuer, an unknown key, keys that cannot be
+  loaded) gets the same status and body, `invalid_grant` with one text, and counts
+  against the network's assertion failures; the cause is only logged. `access_denied` has
+  one text, given only for a valid assertion of a trusted issuer. The time of the answer
+  can still tell an authenticated client whether the asserted address's group trusts an
+  issuer (only then are keys looked up, and fetched at most once per 10 minutes); it
+  names no address the client did not already have. Logs name the issuer's host and a
+  hash, never the address.
 - **Stopping.** Removing the trust (or "Stop auto-connect" on its grant) revokes its
   tokens at once, calls in flight included (`-31009`); signing out the last browser ends
-  the group's trusts.
+  the group's trusts. The AI app's own `/revoke` ends its current tokens only: its next
+  assertion connects it again, since the trust is the members' decision.
 
 ## Safe defaults
 

@@ -645,11 +645,15 @@ accepts identity assertions (MCP's Enterprise-Managed Authorization,
 [configuration](configuration.md#auto-connect)). What to know when running it:
 
 - The relay fetches an issuer's discovery document and keys (`https:` only, with the
-  rules of client metadata fetches: no private addresses, 5 seconds, 64 KiB) only after
-  the issuer matched a trust or an operator issuer exactly, and caches them for 10
-  minutes (an unknown key id fetches again, at most every 5 seconds; the last good keys
-  serve for an hour while the issuer is down). An issuer that cannot be reached is
-  `temporarily_unavailable` (503) at `/token`, logged as `oauth.id_jag_keys_unavailable`.
+  rules of client metadata fetches: no private addresses, 5 seconds, 64 KiB) when a
+  member adds it (a trust is stored only if they load) and after an assertion's issuer
+  matched a trust or an operator issuer exactly, and caches them for 10 minutes (an
+  unknown key id fetches again, at most every 5 seconds; the last good keys serve for an
+  hour while the issuer is down). Cache slots (1000) and fetch limits are per issuer;
+  an issuer whose fetch failed waits 30 seconds, doubling to 15 minutes. When the keys
+  cannot be loaded, `/token` answers an operator's issuer `temporarily_unavailable`
+  (503) and a user's issuer as an untrusted one (`invalid_grant`); both are logged as
+  `oauth.id_jag_keys_unavailable`.
 - Logs: `oauth.id_jag_granted` and `oauth.id_jag_refused` (with `reason`), each with the
   issuer's host, a short hash of the issuer and the client's host; never the address,
   the subject or a token. `autoconnect.trust_added` and `autoconnect.trust_removed`

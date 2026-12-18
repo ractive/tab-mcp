@@ -66,6 +66,9 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 - For `signin.v2` sessions: `session.signIn.autoConnect`, `group.autoConnect`,
   `group.grants[].autoConnect`, and the messages `trust.add`, `trust.remove` and
   `trust.failed`. Removing a trust, or revoking its grant, ends its tokens at once.
+  `trust.add` stores a new issuer only once its discovery document and keys load
+  (`trust.failed` `not_found`, `unavailable`, `rate_limited`). An AI app's `/revoke`
+  ends its tokens, not auto-connect.
 - The token store's optional trust methods `putTrust`, `getTrust`, `listTrusts` and
   `deleteTrust` (all or none, with conformance tests), the type `TrustRecord`, and
   `TokenRecord.issuer`. The

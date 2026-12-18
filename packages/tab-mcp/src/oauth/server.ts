@@ -69,13 +69,16 @@ import {
 	ID_JAG_PROFILE,
 	IdJagRefusal,
 	IssuerKeySets,
+	type IssuerProblem,
 	idJagNonceKey,
 	issuerMark,
 	JWT_BEARER_GRANT,
 	KEYS_UNAVAILABLE_TEXT,
+	MAX_GRANT_GENERATIONS,
 	NO_GROUP_TEXT,
 	NOT_ACCEPTED_TEXT,
 	normaliseResource,
+	REVOKED_TOO_OFTEN_TEXT,
 	resourceApp,
 	untrusted,
 } from "./id-jag.ts";
@@ -165,6 +168,8 @@ export interface AuthorizationTestMode {
 	 * public-looking name on loopback).
 	 */
 	cimdLookup?: (hostname: string) => Promise<string[]>;
+	/** Hosts that get the AI vendors' issuer share (a test issuer server's). */
+	cimdIssuerHosts?: readonly string[];
 	authCodeTtlMs?: number;
 	/** A smaller cap on open authorization requests on the instance. */
 	maxPending?: number;
@@ -468,6 +473,9 @@ export class AuthorizationServer {
 			...(testMode?.cimdLookup === undefined
 				? {}
 				: { lookup: testMode.cimdLookup }),
+			...(testMode?.cimdIssuerHosts === undefined
+				? {}
+				: { issuerHosts: new Set(testMode.cimdIssuerHosts) }),
 		});
 		const cimd = this.#cimd;
 		this.#clientKeys = new ClientKeySets(
@@ -475,7 +483,7 @@ export class AuthorizationServer {
 			testMode?.clientKeysNow,
 		);
 		this.#issuerKeys = new IssuerKeySets(
-			(url) => cimd.fetchIssuerDocument(url),
+			(url, issuer) => cimd.fetchIssuerDocument(url, issuer),
 			testMode?.issuerKeysNow,
 		);
 	}
@@ -1914,6 +1922,13 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 					...issuerMark(iss),
 					...errorFields(error.cause),
 				});
+				// A user's issuer got here only because the address's group
+				// trusts it: any answer but the untrusted one would tell that
+				// (review of #279). The same text and status, and the
+				// network is charged as for any refused assertion.
+				if (policy.kind === "user") {
+					throw new IdJagRefusal("keys_unavailable", NOT_ACCEPTED_TEXT);
+				}
 				throw new IdJagRefusal(
 					"keys_unavailable",
 					KEYS_UNAVAILABLE_TEXT,
@@ -2001,34 +2016,46 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 		if (!bindings.some((b) => b.createdAt >= now - FRESH_SIGN_IN_MS)) {
 			throw denied(bindings.length === 0 ? "no_member" : "not_fresh");
 		}
-		// One grant per trust and client: every token joins it.
-		const grantId = autoConnectGrantId(trust.grantSeed, client.clientId);
+		// One grant per trust and client: every token joins it. A grant id
+		// the client revoked stays refused (its tombstone): the next one is
+		// taken, so a client's /revoke ends its tokens, not auto-connect.
 		const address = groupAddress(group);
-		const existing = (await store.listGrants(address, now)).find(
-			(g) => g.grantId === grantId,
-		);
-		const createdAt = existing?.createdAt ?? now;
+		const grants = await store.listGrants(address, now);
 		const config = this.#host.config;
 		const accessToken = newToken("access");
 		const expiresAt = now + config.accessTokenTtlMs;
 		const clientName = client.name ?? hostOf(client.clientId);
-		const stored = await store.put({
-			hash: hashToken(accessToken),
-			kind: "access",
-			grantId,
-			addressId: address,
-			app,
-			clientId: client.clientId,
-			clientName,
-			scopes: [SCOPE],
-			grantCreatedAt: createdAt,
-			issuedAt: now,
-			expiresAt,
-			clientAuth: "private_key_jwt",
-			group,
-			issuer: iss,
-		});
-		if (!stored) throw denied("revoked");
+		let grantId = "";
+		let existing: (typeof grants)[number] | undefined;
+		let stored = false;
+		for (let n = 0; n < MAX_GRANT_GENERATIONS && !stored; n++) {
+			grantId = autoConnectGrantId(trust.grantSeed, client.clientId, n);
+			existing = grants.find((g) => g.grantId === grantId);
+			stored = await store.put({
+				hash: hashToken(accessToken),
+				kind: "access",
+				grantId,
+				addressId: address,
+				app,
+				clientId: client.clientId,
+				clientName,
+				scopes: [SCOPE],
+				grantCreatedAt: existing?.createdAt ?? now,
+				issuedAt: now,
+				expiresAt,
+				clientAuth: "private_key_jwt",
+				group,
+				issuer: iss,
+			});
+		}
+		if (!stored) {
+			throw new IdJagRefusal(
+				"revoked_too_often",
+				REVOKED_TOO_OFTEN_TEXT,
+				"access_denied",
+			);
+		}
+		const createdAt = existing?.createdAt ?? now;
 		// The trust removed while this ran: its removal may have listed the
 		// grants before this token was stored, so the token goes here.
 		const still = await store.getTrust(group, iss);
@@ -2059,6 +2086,15 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 			expires_in: Math.floor(config.accessTokenTtlMs / 1000),
 			scope: SCOPE,
 		};
+	}
+
+	/**
+	 * Whether an issuer publishes keys now (`trust.add` asks before it stores
+	 * a trust, review of #279): fetched under the issuer's own limits, and
+	 * cached for its assertions.
+	 */
+	checkIssuer(issuer: string): Promise<"ok" | IssuerProblem> {
+		return this.#issuerKeys.check(issuer);
 	}
 
 	/**

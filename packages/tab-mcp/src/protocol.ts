@@ -285,10 +285,19 @@ export interface GroupMessage {
 	autoConnect?: GroupAutoConnect;
 }
 /** Why `trust.add` was refused (iteration 55). */
-export type TrustFailure = "not_allowed" | "full" | "store_unavailable";
+export type TrustFailure =
+	| "not_allowed"
+	| "not_found"
+	| "unavailable"
+	| "rate_limited"
+	| "full"
+	| "store_unavailable";
 /**
  * `trust.add` was refused: the issuer is not one this relay accepts
- * (`not_allowed`), the group has its 8 trusts (`full`), or the store failed.
+ * (`not_allowed`), no issuer answers at that URL (`not_found`: no discovery
+ * document naming it, or no keys), it cannot be reached now
+ * (`unavailable`), the group added too many at once (`rate_limited`), the
+ * group has its 8 trusts (`full`), or the store failed.
  */
 export interface TrustFailedMessage {
 	type: "trust.failed";

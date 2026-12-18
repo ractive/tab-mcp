@@ -677,6 +677,23 @@ PR 3 as built (where it differs from the design above):
 - `putTrust` also answers `"exists"` (the seed stays). A group's trusts end when its last
   binding ends (sign-out, removal), at once, besides `deleteExpired`.
 - SQLite schema 10 (PR 1 took 9).
+- Review of #279:
+  - For a user's issuer every failure before the signature verified, keys that cannot be
+    loaded or an unknown `kid` in the refetch wait included, answers as an untrusted
+    issuer (400 `invalid_grant`, the same text) and is charged to the network's
+    assertion failures; the cause is logged. An operator's issuer keeps the 503.
+  - Issuers' key cache and fetch limits are per issuer (1000 slots; 6 fetches, then one
+    per 5 s, per issuer), with a host share for the AI vendors' issuer hosts (200, 10/s);
+    other hosts keep the CIMD fetch's. A failed issuer waits 30 s, doubling to 15 min; a
+    refusal by the limits is no failure and does not try the second discovery address.
+  - `trust.add` reads the issuer's discovery document and keys before it stores a new
+    trust (they are then cached): `trust.failed` gains `not_found`, `unavailable` and
+    `rate_limited` (10 new issuers per group, then one a minute). An issuer that fails
+    keeps no cache slot.
+  - A client's `/revoke` of an auto-connect token tombstones that grant id; the next
+    assertion takes the next of 32 grant ids of the trust and client, so the revocation
+    ends the tokens, not auto-connect. Past 32 within the tombstones' 90 days:
+    `access_denied` with its own text (stop and allow auto-connect again).
 
 ### PR 4: extension, auto-connect
 

@@ -17,7 +17,11 @@ import {
 } from "bun:test";
 import { groupAddress } from "../src/address.ts";
 import { CLIENT_ASSERTION_TYPE } from "../src/oauth/client-auth.ts";
-import { JWT_BEARER_GRANT, NO_GROUP_TEXT } from "../src/oauth/id-jag.ts";
+import {
+	JWT_BEARER_GRANT,
+	NO_GROUP_TEXT,
+	NOT_ACCEPTED_TEXT,
+} from "../src/oauth/id-jag.ts";
 import type {
 	GroupMessage,
 	HttpRequestMessage,
@@ -72,6 +76,11 @@ let acme: string;
 let broken: string;
 let liar: string;
 let rfc8414: string;
+/** An issuer whose documents answer 503 while `flakyDown`. */
+let flaky: string;
+let flakyDown = false;
+/** Added to the issuer key cache's clock: past the keys' lifetime and grace. */
+let keysOffset = 0;
 const open: ScriptedTab[] = [];
 let current: Ctx | undefined;
 
@@ -142,6 +151,18 @@ beforeAll(async () => {
 		issuer: `${cimd.origin}/issuers/org1`,
 		jwks_uri: `${cimd.origin}/issuer-keys.json`,
 	});
+	for (let i = 0; i < 8; i++) issuer(`/issuers/o${i}`);
+	flaky = `${cimd.origin}/issuers/flaky`;
+	cimd.serve("/issuers/flaky/.well-known/openid-configuration", () =>
+		flakyDown
+			? new Response("down", { status: 503 })
+			: Response.json({ issuer: flaky, jwks_uri: `${flaky}/keys.json` }),
+	);
+	cimd.serve("/issuers/flaky/keys.json", () =>
+		flakyDown
+			? new Response("down", { status: 503 })
+			: Response.json({ keys: [es.publicJwk, rs.publicJwk] }),
+	);
 });
 afterAll(async () => {
 	await fakes.stop();
@@ -152,6 +173,8 @@ afterEach(async () => {
 	await current?.relay.stop();
 	current = undefined;
 	Object.assign(fakes, defaultAccounts());
+	flakyDown = false;
+	keysOffset = 0;
 });
 
 interface Ctx {
@@ -191,7 +214,12 @@ function start(options: CreateRelayOptions = {}, user = true): Ctx {
 				: {}),
 			...options,
 		},
-		{ signInEndpoints: fakes.endpoints, cimdUrls: testUrls(cimd.ca) },
+		{
+			signInEndpoints: fakes.endpoints,
+			cimdUrls: testUrls(cimd.ca),
+			issuerKeysNow: () => Date.now() + keysOffset,
+			cimdIssuerHosts: [new URL(cimd.origin).host],
+		},
 	);
 	current = {
 		relay,
@@ -775,19 +803,155 @@ describe("refusals", () => {
 		expect((await exchange(ctx, await idJag(ctx))).status).toBe(200);
 	});
 
-	test("the issuer's keys cannot be loaded, or its discovery document names another issuer: 503", async () => {
+	test("the keys of a trusted issuer cannot be loaded any more: a user's issuer answers as an untrusted one; an operator's 503", async () => {
+		const ctx = start({
+			idJagIssuers: [
+				{ issuer: flaky, name: "Flaky", domains: ["gmail.example"] },
+			],
+		});
+		const m = await member(ctx);
+		await trust(m, org1);
+		await trust(m, flaky);
+		expect((await exchange(ctx, await idJag(ctx, { iss: flaky }))).status).toBe(
+			200,
+		);
+		// Two hours on: past the keys' lifetime and grace; the issuer is down.
+		flakyDown = true;
+		keysOffset = 2 * 3_600_000;
+		const r = await refused(ctx, await idJag(ctx, { iss: flaky }));
+		expect(r).toMatchObject({ status: 503, error: "temporarily_unavailable" });
+		expect(reasons(ctx)).toEqual(["keys_unavailable"]);
+		expect(ctx.logs.events("oauth.id_jag_keys_unavailable")).toHaveLength(1);
+	});
+});
+
+describe("what a refusal tells (review of #279)", () => {
+	test("an unknown key id, twice, of a trusted issuer is answered as for an untrusted one, and both are charged to the network", async () => {
+		const ctx = start();
+		await trust(await member(ctx), org1);
+		const stranger = await signingKey("ES256", "unknown");
+		const answers: { status: number; body: Json }[] = [];
+		for (const email of [
+			ALICE,
+			"bob@gmail.example",
+			ALICE,
+			"bob@gmail.example",
+		]) {
+			answers.push(
+				await exchange(ctx, await idJag(ctx, { email }, {}, stranger)),
+			);
+		}
+		for (const a of answers) expect(a).toEqual(answers[1] as never);
+		expect(answers[0]).toMatchObject({
+			status: 400,
+			body: { error: "invalid_grant", error_description: NOT_ACCEPTED_TEXT },
+		});
+		// The causes are in the log only.
+		expect(reasons(ctx)).toEqual([
+			"keys_unavailable",
+			"issuer_not_trusted",
+			"keys_unavailable",
+			"issuer_not_trusted",
+		]);
+		// Charged: 30 failures per network, then 429 before any check.
+		for (let i = 0; i < 26; i++) {
+			await exchange(ctx, await idJag(ctx, {}, {}, stranger));
+		}
+		expect((await exchange(ctx, await idJag(ctx))).status).toBe(429);
+	});
+});
+
+describe("issuers' keys (review of #279)", () => {
+	test("trust.add fetches the issuer's discovery document and keys first: a wrong URL is not_found, one that is down unavailable; the keys stay cached for its assertions", async () => {
 		const ctx = start();
 		const m = await member(ctx);
-		await trust(m, broken);
-		await trust(m, liar);
-		for (const iss of [broken, liar]) {
-			const r = await refused(ctx, await idJag(ctx, { iss }));
-			expect(r).toMatchObject({
-				status: 503,
-				error: "temporarily_unavailable",
+		const cases: [string, string][] = [
+			[`${cimd.origin}/issuers/missing`, "not_found"],
+			[liar, "not_found"],
+			[broken, "unavailable"],
+		];
+		for (const [iss, reason] of cases) {
+			m.tab.send({ type: "trust.add", issuer: iss });
+			expect(await m.tab.next("trust.failed")).toMatchObject({
+				issuer: iss,
+				reason,
 			});
 		}
-		expect(reasons(ctx)).toEqual(["keys_unavailable", "keys_unavailable"]);
+		expect(await ctx.store.listTrusts?.(testGroupKey(ALICE))).toEqual([]);
+		const hits = () =>
+			cimd.hits.get("/issuers/flaky/.well-known/openid-configuration") ?? 0;
+		const before = hits();
+		await trust(m, flaky);
+		expect(hits()).toBe(before + 1);
+		expect((await exchange(ctx, await idJag(ctx, { iss: flaky }))).status).toBe(
+			200,
+		);
+		expect(hits()).toBe(before + 1);
+		// A broken issuer asked again at once is answered from its wait.
+		const down =
+			cimd.hits.get("/issuers/broken/.well-known/openid-configuration") ?? 0;
+		m.tab.send({ type: "trust.add", issuer: broken });
+		expect(await m.tab.next("trust.failed")).toMatchObject({
+			reason: "unavailable",
+		});
+		expect(
+			cimd.hits.get("/issuers/broken/.well-known/openid-configuration") ?? 0,
+		).toBe(down);
+	});
+
+	test("a group adds at most 10 issuers at once, then one a minute", async () => {
+		const ctx = start();
+		const m = await member(ctx);
+		for (let i = 0; i < 10; i++) {
+			m.tab.send({
+				type: "trust.add",
+				issuer: `${cimd.origin}/issuers/nx${i}`,
+			});
+			expect(await m.tab.next("trust.failed")).toMatchObject({
+				reason: "not_found",
+			});
+		}
+		const before = cimd.hits.get(
+			"/issuers/o0/.well-known/openid-configuration",
+		);
+		m.tab.send({ type: "trust.add", issuer: `${cimd.origin}/issuers/o0` });
+		expect(await m.tab.next("trust.failed")).toMatchObject({
+			reason: "rate_limited",
+		});
+		expect(cimd.hits.get("/issuers/o0/.well-known/openid-configuration")).toBe(
+			before,
+		);
+	});
+});
+
+describe("a client's /revoke (review of #279)", () => {
+	test("ends the grant's tokens; the next assertion gets a token of a new grant", async () => {
+		const ctx = start();
+		const m = await member(ctx);
+		await trust(m, org1);
+		const first = String(
+			(await exchange(ctx, await idJag(ctx))).body["access_token"],
+		);
+		const g1 = await m.group((x) => x.grants.length === 1);
+		const res = await postForm(`${ctx.url}/revoke`, {
+			token: first,
+			client_id: clientId,
+			client_assertion_type: CLIENT_ASSERTION_TYPE,
+			client_assertion: await clientAssertion(ctx),
+		});
+		expect(res.status).toBe(200);
+		expect((await call(ctx, first)).status).toBe(401);
+		await m.group((x) => x.grants.length === 0);
+		const next = await exchange(ctx, await idJag(ctx));
+		expect(next.status).toBe(200);
+		expect((await call(ctx, String(next.body["access_token"]))).status).toBe(
+			200,
+		);
+		const g2 = await m.group((x) => x.grants.length === 1);
+		expect(g2.grants[0]?.grantId).not.toBe(g1.grants[0]?.grantId);
+		expect(g2.grants[0]?.autoConnect).toEqual({ issuer: org1, name: "Claude" });
+		// The trust is untouched: the user's control.
+		expect(await ctx.store.listTrusts?.(testGroupKey(ALICE))).toHaveLength(1);
 	});
 });
 
