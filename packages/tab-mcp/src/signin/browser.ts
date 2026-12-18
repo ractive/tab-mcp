@@ -160,6 +160,11 @@ interface Flow {
 	authorizationUrl: string;
 	/** The session that started it; `undefined` once that session ended. */
 	session: TabSession | undefined;
+	/**
+	 * Whether that session named `signin.v2`: it can be asked which address
+	 * (`signin.choose`) and knows the redirect error `no_verified_email`.
+	 */
+	signInV2: boolean;
 	addressId: string;
 	/** The app the interstitial names: the site's name, else the app id. */
 	appName: string;
@@ -978,6 +983,9 @@ export class BrowserSignIn {
 	): Promise<void> {
 		const addressId = session.addressId;
 		if (addressId === undefined) return;
+		// A new sign-in abandons the choice of an earlier one: only the latest
+		// sign-in's address can be picked.
+		this.#choices.delete(session);
 		const provider = this.#providers.get(providerId as SignInProviderId);
 		const failed = (reason: SignInFailure) =>
 			this.#failed(session, reason, provider?.id);
@@ -1010,6 +1018,7 @@ export class BrowserSignIn {
 			provider,
 			authorizationUrl: "",
 			session,
+			signInV2: session.signInV2,
 			addressId,
 			appName: session.appName ?? session.app ?? "",
 			network,
@@ -1051,6 +1060,8 @@ export class BrowserSignIn {
 	async signOut(session: TabSession): Promise<void> {
 		const addressId = session.addressId;
 		if (addressId === undefined) return;
+		// A late `signin.pick` must not sign the browser in again.
+		this.#choices.delete(session);
 		try {
 			await this.#host.store.deleteBinding({ addressId });
 		} catch (error) {
@@ -1412,7 +1423,13 @@ export class BrowserSignIn {
 				reason,
 				provider: provider.id,
 			});
-			return this.#backToExtension(flow, { signin_error: reason });
+			// A `signin.v1` extension does not know `no_verified_email` and would
+			// say "Try again": `provider_error` says the provider refused.
+			const sent =
+				reason === "no_verified_email" && !flow.signInV2
+					? "provider_error"
+					: reason;
+			return this.#backToExtension(flow, { signin_error: sent });
 		};
 		const error = params.get("error");
 		const code = params.get("code");
@@ -1457,7 +1474,7 @@ export class BrowserSignIn {
 		}
 		// A `signin.v1` extension cannot be asked which address: it signs in
 		// with the provider's primary one, if that is verified (DEC-239).
-		if (flow.session?.signInV2 === false && account.primary === undefined) {
+		if (!flow.signInV2 && account.primary === undefined) {
 			return failed("no_verified_email");
 		}
 		if (this.#completions.size >= MAX_FLOWS) {
@@ -1487,6 +1504,7 @@ export class BrowserSignIn {
 	 */
 	async complete(session: TabSession, code: string): Promise<void> {
 		this.#sweep(Date.now());
+		this.#choices.delete(session);
 		const completion = this.#completions.get(code);
 		if (completion !== undefined) this.#completions.delete(code);
 		if (

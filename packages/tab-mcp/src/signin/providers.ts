@@ -20,6 +20,7 @@ import type { SignInClient, SignInProviderId } from "../config.ts";
 import { sha256Base64url } from "../crypto.ts";
 import { fetchJson, HttpJsonError, JwksCache } from "../jwt.ts";
 import { OidcError, ProviderDiscovery, redeemIdToken } from "../oauth/oidc.ts";
+import { MAX_CHOICES } from "../protocol.ts";
 import { isEmailAddress, normaliseEmail } from "./email.ts";
 
 /** Where the providers live; only tests point them elsewhere (loopback fakes). */
@@ -85,9 +86,6 @@ export const MICROSOFT_PERSONAL_TENANT = "9188040d-6c67-4c5b-b112-36a304b66dad";
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_ID = 255;
 const MAX_API_RESPONSE_BYTES = 65_536;
-
-/** GitHub's e-mail addresses read at most (one page). */
-const MAX_GITHUB_EMAILS = 100;
 
 /** The provider vouched for no address: the sign-in is refused. */
 export function noVerifiedEmail(provider: string): OidcError {
@@ -359,7 +357,7 @@ class GitHubSignIn implements SignInProvider {
 		let listed: unknown;
 		try {
 			listed = await fetchJson(
-				`${this.#api}/user/emails?per_page=${MAX_GITHUB_EMAILS}`,
+				`${this.#api}/user/emails?per_page=${MAX_CHOICES}`,
 				{
 					headers: {
 						accept: "application/vnd.github+json",
@@ -382,7 +380,7 @@ class GitHubSignIn implements SignInProvider {
 		const emails: string[] = [];
 		const seen = new Set<string>();
 		let primary: string | undefined;
-		for (const entry of listed.slice(0, MAX_GITHUB_EMAILS)) {
+		for (const entry of listed.slice(0, MAX_CHOICES)) {
 			const e = (entry ?? {}) as Record<string, unknown>;
 			const email = e["email"];
 			if (e["verified"] !== true || !isEmailAddress(email)) continue;

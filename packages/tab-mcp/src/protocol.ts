@@ -13,6 +13,7 @@ import {
 	type PairingKind,
 } from "./config.ts";
 import { MAX_JWT_BYTES } from "./jwt.ts";
+import { MAX_EMAIL } from "./signin/email.ts";
 
 export const SUBPROTOCOL = "tab-mcp.v1";
 
@@ -33,10 +34,13 @@ export const SIGN_IN_CAPABILITY = "signin.v1";
  */
 export const SIGN_IN_V2_CAPABILITY = "signin.v2";
 
-/** The longest e-mail address in `signin.choose` and `signin.pick`. */
-export const MAX_EMAIL = 254;
+/** The longest e-mail address in `signin.choose` and `signin.pick` (defined in `signin/email.ts`). */
+export { MAX_EMAIL };
 
-/** Most addresses in one `signin.choose` (GitHub's verified addresses, one page). */
+/**
+ * Most addresses in one `signin.choose`: the GitHub provider reads at most
+ * this many of the account's addresses (one page of `GET /user/emails`).
+ */
 export const MAX_CHOICES = 100;
 
 /** Most capabilities in one `hello`; each is 1-32 of `a-z`, `0-9`, `.`, `-`. */
