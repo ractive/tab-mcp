@@ -6831,3 +6831,50 @@ tools on allbirds.ch" and "Always allow the tools listed below".
   - Texts: `PRIVACY.md` says "Disconnect all AI apps"; the fill-in problem names
     "Server (relay)" in Settings; the README says the site's switch shows with
     read-only tools too.
+
+## DEC-239: auto-connect: an AI app's ID-JAG reaches the group that trusts its issuer and has its verified e-mail (proposed)
+
+2026-12-18, [iteration 55](/iterations/iteration-55-auto-connect.md). **Proposed, not
+decided**: the owner gave the direction (2026-12-18); the open questions of the
+iteration are theirs. Nothing is built.
+
+Claude (Team, Enterprise) and ChatGPT (Business, Enterprise, beta) sign a short ID-JAG
+per member (MCP Enterprise-Managed Authorization, 2026-07-28;
+draft-ietf-oauth-identity-assertion-authz-grant-06) and present it at `/token` as a
+JWT-bearer grant. The ID-JAG names the member by `email`; the draft (§9.8) and Claude's
+guide allow matching by e-mail only where the server trusts the issuer for that address
+and has verified it itself.
+
+- **The rule.** An ID-JAG from issuer `I` for address `E` gives a group grant (DEC-232)
+  for group `G` only if a member of `G` added a trust for `I`, `G` has a live binding,
+  and the verified address of `G`'s latest sign-in is `E` (hashes compared, whole address,
+  case ignored). At most one group per `(I, E)`: the latest trust wins, the other group
+  is told.
+- **Issuers.** Company relay: `TAB_MCP_ID_JAG_ISSUERS` (exact issuers, optional
+  `domains` and `clients`), offered to users with one click. Hosted relay:
+  `TAB_MCP_ID_JAG_USER_ISSUERS`, patterns a user may paste, only the AI vendors' own
+  (`https://identity.anthropic.com/issuers/*`, `https://auth.openai.com/issuers/*`),
+  never an identity provider's, whose admin can assert any address.
+- **The grant.** `private_key_jwt` required (draft -06 §4.4: no client authentication
+  is `invalid_client`; Claude then uses
+  `https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client`, ES256);
+  Claude's ten checks (issuer exact before any fetch, keys from
+  `<iss>/.well-known/openid-configuration`, ES256/RS256, `typ` `oauth-id-jag+jwt`, `aud`
+  the relay's issuer, `client_id` the authenticated client, `sub`, times with 60 s skew,
+  `jti` once per issuer, `resource` the relay's); an access token of one hour, no refresh
+  token. One grant per trust and client; removing the trust (the panel's "Stop
+  auto-connect") revokes it and is the only lasting stop.
+- **Verified e-mail at sign-in.** Google `email_verified`; Microsoft `email` only with
+  `xms_edov: true` (scope `email`, optional claims in the app registration); GitHub
+  `user:email` and the primary verified address. The relay keeps a hash; the address is
+  sent once to the extension for display.
+- **Store.** `BindingRecord.emailKey`, a `trusts` table, `TokenRecord.issuer`; SQLite
+  schema 9, `min_reader_version` 6.
+- **Protocol.** Capability `autoconnect.v1`; `trust.add`, `trust.remove`, `trust.moved`,
+  `group.autoConnect`, `signin.done.email`.
+- **Not confirmed** (a spike first, proposed): the Auto-connect row for a custom
+  connector in Claude; ChatGPT at all (its beta does not support custom plugins), its
+  issuer's keys and claims; Microsoft personal accounts' `xms_edov`.
+- **Not planned:** Claude's express admin setup (`ema_issuer:manage`), zero-touch trust
+  on company relays, issuer trust by browser policy (iteration 54), the connection-model
+  change the owner proposed separately.
