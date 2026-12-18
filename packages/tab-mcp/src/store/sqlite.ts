@@ -1,17 +1,19 @@
 import { Database } from "bun:sqlite";
 import { summarizeGrants } from "./memory.ts";
-import type {
-	BindingRecord,
-	BindingSelector,
-	GrantSummary,
-	RevokeOptions,
-	RevokeSelector,
-	TokenKind,
-	TokenRecord,
-	TokenStore,
+import {
+	type BindingRecord,
+	type BindingSelector,
+	type GrantSummary,
+	type HashKeyCheck,
+	REKEYED_PREFIX,
+	type RevokeOptions,
+	type RevokeSelector,
+	type TokenKind,
+	type TokenRecord,
+	type TokenStore,
 } from "./types.ts";
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 /**
  * The oldest schema a relay must know to use a file of this version safely,
  * kept in the file's `meta` table (review of PR 65). A relay refuses a file
@@ -26,6 +28,14 @@ const SCHEMA_VERSION = 8;
  * `group:<key>` is no page's, so "not open"), and one it refreshes loses
  * its group and then reaches no browser, so after a rollback group grants
  * stop until their AI apps sign in again, and nothing else is lost.
+ * Version 9 (DEC-239) keys groups by a verified e-mail address: the
+ * bindings and group grants of before are ended (no migration, owner), and
+ * the `hash_key` table holds the key's check value. It stays 6 too: an older
+ * relay ignores the table, sees ended bindings as groups of one that match
+ * nothing, and makes account-keyed bindings again, which a relay of version
+ * 9 started on the same file later cannot tell from its own (same key):
+ * they stay in groups of their own until the browsers sign in again or
+ * their 90 days end.
  */
 const MIN_READER_VERSION = 6;
 /** The reuse window of used refresh tokens (DEC-091), for the version 4 step. */
@@ -212,6 +222,15 @@ export class SqliteTokenStore implements TokenStore {
 			if (!columns.some((c) => c.name === "group_key")) {
 				this.#db.run("ALTER TABLE tokens ADD COLUMN group_key TEXT");
 			}
+			// Version 9: groups are verified e-mail addresses (DEC-239). The
+			// bindings of before were keyed by account: each is ended
+			// (rekeyed, so the browser hears why when it connects), and the
+			// group grants go, as no group of theirs exists any more.
+			if (row.user_version < 9) this.#rekey();
+			this.#db.run(`CREATE TABLE IF NOT EXISTS hash_key (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				check_value TEXT NOT NULL
+			) STRICT`);
 			this.#db.run(`CREATE TABLE IF NOT EXISTS nonces (
 				key TEXT PRIMARY KEY,
 				expires_at INTEGER NOT NULL
@@ -237,6 +256,33 @@ export class SqliteTokenStore implements TokenStore {
 					.run({ window: REUSE_WINDOW_MS });
 			}
 			this.#db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+		})();
+	}
+
+	/** End every binding (`REKEYED_PREFIX`) and delete every group grant. */
+	#rekey(): void {
+		this.#db
+			.query("UPDATE bindings SET group_key = $prefix || member_id")
+			.run({ prefix: REKEYED_PREFIX });
+		this.#db.run("DELETE FROM tokens WHERE group_key IS NOT NULL");
+	}
+
+	/** Kept, compared and, if another, rekeyed in one transaction (DEC-239). */
+	async checkHashKey(check: string): Promise<HashKeyCheck> {
+		return this.#db.transaction((): HashKeyCheck => {
+			const row = this.#db
+				.query("SELECT check_value FROM hash_key WHERE id = 1")
+				.get() as { check_value: string } | null;
+			if (row?.check_value === check) return "same";
+			this.#db
+				.query(
+					`INSERT INTO hash_key (id, check_value) VALUES (1, $check)
+					ON CONFLICT (id) DO UPDATE SET check_value = excluded.check_value`,
+				)
+				.run({ check });
+			if (row === null) return "first";
+			this.#rekey();
+			return "changed";
 		})();
 	}
 

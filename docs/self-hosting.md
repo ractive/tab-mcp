@@ -155,6 +155,7 @@ ones to decide on for a public relay:
 | `TAB_MCP_UNPAIRED_IDLE_TIMEOUT_S` | 600 by default. A tab session that never had a grant, never started pairing ("Connect your AI app"), never had its user signed in (identity binding) and never got an MCP request is closed after this long (close code 4002, like the idle timeout), instead of after `TAB_MCP_IDLE_TIMEOUT_S` (3600). No AI app can use such a session, and they are what fills the session slots (see [Known limit: session slots](#known-limit-session-slots)). A page with its pairing dialog open, or with any AI app paired, is never closed by it. The browser extension connects again within a minute; a web page shows that it is disconnected until the user connects again. |
 | `TAB_MCP_GRANT_LIFETIME_S` | 90 days by default: an AI app pairs again at the latest 90 days after pairing. Shorter limits a leaked token further at the cost of pairing more often. |
 | `TAB_MCP_LOG_LEVEL` | `info`. Logs are JSON lines on stdout without request or response bodies; `debug` adds detail, still without bodies. |
+| `TAB_MCP_HASH_KEY` | With browser sign-in (`TAB_MCP_SIGN_IN_APPS`) only, and then required: at least 32 random bytes, base64 (`openssl rand -base64 32`), from your platform's secret store. **Set the key once** (see [The hash key](#the-hash-key)). |
 
 Leave `NODE_ENV` as the image sets it (`production`). `development` allows `http:` and
 is for local testing only.
@@ -620,6 +621,21 @@ users pair again, or roll forward with a fix.
 
 On SIGTERM the relay closes each page with code 4004 and exits. Give it a few seconds
 (Docker's default of 10 is enough) before it is killed.
+
+### The hash key
+
+With browser sign-in, a group of browsers is a verified e-mail address, and the relay
+keeps only the address's HMAC with `TAB_MCP_HASH_KEY` (DEC-239). **Set the key once, and
+keep it with your backups:** the groups are made of it. With another key every group key
+is new: the relay notices at start (the store keeps a check value of the key, not the
+key), logs `signin.rekeyed`, ends every browser's sign-in (each signs in again; a
+current extension says so) and deletes every AI app's connection to a group (each pairs
+again). Page grants and connections made with a code are not touched. Change it only if
+it leaked: whoever has the key and a copy of the store can test guessed addresses
+against it.
+
+The release that made groups e-mail addresses (SQLite schema 9) ends the sign-ins and
+group grants of before in the same way, once, at the first start: no migration.
 
 ### Ending every connection
 

@@ -26,7 +26,6 @@ import {
 	type Relay,
 	type RelayTestHooks,
 } from "../src/relay.ts";
-import { accountKey } from "../src/signin/providers.ts";
 import { ANSWERED_BY_META, editResponse } from "../src/signin/route.ts";
 import { MemoryTokenStore } from "../src/store/memory.ts";
 import { issueAccessToken } from "../src/test-token.ts";
@@ -47,7 +46,13 @@ import {
 	TestBrowser,
 	testUrls,
 } from "./oauth-helpers.ts";
-import { type FakeProviders, startFakeProviders } from "./signin-fixture.ts";
+import {
+	defaultAccounts,
+	type FakeProviders,
+	startFakeProviders,
+	TEST_HASH_KEY,
+	testGroupKey,
+} from "./signin-fixture.ts";
 
 const CHROME_ID = "abcdefghijklmnopabcdefghijklmnop";
 const CHROME = `chrome-extension://${CHROME_ID}`;
@@ -77,7 +82,7 @@ afterEach(async () => {
 	for (const t of open.splice(0)) if (t.ws.readyState <= 1) t.close();
 	await current?.relay.stop();
 	current = undefined;
-	fakes.google = { sub: "g-alice", email: "alice@gmail.example" };
+	Object.assign(fakes, defaultAccounts());
 	fakes.deny = undefined;
 	fakes.denyDescription = undefined;
 	fakes.tokenError = undefined;
@@ -139,6 +144,7 @@ function start(
 					github: fakes.clients.github,
 				},
 			},
+			hashKey: TEST_HASH_KEY,
 			maxSessionsPerIp: 40,
 			pageWaitMs: 0,
 			...options,
@@ -781,10 +787,7 @@ describe("the group's pin from the members", () => {
 
 	test("a relay that restarted has no pin: calls go to the tab in front", async () => {
 		const ctx = start();
-		const key = accountKey("google", [
-			fakes.endpoints.googleIssuer ?? "",
-			"g-alice",
-		]);
+		const key = testGroupKey("alice@gmail.example");
 		const a = await member(ctx, "work Chrome");
 		expect(await groupOf(ctx, a)).toBe(key);
 		const g = await a.group();
@@ -1052,7 +1055,11 @@ describe("review 2 of PR 258 and PR 259", () => {
 		await groupToken(ctx, groupA, "g_long");
 		a.tab.send({ type: "group.unpin" });
 		await a.group((g) => g.grants.length === 1);
-		fakes.google = { sub: "g-bob", email: "bob@gmail.example" };
+		fakes.google = {
+			sub: "g-bob",
+			email: "bob@gmail.example",
+			email_verified: true,
+		};
 		const b = await member(ctx, "Firefox");
 		const groupB = await groupOf(ctx, b);
 		expect(groupB).not.toBe(groupA);
@@ -1246,6 +1253,24 @@ describe("pairing an AI app with a group by signing in", () => {
 		return { browser, page, verifier };
 	}
 
+	/** The authorization code of a redirect back to the AI app, for tokens. */
+	async function exchange(
+		ctx: Ctx,
+		location: string | undefined,
+		verifier: string,
+	): Promise<void> {
+		const code = new URL(location ?? "").searchParams.get("code") ?? "";
+		const res = await postForm(`${ctx.relay.url}/token`, {
+			grant_type: "authorization_code",
+			code,
+			redirect_uri: REDIRECT,
+			code_verifier: verifier,
+			client_id: clientId,
+			resource: ctx.address,
+		});
+		expect(res.status).toBe(200);
+	}
+
 	/** Follow the provider back to the relay's callback with the browser's cookies. */
 	async function viaProvider(browser: TestBrowser, location: string) {
 		const atProvider = await fetch(location, { redirect: "manual" });
@@ -1315,6 +1340,7 @@ describe("pairing an AI app with a group by signing in", () => {
 				apps: [APP],
 				providers: { microsoft: fakes.clients.microsoft },
 			},
+			hashKey: TEST_HASH_KEY,
 		});
 		const text =
 			"This account's organisation requires an administrator to approve tab-mcp relay first.";
@@ -1366,7 +1392,96 @@ describe("pairing an AI app with a group by signing in", () => {
 		const back = await viaProvider(browser, redirect.location ?? "");
 		expect(back.status).toBe(403);
 		expect(back.html).toContain(
-			"No browser is signed in with this Google account. In the tab-mcp browser extension, sign in with the same account, then sign in here again, or type the code.",
+			"No browser is signed in with alice@gmail.example. In the tab-mcp browser extension, sign in with the same e-mail address (with Google, Microsoft or GitHub), then sign in here again, or type the code.",
+		);
+	});
+
+	test("GitHub with the address a browser signed in with at Google pairs with that group (DEC-239)", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: [{ email: "Alice@Gmail.example", primary: true, verified: true }],
+		};
+		const { browser, page, verifier } = await openPage(ctx);
+		const redirect = await browser.submit(page, { action: "account.github" });
+		const back = await viaProvider(browser, redirect.location ?? "");
+		expect(back.status).toBe(303);
+		await exchange(ctx, back.location, verifier);
+		await a.group((g) => g.grants.length === 1);
+	});
+
+	test("GitHub with several verified addresses: the relay's page asks which, then pairs with that address's group (DEC-239)", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: [
+				{ email: "alice@github.example", primary: true, verified: true },
+				{ email: "alice@unverified.example", primary: false, verified: false },
+				{ email: "alice@gmail.example", primary: false, verified: true },
+			],
+		};
+		const { browser, page, verifier } = await openPage(ctx);
+		const redirect = await browser.submit(page, { action: "account.github" });
+		const choice = await viaProvider(browser, redirect.location ?? "");
+		expect(choice.status).toBe(200);
+		expect(choice.html).toContain("Which e-mail address is yours here?");
+		expect(choice.html).toContain(
+			'<input type="radio" name="email" value="alice@github.example" required checked>',
+		);
+		expect(choice.html).toContain('value="alice@gmail.example"');
+		expect(choice.html).not.toContain("alice@unverified.example");
+		expect(choice.html).toContain(
+			'value="account.pick">Use this address</button>',
+		);
+		// No code field and no provider buttons while it asks.
+		expect(choice.html).not.toContain('name="code"');
+		expect(choice.html).not.toContain("Sign in with Google");
+		// An address it did not offer: refused, and the choice is spent.
+		const wrong = await browser.submit(choice, {
+			action: "account.pick",
+			email: "mallory@evil.example",
+		});
+		expect(wrong.status).toBe(400);
+		expect(wrong.html).toContain(
+			"This choice has expired or was already made.",
+		);
+		const late = await browser.submit(choice, {
+			action: "account.pick",
+			email: "alice@gmail.example",
+		});
+		expect(late.status).toBe(400);
+		// Again, and this time the address of the browser's group.
+		const again = await browser.submit(late, { action: "account.github" });
+		const asked = await viaProvider(browser, again.location ?? "");
+		const paired = await browser.submit(asked, {
+			action: "account.pick",
+			email: "alice@gmail.example",
+		});
+		expect(paired.status).toBe(303);
+		await exchange(ctx, paired.location, verifier);
+		await a.group((g) => g.grants.length === 1);
+		expect(ctx.logs.lines.join("\n")).not.toContain("alice@");
+	});
+
+	test("an account without a verified address pairs nothing and says why (DEC-239)", async () => {
+		const ctx = start();
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: [
+				{ email: "alice@github.example", primary: true, verified: false },
+			],
+		};
+		const { browser, page } = await openPage(ctx);
+		const redirect = await browser.submit(page, { action: "account.github" });
+		const back = await viaProvider(browser, redirect.location ?? "");
+		expect(back.status).toBe(400);
+		expect(back.html).toContain(
+			"This account has no verified e-mail address, so tab-mcp cannot tell who you are. Verify one at GitHub, or sign in with another provider, or type the code.",
 		);
 	});
 
@@ -1390,6 +1505,7 @@ describe("pairing an AI app with a group by signing in", () => {
 				apps: ["other-app"],
 				providers: { google: fakes.clients.google },
 			},
+			hashKey: TEST_HASH_KEY,
 		});
 		const { page } = await openPage(ctx);
 		expect(page.html).not.toContain("Sign in with");

@@ -18,12 +18,26 @@ export const SUBPROTOCOL = "tab-mcp.v1";
 
 /**
  * The capability a tab names in `hello.capabilities` to get the sign-in
- * and group messages (DEC-231). A session that does not name it gets none of
- * them, and its `signin.*` and `member.*` messages are unknown types, as
- * before. A later, incompatible form of these messages gets a new name
- * (`signin.v2`), offered beside this one during a transition.
+ * and group messages (DEC-231). A session that does not name it (nor
+ * `signin.v2`) gets none of them, and its `signin.*` and `member.*` messages
+ * are unknown types, as before.
  */
 export const SIGN_IN_CAPABILITY = "signin.v1";
+
+/**
+ * The second form of the sign-in messages (DEC-239): a group is a verified
+ * e-mail address. A session that names it gets `signin.choose` (and may
+ * send `signin.pick`), `group.members[].provider` and `signin.ended`
+ * `rekeyed`; one that names only `signin.v1` signs in with the provider's
+ * primary address and gets none of them.
+ */
+export const SIGN_IN_V2_CAPABILITY = "signin.v2";
+
+/** The longest e-mail address in `signin.choose` and `signin.pick`. */
+export const MAX_EMAIL = 254;
+
+/** Most addresses in one `signin.choose` (GitHub's verified addresses, one page). */
+export const MAX_CHOICES = 100;
 
 /** Most capabilities in one `hello`; each is 1-32 of `a-z`, `0-9`, `.`, `-`. */
 export const MAX_CAPABILITIES = 16;
@@ -115,11 +129,24 @@ export interface SignInUrlMessage {
 	url: string;
 	expiresAt: string;
 }
-/** The browser is signed in and a member of its account's group. */
+/**
+ * `signin.v2` only (DEC-239): the account has several verified addresses
+ * (GitHub), and the user chooses which one is theirs here. Nothing is bound
+ * yet: the extension answers `signin.pick` with one of `emails` before
+ * `expiresAt` (2 minutes).
+ */
+export interface SignInChooseMessage {
+	type: "signin.choose";
+	provider: string;
+	/** The verified addresses, the provider's primary first. Not kept by the relay. */
+	emails: string[];
+	expiresAt: string;
+}
+/** The browser is signed in and a member of the group of its verified address. */
 export interface SignInDoneMessage {
 	type: "signin.done";
 	provider: string;
-	/** "Signed in as …": the e-mail address, user name or login. Not kept by the relay. */
+	/** "Signed in as …": the verified e-mail address (DEC-239). Not kept by the relay. */
 	displayName: string;
 	/**
 	 * Microsoft only: a personal account (the consumer tenant) or a work or
@@ -148,17 +175,23 @@ export type SignInRedirectError =
 	| "admin_approval"
 	| "unchecked"
 	| "session_gone"
-	| "cancelled";
+	| "cancelled"
+	/** The provider vouched for no e-mail address of the account (DEC-239). */
+	| "no_verified_email";
 export interface SignInFailedMessage {
 	type: "signin.failed";
 	provider?: string;
 	reason: SignInFailure;
 	message: string;
 }
-/** The browser's sign-in ended: signed out here, removed by a member, or 90 days over. */
+/**
+ * The browser's sign-in ended: signed out here, removed by a member, 90 days
+ * over, or (`signin.v2` only) the relay's groups were rekeyed: groups became
+ * e-mail addresses (schema 9), or the relay's hash key changed (DEC-239).
+ */
 export interface SignInEndedMessage {
 	type: "signin.ended";
-	reason: "signed_out" | "removed" | "expired";
+	reason: "signed_out" | "removed" | "expired" | "rekeyed";
 }
 export interface GroupMember {
 	id: string;
@@ -166,6 +199,8 @@ export interface GroupMember {
 	online: boolean;
 	/** When the member signed in. */
 	signedInAt: string;
+	/** `signin.v2` only: the provider the member signed in with (DEC-239). */
+	provider?: string;
 }
 /**
  * The group's pinned tab (DEC-232): a member and the id of a tab in it, as
@@ -299,6 +334,7 @@ export type RelayMessage =
 	| GrantRemovedMessage
 	| IdentityBoundMessage
 	| SignInUrlMessage
+	| SignInChooseMessage
 	| SignInDoneMessage
 	| SignInFailedMessage
 	| SignInEndedMessage
@@ -349,6 +385,11 @@ export interface SignInStartMessage {
 export interface SignInCompleteMessage {
 	type: "signin.complete";
 	code: string;
+}
+/** `signin.v2` only: the address chosen after `signin.choose`. */
+export interface SignInPickMessage {
+	type: "signin.pick";
+	email: string;
 }
 export interface SignInOutMessage {
 	type: "signin.out";
@@ -447,6 +488,7 @@ export type TabMessage =
 	| IdentityLogoutMessage
 	| SignInStartMessage
 	| SignInCompleteMessage
+	| SignInPickMessage
 	| SignInOutMessage
 	| MemberRenameMessage
 	| MemberRemoveMessage
@@ -522,6 +564,8 @@ export interface ParseOptions {
 	 * relay without them.
 	 */
 	signIn?: boolean;
+	/** The session named `signin.v2` (DEC-239): `signin.pick` is a message. */
+	signInV2?: boolean;
 }
 
 /** The sign-in messages, known only to a session that offers sign-in. */
@@ -536,6 +580,9 @@ const SIGN_IN_TYPES: ReadonlySet<string> = new Set([
 	"group.grant.revoke",
 	"focus",
 ]);
+
+/** The messages of `signin.v2` only (DEC-239). */
+const SIGN_IN_V2_TYPES: ReadonlySet<string> = new Set(["signin.pick"]);
 
 /** A tab id as a browser's `list_tabs` gives it (DEC-230): 1-15 decimal digits. */
 export const TAB_ID: RegExp = /^\d{1,15}$/;
@@ -567,7 +614,11 @@ export function parseTabMessage(
 	const id = idOf(v);
 	const bad = (error: string): ParseResult =>
 		id === undefined ? { ok: false, error } : { ok: false, error, id };
-	if (SIGN_IN_TYPES.has(type) && options.signIn !== true) {
+	if (
+		(SIGN_IN_TYPES.has(type) && options.signIn !== true) ||
+		(SIGN_IN_V2_TYPES.has(type) &&
+			(options.signIn !== true || options.signInV2 !== true))
+	) {
 		return id === undefined
 			? { ok: true, unknown: true, type }
 			: { ok: true, unknown: true, type, id };
@@ -650,6 +701,13 @@ export function parseTabMessage(
 				return bad("signin.complete.code missing");
 			}
 			return { ok: true, message: { type, code } };
+		}
+		case "signin.pick": {
+			const email = v["email"];
+			if (!isString(email, MAX_EMAIL) || email === "") {
+				return bad(`signin.pick.email must be 1-${MAX_EMAIL} characters`);
+			}
+			return { ok: true, message: { type, email } };
 		}
 		case "signin.out":
 			return { ok: true, message: { type } };

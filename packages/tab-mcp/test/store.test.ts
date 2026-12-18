@@ -75,9 +75,9 @@ test("review of PR 65: the file records the oldest relay schema that may open it
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
 	).toEqual({ value: 6 });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
-	// A later release marks the file as needing schema 9.
-	db.run("UPDATE meta SET value = 9 WHERE key = 'min_reader_version'");
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+	// A later release marks the file as needing schema 10.
+	db.run("UPDATE meta SET value = 10 WHERE key = 'min_reader_version'");
 	db.close();
 	expect(() => new SqliteTokenStore(path)).toThrow(/needs a newer relay/);
 	// Opening never lowers it.
@@ -86,7 +86,7 @@ test("review of PR 65: the file records the oldest relay schema that may open it
 		again
 			.query("SELECT value FROM meta WHERE key = 'min_reader_version'")
 			.get(),
-	).toEqual({ value: 9 });
+	).toEqual({ value: 10 });
 	again.close();
 });
 
@@ -156,7 +156,7 @@ test("a schema 5 file opens and gains the app column; its tokens go, as they wer
 			(c) => c.name,
 		),
 	).toContain("app");
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
 	// A relay of schema 5 would drop the column on write: it must refuse the file.
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
@@ -288,7 +288,7 @@ test("DEC-231: a schema 6 file opens with a bindings table; its tokens stay as t
 	expect(await store.putBinding(binding, 16, 10)).toBe("ok");
 	await store.close();
 	const db = new Database(path, { strict: true });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
 	).toEqual({ value: 6 });
@@ -339,7 +339,7 @@ test("DEC-232: a schema 7 file gains the tokens' group; its tokens stay page gra
 	expect(await store.get("hg")).toEqual(grant);
 	await store.close();
 	const db = new Database(path, { strict: true });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
 	// Readable by relays from schema 6 on (coordinator for the owner,
 	// 2026-11-26): an older relay fails closed on a group grant.
 	expect(
@@ -358,4 +358,61 @@ test("DEC-232: a schema 7 file gains the tokens' group; its tokens stay page gra
 	expect(old?.addressId).toBe("group:grp");
 	expect(old !== undefined && "group" in old).toBe(false);
 	await again.close();
+});
+
+test("DEC-239: a schema 8 file goes to 9: its bindings are rekeyed and its group grants go, page grants stay; older relays may still open it", async () => {
+	const path = join(dir, "v8.db");
+	const first = new SqliteTokenStore(path);
+	await first.close();
+	// A file as a relay of schema 8 left it: account-keyed bindings and a group grant.
+	const v8 = new Database(path, { strict: true });
+	v8.run("DROP TABLE hash_key");
+	v8.run("PRAGMA user_version = 8");
+	v8.run(
+		`INSERT INTO bindings VALUES ('addr-1', 'account-key', 'm_1', 'github', 'tab-mcp-extension', 'Chrome', 1, 9999999999999)`,
+	);
+	v8.run(
+		`INSERT INTO tokens (hash, kind, grant_id, address_id, client_id, client_name, scopes,
+		grant_created_at, issued_at, expires_at, app, group_key)
+		VALUES ('hg', 'access', 'gg', 'group:account-key', 'c', 'C', '["tools"]', 1, 1, 9999999999999, 'tab-mcp-extension', 'account-key'),
+		('hp', 'access', 'gp', 'a1', 'c', 'C', '["tools"]', 1, 1, 9999999999999, 'my-app', NULL)`,
+	);
+	v8.close();
+
+	const store = new SqliteTokenStore(path);
+	expect((await store.getBinding("addr-1", 2))?.group).toBe("rekeyed.m_1");
+	expect(await store.listBindings("account-key", 2)).toEqual([]);
+	expect(await store.get("hg")).toBeUndefined();
+	expect((await store.get("hp"))?.grantId).toBe("gp");
+	// The key's check value: first kept, then the same.
+	expect(await store.checkHashKey("check")).toBe("first");
+	expect(await store.checkHashKey("check")).toBe("same");
+	await store.close();
+	const db = new Database(path, { strict: true });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+	expect(
+		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
+	).toEqual({ value: 6 });
+	db.close();
+	// Opened again, nothing more is rekeyed: a binding made since stays.
+	const again = new SqliteTokenStore(path);
+	await again.putBinding(
+		{
+			addressId: "addr-2",
+			group: "email-key",
+			memberId: "m_2",
+			provider: "google",
+			app: "tab-mcp-extension",
+			label: "Firefox",
+			createdAt: 3,
+			expiresAt: 9_999_999_999_999,
+		},
+		16,
+		3,
+	);
+	await again.close();
+	const third = new SqliteTokenStore(path);
+	expect((await third.getBinding("addr-2", 4))?.group).toBe("email-key");
+	expect(await third.checkHashKey("check")).toBe("same");
+	await third.close();
 });

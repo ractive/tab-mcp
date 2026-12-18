@@ -81,6 +81,11 @@ label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
 input[type="text"]:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .actions { display: flex; gap: 0.75rem; flex-wrap: wrap; margin: 1.5rem 0 1.25rem; }
 .alternative { border-top: 1px solid GrayText; margin-top: 1.5rem; padding-top: 0.25rem; }
+h2 { font-size: 1.15rem; line-height: 1.3; margin: 1.5rem 0 0.75rem; }
+fieldset { border: 0; padding: 0; margin: 0 0 1rem; min-width: 0; }
+legend { font-weight: 600; padding: 0; margin-bottom: 0.5rem; }
+label.choice { display: flex; gap: 0.5rem; align-items: baseline; font-weight: 400; overflow-wrap: anywhere; margin-bottom: 0.5rem; }
+input[type="radio"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 button, .button { font: inherit; padding: 0.5rem 1.25rem; border-radius: 0.4rem; border: 2px solid var(--accent); cursor: pointer; text-decoration: none; display: inline-block; }
 button.primary, .button.primary { background: var(--accent); color: Canvas; }
 button.secondary, .button:not(.primary) { background: transparent; color: var(--accent); }

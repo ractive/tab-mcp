@@ -572,16 +572,16 @@ ChatGPT has an equivalent.
 
 ### PR 1: relay, groups by verified e-mail address
 
-- [ ] `TAB_MCP_HASH_KEY` (required with sign-in, at least 32 bytes), the HMAC key
+- [x] `TAB_MCP_HASH_KEY` (required with sign-in, at least 32 bytes), the HMAC key
       replacing `accountKey`, also for the pairing page's sign-in
-- [ ] Providers: Google `email_verified`; Microsoft scope `email`, personal accounts,
+- [x] Providers: Google `email_verified`; Microsoft scope `email`, personal accounts,
       `xms_edov` for work accounts; GitHub `user:email`, `GET /user/emails`;
       `no_verified_email`
-- [ ] `signin.v2`; `signin.choose` / `signin.pick`; the pairing page's choice;
+- [x] `signin.v2`; `signin.choose` / `signin.pick`; the pairing page's choice;
       `signin.done.displayName` the address; `group.members[].provider`;
       `signin.ended` `rekeyed`
-- [ ] SQLite schema 9 (bindings and group grants deleted); memory store the same
-- [ ] `docs/protocol.md`, `docs/configuration.md`, `docs/self-hosting.md` ("set the key
+- [x] SQLite schema 9 (bindings and group grants deleted); memory store the same
+- [x] `docs/protocol.md`, `docs/configuration.md`, `docs/self-hosting.md` ("set the key
       once"), threat model A16
 
 ### PR 2: extension, the address as the user

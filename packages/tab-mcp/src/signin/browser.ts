@@ -18,10 +18,14 @@
  * (another store's build, none, Firefox) a page that does not load. The
  * other session never gets the code, and nothing is bound.
  *
- * Every browser bound to the same account is a member of one group. The
- * group's state goes to every member's session when it changes and when a
- * member connects. Members see each other's labels and whether they are
- * online, never their address ids, and nothing of their tabs.
+ * Every browser bound to the same verified e-mail address, with any
+ * provider, is a member of one group (DEC-239): the group's key is the
+ * address's HMAC with the relay's hash key (`emailGroupKey`). An account with
+ * several verified addresses (GitHub) is asked which one (`signin.choose`,
+ * `signin.pick`, `signin.v2` only) before anything is bound. The group's
+ * state goes to every member's session when it changes and when a member
+ * connects. Members see each other's labels and whether they are online,
+ * never their address ids, and nothing of their tabs.
  */
 
 import { groupAddress, shortAddress } from "../address.ts";
@@ -37,16 +41,28 @@ import { escapeHtml, pageHeaders, renderPage } from "../oauth/html.ts";
 import { needsAdminApproval, OidcError } from "../oauth/oidc.ts";
 import {
 	type GrantInfo,
+	type GroupMember,
 	type GroupMessage,
 	type GroupPin,
 	SIGN_IN_CAPABILITY,
+	SIGN_IN_V2_CAPABILITY,
 	type SignInFailure,
 	type SignInRedirectError,
 } from "../protocol.ts";
 import { RateLimiter } from "../ratelimit.ts";
 import { clientHost, type TabSession } from "../session.ts";
-import type { BindingRecord, TokenStore } from "../store/types.ts";
+import {
+	type BindingRecord,
+	REKEYED_PREFIX,
+	type TokenStore,
+} from "../store/types.ts";
 import { newId } from "../tokens.ts";
+import {
+	decodeHashKey,
+	emailGroupKey,
+	hashKeyCheck,
+	normaliseEmail,
+} from "./email.ts";
 import {
 	type SignInAccount,
 	type SignInEndpoints,
@@ -71,6 +87,8 @@ const MAX_UNVISITED_PER_NETWORK = 3;
 const MAX_FORM_BYTES = 1024;
 /** How long the extension has to hand back the completion code. */
 const COMPLETION_TTL_MS = 2 * 60_000;
+/** How long the extension has to answer `signin.choose` (DEC-239). */
+const CHOICE_TTL_MS = 2 * 60_000;
 /** The `state` of a browser's sign-in starts with this (an AI app's has none). */
 const STATE_PREFIX = "browser.";
 /** The label of a member whose browser sent none. */
@@ -89,9 +107,10 @@ const MAX_WAITING_PER_GROUP = 64;
 
 /** What sign-in needs from its relay. */
 export interface SignInHost {
+	/** With `hashKey` (validated: sign-in needs it, DEC-239). */
 	readonly config: RelayConfig;
 	readonly logger: Logger;
-	/** A store with the five binding methods (`hasBindings`). */
+	/** A store with the five binding methods (`hasBindings`); `checkHashKey` if it has it. */
 	readonly store: TokenStore & Required<BindingMethods>;
 	publicUrl(): string;
 	/** The ready session that holds an address now, if any. */
@@ -198,6 +217,13 @@ interface Completion {
 	expiresAt: number;
 }
 
+/** A completed sign-in that waits for the extension's `signin.pick` (DEC-239). */
+interface Choice {
+	flow: Flow;
+	account: SignInAccount;
+	expiresAt: number;
+}
+
 /** The cookie's name for a flow: one per flow, so two sign-ins at once do not clash. */
 function cookieName(flow: Flow, secure: boolean): string {
 	return `${secure ? "__Host-" : ""}tab-mcp-signin-${flow.start.slice(0, 8)}`;
@@ -242,7 +268,7 @@ const FAILURE_TEXT: Record<SignInFailure, string> = {
 		"The sign-in provider cannot be reached right now. Try again in a minute.",
 	code_refused:
 		"This sign-in has expired or belongs to another sign-in. Sign in again.",
-	group_full: `This account already has ${MAX_MEMBERS} browsers signed in. Remove one in another browser's panel, then sign in again.`,
+	group_full: `This e-mail address already has ${MAX_MEMBERS} browsers signed in. Remove one in another browser's panel, then sign in again.`,
 	store_unavailable:
 		"The relay cannot save the sign-in right now. Try again shortly.",
 };
@@ -260,6 +286,17 @@ export class BrowserSignIn {
 	readonly #flowOf = new Map<TabSession, string>();
 	/** Completion code → checked sign-in; insertion order is expiry order. */
 	readonly #completions = new Map<string, Completion>();
+	/** Each session's sign-in that waits for its choice of address (DEC-239). */
+	readonly #choices = new Map<TabSession, Choice>();
+	/** The relay's hash key (`TAB_MCP_HASH_KEY`, DEC-239). */
+	readonly #hashKey: Uint8Array;
+	/**
+	 * The store's check of the hash key, at the start: bindings are read and
+	 * written only after it, so that none made with this key is ended by it.
+	 */
+	readonly #keyChecked: Promise<void>;
+	/** Sessions whose binding was rekeyed: told so once they are ready (`signin.v2`). */
+	readonly #rekeyed = new WeakSet<TabSession>();
 	/** Open flows whose link was not opened yet, per network. */
 	readonly #unvisited = new Map<string, number>();
 	/** The members' sessions that are online, per group. */
@@ -304,6 +341,43 @@ export class BrowserSignIn {
 			testMode.endpoints,
 		);
 		this.#lifetimeMs = testMode.bindingLifetimeMs ?? BINDING_LIFETIME_MS;
+		const key = decodeHashKey(host.config.hashKey ?? "");
+		if (key === undefined) {
+			throw new Error(
+				"browser sign-in needs TAB_MCP_HASH_KEY (at least 32 bytes, base64)",
+			);
+		}
+		this.#hashKey = key;
+		this.#keyChecked = this.#checkKey();
+	}
+
+	/**
+	 * Keep the hash key's check value in the store; another one there means
+	 * the key changed, and the store ended every binding (DEC-239). A store
+	 * without the method, or one that fails, is logged: the relay goes on.
+	 */
+	async #checkKey(): Promise<void> {
+		const store = this.#host.store;
+		if (store.checkHashKey === undefined) return;
+		try {
+			const found = await store.checkHashKey(hashKeyCheck(this.#hashKey));
+			if (found === "changed") {
+				this.#host.logger.warn("signin.rekeyed", {
+					message:
+						"TAB_MCP_HASH_KEY is not the one the store was used with: every browser's sign-in ended, and every AI app connected to a group",
+				});
+			}
+		} catch (error) {
+			this.#host.logger.error("store.error", {
+				op: "checkHashKey",
+				...errorFields(error),
+			});
+		}
+	}
+
+	/** The group of a verified address (DEC-239): its HMAC with the relay's key. */
+	groupKey(email: string): string {
+		return emailGroupKey(this.#hashKey, email);
 	}
 
 	#limited(limit: string, key: string): void {
@@ -313,10 +387,11 @@ export class BrowserSignIn {
 		});
 	}
 
-	/** Whether a session gets the sign-in messages: it named the capability, and its app may sign in. */
+	/** Whether a session gets the sign-in messages: it named a capability, and its app may sign in. */
 	offers(app: string, capabilities: readonly string[]): boolean {
 		return (
-			capabilities.includes(SIGN_IN_CAPABILITY) &&
+			(capabilities.includes(SIGN_IN_CAPABILITY) ||
+				capabilities.includes(SIGN_IN_V2_CAPABILITY)) &&
 			signInAllowed(this.#host.config, app) &&
 			this.#providers.size > 0
 		);
@@ -347,8 +422,17 @@ export class BrowserSignIn {
 	async attach(session: TabSession): Promise<void> {
 		const addressId = session.addressId;
 		if (addressId === undefined) return;
+		await this.#keyChecked;
 		try {
-			const b = await this.#host.store.getBinding(addressId, Date.now());
+			let b = await this.#host.store.getBinding(addressId, Date.now());
+			if (b?.group.startsWith(REKEYED_PREFIX) === true) {
+				// Ended by a rekey (DEC-239): it goes, and a `signin.v2`
+				// extension hears why once the session is ready; an older one
+				// sees itself signed out (no `member`).
+				await this.#host.store.deleteBinding({ addressId });
+				this.#rekeyed.add(session);
+				b = undefined;
+			}
 			session.member = b === undefined ? undefined : membership(b);
 			session.signInUnknown = false;
 		} catch (error) {
@@ -393,6 +477,18 @@ export class BrowserSignIn {
 	 * have come before the removal). Removed meanwhile, it is told so.
 	 */
 	async connected(session: TabSession): Promise<void> {
+		if (this.#rekeyed.has(session)) {
+			this.#rekeyed.delete(session);
+			if (session.ready && session.member === undefined) {
+				this.#host.logger.info("signin.ended", {
+					address: shortAddress(session.addressId ?? ""),
+					reason: "rekeyed",
+				});
+				if (session.signInV2) {
+					session.send({ type: "signin.ended", reason: "rekeyed" });
+				}
+			}
+		}
 		const member = session.member;
 		const addressId = session.addressId;
 		if (member === undefined || addressId === undefined) return;
@@ -433,6 +529,7 @@ export class BrowserSignIn {
 		for (const [code, completion] of this.#completions) {
 			if (completion.flow.session === session) this.#completions.delete(code);
 		}
+		this.#choices.delete(session);
 		const group = session.member?.group;
 		if (group === undefined) return;
 		if (this.#leave(session, group)) void this.#announce(group);
@@ -520,11 +617,16 @@ export class BrowserSignIn {
 		}
 		const sessions = this.onlineMembers(group);
 		const online = new Set(sessions.map((s) => s.member?.memberId));
-		const members = bindings.map((b) => ({
+		const members: GroupMember[] = bindings.map((b) => ({
 			id: b.memberId,
 			label: b.label,
 			online: online.has(b.memberId),
 			signedInAt: new Date(b.createdAt).toISOString(),
+		}));
+		// `signin.v2` sessions also see each member's provider (DEC-239).
+		const membersV2: GroupMember[] = bindings.map((b, i) => ({
+			...(members[i] as GroupMember),
+			provider: b.provider,
 		}));
 		state.labels = new Map(bindings.map((b) => [b.memberId, b.label]));
 		if (listed) {
@@ -543,7 +645,7 @@ export class BrowserSignIn {
 				self: member.memberId,
 				expiresAt: new Date(member.expiresAt).toISOString(),
 				maxMembers: MAX_MEMBERS,
-				members,
+				members: s.signInV2 ? membersV2 : members,
 				...(state.pin === undefined ? {} : { pin: { ...state.pin } }),
 				...(focus === undefined ? {} : { focus }),
 				grants,
@@ -1348,8 +1450,15 @@ export class BrowserSignIn {
 			return failed(
 				e instanceof OidcError && e.adminApproval
 					? "admin_approval"
-					: "unchecked",
+					: e instanceof OidcError && e.reason === "no_verified_email"
+						? "no_verified_email"
+						: "unchecked",
 			);
+		}
+		// A `signin.v1` extension cannot be asked which address: it signs in
+		// with the provider's primary one, if that is verified (DEC-239).
+		if (flow.session?.signInV2 === false && account.primary === undefined) {
+			return failed("no_verified_email");
 		}
 		if (this.#completions.size >= MAX_FLOWS) {
 			const oldest = this.#completions.keys().next().value;
@@ -1388,7 +1497,56 @@ export class BrowserSignIn {
 			this.#failed(session, "code_refused", completion?.flow.provider.id);
 			return;
 		}
-		await this.#bind(session, completion.flow, completion.account);
+		const { flow, account } = completion;
+		const only = account.emails.length === 1 ? account.emails[0] : undefined;
+		const email = session.signInV2 ? only : account.primary;
+		if (email !== undefined) {
+			await this.#bind(session, flow, account, email);
+			return;
+		}
+		if (!this.#current(flow)) {
+			this.#failed(session, "code_refused", flow.provider.id);
+			return;
+		}
+		// Several verified addresses: the user chooses (DEC-239). Nothing is
+		// bound until `signin.pick`.
+		const expiresAt = Date.now() + CHOICE_TTL_MS;
+		this.#choices.set(session, { flow, account, expiresAt });
+		this.#host.logger.info("signin.choose", {
+			address: shortAddress(flow.addressId),
+			provider: flow.provider.id,
+			addresses: account.emails.length,
+		});
+		session.send({
+			type: "signin.choose",
+			provider: flow.provider.id,
+			emails: [...account.emails],
+			expiresAt: new Date(expiresAt).toISOString(),
+		});
+	}
+
+	/**
+	 * `signin.pick` (`signin.v2`): the address chosen after `signin.choose`.
+	 * It binds only for the session that was asked, once, in time, and only
+	 * an address of the list (compared trimmed and lower-case); anything else
+	 * is `code_refused`, and the choice is spent either way.
+	 */
+	async pick(session: TabSession, email: string): Promise<void> {
+		const choice = this.#choices.get(session);
+		this.#choices.delete(session);
+		const wanted = normaliseEmail(email);
+		const chosen = choice?.account.emails.find(
+			(e) => normaliseEmail(e) === wanted,
+		);
+		if (
+			choice === undefined ||
+			choice.expiresAt <= Date.now() ||
+			chosen === undefined
+		) {
+			this.#failed(session, "code_refused", choice?.flow.provider.id);
+			return;
+		}
+		await this.#bind(session, choice.flow, choice.account, chosen);
 	}
 
 	/** The flow's session still holds its address: a sign-in for it may bind. */
@@ -1400,26 +1558,32 @@ export class BrowserSignIn {
 		);
 	}
 
-	/** Bind the flow's address to the account; tell the session and the groups. */
+	/**
+	 * Bind the flow's address to the group of the verified address `email`;
+	 * tell the session and the groups.
+	 */
 	async #bind(
 		session: TabSession,
 		flow: Flow,
 		account: SignInAccount,
+		email: string,
 	): Promise<boolean> {
 		const { provider, addressId } = flow;
 		if (!this.#current(flow)) return false;
+		await this.#keyChecked;
 		const now = Date.now();
 		const store = this.#host.store;
+		const group = this.groupKey(email);
 		let result: "ok" | "full";
 		let record: BindingRecord;
 		let before: BindingRecord | undefined;
 		try {
 			before = await store.getBinding(addressId, now);
-			const same = before?.group === account.key;
+			const same = before?.group === group;
 			record = {
 				addressId,
-				group: account.key,
-				// Signing in again with the same account keeps the member and its name.
+				group,
+				// Signing in again with the same address keeps the member and its name.
 				memberId: same && before !== undefined ? before.memberId : newId("m"),
 				provider: provider.id,
 				app: session.app ?? "",
@@ -1460,7 +1624,7 @@ export class BrowserSignIn {
 		session.send({
 			type: "signin.done",
 			provider: provider.id,
-			displayName: account.displayName,
+			displayName: email,
 			...(account.kind === undefined ? {} : { kind: account.kind }),
 			member: record.memberId,
 		});
@@ -1535,6 +1699,9 @@ export class BrowserSignIn {
 		for (const [code, completion] of this.#completions) {
 			if (completion.expiresAt > now) break;
 			this.#completions.delete(code);
+		}
+		for (const [session, choice] of this.#choices) {
+			if (choice.expiresAt <= now) this.#choices.delete(session);
 		}
 	}
 

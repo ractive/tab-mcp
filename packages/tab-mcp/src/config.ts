@@ -3,6 +3,8 @@
  * environment variables. The table lives in `kb/design/architecture.md`.
  */
 
+import { decodeHashKey, MIN_HASH_KEY_BYTES } from "./signin/email.ts";
+
 export type TrustProxy = "none" | "x-real-ip" | "x-forwarded-for";
 export type LogLevel = "error" | "warn" | "info" | "debug";
 export type StoreKind = "sqlite" | "memory";
@@ -143,6 +145,13 @@ export interface RelayConfig {
 	oidc?: OidcConfig;
 	/** Browser sign-in (DEC-231); absent: no session can sign in. */
 	signIn?: SignInConfig;
+	/**
+	 * `TAB_MCP_HASH_KEY` (DEC-239): at least 32 random bytes, base64 or
+	 * base64url. A sign-in group's key is the HMAC of a verified e-mail
+	 * address with it. Required with `signIn`; set once (a new key ends every
+	 * sign-in). Never logged.
+	 */
+	hashKey?: string;
 	/** Hosts whose Client ID Metadata Documents are accepted; empty = any. */
 	clientIdHosts: string[];
 	trustProxy: TrustProxy;
@@ -269,6 +278,7 @@ export const ENV_NAMES: Readonly<Partial<Record<keyof RelayConfig, string>>> = {
 	refreshTokenTtlMs: "TAB_MCP_REFRESH_TOKEN_TTL_S",
 	grantLifetimeMs: "TAB_MCP_GRANT_LIFETIME_S",
 	logLevel: "TAB_MCP_LOG_LEVEL",
+	hashKey: "TAB_MCP_HASH_KEY",
 };
 
 /** Every `TAB_MCP_*` variable the relay reads. */
@@ -510,6 +520,7 @@ export function resolveConfig(input: Partial<RelayConfig> = {}): RelayConfig {
 	}
 	validateIdentity(config);
 	validateSignIn(config);
+	validateHashKey(config);
 	config.clientIdHosts = config.clientIdHosts.map((h) => {
 		const host = h.trim().toLowerCase();
 		if (!/^[a-z0-9.-]+(:\d+)?$/.test(host)) {
@@ -813,6 +824,30 @@ function validateSignIn(config: RelayConfig): void {
 	config.signIn = { apps: unique, providers };
 }
 
+/**
+ * `TAB_MCP_HASH_KEY` (DEC-239): base64 or base64url of at least 32 bytes,
+ * and required with browser sign-in (no unkeyed fallback). The message never
+ * shows the value.
+ */
+function validateHashKey(config: RelayConfig): void {
+	const key = config.hashKey as unknown;
+	if (key === undefined) {
+		if (config.signIn !== undefined) {
+			throw new ConfigError(
+				`TAB_MCP_HASH_KEY is required with browser sign-in (TAB_MCP_SIGN_IN_APPS): at least ${MIN_HASH_KEY_BYTES} random bytes, base64, for example from "openssl rand -base64 32". Set it once: a new key signs every browser out`,
+				"hashKey",
+			);
+		}
+		return;
+	}
+	if (typeof key !== "string" || decodeHashKey(key) === undefined) {
+		throw new ConfigError(
+			`TAB_MCP_HASH_KEY must be at least ${MIN_HASH_KEY_BYTES} bytes, base64 or base64url (for example from "openssl rand -base64 32")`,
+			"hashKey",
+		);
+	}
+}
+
 /** Whether the sessions of `app` may sign in (DEC-231). */
 export function signInAllowed(config: RelayConfig, app: string): boolean {
 	return config.signIn?.apps.includes(app) === true;
@@ -1101,6 +1136,8 @@ export function configFromEnv(env: Env): Partial<RelayConfig> {
 			providers,
 		};
 	}
+	const hashKey = env["TAB_MCP_HASH_KEY"];
+	if (hashKey !== undefined && hashKey !== "") out.hashKey = hashKey;
 	set(
 		"trustProxy",
 		oneOf(env, "TAB_MCP_TRUST_PROXY", [

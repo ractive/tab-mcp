@@ -1116,7 +1116,12 @@ function startRelay(
 				: {
 						accounts: new AccountPairing(
 							signIn.providers,
-							{ logger, store, publicUrl: () => publicUrl },
+							{
+								logger,
+								store,
+								publicUrl: () => publicUrl,
+								groupKey: (email) => signIn.groupKey(email),
+							},
 							(app) => signInAllowed(config, app),
 						),
 					}),

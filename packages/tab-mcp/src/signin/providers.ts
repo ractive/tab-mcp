@@ -1,20 +1,26 @@
 /**
  * The providers a browser signs in with (DEC-231), each reduced to two
- * steps: the URL that sends the browser there, and the account behind the
- * code that comes back. Google and Microsoft are OpenID Connect providers
- * (the ID token is checked as for identity binding, `redeemIdToken`);
- * GitHub has no OpenID Connect for OAuth Apps: the code is exchanged for an
- * access token, which reads the numeric user id once and is dropped.
+ * steps: the URL that sends the browser there, and the verified e-mail
+ * addresses behind the code that comes back (DEC-239). Google and Microsoft
+ * are OpenID Connect providers (the ID token is checked as for identity
+ * binding, `redeemIdToken`); GitHub has no OpenID Connect for OAuth Apps:
+ * the code is exchanged for an access token, which reads the account's
+ * verified addresses once and is dropped.
  *
- * The relay keeps a hash of each account's stable id (`key`), never the id
- * itself; the name shown ("Signed in as …") goes to the browser only.
+ * Only an address the provider vouches for counts: Google's with
+ * `email_verified`, a Microsoft personal account's sign-in name, a
+ * Microsoft work account's only with `xms_edov` (the tenant verified the
+ * address's domain), GitHub's marked `verified`. An account without one
+ * cannot sign in (`no_verified_email`). The relay keys the group by the
+ * address's HMAC (`emailGroupKey`); the address goes to the browser for
+ * display only.
  */
 
 import type { SignInClient, SignInProviderId } from "../config.ts";
 import { sha256Base64url } from "../crypto.ts";
 import { fetchJson, HttpJsonError, JwksCache } from "../jwt.ts";
-import { displayName } from "../oauth/cimd.ts";
 import { OidcError, ProviderDiscovery, redeemIdToken } from "../oauth/oidc.ts";
+import { isEmailAddress, normaliseEmail } from "./email.ts";
 
 /** Where the providers live; only tests point them elsewhere (loopback fakes). */
 export interface SignInEndpoints {
@@ -30,10 +36,18 @@ export interface SignInEndpoints {
 
 /** The account behind a finished sign-in. */
 export interface SignInAccount {
-	/** The group's key: a hash of the provider and the account's stable id. */
-	key: string;
-	/** What the browser shows as "Signed in as …"; never stored. */
-	displayName: string;
+	/**
+	 * The account's verified e-mail addresses, at least one, each once
+	 * (compared trimmed and lower-case). Google and Microsoft give one;
+	 * GitHub every verified address, its primary first. Never stored.
+	 */
+	emails: string[];
+	/**
+	 * The address used when the user is not asked to choose (a `signin.v1`
+	 * extension): the provider's primary address, if it is verified. Absent
+	 * when it is not (GitHub only).
+	 */
+	primary?: string;
 	/**
 	 * Microsoft only: a personal account (the consumer tenant) or a work or
 	 * school account. One address can name both, as two accounts with the
@@ -72,17 +86,26 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_ID = 255;
 const MAX_API_RESPONSE_BYTES = 65_536;
 
-/**
- * The group's key (DEC-231): SHA-256 over a fixed prefix, the provider and
- * the parts of the account's stable id, one per line, so the same account is
- * the same group on every sign-in and no key equals an identity binding's
- * (`identityKey`, DEC-077).
- */
-export function accountKey(
-	provider: SignInProviderId,
-	parts: string[],
-): string {
-	return sha256Base64url(["tab-mcp sign-in", provider, ...parts].join("\n"));
+/** GitHub's e-mail addresses read at most (one page). */
+const MAX_GITHUB_EMAILS = 100;
+
+/** The provider vouched for no address: the sign-in is refused. */
+export function noVerifiedEmail(provider: string): OidcError {
+	return new OidcError(
+		"no_verified_email",
+		`${provider} gave no verified e-mail address`,
+	);
+}
+
+/** A claim's value is true: a JSON `true`, or the text "true" some providers send. */
+function isTrue(value: unknown): boolean {
+	return value === true || value === "true";
+}
+
+/** The account of one verified address, trimmed. */
+function oneAddress(address: string): SignInAccount {
+	const email = address.trim();
+	return { emails: [email], primary: email };
 }
 
 function claim(payload: Record<string, unknown>, name: string): string {
@@ -91,12 +114,6 @@ function claim(payload: Record<string, unknown>, name: string): string {
 		throw new OidcError(`id_token_${name}`, `the ID token has no ${name}`);
 	}
 	return v;
-}
-
-/** A name to show, cleaned like an AI app's (no invisible characters), or the fallback. */
-function shown(value: unknown, fallback: string): string {
-	const cleaned = typeof value === "string" ? displayName(value) : "";
-	return cleaned === "" ? fallback : cleaned;
 }
 
 function authorizeUrl(
@@ -182,7 +199,7 @@ class OidcSignIn implements SignInProvider {
 	}
 }
 
-/** Google: `iss` and `sub`; the e-mail address is the name shown. */
+/** Google: the `email` claim, only with `email_verified`. */
 function google(
 	client: SignInClient,
 	development: boolean,
@@ -200,18 +217,26 @@ function google(
 		expectedIssuer: issuer,
 		development,
 		issuerMatches: (p) => p["iss"] === issuer || p["iss"] === bare,
-		account: (p) => ({
-			key: accountKey("google", [issuer, claim(p, "sub")]),
-			displayName: shown(p["email"], "Google account"),
-		}),
+		account: (p) => {
+			claim(p, "sub");
+			const email = p["email"];
+			if (!isEmailAddress(email) || !isTrue(p["email_verified"])) {
+				throw noVerifiedEmail("Google");
+			}
+			return oneAddress(email);
+		},
 	});
 }
 
 /**
- * Microsoft, multi-tenant (`/common`: personal and work accounts): `tid`
- * and `oid` (`sub` differs per app, `oid` does not). The issuer names the
- * token's own tenant, so it is checked against the `tid` inside it; an
- * issuer of another tenant is refused.
+ * Microsoft, multi-tenant (`/common`: personal and work accounts). The
+ * issuer names the token's own tenant, so it is checked against the `tid`
+ * inside it; an issuer of another tenant is refused. A personal account (the
+ * consumer tenant): `email`, else `preferred_username` when it is an
+ * address: the account's sign-in name, which Microsoft verified. A work or
+ * school account: `email` only with `xms_edov: true` (the tenant verified the
+ * address's domain); Microsoft's `email` alone "isn't guaranteed to be
+ * correct", and `preferred_username` is any name the tenant chose.
  */
 function microsoft(
 	client: SignInClient,
@@ -224,7 +249,7 @@ function microsoft(
 		id: "microsoft",
 		name: "Microsoft",
 		client,
-		scope: "openid profile",
+		scope: "openid profile email",
 		discoveryAt: `${authority}/common/v2.0`,
 		expectedIssuer: `${authority}/{tenantid}/v2.0`,
 		development,
@@ -242,20 +267,28 @@ function microsoft(
 				throw new OidcError("id_token_oid", "the ID token's oid is no GUID");
 			}
 			const tid = claim(p, "tid");
+			const personal = tid === MICROSOFT_PERSONAL_TENANT;
+			const email = personal
+				? isEmailAddress(p["email"])
+					? p["email"]
+					: p["preferred_username"]
+				: isTrue(p["xms_edov"])
+					? p["email"]
+					: undefined;
+			if (!isEmailAddress(email)) throw noVerifiedEmail("Microsoft");
 			return {
-				key: accountKey("microsoft", [tid, oid]),
-				displayName: shown(p["preferred_username"], "Microsoft account"),
-				kind: tid === MICROSOFT_PERSONAL_TENANT ? "personal" : "work",
+				...oneAddress(email),
+				kind: personal ? "personal" : "work",
 			};
 		},
 	});
 }
 
 /**
- * GitHub, an OAuth App without scopes: the code (with PKCE, which GitHub
- * supports with S256) for an access token, then one `GET /user` for the
- * numeric `id` (the key: the login name can change) and the `login` (the
- * name shown). The token is not kept.
+ * GitHub, an OAuth App with the scope `user:email` (read-only access to the
+ * account's addresses): the code (with PKCE, which GitHub supports with
+ * S256) for an access token, then one `GET /user/emails` for the addresses
+ * marked `verified`, the primary first. The token is not kept.
  */
 class GitHubSignIn implements SignInProvider {
 	readonly id = "github" as const;
@@ -274,6 +307,7 @@ class GitHubSignIn implements SignInProvider {
 		return authorizeUrl(`${this.#origin}/login/oauth/authorize`, {
 			client_id: this.#client.clientId,
 			redirect_uri: flow.redirectUri,
+			scope: "user:email",
 			state: flow.state,
 			code_challenge: sha256Base64url(flow.verifier),
 			code_challenge_method: "S256",
@@ -322,10 +356,10 @@ class GitHubSignIn implements SignInProvider {
 		if (typeof token !== "string" || token === "" || token.length > 4096) {
 			throw new OidcError("no_access_token", "GitHub sent no access token");
 		}
-		let user: unknown;
+		let listed: unknown;
 		try {
-			user = await fetchJson(
-				`${this.#api}/user`,
+			listed = await fetchJson(
+				`${this.#api}/user/emails?per_page=${MAX_GITHUB_EMAILS}`,
 				{
 					headers: {
 						accept: "application/vnd.github+json",
@@ -342,15 +376,29 @@ class GitHubSignIn implements SignInProvider {
 			}
 			throw e;
 		}
-		const u = (user ?? {}) as Record<string, unknown>;
-		const id = u["id"];
-		if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
-			throw new OidcError("user_id", "GitHub's user has no numeric id");
+		if (!Array.isArray(listed)) {
+			throw new OidcError("user_emails", "GitHub sent no list of addresses");
 		}
-		return {
-			key: accountKey("github", [String(id)]),
-			displayName: shown(u["login"], "GitHub account"),
-		};
+		const emails: string[] = [];
+		const seen = new Set<string>();
+		let primary: string | undefined;
+		for (const entry of listed.slice(0, MAX_GITHUB_EMAILS)) {
+			const e = (entry ?? {}) as Record<string, unknown>;
+			const email = e["email"];
+			if (e["verified"] !== true || !isEmailAddress(email)) continue;
+			const address = email.trim();
+			const key = normaliseEmail(address);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			if (e["primary"] === true && primary === undefined) {
+				primary = address;
+				emails.unshift(address);
+			} else {
+				emails.push(address);
+			}
+		}
+		if (emails.length === 0) throw noVerifiedEmail("GitHub");
+		return primary === undefined ? { emails } : { emails, primary };
 	}
 }
 

@@ -13,7 +13,7 @@ import {
 	setSystemTime,
 	test,
 } from "bun:test";
-import { newSecret } from "../src/address.ts";
+import { groupAddress, newSecret } from "../src/address.ts";
 import {
 	ConfigError,
 	configFromEnv,
@@ -24,6 +24,7 @@ import type {
 	GroupMessage,
 	RelayMessage,
 	SessionMessage,
+	SignInChooseMessage,
 	SignInDoneMessage,
 	SignInFailedMessage,
 } from "../src/protocol.ts";
@@ -35,14 +36,18 @@ import {
 	type RelayTestHooks,
 } from "../src/relay.ts";
 import { redirectUrlFits } from "../src/signin/browser.ts";
-import {
-	accountKey,
-	MICROSOFT_PERSONAL_TENANT,
-} from "../src/signin/providers.ts";
+import { MICROSOFT_PERSONAL_TENANT } from "../src/signin/providers.ts";
 import { MemoryTokenStore } from "../src/store/memory.ts";
 import type { TokenStore } from "../src/store/types.ts";
+import { issueAccessToken } from "../src/test-token.ts";
 import { LogCapture, ORIGIN, ScriptedTab, waitFor } from "./helpers.ts";
-import { type FakeProviders, startFakeProviders } from "./signin-fixture.ts";
+import {
+	defaultAccounts,
+	type FakeProviders,
+	startFakeProviders,
+	TEST_HASH_KEY,
+	testGroupKey,
+} from "./signin-fixture.ts";
 
 const CHROME_ID = "abcdefghijklmnopabcdefghijklmnop";
 const CHROME = `chrome-extension://${CHROME_ID}`;
@@ -70,13 +75,7 @@ afterEach(async () => {
 	fakes.denyDescription = undefined;
 	fakes.tokenError = undefined;
 	fakes.githubTokenError = undefined;
-	fakes.google = { sub: "g-alice", email: "alice@gmail.example" };
-	fakes.microsoft = {
-		tid: "72f988bf-86f1-41af-91ab-2d7cd011db47",
-		oid: "00000000-0000-0000-1111-000000000001",
-		preferred_username: "alice@contoso.example",
-	};
-	fakes.github = { id: 1001, login: "alice" };
+	Object.assign(fakes, defaultAccounts());
 });
 
 interface Ctx {
@@ -115,7 +114,9 @@ function start(
 			allowedOrigins: [CHROME, ORIGIN, "moz-extension://*"],
 			store,
 			logger: logs.logger,
-			...(withoutSignIn ? {} : { signIn: signInConfig() }),
+			...(withoutSignIn
+				? {}
+				: { signIn: signInConfig(), hashKey: TEST_HASH_KEY }),
 			maxSessionsPerIp: 40,
 			...options,
 		},
@@ -275,6 +276,7 @@ describe("configuration", () => {
 			TAB_MCP_SIGN_IN_MICROSOFT_CLIENT_SECRET: "m-secret",
 			TAB_MCP_SIGN_IN_GITHUB_CLIENT_ID: "Ov23litK0ROOKaHzH01W",
 			TAB_MCP_SIGN_IN_GITHUB_CLIENT_SECRET: "gh-secret",
+			TAB_MCP_HASH_KEY: TEST_HASH_KEY,
 		};
 		expect(unknownEnvNames(env)).toEqual([]);
 		const config = resolveConfig({
@@ -356,6 +358,55 @@ describe("configuration", () => {
 		).toThrow(/unknown sign-in provider facebook/);
 	});
 
+	test("TAB_MCP_HASH_KEY: required with sign-in, at least 32 bytes; the relay refuses to start otherwise, never showing it (DEC-239)", () => {
+		const env = {
+			TAB_MCP_SIGN_IN_APPS: APP,
+			TAB_MCP_SIGN_IN_GOOGLE_CLIENT_ID: "g-id",
+			TAB_MCP_SIGN_IN_GOOGLE_CLIENT_SECRET: "g-secret",
+		};
+		const short = new Uint8Array(31).fill(9).toBase64();
+		const cases: [Record<string, string>, RegExp][] = [
+			[env, /^TAB_MCP_HASH_KEY is required with browser sign-in/],
+			[{ ...env, TAB_MCP_HASH_KEY: short }, /at least 32 bytes/],
+			[{ ...env, TAB_MCP_HASH_KEY: "not*base64*at*all" }, /at least 32 bytes/],
+		];
+		for (const [vars, message] of cases) {
+			let error: unknown;
+			try {
+				createRelay({
+					development: true,
+					port: 0,
+					host: "127.0.0.1",
+					store: "memory",
+					logger: new LogCapture().logger,
+					...configFromEnv(vars),
+				});
+			} catch (e) {
+				error = e;
+			}
+			expect(error).toBeInstanceOf(ConfigError);
+			expect((error as ConfigError).key).toBe("hashKey");
+			expect((error as Error).message).toMatch(message);
+			expect((error as Error).message).not.toContain(short);
+		}
+		// base64url without padding is a key; a key without sign-in is no error.
+		const url = new Uint8Array(32)
+			.fill(200)
+			.toBase64({ alphabet: "base64url", omitPadding: true });
+		expect(
+			resolveConfig({
+				development: true,
+				...configFromEnv({ ...env, TAB_MCP_HASH_KEY: url }),
+			}).hashKey,
+		).toBe(url);
+		expect(
+			resolveConfig({
+				development: true,
+				...configFromEnv({ TAB_MCP_HASH_KEY: url }),
+			}).signIn,
+		).toBe(undefined);
+	});
+
 	test("a store without bindings cannot serve sign-in", () => {
 		const bare: TokenStore = new MemoryTokenStore();
 		const plain = {
@@ -374,6 +425,7 @@ describe("configuration", () => {
 				store: plain,
 				logger: new LogCapture().logger,
 				signIn: signInConfig(),
+				hashKey: TEST_HASH_KEY,
 			}),
 		).toThrow(/needs a token store with bindings/);
 	});
@@ -579,9 +631,7 @@ describe("signing in with Google", () => {
 
 		// The store keeps a hash of the account, never the address or the e-mail.
 		const binding = await ctx.store.getBinding?.(tab.addressId, Date.now());
-		expect(binding?.group).toBe(
-			accountKey("google", [fakes.endpoints.googleIssuer ?? "", "g-alice"]),
-		);
+		expect(binding?.group).toBe(testGroupKey("alice@gmail.example"));
 		expect(JSON.stringify(binding)).not.toContain("alice");
 		// Nor do the logs, and never a client secret.
 		const all = ctx.logs.lines.join("\n");
@@ -673,14 +723,14 @@ describe("signing in with Google", () => {
 });
 
 describe("signing in with Microsoft", () => {
-	test("a work account: tid and oid are the key, the issuer is the token's own tenant", async () => {
+	test("a work account: its e-mail with xms_edov is the key, the issuer is the token's own tenant", async () => {
 		const ctx = start();
 		const tab = await extension(ctx);
 		const url = await beginSignIn(tab, "microsoft");
 		const browser = new Browser();
 		const visit = await browser.get(url);
 		const q = new URL(visit.location).searchParams;
-		expect(q.get("scope")).toBe("openid profile");
+		expect(q.get("scope")).toBe("openid profile email");
 		expect(
 			visit.location.startsWith(
 				`${fakes.endpoints.microsoftAuthority}/common/`,
@@ -694,10 +744,37 @@ describe("signing in with Microsoft", () => {
 		expect(done.kind).toBe("work");
 		expect(
 			(await ctx.store.getBinding?.(tab.addressId, Date.now()))?.group,
-		).toBe(accountKey("microsoft", [fakes.microsoft.tid, fakes.microsoft.oid]));
+		).toBe(testGroupKey("alice@contoso.example"));
 	});
 
-	test("a personal account (tenant 9188040d-…) is accepted and called personal", async () => {
+	test("a work account without xms_edov, or without email, has no verified address: refused (DEC-239)", async () => {
+		const ctx = start();
+		const tab = await extension(ctx);
+		const work = defaultAccounts().microsoft;
+		const { xms_edov: _edov, ...withoutEdov } = work;
+		const { email: _email, ...withoutEmail } = work;
+		for (const account of [
+			withoutEdov,
+			{ ...work, xms_edov: false },
+			{ ...work, xms_edov: "false" },
+			// The tenant's own name for the user is never taken for an address.
+			withoutEmail,
+		]) {
+			fakes.microsoft = account;
+			const { answer } = await throughProvider(
+				await beginSignIn(tab, "microsoft"),
+			);
+			expect(answer.location).toBe(redirectError("no_verified_email"));
+		}
+		expect(await ctx.store.getBinding?.(tab.addressId, Date.now())).toBe(
+			undefined,
+		);
+		expect(ctx.logs.events("signin.unchecked").map((e) => e["reason"])).toEqual(
+			Array(4).fill("no_verified_email"),
+		);
+	});
+
+	test("a personal account (tenant 9188040d-…): its email, else its sign-in name; called personal", async () => {
 		const ctx = start();
 		fakes.microsoft = {
 			tid: MICROSOFT_PERSONAL_TENANT,
@@ -708,9 +785,29 @@ describe("signing in with Microsoft", () => {
 		const done = await signIn(tab, "microsoft");
 		expect(done.displayName).toBe("alice@outlook.example");
 		expect(done.kind).toBe("personal");
+		fakes.microsoft = {
+			tid: MICROSOFT_PERSONAL_TENANT,
+			oid: "00000000-0000-0000-2222-000000000002",
+			preferred_username: "+41 79 000 00 00",
+			email: "alice@hotmail.example",
+		};
+		const other = await extension(ctx);
+		expect((await signIn(other, "microsoft")).displayName).toBe(
+			"alice@hotmail.example",
+		);
+		// A sign-in name that is no address (a phone number) and no email: refused.
+		fakes.microsoft = {
+			tid: MICROSOFT_PERSONAL_TENANT,
+			oid: "00000000-0000-0000-2222-000000000002",
+			preferred_username: "+41 79 000 00 00",
+		};
+		const { answer } = await throughProvider(
+			await beginSignIn(await extension(ctx), "microsoft"),
+		);
+		expect(answer.location).toBe(redirectError("no_verified_email"));
 	});
 
-	test("one address as a personal and as a work account: two groups, the same name, told apart by kind", async () => {
+	test("one address as a personal and as a work account: one group now (DEC-239), told apart by kind", async () => {
 		const ctx = start();
 		const name = "alice@contoso.example";
 		fakes.microsoft = {
@@ -724,16 +821,17 @@ describe("signing in with Microsoft", () => {
 			tid: "72f988bf-86f1-41af-91ab-2d7cd011db47",
 			oid: "00000000-0000-0000-4444-000000000004",
 			preferred_username: name,
+			email: name,
+			xms_edov: true,
 		};
 		const office = await extension(ctx);
 		const work = await signIn(office, "microsoft");
 		expect(personal.displayName).toBe(work.displayName);
 		expect([personal.kind, work.kind]).toEqual(["personal", "work"]);
-		await groupWhere(home, (g) => g.members.length === 1);
-		await groupWhere(office, (g) => g.members.length === 1);
+		await groupWhere(home, (g) => g.members.length === 2);
 		const a = await ctx.store.getBinding?.(home.addressId, Date.now());
 		const b = await ctx.store.getBinding?.(office.addressId, Date.now());
-		expect(a?.group).not.toBe(b?.group);
+		expect(a?.group).toBe(b?.group);
 	});
 
 	test("an issuer of another tenant than the token's tid is refused", async () => {
@@ -763,19 +861,36 @@ describe("signing in with Microsoft", () => {
 		);
 	});
 
-	test("the same oid with another sub (another app's) is the same member's group", async () => {
+	test("another account (another oid) with the same verified address is the same group", async () => {
 		const ctx = start();
 		const a = await extension(ctx);
 		await signIn(a, "microsoft");
 		const b = await extension(ctx);
+		fakes.microsoft = {
+			...defaultAccounts().microsoft,
+			oid: "00000000-0000-0000-5555-000000000005",
+		};
 		fakes.tamper = (c) => ({ ...c, sub: "a-different-pairwise-sub" });
 		await signIn(b, "microsoft");
 		await groupWhere(b, (g) => g.members.length === 2);
 	});
 });
 
+/** GitHub's list of addresses, the first primary, every one verified unless named. */
+function githubEmails(
+	emails: string[],
+	unverified: string[] = [],
+): FakeProviders["github"]["emails"] {
+	return emails.map((email, i) => ({
+		email,
+		primary: i === 0,
+		verified: !unverified.includes(email),
+		visibility: null,
+	}));
+}
+
 describe("signing in with GitHub", () => {
-	test("PKCE and state, the numeric id is the key, the login the name; the token is used once", async () => {
+	test("PKCE, state and the scope user:email; the verified primary address is the key and the name; the token is used once", async () => {
 		const ctx = start();
 		const tab = await extension(ctx);
 		const url = await beginSignIn(tab, "github");
@@ -787,34 +902,177 @@ describe("signing in with GitHub", () => {
 				`${fakes.endpoints.githubOrigin}/login/oauth/authorize?`,
 			),
 		).toBe(true);
-		expect(q.get("scope")).toBe(null);
+		expect(q.get("scope")).toBe("user:email");
 		expect(q.get("code_challenge_method")).toBe("S256");
 		expect(q.get("state")?.startsWith("browser.github.")).toBe(true);
 		const back = await browser.get(visit.location);
 		const code = completionCode((await browser.get(back.location)).location);
 		tab.send({ type: "signin.complete", code });
 		const done = (await tab.next("signin.done")) as SignInDoneMessage;
-		expect(done.displayName).toBe("alice");
+		expect(done.displayName).toBe("alice@github.example");
 		expect(fakes.githubUserRequests).toHaveLength(1);
 		const form = fakes.tokenRequests.at(-1)?.form;
 		expect(form?.get("code_verifier")?.length).toBeGreaterThan(40);
 		expect(
 			(await ctx.store.getBinding?.(tab.addressId, Date.now()))?.group,
-		).toBe(accountKey("github", ["1001"]));
+		).toBe(testGroupKey("alice@github.example"));
 	});
 
-	test("a new login name is the same account; another id is another", async () => {
+	test("another account with the same verified address is the same group; another address another (DEC-239)", async () => {
 		const ctx = start();
 		const a = await extension(ctx);
 		await signIn(a, "github");
-		fakes.github = { id: 1001, login: "alice-renamed" };
+		fakes.github = {
+			id: 2002,
+			login: "someone-else",
+			emails: githubEmails([" Alice@GitHub.example "]),
+		};
 		const b = await extension(ctx);
-		expect((await signIn(b, "github")).displayName).toBe("alice-renamed");
+		expect((await signIn(b, "github")).displayName).toBe(
+			"Alice@GitHub.example",
+		);
 		await groupWhere(b, (g) => g.members.length === 2);
-		fakes.github = { id: 2002, login: "alice" };
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: githubEmails(["alice@elsewhere.example"]),
+		};
 		const c = await extension(ctx);
 		await signIn(c, "github");
 		await groupWhere(c, (g) => g.members.length === 1);
+	});
+
+	test("no verified address: refused; unverified ones are never offered", async () => {
+		const ctx = start();
+		const tab = await extension(ctx, { capabilities: ["signin.v2"] });
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: githubEmails(["alice@github.example"], ["alice@github.example"]),
+		};
+		const { answer } = await throughProvider(await beginSignIn(tab, "github"));
+		expect(answer.location).toBe(redirectError("no_verified_email"));
+		// One verified beside an unverified primary: that one, without a choice.
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: githubEmails(
+				["alice@github.example", "alice@work.example"],
+				["alice@github.example"],
+			),
+		};
+		const done = await signIn(tab, "github");
+		expect(done.displayName).toBe("alice@work.example");
+		expect(tab.received.some((m) => m.type === "signin.choose")).toBe(false);
+	});
+
+	test("several verified addresses (signin.v2): the user chooses, then the relay binds (DEC-239)", async () => {
+		const ctx = start();
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: githubEmails(
+				["alice@github.example", "alice@work.example", "alice@spare.example"],
+				["alice@spare.example"],
+			),
+		};
+		const tab = await extension(ctx, {
+			capabilities: ["signin.v1", "signin.v2"],
+		});
+		const code = await checkedCode(tab, "github");
+		tab.send({ type: "signin.complete", code });
+		const choose = (await tab.next("signin.choose")) as SignInChooseMessage;
+		expect(choose.provider).toBe("github");
+		expect(choose.emails).toEqual([
+			"alice@github.example",
+			"alice@work.example",
+		]);
+		expect(Date.parse(choose.expiresAt) - Date.now()).toBeGreaterThan(110_000);
+		// Nothing is bound yet.
+		expect(await ctx.store.getBinding?.(tab.addressId, Date.now())).toBe(
+			undefined,
+		);
+		tab.send({ type: "signin.pick", email: "ALICE@work.example" });
+		const done = (await tab.next("signin.done")) as SignInDoneMessage;
+		expect(done.displayName).toBe("alice@work.example");
+		expect(
+			(await ctx.store.getBinding?.(tab.addressId, Date.now()))?.group,
+		).toBe(testGroupKey("alice@work.example"));
+		// The relay logs how many, never which.
+		expect(ctx.logs.events("signin.choose")[0]?.["addresses"]).toBe(2);
+		expect(ctx.logs.lines.join("\n")).not.toContain("alice@");
+	});
+
+	test("a pick that is not offered, a second pick, or one too late is code_refused; nothing is bound", async () => {
+		const ctx = start();
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: githubEmails(["alice@github.example", "alice@work.example"]),
+		};
+		const tab = await extension(ctx, { capabilities: ["signin.v2"] });
+		const choose = async () => {
+			tab.send({
+				type: "signin.complete",
+				code: await checkedCode(tab, "github"),
+			});
+			await tab.next("signin.choose");
+		};
+		await choose();
+		tab.send({ type: "signin.pick", email: "mallory@evil.example" });
+		expect(
+			((await tab.next("signin.failed")) as SignInFailedMessage).reason,
+		).toBe("code_refused");
+		// Spent: the right address now is refused too.
+		tab.send({ type: "signin.pick", email: "alice@work.example" });
+		expect(
+			((await tab.next("signin.failed")) as SignInFailedMessage).reason,
+		).toBe("code_refused");
+		await choose();
+		try {
+			setSystemTime(Date.now() + 2 * 60_000 + 1);
+			tab.send({ type: "signin.pick", email: "alice@work.example" });
+			expect(
+				((await tab.next("signin.failed")) as SignInFailedMessage).reason,
+			).toBe("code_refused");
+		} finally {
+			setSystemTime();
+		}
+		expect(await ctx.store.getBinding?.(tab.addressId, Date.now())).toBe(
+			undefined,
+		);
+	});
+
+	test("signin.pick is an unknown type for a signin.v1 session; such a session gets the primary address", async () => {
+		const ctx = start();
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: githubEmails(["alice@github.example", "alice@work.example"]),
+		};
+		const tab = await extension(ctx);
+		tab.send({ type: "signin.pick", id: "p1", email: "alice@work.example" });
+		expect(await tab.next("error")).toMatchObject({
+			code: "unknown_type",
+			id: "p1",
+		});
+		const done = await signIn(tab, "github");
+		expect(done.displayName).toBe("alice@github.example");
+		expect(tab.received.some((m) => m.type === "signin.choose")).toBe(false);
+		// Without a verified primary it cannot choose: refused.
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: githubEmails(
+				["alice@github.example", "alice@work.example"],
+				["alice@github.example"],
+			),
+		};
+		const other = await extension(ctx);
+		const { answer } = await throughProvider(
+			await beginSignIn(other, "github"),
+		);
+		expect(answer.location).toBe(redirectError("no_verified_email"));
 	});
 
 	test("GitHub's refusal of the code (HTTP 200 with error) binds nobody", async () => {
@@ -835,6 +1093,131 @@ describe("signing in with GitHub", () => {
 			appId: "tab-mcp-extension-firefox",
 		});
 		await signIn(tab, "github", { redirectUrl: FIREFOX_REDIRECT });
+	});
+});
+
+describe("one group per verified address, across providers (DEC-239)", () => {
+	test("Google and GitHub with one address are one group; signin.v2 members see each one's provider, signin.v1 members do not", async () => {
+		const ctx = start();
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: githubEmails(["alice@gmail.example"]),
+		};
+		const v2 = await extension(ctx, { capabilities: ["signin.v2"] });
+		await signIn(v2, "google");
+		const v1 = await extension(ctx);
+		await signIn(v1, "github");
+		const seen2 = await groupWhere(v2, (g) => g.members.length === 2);
+		expect(seen2.members.map((m) => m.provider)).toEqual(["google", "github"]);
+		const seen1 = await groupWhere(v1, (g) => g.members.length === 2);
+		expect(seen1.members.every((m) => !("provider" in m))).toBe(true);
+		expect(seen1.provider).toBe("github");
+		const a = await ctx.store.getBinding?.(v2.addressId, Date.now());
+		const b = await ctx.store.getBinding?.(v1.addressId, Date.now());
+		expect(a?.group).toBe(testGroupKey("alice@gmail.example"));
+		expect(b?.group).toBe(a?.group);
+		expect([a?.provider, b?.provider]).toEqual(["google", "github"]);
+	});
+
+	test("Google without email_verified is refused (no_verified_email)", async () => {
+		const ctx = start();
+		const tab = await extension(ctx);
+		for (const google of [
+			{ sub: "g-alice", email: "alice@gmail.example", email_verified: false },
+			{ sub: "g-alice", email: "alice@gmail.example" },
+			{ sub: "g-alice", email_verified: true },
+		]) {
+			fakes.google = google;
+			const { answer } = await throughProvider(
+				await beginSignIn(tab, "google"),
+			);
+			expect(answer.location).toBe(redirectError("no_verified_email"));
+		}
+		// "true" as text, as Google once sent it, counts.
+		fakes.google = {
+			sub: "g-alice",
+			email: "alice@gmail.example",
+			email_verified: "true",
+		};
+		await signIn(tab, "google");
+	});
+});
+
+describe("a new TAB_MCP_HASH_KEY ends every sign-in (DEC-239)", () => {
+	test("bindings and group grants end; a signin.v2 browser hears rekeyed, a signin.v1 one sees itself signed out; the same key ends nothing", async () => {
+		const store = new MemoryTokenStore();
+		let ctx = start({ store });
+		const v2Secret = newSecret();
+		const v1Secret = newSecret();
+		const v2 = await extension(ctx, {
+			secret: v2Secret,
+			capabilities: ["signin.v2"],
+		});
+		await signIn(v2, "google");
+		const v1 = await extension(ctx, { secret: v1Secret });
+		await signIn(v1, "google");
+		const group = testGroupKey("alice@gmail.example");
+		const { record } = await issueAccessToken(
+			store,
+			{
+				addressId: groupAddress(group),
+				group,
+				app: APP,
+				clientId: "https://claude.ai/oauth/claude-code-client-metadata",
+				clientName: "Claude",
+			},
+			{ ttlMs: 3_600_000 },
+		);
+		v2.close();
+		v1.close();
+		await ctx.relay.stop();
+
+		// The same key: still signed in.
+		ctx = start({ store });
+		const same = await extension(ctx, {
+			secret: v2Secret,
+			capabilities: ["signin.v2"],
+		});
+		expect(same.session?.signIn?.member).toMatch(/^m_/);
+		same.close();
+		await ctx.relay.stop();
+
+		ctx = start({
+			store,
+			hashKey: new Uint8Array(32).fill(3).toBase64(),
+		});
+		const again2 = await extension(ctx, {
+			secret: v2Secret,
+			capabilities: ["signin.v2"],
+		});
+		expect(again2.session?.signIn).not.toHaveProperty("member");
+		expect(await again2.next("signin.ended")).toEqual({
+			type: "signin.ended",
+			reason: "rekeyed",
+		} as never);
+		const again1 = await extension(ctx, { secret: v1Secret });
+		expect(again1.session?.signIn).not.toHaveProperty("member");
+		expect(
+			(await quietFor(again1)).filter((m) => m.type === "signin.ended"),
+		).toEqual([]);
+		expect(await store.getBinding(again2.addressId, Date.now())).toBe(
+			undefined,
+		);
+		expect(await store.getBinding(again1.addressId, Date.now())).toBe(
+			undefined,
+		);
+		expect(await store.get(record.hash)).toBeUndefined();
+		expect(ctx.logs.events("signin.rekeyed")).toHaveLength(1);
+		expect(ctx.logs.events("signin.ended").map((e) => e["reason"])).toEqual([
+			"rekeyed",
+			"rekeyed",
+		]);
+		// Signing in again works, into the group of the new key.
+		await signIn(again2, "google");
+		expect(
+			(await store.getBinding(again2.addressId, Date.now()))?.group,
+		).not.toBe(group);
 	});
 });
 
@@ -1271,7 +1654,7 @@ describe("the group", () => {
 		expect(failed.message).toContain("16 browsers");
 		expect(
 			await ctx.store.listBindings?.(
-				accountKey("github", ["1001"]),
+				testGroupKey("alice@github.example"),
 				Date.now(),
 			),
 		).toHaveLength(16);

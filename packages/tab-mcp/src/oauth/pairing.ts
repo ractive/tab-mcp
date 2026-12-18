@@ -51,6 +51,11 @@ export type PairingResult =
 	| { ok: true; addressId: string; subject?: string; group?: string }
 	/** Continue elsewhere (the provider's sign-in); the answer comes to `callback`. */
 	| { ok: "redirect"; location: string }
+	/**
+	 * An AI app's sign-in (DEC-239): the account has several verified
+	 * addresses; the page asks which one before it pairs.
+	 */
+	| { ok: "choose" }
 	| {
 			ok: false;
 			/** Plain English for the page (plain text; the page escapes it). */

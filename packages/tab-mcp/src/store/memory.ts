@@ -1,11 +1,13 @@
-import type {
-	BindingRecord,
-	BindingSelector,
-	GrantSummary,
-	RevokeOptions,
-	RevokeSelector,
-	TokenRecord,
-	TokenStore,
+import {
+	type BindingRecord,
+	type BindingSelector,
+	type GrantSummary,
+	type HashKeyCheck,
+	REKEYED_PREFIX,
+	type RevokeOptions,
+	type RevokeSelector,
+	type TokenRecord,
+	type TokenStore,
 } from "./types.ts";
 
 function copy(record: TokenRecord): TokenRecord {
@@ -94,6 +96,8 @@ export class MemoryTokenStore implements TokenStore {
 	readonly #revokedAddresses = new Map<string, { at: number; until: number }>();
 	/** Browsers' sign-ins by address id (DEC-231). */
 	readonly #bindings = new Map<string, BindingRecord>();
+	/** The check value of the relay's hash key (DEC-239). */
+	#hashKeyCheck: string | undefined;
 
 	async put(record: TokenRecord): Promise<boolean> {
 		if (this.#revokedGrants.has(record.grantId)) return false;
@@ -248,6 +252,20 @@ export class MemoryTokenStore implements TokenStore {
 			}
 		}
 		return undefined;
+	}
+
+	async checkHashKey(check: string): Promise<HashKeyCheck> {
+		const kept = this.#hashKeyCheck;
+		this.#hashKeyCheck = check;
+		if (kept === undefined) return "first";
+		if (kept === check) return "same";
+		for (const b of this.#bindings.values()) {
+			b.group = `${REKEYED_PREFIX}${b.memberId}`;
+		}
+		for (const [hash, r] of this.#records) {
+			if (r.group !== undefined) this.#records.delete(hash);
+		}
+		return "changed";
 	}
 
 	async close(): Promise<void> {

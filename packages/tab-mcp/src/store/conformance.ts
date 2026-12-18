@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { hasBindings } from "./guard.ts";
-import type { BindingRecord, TokenRecord, TokenStore } from "./types.ts";
+import {
+	type BindingRecord,
+	REKEYED_PREFIX,
+	type TokenRecord,
+	type TokenStore,
+} from "./types.ts";
 
 /**
  * The conformance suite every `TokenStore` must pass (DEC-041). Call it from a
@@ -283,6 +288,41 @@ export function tokenStoreConformance(
 			await store.putBinding(r, 16, now);
 			await store.revoke({ addressId: "addr-a" }, until);
 			expect(await store.getBinding("addr-a", now)).toEqual(r);
+		});
+
+		test("checkHashKey, if implemented: first, same, then another key ends every binding and group grant (DEC-239)", async () => {
+			if (store.checkHashKey === undefined) return;
+			expect(hasBindings(store)).toBe(true);
+			if (!hasBindings(store)) return;
+			const a = binding();
+			const b = binding({ group: "group-b" });
+			for (const r of [a, b]) await store.putBinding(r, 16, now);
+			const groupGrant = record({
+				grantId: "g_group",
+				addressId: "group:group-a",
+				group: "group-a",
+			});
+			const page = record({ grantId: "g_page" });
+			await store.put(groupGrant);
+			await store.put(page);
+			expect(await store.checkHashKey("check-1")).toBe("first");
+			expect(await store.checkHashKey("check-1")).toBe("same");
+			expect(await store.getBinding(a.addressId, now)).toEqual(a);
+			expect(await store.get(groupGrant.hash)).toEqual(groupGrant);
+
+			expect(await store.checkHashKey("check-2")).toBe("changed");
+			expect(await store.getBinding(a.addressId, now)).toEqual({
+				...a,
+				group: `${REKEYED_PREFIX}${a.memberId}`,
+			});
+			expect(await store.getBinding(b.addressId, now)).toEqual({
+				...b,
+				group: `${REKEYED_PREFIX}${b.memberId}`,
+			});
+			expect(await store.listBindings("group-a", now)).toEqual([]);
+			expect(await store.get(groupGrant.hash)).toBeUndefined();
+			expect(await store.get(page.hash)).toEqual(page);
+			expect(await store.checkHashKey("check-2")).toBe("same");
 		});
 
 		test("markUsed succeeds once, then fails", async () => {

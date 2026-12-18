@@ -90,7 +90,7 @@ break something open: the grant's refresh tokens then work without the AI app's 
 conformance suite checks the round trip.
 
 `group` is set only on group grants (DEC-232): an AI app connected to every browser
-signed in with one account. Its `addressId` is then the group's own, `group:<group>`,
+signed in with one verified e-mail address (DEC-239). Its `addressId` is then the group's own, `group:<group>`,
 which no page has, so `listGrants`, `revoke` and the tombstones work for the group as
 for a page and need nothing new. Store `group` and return it unchanged, including on
 used refresh tokens. A store that drops it does not break anything open: the relay then
@@ -117,13 +117,14 @@ interface TokenStore {
   listBindings?(group: string, now: number): Promise<BindingRecord[]>;
   renameBinding?(group: string, memberId: string, label: string, now: number): Promise<boolean>;
   deleteBinding?(selector: BindingSelector): Promise<BindingRecord | undefined>;
+  checkHashKey?(check: string): Promise<HashKeyCheck>; // "first" | "same" | "changed"
   close?(): Promise<void>;
 }
 ```
 
 `TokenStore`, `TokenRecord`, `GrantSummary`, `RevokeSelector`, `RevokeOptions`,
-`BindingRecord`, `BindingSelector` and `TokenKind` are exported as types from
-`@ractive-ch/tab-mcp`. All times are milliseconds since the Unix
+`BindingRecord`, `BindingSelector`, `HashKeyCheck` and `TokenKind` are exported as types
+from `@ractive-ch/tab-mcp`. All times are milliseconds since the Unix
 epoch.
 
 | Method | What it must do |
@@ -135,7 +136,8 @@ epoch.
 | `listGrants` | The grants of an address id that still have a usable token at `now` (an unexpired access token, or an unexpired and unused refresh token), oldest grant first. The page uses it to list connected apps. |
 | `deleteExpired` | Delete every record with `expiresAt <= now` and every tombstone whose `keepUntil` has passed. Return how many records were deleted. The relay calls it every 10 minutes. It should also drop `claimNonce` entries whose `expiresAt` has passed. |
 | `claimNonce` | Optional (DEC-106): remember `key` (a hash of an AI app's client id and the `jti` of its client assertion) until `expiresAt`. Return `true` for the one call that recorded it, `false` while it is remembered; an entry with `expiresAt <= now` counts as absent. Atomic like `markUsed` (Redis `SET key 1 PXAT expiresAt NX`, SQL `INSERT … ON CONFLICT DO UPDATE … WHERE expires_at <= now`). Without it the relay keeps used `jti`s in its own memory, until it restarts. `expiresAt` is at most about six minutes ahead, and the relay writes at most 10 000 live entries per AI app host, so the table stays small. |
-| `putBinding`, `getBinding`, `listBindings`, `renameBinding`, `deleteBinding` | Optional, all five or none (DEC-231): the sign-ins of browsers, one `BindingRecord` per address id (`group`, a hash of the account; `memberId`, unique; `provider`, `app`, `label`, `createdAt`, `expiresAt`). A binding with `expiresAt <= now` counts as absent in every method, and `deleteExpired` should drop it. `putBinding` inserts or replaces the binding of the record's address id and returns `"full"`, storing nothing, when the group already has `maxMembers` live bindings of other addresses; counting and writing are one atomic step (a transaction), so two browsers cannot both take a group's last place. `listBindings` returns a group's live bindings oldest first (`createdAt`, then `memberId`). `renameBinding` changes the label of a live member of the group and returns whether there was one. `deleteBinding` deletes the binding of an address id or of a member id in a group and returns it. `revoke` leaves bindings alone. A group's pin (DEC-232) is not stored: the relay keeps it in memory. A relay with `TAB_MCP_SIGN_IN_APPS` refuses to start with a store that lacks them. |
+| `putBinding`, `getBinding`, `listBindings`, `renameBinding`, `deleteBinding` | Optional, all five or none (DEC-231): the sign-ins of browsers, one `BindingRecord` per address id (`group`, an HMAC of the verified e-mail address with the relay's hash key, DEC-239; `memberId`, unique; `provider`, `app`, `label`, `createdAt`, `expiresAt`). A binding with `expiresAt <= now` counts as absent in every method, and `deleteExpired` should drop it. `putBinding` inserts or replaces the binding of the record's address id and returns `"full"`, storing nothing, when the group already has `maxMembers` live bindings of other addresses; counting and writing are one atomic step (a transaction), so two browsers cannot both take a group's last place. `listBindings` returns a group's live bindings oldest first (`createdAt`, then `memberId`). `renameBinding` changes the label of a live member of the group and returns whether there was one. `deleteBinding` deletes the binding of an address id or of a member id in a group and returns it. `revoke` leaves bindings alone. A group's pin (DEC-232) is not stored: the relay keeps it in memory. A relay with `TAB_MCP_SIGN_IN_APPS` refuses to start with a store that lacks them. |
+| `checkHashKey` | Optional (DEC-239), for a store with the binding methods: keep `check` (a check value of `TAB_MCP_HASH_KEY`, never the key) and say how it compares with the kept one: `"first"` when none was kept, `"same"`, or `"changed"`. On `"changed"`, in one atomic step with keeping the new value, set every binding's `group` to `REKEYED_PREFIX` (`rekeyed.`, exported) followed by its `memberId`, and delete every token record that has a `group`. The relay calls it once at start; it deletes a rekeyed binding when its browser connects and tells the browser to sign in again. Without it the relay cannot notice a new key: the old bindings then stay, each in a group no address matches, until they end. |
 | `close` | Optional: release connections or file handles. |
 
 ## Guarantees
@@ -417,17 +419,26 @@ Map the methods like this:
   `subject`, `clientAuth` and `group`.
 - The binding methods, if the relay lets browsers sign in: a table `bindings` (one row
   per address id, `member_id` unique, an index on the group).
+- `checkHashKey`: a one-row table `hash_key` for the check value; compare, rekey and
+  write it in one transaction (`UPDATE bindings SET group_key = 'rekeyed.' ||
+  member_id`, `DELETE FROM tokens WHERE group_key IS NOT NULL`).
 
 The built-in `SqliteTokenStore` in the
 [relay's source](../packages/tab-mcp/src/store/sqlite.ts) follows exactly this plan and
-is a complete example. Its schema is at version 8: 6 added the `app` column, 7 the
-`bindings` table (DEC-231), 8 the tokens' `group_key` (DEC-232).
+is a complete example. Its schema is at version 9: 6 added the `app` column, 7 the
+`bindings` table (DEC-231), 8 the tokens' `group_key` (DEC-232), 9 the `hash_key` table
+(DEC-239).
 A file from before 6 is migrated when it is opened, and that step deletes every token in
 it: they were made for addresses that no longer exist, so every AI app pairs again. The
-steps to 7 and 8 keep every token, and a file at 8 stays readable for relays from
-schema 6 on: such a relay answers a group grant's requests as for a page that is not
-open (no page has the address id `group:<group>`), and one it refreshes loses its
-`group` and then reaches no browser, also after the upgrade again. After a rollback
-group grants therefore stop until their AI apps sign in again; nothing else is lost
-(see [Upgrading](self-hosting.md#upgrading)). Run the conformance suite
+steps to 7 and 8 keep every token. The step to 9 rekeys every binding and deletes every
+group grant, as a new key does: groups were accounts before and are e-mail addresses
+from 9 on, so every browser signs in again and every group's AI app pairs again; page
+grants stay. A file at 9 stays readable for relays from schema 6 on: one before 8
+answers a group grant's requests as for a page that is not open (no page has the
+address id `group:<group>`), and one it refreshes loses its `group` and then reaches no
+browser, also after the upgrade again. A relay at 8 signs browsers in by account again,
+and the relay at 9 cannot tell those bindings apart: they stay groups of their own until
+they end. After a rollback group grants therefore stop until their AI apps sign in
+again, and browsers should sign in again after the upgrade; nothing else is lost (see
+[Upgrading](self-hosting.md#upgrading)). Run the conformance suite
 against your store before you use it.

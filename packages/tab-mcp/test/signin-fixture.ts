@@ -5,8 +5,24 @@
  * Keys and secrets are made per process; nothing here is a real credential.
  */
 
+import { decodeHashKey, emailGroupKey } from "../src/signin/email.ts";
 import type { SignInEndpoints } from "../src/signin/providers.ts";
 import { type SigningKey, signingKey, signJwt } from "./oidc-fixture.ts";
+
+/**
+ * `TAB_MCP_HASH_KEY` of every test relay with sign-in (DEC-239): fixed,
+ * public bytes (the base64 of "tab-mcp test hash key: not a secret, 40+ b"),
+ * never a real key.
+ */
+export const TEST_HASH_KEY =
+	"dGFiLW1jcCB0ZXN0IGhhc2gga2V5OiBub3QgYSBzZWNyZXQsIDQwKyBi";
+
+/** The group of a verified address on a test relay (`TEST_HASH_KEY`). */
+export function testGroupKey(email: string): string {
+	const key = decodeHashKey(TEST_HASH_KEY);
+	if (key === undefined) throw new Error("TEST_HASH_KEY is no key");
+	return emailGroupKey(key, email);
+}
 
 type Json = Record<string, unknown>;
 
@@ -25,15 +41,28 @@ async function s256(verifier: string): Promise<string> {
 export interface GoogleAccount {
 	sub: string;
 	email?: string;
+	email_verified?: boolean | string;
 }
 export interface MicrosoftAccount {
 	tid: string;
 	oid: string;
 	preferred_username?: string;
+	email?: string;
+	/** A work account's tenant verified the address's domain (an optional claim). */
+	xms_edov?: boolean | string;
+}
+/** One entry of GitHub's `GET /user/emails`. */
+export interface GitHubEmail {
+	email: string;
+	primary: boolean;
+	verified: boolean;
+	visibility?: "public" | "private" | null;
 }
 export interface GitHubAccount {
 	id: number;
 	login: string;
+	/** What `GET /user/emails` lists. */
+	emails: GitHubEmail[];
 }
 
 interface Issued {
@@ -42,6 +71,8 @@ interface Issued {
 	redirectUri: string;
 	nonce: string | null;
 	challenge: string;
+	/** The scope asked for (GitHub grants what was asked). */
+	scope: string;
 	account: Json;
 }
 
@@ -77,9 +108,43 @@ export interface FakeProviders {
 	 * meanwhile). Recorded in `authorizeRequests` before the wait.
 	 */
 	hold: Promise<void> | undefined;
-	/** Requests to GitHub's user API (with the token each carried). */
+	/** Requests to GitHub's `GET /user/emails` (with the token each carried). */
 	readonly githubUserRequests: string[];
 	stop(): Promise<void>;
+}
+
+/** Who is signed in at each fake provider at the start, made anew for each call. */
+export function defaultAccounts(): {
+	google: GoogleAccount;
+	microsoft: MicrosoftAccount;
+	github: GitHubAccount;
+} {
+	return {
+		google: {
+			sub: "g-alice",
+			email: "alice@gmail.example",
+			email_verified: true,
+		},
+		microsoft: {
+			tid: "72f988bf-86f1-41af-91ab-2d7cd011db47",
+			oid: "00000000-0000-0000-1111-000000000001",
+			preferred_username: "alice@contoso.example",
+			email: "alice@contoso.example",
+			xms_edov: true,
+		},
+		github: {
+			id: 1001,
+			login: "alice",
+			emails: [
+				{
+					email: "alice@github.example",
+					primary: true,
+					verified: true,
+					visibility: "private",
+				},
+			],
+		},
+	};
 }
 
 export async function startFakeProviders(): Promise<FakeProviders> {
@@ -99,7 +164,7 @@ export async function startFakeProviders(): Promise<FakeProviders> {
 		},
 	};
 	const codes = new Map<string, Issued>();
-	const ghTokens = new Map<string, GitHubAccount>();
+	const ghTokens = new Map<string, GitHubAccount & { scope: string }>();
 	let base = "";
 	const state: Omit<
 		FakeProviders,
@@ -110,13 +175,7 @@ export async function startFakeProviders(): Promise<FakeProviders> {
 		| "tokenRequests"
 		| "githubUserRequests"
 	> = {
-		google: { sub: "g-alice", email: "alice@gmail.example" },
-		microsoft: {
-			tid: "72f988bf-86f1-41af-91ab-2d7cd011db47",
-			oid: "00000000-0000-0000-1111-000000000001",
-			preferred_username: "alice@contoso.example",
-		},
-		github: { id: 1001, login: "alice" },
+		...defaultAccounts(),
 		tamper: undefined,
 		deny: undefined,
 		denyDescription: undefined,
@@ -159,7 +218,8 @@ export async function startFakeProviders(): Promise<FakeProviders> {
 							redirectUri: q.get("redirect_uri") ?? "",
 							nonce: q.get("nonce"),
 							challenge: q.get("code_challenge") ?? "",
-							account: { ...account },
+							scope: q.get("scope") ?? "",
+							account: structuredClone(account),
 						});
 						return { code, state: st };
 					})();
@@ -294,14 +354,17 @@ export async function startFakeProviders(): Promise<FakeProviders> {
 						return Response.json({ error: "bad_verification_code" });
 					}
 					const token = `gho_${crypto.randomUUID()}`;
-					ghTokens.set(token, issued.account as unknown as GitHubAccount);
+					ghTokens.set(token, {
+						...(issued.account as unknown as GitHubAccount),
+						scope: issued.scope,
+					});
 					return Response.json({
 						access_token: token,
 						token_type: "bearer",
-						scope: "",
+						scope: issued.scope,
 					});
 				}
-				case "/ghapi/user": {
+				case "/ghapi/user/emails": {
 					const token = (req.headers.get("authorization") ?? "").replace(
 						/^Bearer /,
 						"",
@@ -314,11 +377,12 @@ export async function startFakeProviders(): Promise<FakeProviders> {
 							{ status: 401 },
 						);
 					}
-					return Response.json({
-						login: account.login,
-						id: account.id,
-						type: "User",
-					});
+					// The scope the user granted: without `user:email`, GitHub
+					// answers 404 here.
+					if (account.scope !== "user:email") {
+						return Response.json({ message: "Not Found" }, { status: 404 });
+					}
+					return Response.json(account.emails);
 				}
 				default:
 					return new Response("Not found", { status: 404 });

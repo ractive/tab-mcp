@@ -62,8 +62,8 @@ export interface TokenRecord {
 	 */
 	clientAuth?: "private_key_jwt";
 	/**
-	 * A group grant (DEC-232): the group (a binding's `group`, the hash of a
-	 * signed-in account) the grant was made for, instead of one browser. Its
+	 * A group grant (DEC-232): the group (a binding's `group`, the HMAC of a
+	 * verified e-mail address, DEC-239) the grant was made for, instead of one browser. Its
 	 * `addressId` is then the group's own (`groupAddress`), which no page
 	 * has. Must be stored and returned unchanged: a store that drops it makes
 	 * such a grant reach no browser (the relay answers that the page is not
@@ -94,13 +94,19 @@ export interface RevokeOptions {
 
 /**
  * A browser's sign-in (DEC-231): the address id of a signed-in browser
- * (its extension's page) bound to an account. Every binding with the same
- * `group` is a member of that account's group.
+ * (its extension's page) bound to a verified e-mail address (DEC-239).
+ * Every binding with the same `group` is a member of that address's group.
  */
 export interface BindingRecord {
 	/** The browser's address id; one binding per address. */
 	addressId: string;
-	/** A hash of the provider and the account's stable id, never the account itself. */
+	/**
+	 * The HMAC of the verified e-mail address with the relay's hash key
+	 * (`TAB_MCP_HASH_KEY`), never the address itself. `rekeyed.<memberId>`
+	 * (`REKEYED_PREFIX`) for a binding made with another key, or before
+	 * groups were addresses (schema 9): it is no group's, and the browser is
+	 * told to sign in again when it connects.
+	 */
 	group: string;
 	/** The member's id as the group sees it; it does not reveal the address id. */
 	memberId: string;
@@ -115,6 +121,16 @@ export interface BindingRecord {
 	/** When the binding ends without a new sign-in (90 days after it). */
 	expiresAt: number;
 }
+
+/**
+ * The start of a rekeyed binding's `group` (DEC-239): `rekeyed.` and the
+ * member id, so that it matches no group (a group key is base64url, without
+ * dots) and no other rekeyed binding.
+ */
+export const REKEYED_PREFIX = "rekeyed.";
+
+/** What `checkHashKey` found: no check value yet, the same one, or another. */
+export type HashKeyCheck = "first" | "same" | "changed";
 
 /** One binding, by its address or by its member id in a group. */
 export type BindingSelector =
@@ -201,6 +217,18 @@ export interface TokenStore {
 	): Promise<boolean>;
 	/** Delete one binding; returns it (live or not), or `undefined` if there was none. */
 	deleteBinding?(selector: BindingSelector): Promise<BindingRecord | undefined>;
+	/**
+	 * Optional, for a store with bindings (DEC-239): keep `check`, the check
+	 * value of the relay's hash key (`TAB_MCP_HASH_KEY`), and compare it with
+	 * the one kept before. If it differs, every binding and every group grant
+	 * was made with another key and matches nothing any more: in one atomic
+	 * step, every binding's `group` becomes `REKEYED_PREFIX` + its `memberId`,
+	 * every token record with a `group` is deleted, and `check` is kept.
+	 * Returns `"changed"` then, `"same"` for the value kept, `"first"` when
+	 * none was. Without it the relay cannot notice a new key: old bindings
+	 * then stay until they expire, in groups of their own.
+	 */
+	checkHashKey?(check: string): Promise<HashKeyCheck>;
 	/** Release resources (database handles). Optional. */
 	close?(): Promise<void>;
 }
