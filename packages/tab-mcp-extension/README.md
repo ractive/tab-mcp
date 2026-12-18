@@ -436,22 +436,36 @@ a third time; any other request asks. If another connection request's question i
 waiting already, the panel says so: type the code, or reload the page once answered. Needs a relay with the hooks
 (relay 0.12.0 and later).
 
-## Signing in: your browsers as one group (DEC-233)
+## Signing in: your browsers as one group (DEC-233, DEC-239)
 
 With a relay that offers it (the hosted relay from 0.14 on, DEC-231 and DEC-232),
 the two ways in are kept apart. Signed out, a box "Sign in for all your browsers" (the
 providers' buttons) comes before "Connect your AI app", which shows the code as it does
 without sign-in. Signed in, the box is gone and "Connect your AI app" shows the
-account's way: which provider to choose on the AI app's sign-in page, and a link
+group's way: on the AI app's sign-in page, any of the relay's providers with the same
+e-mail address, and a link
 "Connect an AI app to only this browser" that brings the code back until it closes.
 With an AI app connected already, "+ Connect another AI app" opens both. Signed in,
 "Disconnect all AI apps" reads "Disconnect all AI apps and sign out": it replaces this
 browser's secret, so the browser leaves the group too.
-Signed in, the card "Your browsers", right under "AI access", lists the account's
-browsers. Without such a relay (an older or a self-hosted one without sign-in) neither
-is there and nothing else changes: the
-extension names `signin.v1` in its `hello` (the client library's `relayMessages`), and a
-relay that does not know it answers as before. Codes keep working, signed in or not.
+Signed in, the card "Your browsers", right under "AI access", lists the browsers of the
+e-mail address. Without such a relay (an older or a self-hosted one without sign-in)
+neither is there and nothing else changes: the
+extension names `signin.v2` in its `hello` (the client library's `relayMessages`), and a
+relay that does not know it answers as before. Only `signin.v2`: a relay that knows
+only `signin.v1` (relay 0.14) keys its groups by the provider's account, not by the
+address, and offers this extension no sign-in. Codes keep working, signed in or not.
+
+**You are your e-mail address** (DEC-239). The relay knows a signed-in browser by the
+verified e-mail address the provider vouches for (Google's verified `email`, a
+Microsoft personal account's address or a work account's whose organisation verified
+the domain, a verified GitHub address), not by the account: browsers signed in with
+Google, Microsoft or GitHub under the same address are one group, and two addresses
+are two groups. An account without a verified address cannot sign in
+(`signin_error=no_verified_email`): "This account has no verified e-mail address, so
+tab-mcp cannot tell who you are. Verify one at <provider>, or sign in with another
+provider." The relay keeps only a keyed hash of the address and sends the address
+itself once, for "Signed in as <address> with <provider>".
 
 - **Sign in** with Google, Microsoft or GitHub (the buttons are the providers the relay
   offers, in its order). The sign-in runs in a normal tab, opened in front of the
@@ -466,7 +480,7 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   extension's connection, and expires after two minutes) and hands it to the worker, which takes it only from the tab it
   opened while that sign-in waits, once, and sends the one-time code back to the relay
   over its connection (`signin.complete`). Only then is this browser bound to the
-  account. The page says "Signed in. You can close this tab." and the tab closes, back
+  address's group. The page says "Signed in. You can close this tab." and the tab closes, back
   to the tab you started from; a failure stays in the page and the panel. Closing the
   tab before it came back cancels the sign-in; a new sign-in closes the tab of the one
   before. Opened any other way (a site can open it: it is web accessible, for the
@@ -475,41 +489,58 @@ relay that does not know it answers as before. Codes keep working, signed in or 
   nothing to sign in with: the buttons come with the connection. Like the switches that
   allow something, they take no click for 750 ms after they came or moved (ES 5,
   DEC-228): signing in lets the group's AI apps reach this browser.
+- **A GitHub account with several verified addresses**: the relay answers the code with
+  `signin.choose` (the verified addresses, GitHub's primary first, 2 minutes) and binds
+  nothing yet. The sign-in page then asks "Which e-mail address is yours here?": tab-mcp
+  knows you by one e-mail address, and the browsers with the same one work together, so
+  choose the one your other browsers use. The addresses are listed with none chosen;
+  "Use this address" sends the one taken to the worker, which takes it only from the
+  sign-in's tab and only one of those offered, once, and sends it to the relay
+  (`signin.pick`); the relay then binds and answers as for a code. Past the relay's
+  time the page and the panel say "The time to choose an e-mail address ran out. Sign
+  in again."
 - **What it says when it fails**, in its own words, never the provider's code: the tab
   closed, cancelled or refused at the provider, the relay busy or out of reach, the
-  account's browsers full (16), the code too late. A Microsoft work or school account
+  address's browsers full (16), the code too late, no verified e-mail address (above).
+  A Microsoft work or school account
   whose company lets no user consent to the app: "Your organisation's administrator has
   to approve the app “tab-mcp relay” first." when the relay or the provider's answer says so
   (`signin_error=admin_approval`, or an `AADSTS65001`, `AADSTS90094` or `AADSTS90095` in
   the query the sign-in page came back with; the relay sends `admin_approval` for it from PR 258's
   review on); for a Microsoft `provider_error` without either the panel adds that this
   may be the reason.
-- **Signed in**: "Signed in as <name> with <provider>", for Microsoft with "(personal
-  account)" or "(work or school account)" (one address can name both, two accounts and two
-  groups). The relay sends the name and the kind once and keeps neither; the extension
-  keeps them in its IndexedDB to show them later, and sends them nowhere. "Sign out" ends
+- **Signed in**: "Signed in as <address> with <provider>", and under it "Your e-mail
+  address connects your browsers. Sign in with the same address in your other browsers,
+  with Google, Microsoft or GitHub." (the providers this relay offers). The relay sends
+  the address once and keeps only its keyed hash; the extension keeps it with the
+  provider in its IndexedDB to show it later, and sends it nowhere. "Sign out" ends
   the binding at the relay; so does "Disconnect all AI apps" (its new secret is a new browser
   to the relay, which ends the old address's sign-in as the library takes it back; the
   extension forgets its own), and another relay under Settings starts signed out. A
   browser removed by another one, or whose 90 days passed, while it was off finds no
   sign-in at its next connect: it forgets its own and says "This browser was signed
-  out: …". Only when the relay could not read it (`signIn.unknown`) is it kept.
-- **The group**: every browser signed in with the same account, up to 16, each with a dot
-  (online), its name, "this browser" for this one, Rename and, for the others, Remove
+  out: …". Only when the relay could not read it (`signIn.unknown`) is it kept. When
+  the relay signed out every browser (`signin.ended` `rekeyed`: it moved to groups by
+  address, or its key changed), the panel says "The tab-mcp server signed out all
+  browsers. Sign in again to use this one with your other browsers."
+- **The group**: every browser signed in with the same e-mail address, up to 16, each with a dot
+  (online), its name, "this browser" for this one, the provider it signed in with
+  ("with GitHub"), Rename and, for the others, Remove
   (which asks first: "Remove? Click again", no double click). A new browser is named
   "<browser> on <system>" ("Chrome on macOS", "Edge on Windows", "Firefox on Linux"); the
   extension cannot read the profile's name, so rename it ("work Chrome"). A browser that
   joins is announced in every panel of the group (a notice with OK, kept until OK, also
   across a worker restart) and with a notification, also when it joined while this
   browser was off: the extension keeps the member ids it saw. A click on the
-  notification opens the panel in the window used last; a worker's start leaves it. If you did not sign it in, remove it, and look after your account
-  at the provider.
+  notification opens the panel in the window used last; a worker's start leaves it. If you did not sign it in, remove it, and look after your
+  accounts at the providers: whoever signs in with your address at any of them joins.
 - **AI apps connected to all your browsers**: an AI app that signs in on the relay's
-  sign-in page with the same account gets one grant for the group, listed under "AI
+  sign-in page with the same e-mail address (with any of the providers) gets one grant
+  for the group, listed under "AI
   access" after this browser's AI apps, marked "all your browsers", each with Disconnect
   (`group.grant.revoke`, for the whole group). "Connect your AI app" says,
-  while this browser is signed in, which provider to choose on the AI app's sign-in
-  page. They count as connected AI apps (the state line, the
+  while this browser is signed in, which address to sign in with on the AI app's
+  sign-in page. They count as connected AI apps (the state line, the
   icon, and the pages with the tab-mcp library are told their names).
 - **Where calls go**, signed in: one pin for the group, the same in every panel (owner,
   2026-11-28): a default for calls without `tab`. "Pin this tab" and "Pin this tab instead"
@@ -555,7 +586,7 @@ neither the relay's origin nor the providers' alone will do. At its static addre
 The relay address, whether AI access is on, the tools allowed per site, the secret by
 which the relay knows this installation, the connected AI apps as the relay last listed
 them, the "Fill in the code for me" setting with its hosts, where AI apps work and, signed
-in, the account's name and kind and the ids of the group's browsers it saw (the
+in, the provider, the e-mail address and the ids of the group's browsers it saw (the
 full list is in [PRIVACY.md](PRIVACY.md#what-it-stores)) are in IndexedDB, used by the
 service worker only, which content scripts (in the page's origin) cannot reach. The
 `storage` permission is for the pinned tab's id alone, in `storage.session`, which the

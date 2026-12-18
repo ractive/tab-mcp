@@ -11,12 +11,16 @@ import { memoryKv } from "../src/worker/kv.ts";
 import {
 	ADMIN_APPROVAL,
 	browserName,
+	CHOICE_EXPIRED,
 	failedText,
 	NO_ANSWER_TEXT,
+	NO_LONGER_SIGNED_IN,
 	NO_SIGN_IN_HERE,
 	osName,
+	parseChoice,
 	parseGroup,
 	parseSessionSignIn,
+	REKEYED,
 	redirectErrorText,
 	SIGNED_IN_PAGE,
 	SignIn,
@@ -102,6 +106,41 @@ describe("what it reads of the relay's messages", () => {
 		expect(parseGroup({ members: [] })).toBeUndefined();
 	});
 
+	test("group: each member's provider, when the relay names one (signin.v2)", () => {
+		const record = parseGroup({
+			self: SELF,
+			members: [
+				{ id: SELF, label: "here", online: true, provider: "github" },
+				{ id: B, label: "there", online: true, provider: "not an id" },
+				{ id: C, label: "else", online: false },
+			],
+		});
+		expect(record?.members).toEqual([
+			{ id: SELF, label: "here", online: true, provider: "github" },
+			{ id: B, label: "there", online: true },
+			{ id: C, label: "else", online: false },
+		]);
+	});
+
+	test("signin.choose: the addresses as strings of 1-254 characters, each once, at most 100; nothing else", () => {
+		expect(
+			parseChoice([
+				"ada@example.ch",
+				"ada@users.example",
+				"ada@example.ch",
+				"",
+				3,
+				"a b@example.ch",
+				"ada\u202e@example.ch",
+				`${"a".repeat(250)}@x.ch`,
+			]),
+		).toEqual(["ada@example.ch", "ada@users.example"]);
+		expect(parseChoice("ada@example.ch")).toEqual([]);
+		expect(
+			parseChoice(Array.from({ length: 120 }, (_, i) => `a${i}@x.ch`)),
+		).toHaveLength(100);
+	});
+
 	test("where calls go, from the group's record", () => {
 		expect(settingOf(undefined)).toEqual({});
 		const base = { self: SELF, members: [], maxMembers: 16, grants: [] };
@@ -148,6 +187,17 @@ describe("its words", () => {
 		expect(
 			redirectErrorText("session_gone", github, new URLSearchParams()),
 		).toBe("The connection was restarted during the sign-in. Sign in again.");
+	});
+
+	test("an account without a verified e-mail address: why, and what to do, naming the provider", () => {
+		expect(
+			redirectErrorText("no_verified_email", github, new URLSearchParams()),
+		).toBe(
+			"This account has no verified e-mail address, so tab-mcp cannot tell who you are. Verify one at GitHub, or sign in with another provider.",
+		);
+		expect(failedText("group_full", "Google")).toBe(
+			"Your e-mail address has reached its limit of signed-in browsers. Remove one first, in the tab-mcp panel of another of your browsers.",
+		);
 	});
 
 	test("every refusal of the relay in a sentence of its own, none with the relay's code", () => {
@@ -236,11 +286,11 @@ describe("a browser that joined the group", () => {
 		again.receive(group([SELF, B, C]));
 		await settle();
 		expect(again.view()?.notice).toBe(
-			"“browser c” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
+			"“browser c” signed in with your e-mail address and is now one of your browsers. If this was not you, remove it below.",
 		);
 		expect(second.notified).toEqual([
 			{
-				title: "A browser signed in with your account",
+				title: "A browser signed in with your e-mail address",
 				message:
 					"“browser c” is now one of your browsers. If this was not you, remove it in the tab-mcp panel.",
 			},
@@ -253,6 +303,37 @@ describe("a browser that joined the group", () => {
 		again.receive(group([SELF, B, C]));
 		await settle();
 		expect(second.notified.length).toBe(2);
+	});
+
+	test("the relay signed out every browser (rekeyed): the sign-in kept here goes, and the panel says to sign in again", async () => {
+		const kv = memoryKv();
+		await kv.set({
+			signInAccount: {
+				provider: "google",
+				providerName: "Google",
+				displayName: "ada@example.ch",
+			},
+		});
+		const { h } = host();
+		const signIn = new SignIn(kv, h, await SignIn.stored(kv));
+		// The session names no member; the relay's reason follows it.
+		signIn.receive({
+			type: "session",
+			signIn: { providers: [{ id: "google", name: "Google" }] },
+		});
+		await settle();
+		expect(signIn.view()?.notice).toBe(NO_LONGER_SIGNED_IN);
+		signIn.receive({ type: "signin.ended", reason: "rekeyed" });
+		await settle();
+		expect(signIn.view()).toMatchObject({
+			providers: [{ id: "google", name: "Google" }],
+			notice: REKEYED,
+		});
+		expect(signIn.view()?.account).toBeUndefined();
+		expect(kv.data.get("signInAccount")).toBeUndefined();
+		expect(REKEYED).toBe(
+			"The tab-mcp server signed out all browsers. Sign in again to use this one with your other browsers.",
+		);
 	});
 
 	test("a group of another member id than the session's is not this browser's", async () => {
@@ -279,6 +360,7 @@ describe("the sign-in's tab (DEC-233)", () => {
 	const PROVIDERS = [
 		{ id: "google", name: "Google" },
 		{ id: "microsoft", name: "Microsoft" },
+		{ id: "github", name: "GitHub" },
 	];
 
 	/** A sign-in connected to a relay that offers it, and the tabs it opened and closed. */
@@ -617,6 +699,139 @@ describe("the sign-in's tab (DEC-233)", () => {
 		expect(await signIn.pageReturned(40, "?signin=x")).toEqual({
 			ok: false,
 			text: NO_SIGN_IN_HERE,
+		});
+	});
+
+	describe("GitHub with several verified addresses (DEC-239)", () => {
+		const EMAILS = ["ada@users.example", "ada@example.ch"];
+		const choose = (emails: unknown = EMAILS, inMs = 120_000) => ({
+			type: "signin.choose",
+			provider: "github",
+			emails,
+			expiresAt: new Date(Date.now() + inMs).toISOString(),
+		});
+
+		test("the page that waits for the relay's answer gets the choice; the address taken goes to the relay once; signed in, the tab closes", async () => {
+			const { signIn, of, closed, begin } = setup();
+			const tab = await begin("github");
+			const answer = signIn.pageReturned(tab, "?signin=code-1");
+			signIn.receive(choose());
+			const got = await answer;
+			expect(got.ok).toBe(true);
+			expect(got.choose?.provider).toBe("GitHub");
+			expect(got.choose?.emails).toEqual(EMAILS);
+			expect(got.choose?.expiresAt).toBeGreaterThan(Date.now() + 100_000);
+			// A second choice while one is open changes nothing.
+			signIn.receive(choose(["eve@example.com"]));
+			expect(signIn.view()?.pending).toBe("GitHub");
+			// Another tab, an address not offered: refused, nothing sent.
+			const nothing = { ok: false, text: NO_SIGN_IN_HERE };
+			expect(await signIn.pagePicked(tab + 1, "ada@example.ch")).toEqual(
+				nothing,
+			);
+			expect(await signIn.pagePicked(tab, "eve@example.com")).toEqual(nothing);
+			expect(of("signin.pick")).toEqual([]);
+			const picked = signIn.pagePicked(tab, "ada@example.ch");
+			expect(await signIn.pagePicked(tab, "ada@users.example")).toEqual(
+				nothing,
+			);
+			expect(of("signin.pick")).toEqual([
+				{ type: "signin.pick", email: "ada@example.ch" },
+			]);
+			signIn.receive({
+				type: "signin.done",
+				provider: "github",
+				displayName: "ada@example.ch",
+				member: SELF,
+			});
+			expect(await picked).toEqual({ ok: true, text: SIGNED_IN_PAGE });
+			await Bun.sleep(1);
+			expect(closed.map((t) => t.id)).toEqual([tab]);
+			expect(signIn.view()?.account).toEqual({
+				providerName: "GitHub",
+				displayName: "ada@example.ch",
+			});
+		});
+
+		test("the relay refuses the address: the page and the panel say why", async () => {
+			const { signIn, begin } = setup();
+			const tab = await begin("github");
+			void signIn.pageReturned(tab, "?signin=code-1");
+			signIn.receive(choose());
+			await Bun.sleep(1);
+			const picked = signIn.pagePicked(tab, "ada@example.ch");
+			signIn.receive({
+				type: "signin.failed",
+				provider: "github",
+				reason: "code_refused",
+			});
+			const why = failedText("code_refused", "GitHub");
+			expect(await picked).toEqual({ ok: false, text: why });
+			expect(signIn.view()?.problem).toBe(why);
+			expect(signIn.view()?.pending).toBeUndefined();
+		});
+
+		test("not chosen in time: the panel says so, and a late choice is not sent", async () => {
+			const { signIn, of, begin } = setup();
+			const tab = await begin("github");
+			void signIn.pageReturned(tab, "?signin=code-1");
+			signIn.receive(choose(EMAILS, 20));
+			await Bun.sleep(40);
+			expect(signIn.view()?.problem).toBe(CHOICE_EXPIRED);
+			expect(signIn.view()?.pending).toBeUndefined();
+			expect(await signIn.pagePicked(tab, "ada@example.ch")).toEqual({
+				ok: false,
+				text: NO_SIGN_IN_HERE,
+			});
+			expect(of("signin.pick")).toEqual([]);
+			// The relay's time is never longer than its own 2 minutes here.
+			const again = await begin("github");
+			const answer = signIn.pageReturned(again, "?signin=code-2");
+			signIn.receive(choose(EMAILS, 86_400_000));
+			expect((await answer).choose?.expiresAt).toBeLessThanOrEqual(
+				Date.now() + 120_000,
+			);
+		});
+
+		test("the connection lost, or the tab closed, while the choice is open: the page and the panel say so", async () => {
+			const { signIn, of, begin } = setup();
+			const tab = await begin("github");
+			void signIn.pageReturned(tab, "?signin=code-1");
+			signIn.receive(choose());
+			await Bun.sleep(1);
+			signIn.disconnected();
+			expect(signIn.view()?.problem).toBe(CONNECTION_LOST);
+			expect(await signIn.pagePicked(tab, "ada@example.ch")).toEqual({
+				ok: false,
+				text: CONNECTION_LOST,
+			});
+			expect(of("signin.pick")).toEqual([]);
+			signIn.receive({ type: "session", signIn: { providers: PROVIDERS } });
+			const other = await begin("github");
+			void signIn.pageReturned(other, "?signin=code-2");
+			signIn.receive(choose());
+			await Bun.sleep(1);
+			signIn.tabClosed(other);
+			expect(signIn.view()?.problem).toBe(TAB_CLOSED);
+		});
+
+		test("a choice nobody waits for, of another provider, or without an address is not shown", async () => {
+			const { signIn, begin } = setup();
+			// No sign-in under way.
+			signIn.receive(choose());
+			expect(signIn.view()?.problem).toBeUndefined();
+			const tab = await begin("github");
+			// Before the page handed the code over: nothing waits for it.
+			signIn.receive(choose());
+			expect(signIn.view()?.pending).toBe("GitHub");
+			const answer = signIn.pageReturned(tab, "?signin=code-1");
+			signIn.receive({ ...choose(), provider: "google" });
+			expect(signIn.view()?.pending).toBe("GitHub");
+			signIn.receive(choose([3, ""]));
+			expect(await answer).toEqual({
+				ok: false,
+				text: "The sign-in did not finish. Try again.",
+			});
 		});
 	});
 });

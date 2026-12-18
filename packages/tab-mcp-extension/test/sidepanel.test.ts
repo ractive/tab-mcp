@@ -1616,7 +1616,6 @@ describe("where AI apps work (DEC-230)", () => {
 				account: {
 					providerName: "Microsoft",
 					displayName: "ada@example.ch",
-					kind: "work",
 				},
 				grants: [{ grantId: "g2", name: "ChatGPT", host: "chatgpt.com" }],
 			},
@@ -1980,13 +1979,27 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			account: {
 				providerName: "Microsoft",
 				displayName: "ada@example.ch",
-				kind: "work",
 			},
 			members: [
-				{ id: SELF, label: "Chrome on macOS", online: true, self: true },
-				{ id: OTHER, label: "work Chrome", online: false, self: false },
+				{
+					id: SELF,
+					label: "Chrome on macOS",
+					online: true,
+					self: true,
+					provider: "microsoft",
+					providerName: "Microsoft",
+				},
+				{
+					id: OTHER,
+					label: "work Chrome",
+					online: false,
+					self: false,
+					provider: "github",
+					providerName: "GitHub",
+				},
 			],
 			maxMembers: 16,
+			ways: ["Google", "Microsoft", "GitHub"],
 			grants: [{ grantId: "g_group", name: "Claude", host: "claude.ai" }],
 			...more,
 		});
@@ -2028,7 +2041,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Sign in for all your browsers",
 		);
 		expect(panel.$("#sign-in-intro")?.textContent).toBe(
-			"Optional. Sign in with the same account in each browser you use. Your AI app then connects once and works in all of them, without a code.",
+			"Optional. Sign in with the same e-mail address in each browser you use. Your AI app then connects once and works in all of them, without a code.",
 		);
 		expect(panel.$("#code-intro")?.textContent).toBe(
 			"Your AI app then opens a sign-in page. Type this code there:",
@@ -2133,35 +2146,49 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#sign-out")?.hidden).toBe(true);
 	});
 
-	test("signed in: the name with the provider and, for Microsoft, the kind; the browsers with this one marked", async () => {
+	test("signed in: the address with the provider, that the address connects the browsers; the browsers with this one marked and their provider", async () => {
 		const panel = await openPanel();
 		panel.show(signedIn());
 		expect(panel.$("#signed-in")?.textContent).toBe(
-			"Signed in as ada@example.ch with Microsoft (work or school account)",
+			"Signed in as ada@example.ch with Microsoft",
 		);
+		expect(panel.$("#address-note")?.hidden).toBe(false);
+		expect(panel.$("#address-note")?.textContent).toBe(
+			"Your e-mail address connects your browsers. Sign in with the same address in your other browsers, with Google, Microsoft or GitHub.",
+		);
+		// A relay that offers fewer providers: those.
 		panel.show(
 			signedIn({
-				account: {
-					providerName: "Microsoft",
-					displayName: "ada@outlook.com",
-					kind: "personal",
-				},
+				account: { providerName: "GitHub", displayName: "ada@example.ch" },
+				ways: ["Google", "GitHub"],
 			}),
 		);
 		expect(panel.$("#signed-in")?.textContent).toBe(
-			"Signed in as ada@outlook.com with Microsoft (personal account)",
+			"Signed in as ada@example.ch with GitHub",
 		);
-		panel.show(
-			signedIn({ account: { providerName: "GitHub", displayName: "ada" } }),
+		expect(panel.$("#address-note")?.textContent).toBe(
+			"Your e-mail address connects your browsers. Sign in with the same address in your other browsers, with Google or GitHub.",
 		);
-		expect(panel.$("#signed-in")?.textContent).toBe(
-			"Signed in as ada with GitHub",
+		expect(panel.$("#members-note")?.textContent).toBe(
+			"The browsers signed in with this e-mail address (at most 16). Rename one to tell them apart.",
 		);
 		expect(panel.$("#sign-in")?.hidden).toBe(true);
 		expect(texts(panel, "#members .app")).toEqual([
-			"Chrome on macOS this browser · online",
-			"work Chrome not online",
+			"Chrome on macOS this browser · online · with Microsoft",
+			"work Chrome not online · with GitHub",
 		]);
+		// A member without a provider (the relay did not say): no "with".
+		panel.show(
+			signedIn({
+				members: [
+					{ id: SELF, label: "Chrome on macOS", online: true, self: true },
+				],
+			}),
+		);
+		expect(texts(panel, "#members .app")).toEqual([
+			"Chrome on macOS this browser · online",
+		]);
+		panel.show(signedIn());
 		// This browser has no Remove: its own is Sign out.
 		expect(texts(panel, `#members li[data-member="${SELF}"] button`)).toEqual([
 			"Rename",
@@ -2262,7 +2289,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		panel.show(
 			signedIn({
 				notice:
-					"“Firefox on Linux” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
+					"“Firefox on Linux” signed in with your e-mail address and is now one of your browsers. If this was not you, remove it below.",
 			}),
 		);
 		expect(panel.$("#account-notice-box")?.hidden).toBe(false);
@@ -2354,7 +2381,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		});
 		expect(panel.$("#pairing-account")?.hidden).toBe(false);
 		expect(panel.$("#pairing-group")?.textContent).toBe(
-			"On the sign-in page your AI app opens, choose Microsoft and sign in as ada@example.ch (work or school account).",
+			"On the sign-in page your AI app opens, choose Google, Microsoft or GitHub and sign in as ada@example.ch.",
 		);
 		// Signed in: no sign-in box.
 		expect(panel.$("#sign-in-box")?.hidden).toBe(true);

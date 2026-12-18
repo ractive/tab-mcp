@@ -8,7 +8,9 @@
  * callback and on to the extension's `signin.html`, which hands the code to
  * the worker. Unit tests cover each part (test/signin.test.ts,
  * signin-page.test.ts, the relay's signin.test.ts); this is the whole way,
- * through Chrome's own redirects and tabs.
+ * through Chrome's own redirects and tabs. A browser signed in with GitHub
+ * under the address another signed in with at Google joins its group,
+ * after choosing that address on the extension's page (DEC-239).
  *
  * The sign-in tab is not the test's: Chrome loads it from the relay and the
  * fakes on 127.0.0.1 over the network, not through the DevTools Protocol
@@ -50,11 +52,13 @@ import {
 	groupClient,
 	listTabs,
 	PAGE_ANSWER,
+	PICK,
 	READY,
 	SELF_ID,
 	type SignInRelay,
 	signInButton,
 	startSignInRelay,
+	twoAddresses,
 } from "./signin-relay.ts";
 
 setDefaultTimeout(30_000);
@@ -181,16 +185,23 @@ async function clickSignIn(side: Side, provider: string): Promise<void> {
 	await side.panel.click(signInButton(provider));
 }
 
+/** What the extension's sign-in page shows: done, why not, or the addresses to choose from. */
+interface PageAnswer {
+	ok?: boolean;
+	text?: string;
+	choose?: string[];
+}
+
 /** The sign-in tab once it shows the extension's page: attached, its answer read. */
 async function signInPage(
 	side: Side,
-): Promise<{ page: Page; answer: { ok: boolean; text: string } }> {
+): Promise<{ page: Page; answer: PageAnswer }> {
 	const target = await side.browser.waitForTarget(
 		(t) => t.type === "page" && t.url.startsWith(`${side.origin}/signin.html`),
 		15_000,
 	);
 	const page = await side.browser.attach(target.targetId);
-	const answer = await page.waitFor<{ ok: boolean; text: string }>(PAGE_ANSWER);
+	const answer = await page.waitFor<PageAnswer>(PAGE_ANSWER);
 	return { page, answer };
 }
 
@@ -201,6 +212,8 @@ const inFront = (side: Side) =>
 	);
 
 const SIGNED_IN = "Signed in as alice@gmail.example with Google";
+const ADDRESS_NOTE =
+	"Your e-mail address connects your browsers. Sign in with the same address in your other browsers, with Google or GitHub.";
 
 /** The name the first Chrome is renamed to. */
 const NEW_NAME = "work Chrome";
@@ -250,12 +263,12 @@ describe.skipIf(chrome === undefined)(
 				buttons: [],
 				pending: null,
 				signedIn: SIGNED_IN,
+				addressNote: ADDRESS_NOTE,
 				problem: null,
 				signOut: true,
 			});
 			expect(shown.members).toHaveLength(1);
-			expect(shown.members[0]).toContain("this browser");
-			expect(shown.members[0]).toContain("online");
+			expect(shown.members[0]).toEndWith("this browser · online · with Google");
 			// The tab went through the fake provider, with the relay's client and
 			// its callback.
 			const asked = relay.fakes.authorizeRequests.slice(authorized);
@@ -351,31 +364,92 @@ describe.skipIf(chrome === undefined)(
 			}
 		});
 
-		test("two Chromes signed in with the same account see each other; a pin in one is 'A tab in …' in the other", async () => {
+		test("an account without a verified e-mail address: its page and the panel say so, and why", async () => {
+			relay.fakes.github.emails = [
+				{
+					email: "alice@github.example",
+					primary: true,
+					verified: false,
+					visibility: "private",
+				},
+			];
+			try {
+				await clickSignIn(a, "github");
+				const { page, answer } = await signInPage(a);
+				const said =
+					"This account has no verified e-mail address, so tab-mcp cannot tell who you are. Verify one at GitHub, or sign in with another provider.";
+				expect(answer).toEqual({ ok: false, text: said });
+				const shown = await untilView(a, relay, (v) => v.problem !== null);
+				expect(shown).toMatchObject({ problem: said, signedIn: null });
+				await page.close();
+				await noOtherTabs(a);
+			} finally {
+				relay.reset();
+			}
+		});
+
+		test("two Chromes signed in with the same address, one at Google, one at GitHub after choosing it, see each other; a pin in one is 'A tab in …' in the other", async () => {
 			await step("the first signs in again", async () => {
 				await clickSignIn(a, "google");
 				await untilView(a, relay, (v) => v.members.length === 1);
 			});
 			const second = await openSide(extension, relay);
 			b = second;
-			await step("the second signs in with the same account", async () => {
-				await clickSignIn(second, "google");
-				const shown = await untilView(
-					second,
-					relay,
-					(v) => v.members.length === 2,
-				);
-				expect(shown.signedIn).toBe(SIGNED_IN);
-				expect(
-					shown.members.filter((m) => m.includes("this browser")),
-				).toHaveLength(1);
-			});
+			twoAddresses(relay, "alice@gmail.example");
+			await step(
+				"the second signs in with GitHub: its page asks which address",
+				async () => {
+					await clickSignIn(second, "github");
+					const { page, answer } = await signInPage(second);
+					// The verified ones only, GitHub's primary first.
+					expect(answer).toEqual({
+						choose: ["alice@github.example", "alice@gmail.example"],
+					});
+					expect(
+						await page.eval<string>(
+							`document.getElementById("choice-heading").textContent`,
+						),
+					).toBe("Which e-mail address is yours here?");
+					// Nothing is bound before the choice.
+					expect((await view(second)).signedIn).toBeNull();
+					expect(await page.eval<boolean>(PICK("alice@gmail.example"))).toBe(
+						true,
+					);
+				},
+			);
+			await step(
+				"signed in as that address, in the first's group",
+				async () => {
+					const shown = await untilView(
+						second,
+						relay,
+						(v) => v.members.length === 2,
+					);
+					expect(shown.signedIn).toBe(
+						"Signed in as alice@gmail.example with GitHub",
+					);
+					expect(
+						shown.members.filter((m) => m.includes("this browser")),
+					).toEqual([
+						expect.stringMatching(/this browser · online · with GitHub$/),
+					]);
+					expect(
+						shown.members.filter((m) => m.endsWith("with Google")),
+					).toHaveLength(1);
+					// The tab closed.
+					await noOtherTabs(second);
+				},
+			);
+			relay.reset();
 			await step("the first lists it and announces it", async () => {
 				const shown = await untilView(a, relay, (v) => v.members.length === 2);
 				expect(shown.members.every((m) => m.includes("online"))).toBe(true);
+				expect(
+					shown.members.filter((m) => m.endsWith("with GitHub")),
+				).toHaveLength(1);
 				const shownNotice = await untilView(a, relay, (v) => v.notice !== null);
 				expect(shownNotice.notice).toContain(
-					"signed in with your account and is now one of your browsers",
+					"signed in with your e-mail address and is now one of your browsers",
 				);
 			});
 			await step("a pin in the second names it in the first", async () => {
@@ -446,13 +520,15 @@ describe.skipIf(chrome === undefined)(
 						`#members li[data-member="${self}"] button[type="submit"]`,
 					);
 					const shown = await untilView(a, relay, (v) =>
-						v.members.includes(`${NEW_NAME} this browser · online`),
+						v.members.includes(
+							`${NEW_NAME} this browser · online · with Google`,
+						),
 					);
 					expect(shown.members).toHaveLength(2);
 				});
 				await step("the second lists the first by its new name", async () => {
 					const shown = await untilView(second, relay, (v) =>
-						v.members.includes(`${NEW_NAME} online`),
+						v.members.includes(`${NEW_NAME} online · with Google`),
 					);
 					expect(shown.members).toHaveLength(2);
 				});
@@ -503,7 +579,9 @@ describe.skipIf(chrome === undefined)(
 						relay,
 						(v) => v.members.length === 1,
 					);
-					expect(shown.members).toEqual([`${NEW_NAME} this browser · online`]);
+					expect(shown.members).toEqual([
+						`${NEW_NAME} this browser · online · with Google`,
+					]);
 				});
 				await step("the AI app no longer reaches the second", async () => {
 					const listed = await listTabs(app);

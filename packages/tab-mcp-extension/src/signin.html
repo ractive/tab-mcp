@@ -12,6 +12,18 @@
 		<h2 id="signin-heading">Sign-in</h2>
 		<p id="signin-status" role="status">Finishing the sign-in…</p>
 		<p id="signin-problem" class="problem" role="alert" hidden></p>
+		<!-- An account with several verified addresses (GitHub, DEC-239): the user chooses the one that is theirs here. -->
+		<form id="signin-choice" class="signin-choice" hidden>
+			<fieldset>
+				<legend><h3 id="choice-heading">Which e-mail address is yours here?</h3></legend>
+				<p id="choice-text"></p>
+				<div id="choice-list" class="choice-list"></div>
+			</fieldset>
+			<p id="choice-time" class="muted small"></p>
+			<div class="buttons">
+				<button id="choice-use" type="submit" class="strong" disabled>Use this address</button>
+			</div>
+		</form>
 	</section>
 </main>
 <script type="module" src="./signin-main.ts"></script>

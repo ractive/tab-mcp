@@ -154,6 +154,28 @@ describe("who may send what", () => {
 				{ type: "signin-return" },
 			),
 		).toBeUndefined();
+		// The address chosen on the page (DEC-239): the same sender, an address.
+		const pick = { type: "signin-pick", email: "ada@example.ch" };
+		expect(from({ id: ID, url: page, tab: { id: 7 }, frameId: 0 }, pick)).toBe(
+			7,
+		);
+		expect(
+			from(
+				{
+					id: ID,
+					url: "https://evil.example/signin.html",
+					tab: { id: 7 },
+					frameId: 0,
+				},
+				pick,
+			),
+		).toBeUndefined();
+		expect(
+			from(
+				{ id: ID, url: page, tab: { id: 7 }, frameId: 0 },
+				{ type: "signin-pick" },
+			),
+		).toBeUndefined();
 		// Firefox: the installation's UUID is the origin.
 		const firefox = "moz-extension://3f9a6c2e-1b7d-4e8a-9c5f-2d4b6a8e0c1f";
 		expect(

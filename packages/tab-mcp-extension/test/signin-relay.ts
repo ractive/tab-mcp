@@ -161,14 +161,47 @@ export function gate(): { promise: Promise<void>; open: () => void } {
 	return { promise, open };
 }
 
-/** The sign-in page's answer, once it shows one: `{ ok, text }`. */
+/**
+ * The sign-in page's answer, once it shows one: `{ ok, text }`, or the
+ * addresses it offers to choose from (DEC-239): `{ choose: [...] }`.
+ */
 export const PAGE_ANSWER = `(() => {
 	const status = document.getElementById("signin-status");
 	const problem = document.getElementById("signin-problem");
+	const form = document.getElementById("signin-choice");
 	if (!status || !problem) return false;
+	if (form && !form.hidden) return { choose: [...form.querySelectorAll("#choice-list input")].map((i) => i.value) };
 	if (!problem.hidden) return { ok: false, text: problem.textContent };
-	return status.textContent !== "Finishing the sign-in…" && { ok: true, text: status.textContent };
+	return !status.hidden && status.textContent !== "Finishing the sign-in…" && { ok: true, text: status.textContent };
 })()`;
+
+/** On the sign-in page's choice: take `email` and click "Use this address"; whether it was offered. */
+export const PICK = (email: string) => `(() => {
+	const input = [...document.querySelectorAll("#choice-list input")].find((i) => i.value === ${JSON.stringify(email)});
+	if (!input) return false;
+	input.click();
+	document.getElementById("choice-use").click();
+	return true;
+})()`;
+
+/** The fake GitHub account with two verified addresses, the primary first (DEC-239). */
+export function twoAddresses(signIn: SignInRelay, other: string): void {
+	signIn.fakes.github.emails = [
+		{
+			email: "alice@github.example",
+			primary: true,
+			verified: true,
+			visibility: "private",
+		},
+		{ email: other, primary: false, verified: true, visibility: null },
+		{
+			email: "old@github.example",
+			primary: false,
+			verified: false,
+			visibility: null,
+		},
+	];
+}
 
 /** What the panel's "Your browsers" card shows, for the assertions. */
 export const ACCOUNT_VIEW = `(() => {
@@ -178,6 +211,7 @@ export const ACCOUNT_VIEW = `(() => {
 		buttons: document.getElementById("sign-in").hidden ? [] : [...document.querySelectorAll("#sign-in button")].map((b) => b.dataset.provider),
 		pending: shown("sign-in-pending"),
 		signedIn: shown("signed-in"),
+		addressNote: shown("address-note"),
 		// A sign-in's problem by its buttons (under Connect your AI app), the group's in Your browsers.
 		problem: shown("sign-in-problem") ?? shown("account-problem"),
 		notice: shown("account-notice-box") === null ? null : document.getElementById("account-notice").textContent,
@@ -194,6 +228,7 @@ export interface AccountView {
 	buttons: string[];
 	pending: string | null;
 	signedIn: string | null;
+	addressNote: string | null;
 	problem: string | null;
 	notice: string | null;
 	members: string[];

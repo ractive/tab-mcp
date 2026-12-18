@@ -22,7 +22,11 @@ import { FillSetting } from "../src/worker/fill.ts";
 import { memoryKv } from "../src/worker/kv.ts";
 import { ARGS_CUT_NOTE } from "../src/worker/questions.ts";
 import { CachedSecretStorage } from "../src/worker/secret.ts";
-import { NO_LONGER_SIGNED_IN, SignIn } from "../src/worker/signin.ts";
+import {
+	NO_LONGER_SIGNED_IN,
+	NO_SIGN_IN_HERE,
+	SignIn,
+} from "../src/worker/signin.ts";
 import { PINNED_ELSEWHERE } from "../src/worker/targets.ts";
 
 const ID = "abcdefghijklmnopabcdefghijklmnop";
@@ -1185,14 +1189,15 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		return { ...made, panel, receive, socket, stop };
 	}
 
-	test("hello names signin.v1; a relay that offers no sign-in shows nothing new, and the pin stays the browser's own", async () => {
+	test("hello names signin.v2 alone; a relay that offers no sign-in shows nothing new, and the pin stays the browser's own", async () => {
 		const { c, panel, receive, socket, fake, stop } = await signedIn(
 			undefined,
 			{
 				tools: [pageTool("look", true)],
 			},
 		);
-		expect(socket.of("hello")[0]?.["capabilities"]).toEqual(["signin.v1"]);
+		// Not signin.v1: a relay that knows only it keys groups by account (DEC-239).
+		expect(socket.of("hello")[0]?.["capabilities"]).toEqual(["signin.v2"]);
 		expect(panel.state()?.signIn).toBeUndefined();
 		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
 		receive({ type: "pin", tabId: 1 });
@@ -1209,7 +1214,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
-	test("Sign in: the relay's URL in a tab, the code from the extension's page back over the socket; signed in with its kind, kept only in the extension; the tab closes", async () => {
+	test("Sign in: the relay's URL in a tab, the code from the extension's page back over the socket; signed in as the address, kept only in the extension; the tab closes", async () => {
 		const { c, panel, receive, socket, kv, fake, stop } = await signedIn({
 			providers: PROVIDERS,
 		});
@@ -1266,21 +1271,57 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			kind: "work",
 			member: SELF,
 		});
-		socket.deliver(group());
+		socket.deliver(
+			group({
+				members: [
+					{
+						id: SELF,
+						label: "Chrome on macOS",
+						online: true,
+						provider: "microsoft",
+					},
+					{
+						id: OTHER_MEMBER,
+						label: "Firefox",
+						online: false,
+						provider: "github",
+					},
+				],
+			}),
+		);
 		await until(
 			() => panel.state()?.signIn?.members !== undefined,
 			"the group",
 		);
-		expect(panel.state()?.signIn).toMatchObject({
+		expect(panel.state()?.signIn).toEqual({
 			providers: [],
+			connected: true,
 			account: {
 				providerName: "Microsoft",
 				displayName: "ada@example.ch",
-				kind: "work",
 			},
 			members: [
-				{ id: SELF, label: "Chrome on macOS", online: true, self: true },
+				{
+					id: SELF,
+					label: "Chrome on macOS",
+					online: true,
+					provider: "microsoft",
+					providerName: "Microsoft",
+					self: true,
+				},
+				{
+					id: OTHER_MEMBER,
+					label: "Firefox",
+					online: false,
+					provider: "github",
+					providerName: "GitHub",
+					self: false,
+				},
 			],
+			maxMembers: 16,
+			grants: [],
+			// The providers this relay offers: any signs in with the same address.
+			ways: ["Google", "Microsoft"],
 		});
 		expect(panel.state()?.signIn?.pending).toBeUndefined();
 		// The page said so, its tab closed, and the tab the user was in is in front.
@@ -1299,14 +1340,81 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			'tabs.update [1,{"active":true}]',
 			'windows.update [1,{"focused":true}]',
 		]);
+		// The kind of a Microsoft account is not kept: one address, one group.
 		expect(kv.data.get("signInAccount")).toEqual({
 			provider: "microsoft",
 			providerName: "Microsoft",
 			displayName: "ada@example.ch",
-			kind: "work",
 		});
 		// The name goes nowhere but the panel: not to the relay, not to pages.
 		expect(JSON.stringify(socket.sent)).not.toContain("ada@example.ch");
+		await stop();
+	});
+
+	test("GitHub with several verified addresses: the extension's page offers them; the one taken goes back as signin.pick, only from that tab and only one of them; signed in as it", async () => {
+		const { c, panel, receive, socket, fake, stop } = await signedIn({
+			providers: [...PROVIDERS, { id: "github", name: "GitHub" }],
+		});
+		const emails = ["ada@users.example", "ada@example.ch"];
+		const expiresAt = new Date(Date.now() + 120_000).toISOString();
+		let tab = 0;
+		const pages: Promise<unknown>[] = [];
+		fake.onCreated = (id) => {
+			tab = id;
+			pages.push(c.signInPage(id, "?signin=completion-code"));
+		};
+		receive({ type: "sign-in", provider: "github" });
+		await until(() => socket.of("signin.start").length === 1, "the start");
+		socket.deliver({
+			type: "signin.url",
+			provider: "github",
+			url: `${RELAY}/signin?flow=abc`,
+			expiresAt: "",
+		});
+		await until(() => socket.of("signin.complete").length === 1, "complete");
+		socket.deliver({
+			type: "signin.choose",
+			provider: "github",
+			emails,
+			expiresAt,
+		});
+		expect(await pages[0]).toEqual({
+			ok: true,
+			text: "",
+			choose: { provider: "GitHub", emails, expiresAt: Date.parse(expiresAt) },
+		});
+		// Still under way in the panel: the choice is in the tab.
+		expect(panel.state()?.signIn?.pending).toBe("GitHub");
+		const nothing = { ok: false, text: NO_SIGN_IN_HERE };
+		// Another tab, or an address that was not offered: nothing sent.
+		expect(await c.signInPicked(tab + 1, emails[1] as string)).toEqual(nothing);
+		expect(await c.signInPicked(tab, "eve@example.com")).toEqual(nothing);
+		expect(socket.of("signin.pick")).toEqual([]);
+		const picked = c.signInPicked(tab, emails[1] as string);
+		expect(socket.of("signin.pick")).toEqual([
+			{ type: "signin.pick", email: "ada@example.ch" },
+		]);
+		// Once.
+		expect(await c.signInPicked(tab, emails[0] as string)).toEqual(nothing);
+		socket.deliver({
+			type: "signin.done",
+			provider: "github",
+			displayName: "ada@example.ch",
+			member: SELF,
+		});
+		socket.deliver(group());
+		expect(await picked).toEqual({
+			ok: true,
+			text: "Signed in. You can close this tab.",
+		});
+		await until(
+			() => panel.state()?.signIn?.members !== undefined,
+			"the group",
+		);
+		expect(panel.state()?.signIn?.account).toEqual({
+			providerName: "GitHub",
+			displayName: "ada@example.ch",
+		});
 		await stop();
 	});
 
@@ -1352,10 +1460,13 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		expect(await back("?signin_error=cancelled")).toBe(
 			"The sign-in was cancelled.",
 		);
+		expect(await back("?signin_error=no_verified_email")).toBe(
+			"This account has no verified e-mail address, so tab-mcp cannot tell who you are. Verify one at Microsoft, or sign in with another provider.",
+		);
 		// The user closes the tab before the relay sent it back.
 		fake.onCreated = (id) => c.tabClosed(id);
 		receive({ type: "sign-in", provider: "google" });
-		await until(() => socket.of("signin.start").length === 6, "start");
+		await until(() => socket.of("signin.start").length === 7, "start");
 		socket.deliver({
 			type: "signin.url",
 			provider: "google",
@@ -1370,16 +1481,20 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		);
 		// The relay's own refusal, in the panel's words.
 		receive({ type: "sign-in", provider: "google" });
-		await until(() => socket.of("signin.start").length === 7, "start");
+		await until(() => socket.of("signin.start").length === 8, "start");
 		socket.deliver({
 			type: "signin.failed",
 			provider: "google",
 			reason: "group_full",
-			message: "the account has 16 browsers",
+			message: "This e-mail address already has 16 browsers…",
 		});
 		await until(
 			() =>
-				panel.state()?.signIn?.problem?.startsWith("Your account has") === true,
+				panel
+					.state()
+					?.signIn?.problem?.startsWith(
+						"Your e-mail address has reached its limit",
+					) === true,
 			"group full",
 		);
 		expect(socket.of("signin.complete")).toEqual([]);
@@ -1538,7 +1653,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			"the join notice",
 		);
 		expect(panel.state()?.signIn?.notice).toBe(
-			"“Firefox on Linux” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
+			"“Firefox on Linux” signed in with your e-mail address and is now one of your browsers. If this was not you, remove it below.",
 		);
 		expect(
 			fake.notifications.filter((id) => id.startsWith("joined:")).length,

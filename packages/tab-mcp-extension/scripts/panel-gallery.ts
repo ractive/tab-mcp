@@ -7,7 +7,9 @@
  * worker's port would (and "Recent activity" its rows, a question its
  * arguments), and some states then click in the panel (Rename, Remove, the
  * questions' dialog comes by itself). One PNG per state and scheme,
- * `NN-<state>-light.png` and `-dark.png`.
+ * `NN-<state>-light.png` and `-dark.png`. Then the extension's sign-in page
+ * (`signin.html`) with what it shows for the worker's answers: the choice
+ * of an address (DEC-239), a refusal, signed in.
  *
  *   bun scripts/panel-gallery.ts [--out <dir>] [--only <name-part>]
  *
@@ -30,6 +32,11 @@ import type {
 	ToolDetails,
 	ToolView,
 } from "../src/protocol.ts";
+import {
+	noVerifiedEmailText,
+	REKEYED,
+	SIGNED_IN_PAGE,
+} from "../src/worker/signin.ts";
 import { Browser, findChromeForTesting, type Page } from "../test/browser.ts";
 import { build } from "./build.ts";
 
@@ -128,7 +135,34 @@ const STUB = `(() => {
 		permissions: { contains: async () => true, request: async () => false, remove: async () => true, onAdded: event, onRemoved: event },
 		sidePanel: { open: async () => {} },
 	};
+	// The sign-in page: the worker's answer for its query (PAGES below).
+	const answers = ${JSON.stringify({
+		"?gallery=choose": {
+			ok: true,
+			text: "",
+			choose: {
+				provider: "GitHub",
+				emails: ["ada.lovelace@gmail.com", "ada@analytical-engine.example"],
+			},
+		},
+		"?gallery=no-email": { ok: false, text: noVerifiedEmailText("GitHub") },
+		"?gallery=done": { ok: true, text: SIGNED_IN_PAGE },
+	})};
+	window.chrome.runtime.sendMessage = async (m) => {
+		const a = answers[m.search];
+		return a && a.choose ? { ...a, choose: { ...a.choose, expiresAt: Date.now() + 120000 } } : a;
+	};
 })();`;
+
+/** The sign-in page's pictures (`signin.html`): its query names the worker's answer (STUB). */
+const PAGES: { name: string; search: string }[] = [
+	{ name: "signin-page-choose-address", search: "?gallery=choose" },
+	{ name: "signin-page-no-verified-email", search: "?gallery=no-email" },
+	{ name: "signin-page-signed-in", search: "?gallery=done" },
+];
+
+/** The sign-in page is a tab of its own, wider than the panel. */
+const PAGE_WIDTH = 720;
 
 // --- The states ---------------------------------------------------------------
 
@@ -205,11 +239,30 @@ const signedIn = (more: Partial<SignInView> = {}): SignInView => ({
 	connected: true,
 	account: { providerName: "Google", displayName: "ada.lovelace@gmail.com" },
 	members: [
-		{ id: SELF, label: "Chrome on macOS", online: true, self: true },
-		{ id: WORK, label: "Chrome · work", online: true, self: false },
-		{ id: LAPTOP, label: "Firefox on Linux", online: false, self: false },
+		{
+			id: SELF,
+			label: "Chrome on macOS",
+			online: true,
+			self: true,
+			providerName: "Google",
+		},
+		{
+			id: WORK,
+			label: "Chrome · work",
+			online: true,
+			self: false,
+			providerName: "Microsoft",
+		},
+		{
+			id: LAPTOP,
+			label: "Firefox on Linux",
+			online: false,
+			self: false,
+			providerName: "GitHub",
+		},
 	],
 	maxMembers: 16,
+	ways: ["Google", "Microsoft", "GitHub"],
 	grants: [CHATGPT],
 	...more,
 });
@@ -217,7 +270,7 @@ const signedIn = (more: Partial<SignInView> = {}): SignInView => ({
 const BUSY = base({
 	signIn: signedIn({
 		notice:
-			"“Firefox on Linux” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
+			"“Firefox on Linux” signed in with your e-mail address and is now one of your browsers. If this was not you, remove it below.",
 	}),
 	target: { browser: { label: "Chrome on macOS", self: true } },
 });
@@ -323,6 +376,22 @@ const SHOTS: Shot[] = [
 				problem:
 					"Google did not sign you in: the sign-in was cancelled or refused.",
 			},
+		}),
+	},
+	{
+		name: "sign-in-no-verified-email",
+		state: pairingOpen({
+			signIn: {
+				providers: PROVIDERS,
+				connected: true,
+				problem: noVerifiedEmailText("GitHub"),
+			},
+		}),
+	},
+	{
+		name: "signed-out-rekeyed",
+		state: pairingOpen({
+			signIn: { providers: PROVIDERS, connected: true, notice: REKEYED },
 		}),
 	},
 	{
@@ -509,6 +578,10 @@ await build({ outdir, store: true });
 const panelHtml = (
 	await Bun.file(join(outdir, "sidepanel/index.html")).text()
 ).replace("<script", '<script src="./gallery-stub.js"></script><script');
+const signInHtml = (await Bun.file(join(outdir, "signin.html")).text()).replace(
+	"<script",
+	'<script src="./sidepanel/gallery-stub.js"></script><script',
+);
 
 async function serve(url: string) {
 	const { origin, pathname } = new URL(url);
@@ -518,6 +591,12 @@ async function serve(url: string) {
 			status: 200,
 			headers: { "content-type": "text/html; charset=utf-8" },
 			body: panelHtml,
+		};
+	if (pathname === "/signin.html")
+		return {
+			status: 200,
+			headers: { "content-type": "text/html; charset=utf-8" },
+			body: signInHtml,
 		};
 	if (pathname === "/sidepanel/gallery-stub.js")
 		return {
@@ -594,6 +673,39 @@ async function render(
 	return Buffer.from(data, "base64");
 }
 
+/** The sign-in page for `search`, once it shows the worker's answer. */
+async function renderPage(
+	page: Page,
+	search: string,
+	scheme: "light" | "dark",
+): Promise<Uint8Array> {
+	const metrics = (height: number) =>
+		page.send("Emulation.setDeviceMetricsOverride", {
+			width: PAGE_WIDTH,
+			height,
+			deviceScaleFactor: 2,
+			mobile: false,
+		});
+	await metrics(700);
+	await page.send("Emulation.setEmulatedMedia", {
+		features: [{ name: "prefers-color-scheme", value: scheme }],
+	});
+	await page.goto(`${ORIGIN}/signin.html${search}`);
+	await page.waitFor(
+		`document.getElementById("signin-status").textContent !== "Finishing the sign-in…" || !document.getElementById("signin-choice").hidden`,
+	);
+	await Bun.sleep(200);
+	const height = await page.eval<number>(
+		"Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)",
+	);
+	await metrics(Math.min(Math.max(height, 500), 3000));
+	await Bun.sleep(200);
+	const { data } = (await page.send("Page.captureScreenshot", {
+		format: "png",
+	})) as { data: string };
+	return Buffer.from(data, "base64");
+}
+
 mkdirSync(OUT, { recursive: true });
 const browser = await Browser.launch(binary, { serve });
 const written: string[] = [];
@@ -614,6 +726,21 @@ try {
 					await page.close();
 				}
 			}
+	}
+	for (const [i, shot] of PAGES.entries()) {
+		if (values.only !== undefined && !shot.name.includes(values.only)) continue;
+		const number = String(SHOTS.length + i + 1).padStart(2, "0");
+		for (const scheme of ["light", "dark"] as const) {
+			const page = await browser.newPage("about:blank");
+			try {
+				const png = await renderPage(page, shot.search, scheme);
+				const name = `${number}-${shot.name}-${scheme}.png`;
+				await Bun.write(join(OUT, name), png);
+				written.push(name);
+			} finally {
+				await page.close();
+			}
+		}
 	}
 } finally {
 	await browser.close();
