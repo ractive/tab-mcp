@@ -28,9 +28,14 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { TIMED_OUT } from "./browser-full-issue.ts";
 import {
+	ALL,
 	browserTestFiles,
+	CHANGED,
+	changedPaths,
+	chooseChanged,
 	fullOnly,
 	needs,
+	PROOFS,
 	passedPerFile,
 } from "./test-browser.ts";
 
@@ -478,4 +483,132 @@ test("test:browser fails before any run when a browser is missing", () => {
 		"Firefox 140 or newer is needed, none was found",
 	);
 	expect(run.stdout.toString()).not.toContain("browser tests:");
+});
+
+test("--changed's mapping reaches every browser file and names only real ones; the proofs only by name", async () => {
+	const all = await browserTestFiles(ROOT);
+	const named = new Set(CHANGED.flatMap((r) => r.files));
+	for (const file of named)
+		expect({ file, real: file === ALL || all.includes(file) }).toEqual({
+			file,
+			real: true,
+		});
+	for (const file of all)
+		expect({
+			file,
+			reached: named.has(file) || (named.has(ALL) && !PROOFS.includes(file)),
+		}).toEqual({ file, reached: true });
+	for (const proof of PROOFS) expect(all).toContain(proof);
+});
+
+test("--changed picks the files a change reaches, and says why", async () => {
+	const all = await browserTestFiles(ROOT);
+	const pick = (...paths: string[]) => [
+		...chooseChanged(paths, all).chosen.keys(),
+	];
+	const X = "packages/tab-mcp-extension/test";
+	// Knowledge, docs and unit tests reach nothing.
+	expect(
+		pick(
+			"kb/iterations/x.md",
+			"README.md",
+			"docs/protocol.md",
+			"packages/tab-mcp/test/relay.test.ts",
+			"scripts/bump-version.ts",
+			".github/workflows/ci.yml",
+		),
+	).toEqual([]);
+	// A path no rule names runs everything but the one-time proofs.
+	const unknown = chooseChanged(["somewhere/new.ts"], all);
+	expect([...unknown.chosen.keys()].sort()).toEqual(
+		all.filter((f) => !PROOFS.includes(f)),
+	);
+	expect(unknown.reasons).toEqual(
+		new Map([["no rule names it", ["somewhere/new.ts"]]]),
+	);
+	// The extension's code: its Chrome and Firefox files, not the proofs.
+	const extension = pick("packages/tab-mcp-extension/src/worker/bridge.ts");
+	expect(extension.length).toBe(13);
+	expect(extension.every((f) => f.startsWith(`${X}/`))).toBe(true);
+	expect(extension).not.toContain(`${X}/harness.browser.test.ts`);
+	expect(extension).not.toContain(`${X}/notifications.browser.test.ts`);
+	// The relay: its pages and the examples; its sign-in also sign-in and fill.
+	expect(pick("packages/tab-mcp/src/relay.ts").sort()).toEqual([
+		"examples/react-todo/test/react-todo.browser.test.ts",
+		"packages/tab-mcp-client/test/page.browser.test.ts",
+		"packages/tab-mcp/test/code-field.browser.test.ts",
+		"test/e2e/test/calculator.browser.test.ts",
+	]);
+	const signin = pick("packages/tab-mcp/src/signin/route.ts");
+	expect(signin).toContain(`${X}/extension-signin.browser.test.ts`);
+	expect(signin).toContain(`${X}/firefox-fill-smoke.browser.test.ts`);
+	expect(signin).not.toContain(`${X}/extension.browser.test.ts`);
+	// The client: the extension bundles it.
+	const client = pick("packages/tab-mcp-client/src/tunnel.ts");
+	expect(client).toContain(
+		"packages/tab-mcp-client/test/serve.browser.test.ts",
+	);
+	expect(client).toContain(`${X}/extension.browser.test.ts`);
+	expect(client).not.toContain(
+		"packages/tab-mcp/test/code-field.browser.test.ts",
+	);
+	// The proofs, by their own code only.
+	expect(pick("test/webmcp-spike/pages/x.html")).toEqual([
+		"test/webmcp-spike/webmcp-canary-smoke.browser.test.ts",
+	]);
+	expect(pick(`${X}/browser.ts`)).toContain(`${X}/harness.browser.test.ts`);
+	expect(pick("test/browser-sweep.ts")).toContain(
+		"scripts/sweep.browser.test.ts",
+	);
+	expect(pick("test/browsers.ts").sort()).toEqual(all);
+	// A browser file reaches itself; one removed reaches nothing.
+	const self = chooseChanged([`${X}/fill.browser.test.ts`], all);
+	expect(self.chosen).toEqual(
+		new Map([[`${X}/fill.browser.test.ts`, new Set(["changed itself"])]]),
+	);
+	expect(pick(`${X}/gone.browser.test.ts`)).toEqual([]);
+});
+
+test("--changed reads the changes since the merge base with origin/main, the working tree and untracked files included", () => {
+	const dir = mkdtempSync(join(tmpdir(), "tab-mcp-changed-"));
+	const git = (...args: string[]) => {
+		const run = Bun.spawnSync(
+			[
+				"git",
+				"-c",
+				"user.email=test@example.com",
+				"-c",
+				"user.name=test",
+				"-c",
+				"commit.gpgsign=false",
+				...args,
+			],
+			{ cwd: dir, stderr: "pipe" },
+		);
+		if (!run.success) throw new Error(run.stderr.toString());
+	};
+	const write = (name: string, text: string) =>
+		Bun.write(join(dir, name), text);
+	try {
+		git("init", "-q", "-b", "main");
+		write("a.ts", "a");
+		write("b.ts", "b");
+		git("add", ".");
+		git("commit", "-q", "-m", "base");
+		git("switch", "-q", "-c", "work");
+		// main moves on after the branch: not this branch's change.
+		git("switch", "-q", "main");
+		write("z.ts", "z");
+		git("add", ".");
+		git("commit", "-q", "-m", "later on main");
+		git("update-ref", "refs/remotes/origin/main", "main");
+		git("switch", "-q", "work");
+		write("a.ts", "a2");
+		git("commit", "-q", "-am", "committed");
+		git("mv", "b.ts", "c.ts");
+		write("d.ts", "untracked");
+		expect(changedPaths(dir).paths).toEqual(["a.ts", "b.ts", "c.ts", "d.ts"]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

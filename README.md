@@ -448,6 +448,8 @@ bun run test:browser [filter]  # the browser tests (*.browser.test.ts), Chrome a
 bun run test:browser --no-full  # what a pull request runs: all but the *-full.browser.test.ts
                                 # files (the rest of Firefox), which
                                 # browser-full.yml runs nightly and on changes to main
+bun run test:browser --changed  # only the files the changes since origin/main reach
+                                # (the working tree included); prints which and why
 bun run test:browser --sweep --dry-run  # what a run would clean up from killed runs
                                         # (in ~/.cache/tab-mcp/browser-tests only; takes the lock)
 bun run verify:all # both

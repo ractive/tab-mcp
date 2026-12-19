@@ -51,10 +51,10 @@ example:react`), `test/e2e` (end-to-end test with its test page).
   change to `kb/` alone needs nothing.
 - `bun run test:browser [filter…]` (the `*.browser.test.ts` files, Chrome and
   Firefox; a filter matches the file's name) before a commit that changes code
-  a browser test runs, with the filters for the part touched: the extension
-  (`extension fill firefox`), the client library's browser code (`page webmcp
-  serve`), the relay's pages, server and protocol (`code-field calculator page
-  react-todo`), the test pages and harnesses (the files that use them). It
+  a browser test runs: while iterating `--changed --no-full` (the files the
+  changes since origin/main reach, by the `CHANGED` table in
+  `scripts/test-browser.ts`; it prints which and why), and `--changed` once
+  before opening the pull request. It
   starts only the pinned test browsers, never the owner's own Chrome or
   Firefox: Chrome for Testing and a test Firefox in `~/.cache/puppeteer`,
   installed once with the two `bunx @puppeteer/browsers` lines in the README's

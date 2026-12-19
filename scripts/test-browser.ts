@@ -1,11 +1,18 @@
 /**
- * `bun run test:browser [--no-chrome] [--no-firefox] [--no-full] [--system-firefox]
- * [--no-wait] [filter…]`: the browser
+ * `bun run test:browser [--changed] [--no-chrome] [--no-firefox] [--no-full]
+ * [--system-firefox] [--no-wait] [filter…]`: the browser
  * tests, the files named `*.browser.test.ts`, which plain `bun test` loads and
  * skips (test/browser-gate.ts). A filter narrows the run to the files whose
  * name contains it: `bun run test:browser extension` runs
  * `extension.browser.test.ts`, `bun run test:browser fill` the extension's two
  * fill files. One `bun test` process, `TAB_MCP_BROWSER=1`.
+ *
+ * `--changed` picks the files the changes reach: the paths changed since the
+ * merge base with origin/main, the working tree and untracked files included,
+ * each matched against CHANGED (the first rule that matches), and prints
+ * which files it chose and why. A path no rule names runs every file but the
+ * one-time proofs (PROOFS), which run only when their own code changes.
+ * Nothing reached is not a failure. Filters narrow the choice further.
  *
  * It does not pass without having tested. Before the run it finds the
  * browsers the chosen files need, with the harnesses' own lookup, and prints
@@ -63,8 +70,228 @@ export async function browserTestFiles(
 export const fullOnly = (file: string): boolean =>
 	/-full\.browser\.test\.tsx?$/.test(basename(file));
 
+const X = "packages/tab-mcp-extension/test";
+const C = "packages/tab-mcp-client/test";
+const EXTENSION_CHROME = [
+	`${X}/extension.browser.test.ts`,
+	`${X}/extension-managed.browser.test.ts`,
+	`${X}/extension-managed-full.browser.test.ts`,
+	`${X}/extension-signin.browser.test.ts`,
+	`${X}/fill.browser.test.ts`,
+];
+const EXTENSION_FIREFOX = [
+	`${X}/firefox-smoke.browser.test.ts`,
+	`${X}/firefox-full.browser.test.ts`,
+	`${X}/firefox-fill-smoke.browser.test.ts`,
+	`${X}/firefox-fill-full.browser.test.ts`,
+	`${X}/firefox-signin-smoke.browser.test.ts`,
+	`${X}/firefox-signin-full.browser.test.ts`,
+	`${X}/firefox-managed-smoke.browser.test.ts`,
+	`${X}/firefox-managed-full.browser.test.ts`,
+];
+const EXTENSION = [...EXTENSION_CHROME, ...EXTENSION_FIREFOX];
+const SIGN_IN_AND_FILL = [
+	`${X}/extension-signin.browser.test.ts`,
+	`${X}/firefox-signin-smoke.browser.test.ts`,
+	`${X}/firefox-signin-full.browser.test.ts`,
+	`${X}/fill.browser.test.ts`,
+	`${X}/firefox-fill-smoke.browser.test.ts`,
+	`${X}/firefox-fill-full.browser.test.ts`,
+];
+const CLIENT = [
+	`${C}/page.browser.test.ts`,
+	`${C}/serve.browser.test.ts`,
+	`${C}/webmcp.browser.test.ts`,
+];
+const REACT_TODO = "examples/react-todo/test/react-todo.browser.test.ts";
+const CALCULATOR = "test/e2e/test/calculator.browser.test.ts";
+const CODE_FIELD = "packages/tab-mcp/test/code-field.browser.test.ts";
+const RELAY = [CODE_FIELD, CALCULATOR, `${C}/page.browser.test.ts`, REACT_TODO];
+const HARNESS = `${X}/harness.browser.test.ts`;
+const NOTIFICATIONS = `${X}/notifications.browser.test.ts`;
+const SPIKE_HARNESS = "test/webmcp-spike/harness.browser.test.ts";
+const CANARY = "test/webmcp-spike/webmcp-canary-smoke.browser.test.ts";
+const SWEEP = "scripts/sweep.browser.test.ts";
+
+/**
+ * The one-time proofs (iteration 56): settled code, proved once. `--changed`
+ * runs them only when a rule names them, for their own code; the full run
+ * and CI run them always.
+ */
+export const PROOFS = [HARNESS, NOTIFICATIONS, SPIKE_HARNESS, CANARY, SWEEP];
+
+/** In a rule's files: every browser file but the one-time proofs. */
+export const ALL = "*";
+
+/** A rule of `--changed`: the paths it matches (globs) and the files they reach. */
+export type Rule = { why: string; paths: string[]; files: string[] };
+
+/**
+ * `--changed`'s mapping, the first rule that matches a path wins; a browser
+ * file reaches itself before any rule. A path none matches runs ALL.
+ */
+export const CHANGED: readonly Rule[] = [
+	{ why: "this runner", paths: ["scripts/test-browser.ts"], files: [ALL] },
+	{
+		why: "the sweep of killed runs",
+		paths: ["test/browser-sweep.ts", "scripts/hold-chrome.ts"],
+		files: [ALL, SWEEP],
+	},
+	{
+		why: "no browser test runs it",
+		paths: [
+			"kb/**",
+			"docs/**",
+			"**/*.md",
+			"**/*.test.{ts,tsx}",
+			".github/**",
+			".claude/**",
+			".agents/**",
+			".claude-plugin/**",
+			"plugins/**",
+			"tools/**",
+			"scripts/**",
+			"**/THIRD-PARTY-NOTICES.txt",
+			"{LICENSE,AI_NOTICE,Dockerfile,.dockerignore,.gitignore,.gitattributes,.hyalo.toml,biome.json}",
+		],
+		files: [],
+	},
+	{
+		why: "the dependencies and the build settings",
+		paths: ["**/package.json", "bun.lock", "**/tsconfig*.json"],
+		files: [ALL],
+	},
+	{
+		why: "the browser pins and launch",
+		paths: ["test/browsers.ts"],
+		files: [ALL, ...PROOFS],
+	},
+	{
+		why: "the extension's Chrome harness",
+		paths: [`${X}/browser.ts`],
+		files: [...EXTENSION_CHROME, HARNESS, NOTIFICATIONS],
+	},
+	{
+		why: "the WebMCP spike's harness",
+		paths: ["test/webmcp-spike/browser.ts"],
+		files: [SPIKE_HARNESS, CANARY, ...CLIENT],
+	},
+	{
+		why: "the WebMCP spike",
+		paths: ["test/webmcp-spike/**"],
+		files: [CANARY],
+	},
+	{
+		why: "the client's Chrome harness",
+		paths: [`${C}/cdp.ts`],
+		files: [`${C}/page.browser.test.ts`, REACT_TODO, CODE_FIELD, SWEEP],
+	},
+	{ why: "the test page", paths: ["test/e2e/**"], files: [CALCULATOR] },
+	{ why: "the browser tests' shared code", paths: ["test/**"], files: [ALL] },
+	{
+		why: "the React example",
+		paths: ["examples/react-todo/**"],
+		files: [REACT_TODO],
+	},
+	{
+		why: "the extension's Firefox harness",
+		paths: [`${X}/firefox*.ts`],
+		files: EXTENSION_FIREFOX,
+	},
+	{
+		why: "the extension",
+		paths: ["packages/tab-mcp-extension/**"],
+		files: EXTENSION,
+	},
+	{
+		why: "the client's test helpers",
+		paths: [`${C}/**`],
+		files: [...CLIENT, REACT_TODO],
+	},
+	{
+		// The extension bundles the client: its source imports it.
+		why: "the client library",
+		paths: ["packages/tab-mcp-client/**"],
+		files: [...CLIENT, ...EXTENSION, REACT_TODO, CALCULATOR],
+	},
+	{
+		why: "the relay's sign-in and OAuth",
+		paths: [
+			"packages/tab-mcp/src/{oauth,signin}/**",
+			"packages/tab-mcp/test/**",
+		],
+		files: [...RELAY, ...SIGN_IN_AND_FILL],
+	},
+	{ why: "the relay", paths: ["packages/tab-mcp/**"], files: RELAY },
+];
+
+/** The files `paths` reach among `all` (every browser file), each with why; and the paths per reason. */
+export function chooseChanged(
+	paths: readonly string[],
+	all: readonly string[],
+	rules: readonly Rule[] = CHANGED,
+): { chosen: Map<string, Set<string>>; reasons: Map<string, string[]> } {
+	const chosen = new Map<string, Set<string>>();
+	const reasons = new Map<string, string[]>();
+	const add = (file: string, why: string) => {
+		if (!chosen.has(file)) chosen.set(file, new Set());
+		chosen.get(file)?.add(why);
+	};
+	const globs = rules.map((r) => r.paths.map((p) => new Bun.Glob(p)));
+	for (const path of paths) {
+		let why: string;
+		let files: string[];
+		if (all.includes(path)) {
+			why = "changed itself";
+			files = [path];
+		} else {
+			const i = globs.findIndex((g) => g.some((glob) => glob.match(path)));
+			const rule = rules[i];
+			why = rule?.why ?? "no rule names it";
+			files = rule?.files ?? [ALL];
+			// A browser file that is gone reaches nothing.
+			if (rule === undefined && /\.browser\.test\.tsx?$/.test(path)) {
+				why = "a browser file removed";
+				files = [];
+			}
+		}
+		reasons.set(why, [...(reasons.get(why) ?? []), path]);
+		for (const file of files)
+			if (file === ALL) {
+				for (const f of all) if (!PROOFS.includes(f)) add(f, why);
+			} else if (all.includes(file)) add(file, why);
+	}
+	return { chosen, reasons };
+}
+
+/** The paths changed since the merge base with origin/main, the working tree and untracked files included. */
+export function changedPaths(root: string): { base: string; paths: string[] } {
+	const git = (...args: string[]) => {
+		const run = Bun.spawnSync(["git", ...args], { cwd: root, stderr: "pipe" });
+		if (!run.success)
+			throw new Error(
+				`git ${args.join(" ")}: ${run.stderr.toString().trim() || `exit ${run.exitCode}`}`,
+			);
+		return run.stdout.toString();
+	};
+	const base = git("merge-base", "origin/main", "HEAD").trim();
+	const lines = (out: string) => out.split("\n").filter((l) => l !== "");
+	const paths = new Set([
+		// Both sides of a rename.
+		...lines(git("diff", "--name-only", "--no-renames", base)),
+		...lines(git("ls-files", "--others", "--exclude-standard")),
+	]);
+	return { base, paths: [...paths].sort() };
+}
+
+const some = (paths: readonly string[]) =>
+	paths.length <= 3
+		? paths.join(", ")
+		: `${paths.slice(0, 3).join(", ")} and ${paths.length - 3} more`;
+
 /** The flags test:browser takes; any other `--` argument fails the run. */
 export const FLAGS = [
+	"--changed",
 	"--no-chrome",
 	"--no-firefox",
 	"--no-full",
@@ -86,23 +313,22 @@ export function needs(source: string): Need[] {
 }
 
 const module = (path: string) => JSON.stringify(join(ROOT, path));
-const EXTENSION = "packages/tab-mcp-extension/test";
 
 const LOOKUP: Record<Need, { label: string; min: number; code: string }> = {
 	"chrome-for-testing": {
 		label: "Chrome for Testing",
 		min: 156,
-		code: `import { findChromeForTesting as find, chromeMajor as major } from ${module(`${EXTENSION}/browser.ts`)};`,
+		code: `import { findChromeForTesting as find, chromeMajor as major } from ${module(`${X}/browser.ts`)};`,
 	},
 	chrome: {
 		label: "Chrome for Testing (cdp.ts)",
 		min: 1,
-		code: `import { findChrome as find } from ${module("packages/tab-mcp-client/test/cdp.ts")}; import { chromeMajor as major } from ${module(`${EXTENSION}/browser.ts`)};`,
+		code: `import { findChrome as find } from ${module("packages/tab-mcp-client/test/cdp.ts")}; import { chromeMajor as major } from ${module(`${X}/browser.ts`)};`,
 	},
 	firefox: {
 		label: "Firefox",
 		min: 140,
-		code: `import { findFirefox as find, firefoxMajor as major } from ${module(`${EXTENSION}/firefox.ts`)};`,
+		code: `import { findFirefox as find, firefoxMajor as major } from ${module(`${X}/firefox.ts`)};`,
 	},
 };
 
@@ -170,8 +396,40 @@ async function main(): Promise<number> {
 	if (args.includes("--system-firefox"))
 		process.env["TAB_MCP_SYSTEM_FIREFOX"] = "1";
 	const filters = args.filter((a) => !a.startsWith("--"));
-	const chosen = await browserTestFiles(ROOT, filters);
-	if (chosen.length === 0) {
+	const changed = args.includes("--changed");
+	let chosen = await browserTestFiles(ROOT, filters);
+	if (changed) {
+		let base: string;
+		let paths: string[];
+		try {
+			({ base, paths } = changedPaths(ROOT));
+		} catch (error) {
+			console.error(`--changed: ${(error as Error).message}`);
+			return 1;
+		}
+		const all = await browserTestFiles(ROOT);
+		const picked = chooseChanged(paths, all);
+		console.log(
+			`--changed: ${paths.length} path${paths.length === 1 ? "" : "s"} changed since origin/main (merge base ${base.slice(0, 7)}), the working tree included`,
+		);
+		for (const [why, matched] of picked.reasons)
+			console.log(`  ${why}: ${some(matched)}`);
+		chosen = chosen.filter((f) => picked.chosen.has(f));
+		console.log(
+			`chosen: ${chosen.length} of ${all.length} browser files${filters.length > 0 ? ` (filtered by ${filters.join(" ")})` : ""}`,
+		);
+		for (const f of chosen)
+			console.log(`  ${f}: ${[...(picked.chosen.get(f) ?? [])].join("; ")}`);
+		const proofs = PROOFS.filter((f) => !picked.chosen.has(f));
+		if (proofs.length > 0)
+			console.log(
+				`not chosen, the one-time proofs (their own code unchanged): ${proofs.join(", ")}`,
+			);
+		if (chosen.length === 0) {
+			console.log("no browser test file to run");
+			return 0;
+		}
+	} else if (chosen.length === 0) {
 		console.error(`no browser test file matches ${filters.join(" ")}`);
 		return 1;
 	}
@@ -196,7 +454,7 @@ async function main(): Promise<number> {
 		);
 	if (files.length === 0) {
 		console.error("no browser test file left to run");
-		return 1;
+		return changed ? 0 : 1;
 	}
 
 	let missing = false;
@@ -230,7 +488,7 @@ async function main(): Promise<number> {
 	try {
 		await holdBrowserLock({
 			wait: !args.includes("--no-wait"),
-			filter: filters.join(" "),
+			filter: [...(changed ? ["--changed"] : []), ...filters].join(" "),
 			signals: false,
 		});
 	} catch (error) {

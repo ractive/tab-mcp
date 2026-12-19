@@ -326,7 +326,7 @@ measurement as above.
   randomized; deadlines for the idle-timeout probes of `request-path.test.ts`
 - [ ] 2. CI's browser job split into Chrome A, Chrome B and Firefox; `verify` over all
   test jobs; `test:browser` selects a browser's files
-- [ ] 3. `test:browser --changed` with its mapping and tests; the one-time proofs on
+- [x] 3. `test:browser --changed` with its mapping and tests; the one-time proofs on
   change; the inner-loop rule in CLAUDE.md (the owner approves its text)
 - [ ] 4. The browser files' fixed waits: the test build's delay settings, one test per
   shipped value, restarts and negative waits; one Firefox in `firefox-smoke`
