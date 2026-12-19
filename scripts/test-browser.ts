@@ -1,11 +1,14 @@
 /**
  * `bun run test:browser [--changed] [--no-chrome] [--no-firefox] [--no-full]
- * [--system-firefox] [--no-wait] [filter…]`: the browser
+ * [--system-firefox] [--no-wait] [--serial] [filter…]`: the browser
  * tests, the files named `*.browser.test.ts`, which plain `bun test` loads and
  * skips (test/browser-gate.ts). A filter narrows the run to the files whose
  * name contains it: `bun run test:browser extension` runs
  * `extension.browser.test.ts`, `bun run test:browser fill` the extension's two
- * fill files. One `bun test` process, `TAB_MCP_BROWSER=1`.
+ * fill files. Two `bun test` processes at once, `TAB_MCP_BROWSER=1`: the
+ * Firefox files in one, the Chrome files in the other (DEC-242), so at most
+ * one browser of each kind runs; each one's output is printed as a block
+ * when it ends. `--serial` runs them in one process, one file after another.
  *
  * `--changed` picks the files the changes reach: the paths changed since the
  * merge base with origin/main, the working tree and untracked files included,
@@ -30,7 +33,7 @@
  * and says so too. After the run, a file with no
  * passed test fails it too. SIGINT, SIGTERM and SIGHUP go on to the test run.
  *
- * One browser run per machine: it takes the machine-wide lock
+ * One browser run per machine (DEC-219): it takes the machine-wide lock
  * (test/browser-lock.ts) before it starts anything, and waits while another
  * run holds it, saying whose (`--no-wait` fails at once instead). Then it
  * sweeps the browsers and folders of runs that are gone
@@ -38,7 +41,14 @@
  * `--sweep --dry-run` only
  * says what it would stop and remove.
  */
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	mkdtempSync,
+	openSync,
+	realpathSync,
+	rmSync,
+} from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { holdBrowserLock } from "../test/browser-lock.ts";
@@ -373,6 +383,7 @@ export const FLAGS = [
 	"--no-full",
 	"--system-firefox",
 	"--no-wait",
+	"--serial",
 	"--sweep",
 	"--dry-run",
 ];
@@ -421,6 +432,29 @@ function lookUp(need: Need): { path?: string; major: number } {
 	});
 	if (!success) return { major: 0 };
 	return JSON.parse(stdout.toString()) as { path?: string; major: number };
+}
+
+/**
+ * The run's `bun test` processes (DEC-242): the files that need only Firefox
+ * in one, the rest (Chrome) in the other, started at once; one process, the
+ * files one after another, with `serial` or when only one kind is left.
+ */
+export function runGroups(
+	files: readonly string[],
+	needsOf: (file: string) => readonly Need[],
+	serial: boolean,
+): { label: string; files: string[] }[] {
+	const firefox = files.filter((f) => {
+		const n = needsOf(f);
+		return n.length > 0 && n.every((x) => x === "firefox");
+	});
+	const chrome = files.filter((f) => !firefox.includes(f));
+	if (serial || firefox.length === 0 || chrome.length === 0)
+		return [{ label: "browser tests", files: [...files] }];
+	return [
+		{ label: "Chrome", files: chrome },
+		{ label: "Firefox", files: firefox },
+	];
 }
 
 /** Passed tests per file of a JUnit report from `bun test`. */
@@ -559,12 +593,12 @@ async function main(): Promise<number> {
 	if (missing) return 1;
 
 	// One browser run on this machine at a time; then what killed runs left.
-	// The run's bun test inherits TAB_MCP_BROWSER_LOCK and holds it on.
-	let run: ReturnType<typeof Bun.spawn> | undefined;
+	// The run's bun tests inherit TAB_MCP_BROWSER_LOCK and hold it on.
+	const runs: ReturnType<typeof Bun.spawn>[] = [];
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
 		process.on(signal, () => {
-			if (run === undefined) process.exit(128 + constants.signals[signal]);
-			run.kill(signal);
+			if (runs.length === 0) process.exit(128 + constants.signals[signal]);
+			for (const run of runs) run.kill(signal);
 		});
 	try {
 		await holdBrowserLock({
@@ -578,37 +612,70 @@ async function main(): Promise<number> {
 	}
 	sweep();
 
+	const groups = runGroups(
+		files,
+		(f) => fileNeeds.get(f) ?? [],
+		args.includes("--serial"),
+	);
+	const count = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
 	console.log(
-		`browser tests: ${files.length} file${files.length === 1 ? "" : "s"}`,
+		groups.length === 1
+			? `browser tests: ${count(files.length)}`
+			: `browser tests: ${groups.map((g) => `${g.label} ${count(g.files.length)}`).join(", ")}, at once (--serial: one after the other); each one's output when it ends`,
 	);
 	const dir = mkdtempSync(join(tmpdir(), "tab-mcp-test-browser-"));
-	const report = join(dir, "junit.xml");
 	try {
-		run = Bun.spawn(
-			[
-				process.execPath,
-				"test",
-				"--reporter=junit",
-				`--reporter-outfile=${report}`,
-				...files.map((f) => `./${f}`),
-			],
-			{
-				cwd: ROOT,
-				env: { ...process.env, TAB_MCP_BROWSER: "1" },
-				stdio: ["inherit", "inherit", "inherit"],
-			},
+		const ended = await Promise.all(
+			groups.map(async (group, i) => {
+				const report = join(dir, `junit-${i}.xml`);
+				const log = join(dir, `output-${i}.txt`);
+				// Alone, its output as it comes; at once, each into a file of its
+				// own (stdout and stderr in order) and printed as a block.
+				const fd = groups.length === 1 ? undefined : openSync(log, "w");
+				const started = performance.now();
+				const run = Bun.spawn(
+					[
+						process.execPath,
+						"test",
+						"--reporter=junit",
+						`--reporter-outfile=${report}`,
+						...group.files.map((f) => `./${f}`),
+					],
+					{
+						cwd: ROOT,
+						env: { ...process.env, TAB_MCP_BROWSER: "1" },
+						stdio: ["inherit", fd ?? "inherit", fd ?? "inherit"],
+					},
+				);
+				runs.push(run);
+				const code = await run.exited;
+				if (fd !== undefined) {
+					closeSync(fd);
+					const seconds = Math.round((performance.now() - started) / 1000);
+					process.stdout.write(
+						`\n── ${group.label}: ${count(group.files.length)}, ${code === 0 ? "passed" : "FAILED"} in ${seconds} s ──\n${await Bun.file(log).text()}── end of ${group.label} ──\n`,
+					);
+				}
+				return { run, code, report };
+			}),
 		);
-		const code = await run.exited;
-		// Its run folder (a harness's reap empties it at exit, after the
+		// Their run folders (a harness's reap empties them at exit, after the
 		// folder's own exit hook has run) and anything a crash left.
 		sweep();
-		const signal = run.signalCode;
-		if (signal !== null)
-			return (
-				128 + (typeof signal === "number" ? signal : constants.signals[signal])
-			);
-		if (code !== 0) return code;
-		const passed = passedPerFile(await Bun.file(report).text());
+		for (const { run } of ended) {
+			const signal = run.signalCode;
+			if (signal !== null)
+				return (
+					128 +
+					(typeof signal === "number" ? signal : constants.signals[signal])
+				);
+		}
+		const failed = ended.find((e) => e.code !== 0);
+		if (failed !== undefined) return failed.code;
+		const passed = new Map<string, number>();
+		for (const { report } of ended)
+			for (const [file, n] of passedPerFile(await Bun.file(report).text()))
+				passed.set(file, (passed.get(file) ?? 0) + n);
 		const none = files.filter((f) => (passed.get(f) ?? 0) === 0);
 		if (none.length > 0) {
 			console.error(
