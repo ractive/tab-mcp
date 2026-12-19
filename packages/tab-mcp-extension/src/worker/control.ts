@@ -17,10 +17,12 @@
 import { PANEL } from "../browser.ts";
 import {
 	type AskAnswer,
+	PAGE_KEY_PATTERN,
 	REF_PATTERN,
 	type RunRequest,
 	type RunResult,
 	type Snapshot,
+	type SnapshotOptions,
 	type Step,
 	type StepResult,
 } from "../control/protocol.ts";
@@ -34,7 +36,9 @@ export class ControlError extends Error {}
 export const OTHER_MEMBER =
 	"This tab is in another of the user's browsers, and this relay cannot send the call there. Call use_tab with this tab, then call again without tab.";
 export const OTHER_PAGE =
-	"This element is from a page of another tab or browser. Call browser_snapshot there, or use_tab first.";
+	"This page key is not a page of this browser (another browser's, a closed tab's, or from before a restart). Call browser_snapshot there, or use_tab first.";
+export const NEEDS_PAGE =
+	"A ref needs its page key: give page from the snapshot's first line.";
 export const PAGE_CHANGED =
 	"The page changed since the snapshot. Call browser_snapshot again.";
 export const BEING_ASKED =
@@ -152,6 +156,12 @@ export class BrowserControl {
 	readonly #asking = new Set<number>();
 	/** Per tab, the end of the calls queued there. */
 	readonly #queues = new Map<number, Promise<unknown>>();
+	/**
+	 * Per tab, the next ref number a new document starts at: a ref from an
+	 * earlier page of the tab, given with the new page's key, names nothing.
+	 * Starts again at 1 when the worker restarts.
+	 */
+	readonly #nextRef = new Map<number, number>();
 
 	constructor(deps: ControlDeps) {
 		this.#deps = deps;
@@ -198,35 +208,33 @@ export class BrowserControl {
 		}
 	}
 
-	/** Step 1: the tab and document of a call, from its references or `tab`. */
+	/** Step 1: the tab and document of a call, from its page key or `tab`. */
 	async #target(
+		key: string | undefined,
 		refs: string[],
 		tab: string | undefined,
 	): Promise<{ tab: TargetTab; page?: PageTarget; key?: string }> {
 		const deps = this.#deps;
-		const keys = new Set<string>();
-		for (const ref of refs) {
-			const match = REF_PATTERN.exec(ref);
-			if (!match)
+		for (const ref of refs)
+			if (!REF_PATTERN.test(ref))
 				throw new ControlError(
 					`Not a ref from browser_snapshot: ${JSON.stringify(ref.slice(0, 40))}.`,
 				);
-			keys.add(match[1] as string);
-		}
-		if (keys.size > 1)
-			throw new ControlError(
-				"The refs are from different pages. One call acts on one page; call again for the other.",
-			);
+		if (refs.length > 0 && key === undefined)
+			throw new ControlError(NEEDS_PAGE);
 		const named = localTab(tab, deps.ownMember());
-		const [key] = keys;
 		if (key === undefined) return { tab: await deps.forCall(named) };
+		if (!PAGE_KEY_PATTERN.test(key))
+			throw new ControlError(
+				`Not a page key from browser_snapshot: ${JSON.stringify(key.slice(0, 40))}.`,
+			);
 		const page = this.#pages.get(key);
 		if (!page) throw new ControlError(OTHER_PAGE);
 		if (named !== undefined) {
 			const asked = await deps.forCall(named);
 			if (asked.id !== page.tabId)
 				throw new ControlError(
-					"The ref is from another tab than the one tab names. Leave tab out, or call browser_snapshot in that tab.",
+					"The page is in another tab than the one tab names. Leave tab out, or call browser_snapshot in that tab.",
 				);
 		}
 		const found = await deps.getTab(page.tabId);
@@ -268,21 +276,31 @@ export class BrowserControl {
 		page: PageTarget | undefined,
 		request: RunRequest,
 	): Promise<{ result: RunResult; page: PageTarget }> {
-		const ran = await this.#deps.run(page ?? { tabId: tab.id }, request);
+		const ran = await this.#deps.run(page ?? { tabId: tab.id }, {
+			...request,
+			refsFrom: this.#nextRef.get(tab.id) ?? 1,
+		});
+		const last = ran.result.lastRef;
+		if (last !== undefined && last + 1 > (this.#nextRef.get(tab.id) ?? 1))
+			this.#nextRef.set(tab.id, last + 1);
 		const target = pageOf(tab.id, ran.documentId ?? page?.documentId);
 		this.#remember(ran.result.key, target);
 		return { result: ran.result, page: target };
 	}
 
-	/** The outline of the page in the tab (or of one element). */
-	async snapshot(options: {
-		tab?: string;
-		ref?: string;
-	}): Promise<SnapshotOutcome> {
-		const refs = options.ref === undefined ? [] : [options.ref];
-		const target = await this.#target(refs, options.tab);
+	/**
+	 * The outline of the page in the tab: of one element with `ref` (and
+	 * its `page`), at most `max` characters, only `find`'s lines, or
+	 * `only` the controls.
+	 */
+	async snapshot(
+		options: { tab?: string; page?: string } & SnapshotOptions,
+	): Promise<SnapshotOutcome> {
+		const { tab: tabArgument, page: key, ...what } = options;
+		const refs = what.ref === undefined ? [] : [what.ref];
+		const target = await this.#target(key, refs, tabArgument);
 		return this.#inTurn(target.tab.id, async (tab) => {
-			const read = await this.#read(tab, target.page, target.key, options.ref);
+			const read = await this.#read(tab, target.page, target.key, what);
 			return { tab: read.tab, snapshot: read.snapshot };
 		});
 	}
@@ -296,7 +314,7 @@ export class BrowserControl {
 		tab: TargetTab,
 		page: PageTarget | undefined,
 		key: string | undefined,
-		ref: string | undefined,
+		what: SnapshotOptions,
 	): Promise<{ tab: TargetTab; snapshot: Snapshot }> {
 		for (let moves = 0; ; moves++) {
 			const { origin, ask } = await this.check(tab);
@@ -306,7 +324,7 @@ export class BrowserControl {
 				href: tab.url,
 				ask,
 				steps: [],
-				snapshot: ref === undefined ? {} : { ref },
+				snapshot: what,
 			});
 			if (result.error) throw new ControlError(result.error.message);
 			if (result.snapshot) return { tab, snapshot: result.snapshot };
@@ -321,14 +339,14 @@ export class BrowserControl {
 	 * `snapshot`: end with the page's outline.
 	 */
 	async act(
-		options: { tab?: string; steps: Step[]; snapshot?: boolean },
+		options: { tab?: string; page?: string; steps: Step[]; snapshot?: boolean },
 		signal: AbortSignal,
 	): Promise<ActOutcome> {
 		if (options.steps.length === 0) throw new ControlError("No steps to do.");
 		const refs = options.steps.flatMap((step) =>
 			"ref" in step && step.ref !== undefined ? [step.ref] : [],
 		);
-		const target = await this.#target(refs, options.tab);
+		const target = await this.#target(options.page, refs, options.tab);
 		return this.#inTurn(target.tab.id, (tab) =>
 			this.#act(tab, target.page, target.key, options, signal),
 		);
@@ -477,7 +495,7 @@ export class BrowserControl {
 		outcome.wentTo = tab.url;
 		try {
 			if (snapshot) {
-				const read = await this.#read(tab, undefined, undefined, undefined);
+				const read = await this.#read(tab, undefined, undefined, {});
 				outcome.tab = read.tab;
 				outcome.wentTo = read.tab.url;
 				outcome.snapshot = read.snapshot;

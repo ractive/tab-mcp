@@ -33,7 +33,7 @@ afterAll(() => firefox.close());
 /** The reference of the line naming `name` in an outline. */
 function refOf(outline: string, name: string): string {
 	const line = outline.split("\n").find((l) => l.includes(`"${name}"`));
-	const ref = /\[ref=([a-z0-9]{6}\.e\d+)\]/.exec(line ?? "")?.[1];
+	const ref = /\[(e\d+)\]/.exec(line ?? "")?.[1];
 	if (!ref) throw new Error(`no ref for ${name} in\n${outline}`);
 	return ref;
 }
@@ -46,11 +46,18 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		stack.panel.eval<T>(
 			`browser.runtime.getBackgroundPage().then((bg) => { const t = bg.tabMcpControlTest; return ${expression}; }).then((r) => JSON.parse(JSON.stringify(r ?? null)))`,
 		);
-	const snapshot = () =>
-		inControl<{ snapshot: Snapshot }>("t.control.snapshot({})");
+	/** The page key of the last snapshot: the calls with refs carry it. */
+	let pageKey = "";
+	const snapshot = async () => {
+		const result = await inControl<{ snapshot: Snapshot }>(
+			"t.control.snapshot({})",
+		);
+		pageKey = result.snapshot.key;
+		return result;
+	};
 	const act = (steps: Step[], withSnapshot = false) =>
 		inControl<ActOutcome>(
-			`t.control.act(${JSON.stringify({ steps, snapshot: withSnapshot })}, new AbortController().signal)`,
+			`t.control.act(${JSON.stringify({ page: pageKey, steps, snapshot: withSnapshot })}, new AbortController().signal)`,
 		);
 	const state = () =>
 		stack.tab.eval<{
@@ -80,8 +87,8 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		);
 		await inControl(`t.setSite(${JSON.stringify(stack.site)})`);
 		const text = (await snapshot()).snapshot.outline;
-		expect(text).toMatch(/button "Add one" \[ref=[a-z0-9]{6}\.e\d+\]/);
-		expect(text).toMatch(/textbox "Password" \[ref=\S+\]: \(hidden\)/);
+		expect(text).toMatch(/button "Add one" \[e\d+\]/);
+		expect(text).toMatch(/textbox "Password" \[e\d+\]: \(hidden\)/);
 		expect(text).not.toContain("hunter2");
 		expect(text).toContain('button "Widget button"');
 		expect(text).not.toContain("Closed root button");

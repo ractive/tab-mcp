@@ -98,6 +98,8 @@ say the same:
 6. **The outline** is at most 30,000 characters by default and 50,000 on request (not
    100,000), and references are short (`e10`), with the page key once per call. PR 2
    was merged with the earlier forms; PR 2a changes both before PR 3 shows them.
+   PR 2a's measurement moved the default to 50,000 by the rule in its list: five of
+   PR 0's seven pages were still cut at 30,000.
 7. **`navigate`, `go_back`, `go_forward` and `reload`** answer with the outline too
    when the page they land on is on a switched-on site, and return as soon as the page
    can be read.
@@ -379,7 +381,8 @@ The first lines say which page and tab this is, so no `page_info` call is needed
 before it, and name the page's own WebMCP tools if it has any ("This page offers 4
 tools of its own: …; prefer them.").
 
-Limits (decision 6): 30,000 characters by default, up to 50,000 with `max`. Claude
+Limits (decision 6): 50,000 characters by default and at most (30,000 until PR 2a's
+measurement), less with `max`. Claude
 Code writes a text result over 50,000 characters to a file, which costs the AI app
 another turn to read, and other AI apps cannot read a file at all. Before anything is
 cut, a list, table or group with more than 30 children of one role keeps its first 30
@@ -991,7 +994,7 @@ Kept short; each text changes in the PR that brings the behaviour.
 - Snapshot: roles and names for the HTML table; the outline format; references stable
   across snapshots while role and name stay, new ones when they change; hidden values
   for password, `cc-*`, one-time-code, and labelled card/CVC/IBAN fields; long lists
-  folded, then cut at 30,000 characters, at 50,000 with `max`; `find`; the page key in
+  folded, then cut at 50,000 characters, less with `max`; `find`; the page key in
   the first line; cross-origin frames as one line. (Visibility and layout need a
   real browser: browser tests.)
 - Batches and results: steps in order; the batch ends at a failed step, a step without
@@ -1179,14 +1182,29 @@ any of it to an AI app. Nothing visible in any of them.
 
 **PR 2a: the outline**
 
-- [ ] The outline (decision 6): 30,000 characters by default and 50,000 at most,
+- [x] The outline (decision 6): 30,000 characters by default and 50,000 at most,
       long lists folded, repeated names and single-child containers left out, `find`,
-      `only`, the walk's time limit.
-- [ ] Short references: `e10`, with the page key (six characters since PR 2) in the
+      `only`, the walk's time limit. Lists fold only where the page does not fit; the
+      notes count within the limit; `max` that is no positive number is the default,
+      a small one 1,000. Names are left out only in the plain outline (`find` and
+      `only` show every name); containers with no role were already left out since
+      PR 2, with one child or more. `find` matches the page's words (names, values,
+      text), not roles or references. A folded list's reference is for
+      `browser_snapshot`'s `ref` only; a step refuses it. The walk's 250 ms are
+      1,000 for `find`, and the note says to use `find` or `ref`.
+- [x] Short references: `e10`, with the page key (six characters since PR 2) in the
       first line and once per request, in place of `k3f9x2.e10` in every reference.
-- [ ] Measured again on PR 0's seven pages: characters before and after. Five of the
+      A reference without its page key is refused. The worker numbers each tab's next
+      document after its last one's (`refsFrom`), so a reference from an earlier page
+      of the tab, sent with the new page's key, names nothing; after a worker restart
+      the numbers start at 1 again.
+- [x] Measured again on PR 0's seven pages: characters before and after. Five of the
       seven are over 30,000 with PR 2's engine; if most still are after folding, the
       default goes to 50,000 (a cut page costs the AI app a turn), said before PR 3.
+      Five of seven are still cut at 30,000 (folding happens only on Wikipedia;
+      leaving out names saves 12-36 %), so **the default is 50,000**, also the most;
+      srf.ch and GitHub then fit, nzz.ch, the Guardian and Wikipedia stay cut. Numbers
+      in [the spike's note](/research/browser-control-spike-2026-12.md).
 
 **PR 2b: the diff**
 
