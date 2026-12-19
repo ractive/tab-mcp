@@ -334,7 +334,7 @@ measurement as above.
   change; the inner-loop rule in CLAUDE.md (the owner approves its text)
 - [ ] 4. The browser files' fixed waits: the test build's delay settings, one test per
   shipped value, restarts and negative waits; one Firefox in `firefox-smoke`
-- [ ] 5. Chrome and Firefox files at once in a local run (only with the owner's yes, a
+- [x] 5. Chrome and Firefox files at once in a local run (only with the owner's yes, a
   new DEC amending DEC-219)
 - [ ] 6. The unit suite's small items: the idle-timeout twins merged, fake timers for
   the late hello, the `/healthz` deadline, `ui.test.ts:417`; `ciOnly` with its count

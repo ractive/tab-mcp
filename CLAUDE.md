@@ -67,7 +67,9 @@ example:react`), `test/e2e` (end-to-end test with its test page).
   Every Firefox browser file is `*-smoke` (on every pull request) or `*-full`
   (a test checks); `test:browser firefox` runs both. One browser run per machine: a second
   run (also `TAB_MCP_BROWSER=1 bun test <file>`) says whose run holds the lock
-  and waits for it; `--no-wait` fails instead. Each run first stops the test
+  and waits for it; `--no-wait` fails instead. Within a run its Chrome and its
+  Firefox files run at once, each one's output printed when it ends
+  (`--serial`, and CI: one after the other). Each run first stops the test
   browsers of killed runs and removes their folders (`bun run test:browser
   --sweep --dry-run` shows what). CI runs both on every pull request (the
   browser job with `--no-full`); its required check `verify` needs both.
