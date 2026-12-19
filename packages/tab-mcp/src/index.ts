@@ -49,5 +49,6 @@ export type {
 	TokenKind,
 	TokenRecord,
 	TokenStore,
+	TrustRecord,
 } from "./store/types.ts";
 export { REKEYED_PREFIX } from "./store/types.ts";

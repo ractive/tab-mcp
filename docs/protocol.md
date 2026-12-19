@@ -178,7 +178,8 @@ else ignored), and its `session` has no `signIn`: it is answered byte for byte a
 relay without sign-in. `signin.v2` (DEC-239) adds `signin.choose` and `signin.pick`,
 `group.members[].provider`, `signin.ended` `rekeyed` and `legacy` in `session.signIn`
 and `group`; a session that names only `signin.v1` gets none of them (`signin.pick` is an unknown type for it) and signs in with
-the provider's primary address.
+the provider's primary address. `signin.v2` also brings
+[auto-connect](#auto-connect) where the relay offers it.
 
 | Type | Dir | Fields | Meaning |
 |---|---|---|---|
@@ -295,7 +296,8 @@ can offer to sign in again. The next sign-in with that account, a browser's or a
 app's on the pairing page, moves the account's group of before into its address's
 group, in one step: every member keeps its member id and label and gets a `group`
 without `legacy`, and every AI app connected to the group of before is connected to the
-address's group, without pairing again. Should both together be more than 16, nothing
+address's group, without pairing again; so is an AI app connected to the address's
+group through a trust, whose trusts apply to the browsers of before from then on. Should both together be more than 16, nothing
 moves (logged as `signin.merge_full`), and the sign-in goes on. Nothing new is keyed by
 account; a group of before ends with its last binding.
 
@@ -461,6 +463,53 @@ The `group` message carries the state:
 
 Messages of this section from a browser that is not signed in get `error` `unknown_id`
 with `for` (and `grantId` for `group.grant.revoke`); `focus` is ignored.
+
+### Auto-connect
+
+Relays with `TAB_MCP_ID_JAG_USER_ISSUERS` or `TAB_MCP_ID_JAG_ISSUERS`
+([configuration](configuration.md#auto-connect), iteration 55): an AI app connects to a
+group without the pairing page by presenting an identity assertion of an issuer the group
+trusts. A member adds the trust; the relay checks every assertion against it. Only for a
+`signin.v2` session: for any other session `trust.add` and `trust.remove` are unknown
+types, and its `session` and `group` messages have none of the fields below.
+
+| Type | Dir | Fields | Meaning |
+|---|---|---|---|
+| `session` | R→T | `signIn.autoConnect?: {operator: [{issuer, name}], user: [{name, example}]}` | What this relay accepts: its operator's issuers (offered with "Allow"), and the kinds of issuer a user may add, with an example URL (`https://identity.anthropic.com/issuers/…`). Absent: no auto-connect on this relay. |
+| `group` | R→T | `autoConnect?: {fresh, trusts: [{issuer, name, addedAt, addedBy}], maxTrusts}`, `grants[].autoConnect?: {issuer, name}` | The group's trusts, oldest first (`addedAt` ISO time, `addedBy` the member id that added it), at most `maxTrusts` (8). `fresh`: a member signed in during the last 30 days; without it no assertion is accepted and the extension asks to sign in again. A grant made through a trust names it in `autoConnect`. A group of before (`legacy`) has no `autoConnect`. |
+| `trust.add` | T→R | `issuer` | Allow auto-connect from this issuer (1-2048 characters): it must be an operator issuer or match a user pattern, and publish its keys now: before it stores a new trust the relay reads the issuer's discovery document (naming the same issuer) and key set. Answered by `group` to every member, or `trust.failed`. Adding one that is there changes nothing and fetches nothing. A group may try 10 new issuers at once, then one a minute. |
+| `trust.failed` | R→T | `issuer`, `reason`, `message` | `reason`: `legacy` (the browser's group is a group of before, see "Sign-ins of before": trusts are only for an address's group; sign in again first), `not_allowed` (the relay does not accept that issuer), `not_found` (no issuer answers at that URL: no discovery document naming it, or no keys; a wrong or mistyped URL), `unavailable` (the issuer cannot be reached now, or the relay's fetch limits refused: try again later), `rate_limited` (the group tried too many new issuers: 10, then one a minute), `full` (8 trusts), `store_unavailable`. `message` is a fixed text per reason. |
+| `trust.remove` | T→R | `issuer` | Stop auto-connect from this issuer: the trust ends, and its grants are revoked as by `group.grant.revoke` (tokens end at once, calls in flight `-31009`). Answered by `group`. A trust the group does not have, or a group of before (which has none): `error` `unknown_id` with `for` and `issuer`. |
+
+`group.grant.revoke` of a grant with `autoConnect` removes its trust too (the panel's
+"Stop auto-connect"): a plain revocation would not last, since the AI app presents a new
+assertion at its next call. A browser not signed in gets `error` `unknown_id` for
+`trust.add` and `trust.remove`. When the group's last member signs out or is removed, its
+trusts end with it.
+
+**The AI app's side.** At `/token`, `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`
+with `assertion` (the ID-JAG, `typ` `oauth-id-jag+jwt`), client authentication with
+`private_key_jwt` (`client_assertion`, `typ` `client-authentication+jwt` or none), and
+optionally `resource` and `scope`. The relay checks, in this order: the issuer (an
+operator issuer, or a user pattern's that the asserted address's group trusts, before it
+fetches anything), the signature (ES256 or RS256, keys from the issuer's discovery
+document), `typ`, `aud` (the relay's issuer, a string or a one-element array), `client_id`
+(the authenticated client, and one of the setting's `clients` if it names any), `sub`,
+`email`, `exp`, `iat` and `nbf` (60 seconds of skew; at most 10 minutes from `iat` to `exp`),
+`jti` (once per issuer), `resource` (required; the relay's `/s/<app>/mcp` for a sign-in app;
+a `resource` parameter the claim does not name is `invalid_target`), `scope` (`tools`).
+Then the group: it trusts the issuer, a member signed in during the last 30 days, and an
+operator issuer's `domains` hold, else `access_denied`. The answer is
+`{access_token, token_type: "Bearer", expires_in, scope: "tools"}`, without a refresh
+token; every token for one trust and client joins one grant. The client's `/revoke` of
+such a token ends that grant's tokens, not auto-connect: the next assertion gets a token
+of a new grant (the members' control is the trust). For a user's issuer every failure
+before the signature verified, keys that cannot be loaded included, gets the one
+`invalid_grant` answer of an issuer the address's group does not trust; an operator's
+issuer whose keys cannot be loaded is `temporarily_unavailable` (503). The metadata lists the grant
+in `grant_types_supported` and `authorization_grant_profiles_supported:
+["urn:ietf:params:oauth:grant-profile:id-jag"]`; a relay without the settings answers
+the grant `unsupported_grant_type`, byte for byte as before.
 
 ### Tunnelled MCP requests
 

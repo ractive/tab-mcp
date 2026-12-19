@@ -666,18 +666,60 @@ ChatGPT has an equivalent.
 
 ### PR 3: relay, auto-connect
 
-- [ ] Settings `TAB_MCP_ID_JAG_ISSUERS`, `TAB_MCP_ID_JAG_USER_ISSUERS` (parsing,
+- [x] Settings `TAB_MCP_ID_JAG_ISSUERS`, `TAB_MCP_ID_JAG_USER_ISSUERS` (parsing,
       patterns, refusals at start)
-- [ ] Trust store methods (memory, SQLite), conformance tests; `trust.add`,
+- [x] Trust store methods (memory, SQLite), conformance tests; `trust.add`,
       `trust.remove`, `session.signIn.autoConnect`, `group.autoConnect`
-- [ ] `/token` `jwt-bearer` with the steps above; issuer discovery and JWKS cache;
+- [x] `/token` `jwt-bearer` with the steps above; issuer discovery and JWKS cache;
       replay store; grants with `TokenRecord.issuer`; removing a trust revokes them
-- [ ] The ID-JAG's `nbf` checked with the skew; the `private_key_jwt` check accepts a
+- [x] The ID-JAG's `nbf` checked with the skew; the `private_key_jwt` check accepts a
       client assertion with `typ: client-authentication+jwt` (and without `typ`)
-- [ ] Every `error_description` of the `jwt-bearer` grant written for the Claude admin,
+- [x] Every `error_description` of the `jwt-bearer` grant written for the Claude admin,
       who sees it verbatim in the connection test
-- [ ] Metadata; logs `oauth.id_jag_granted` / `oauth.id_jag_refused`
-- [ ] Threat model A18, `docs/protocol.md`, `docs/self-hosting.md`
+- [x] Metadata; logs `oauth.id_jag_granted` / `oauth.id_jag_refused`
+- [x] Threat model A18, `docs/protocol.md`, `docs/self-hosting.md`
+
+PR 3 as built (where it differs from the design above):
+
+- The checks run in the developer guide's order: issuer, keys, signature, `typ`, `aud`,
+  `client_id`, `sub`, times, replay, resource. `typ` and `alg` are checked with the
+  signature, `nbf` too (Claude sends `iat` − 15 s), all with the 60 s skew.
+- Before any fetch, a user pattern's issuer must be trusted by the group of the
+  (unverified) `email` claim, not just by some group: the guide's "find the workspace
+  first". So an issuer no group of that address trusts, also after `trust.remove`, gets
+  `invalid_grant` with the same text as a bad signature, not `access_denied`, and the
+  answer tells no one which issuers a group trusts. An operator issuer passes the first
+  step on the setting and gets `access_denied` at the group step.
+- A store failure in the replay check is `temporarily_unavailable` (503), not
+  `invalid_grant`. An unknown `kid` fetches the keys again after 5 s (the identity
+  JWKS's interval), not 30 s.
+- `putTrust` also answers `"exists"` (the seed stays). A group's trusts end when its last
+  binding ends (sign-out, removal), at once, besides `deleteExpired`.
+- SQLite schema 10 (PR 1 took 9).
+- Review of #279:
+  - For a user's issuer every failure before the signature verified, keys that cannot be
+    loaded or an unknown `kid` in the refetch wait included, answers as an untrusted
+    issuer (400 `invalid_grant`, the same text) and is charged to the network's
+    assertion failures; the cause is logged. An operator's issuer keeps the 503.
+  - Issuers' key cache and fetch limits are per issuer (1000 slots; 6 fetches, then one
+    per 5 s, per issuer), with a host share for the AI vendors' issuer hosts (200, 10/s);
+    other hosts keep the CIMD fetch's. A failed issuer waits 30 s, doubling to 15 min; a
+    refusal by the limits is no failure and does not try the second discovery address.
+  - `trust.add` reads the issuer's discovery document and keys before it stores a new
+    trust (they are then cached): `trust.failed` gains `not_found`, `unavailable` and
+    `rate_limited` (10 new issuers per group, then one a minute). An issuer that fails
+    keeps no cache slot.
+  - A client's `/revoke` of an auto-connect token tombstones that grant id; the next
+    assertion takes the next of 32 grant ids of the trust and client, so the revocation
+    ends the tokens, not auto-connect. Past 32 within the tombstones' 90 days:
+    `access_denied` with its own text (stop and allow auto-connect again).
+- Sign-ins of before (merge of #278's DEC-239 change): trusts are keyed by address
+  groups only. A member whose group is an account's group of before gets no
+  `group.autoConnect` (the session keeps the relay's offer, as for a browser not signed
+  in); `trust.add` answers `trust.failed` `legacy`, `trust.remove` `unknown_id`. A merge
+  into an address's group leaves its trusts and auto-connect grants as they are; the
+  members of before see them in their next `group`. No code path of PR 3 moves tokens
+  or ends a group of before: ending a group's trusts touches only its own.
 
 ### PR 4: extension, auto-connect
 
@@ -743,8 +785,9 @@ ChatGPT has an equivalent.
   `connection.test.ts`; browser tests (`extension` filter, Chrome and Firefox) of the
   GitHub choice and of Settings > Auto-connect against a relay with fake providers and a
   fake issuer.
-- Manual: the owner's Claude organisation, Claude-issued, "Test connection" with and
-  without a trusting browser; a Microsoft work and a personal account and a GitHub
+- Manual: Okta's ID-JAG sandbox (<https://xaa.dev>) can issue test assertions for a
+  relay on a public address; no test depends on it. The owner's Claude organisation,
+  Claude-issued, "Test connection" with and without a trusting browser; a Microsoft work and a personal account and a GitHub
   account with two addresses signing in with the new scopes.
 
 # Citations

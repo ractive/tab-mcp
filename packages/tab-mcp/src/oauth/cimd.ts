@@ -16,6 +16,7 @@ import { isPublicIp, parseIpv4, parseIpv6 } from "../ip.ts";
 import { isAlgorithm, JWT_ALGORITHMS, type JwtAlgorithm } from "../jwt.ts";
 import type { Logger } from "../log.ts";
 import { RateLimiter } from "../ratelimit.ts";
+import { VENDOR_ISSUER_HOSTS } from "../signin/issuers.ts";
 import { DomainCache } from "./domain-cache.ts";
 
 /** What the relay needs to know about a client. */
@@ -50,9 +51,12 @@ export interface PrivateKeyJwtAuth {
 export class ClientMetadataError extends Error {
 	override name = "ClientMetadataError";
 	readonly reason: string;
-	constructor(reason: string, message: string) {
+	/** What exactly failed (`status_404`, `fetch_failed:TimeoutError`, …), for the log and for issuers. */
+	readonly detail: string;
+	constructor(reason: string, message: string, detail: string = reason) {
 		super(message);
 		this.reason = reason;
+		this.detail = detail;
 	}
 }
 
@@ -93,6 +97,8 @@ export interface ClientMetadataFetcherOptions {
 	/** `PUBLIC_HTTPS` unless a test says otherwise. */
 	urls?: UrlPolicy;
 	now?: () => number;
+	/** The hosts with the AI vendors' issuer share (default `VENDOR_ISSUER_HOSTS`; tests name their own). */
+	issuerHosts?: ReadonlySet<string>;
 }
 
 /** How `validateDocument` reads a document. */
@@ -242,6 +248,28 @@ function knownBudget(): {
 	};
 }
 
+/**
+ * Issuers' documents (iteration 55): every Claude organisation's issuer is
+ * on one host (`identity.anthropic.com`), so the limit that keeps one party
+ * from taking the others' share is per issuer; the AI vendors' issuer hosts
+ * get a host share for many organisations, any other host the usual one.
+ */
+function issuerBudget(): {
+	perIssuer: RateLimiter;
+	perHost: RateLimiter;
+	perDomain: RateLimiter;
+	vendorHost: RateLimiter;
+	global: RateLimiter;
+} {
+	return {
+		perIssuer: new RateLimiter({ capacity: 6, refillPerSecond: 0.2 }),
+		perHost: new RateLimiter({ capacity: 5, refillPerSecond: 0.2 }),
+		perDomain: new RateLimiter({ capacity: 15, refillPerSecond: 0.6 }),
+		vendorHost: new RateLimiter({ capacity: 200, refillPerSecond: 10 }),
+		global: new RateLimiter({ capacity: 300, refillPerSecond: 15 }),
+	};
+}
+
 /** Fetches, validates and caches Client ID Metadata Documents. */
 export class ClientMetadataFetcher {
 	/** Kept past its lifetime for the stale grace; dead after it. */
@@ -279,6 +307,8 @@ export class ClientMetadataFetcher {
 	});
 	readonly #refreshes = knownBudget();
 	readonly #keys = knownBudget();
+	/** Issuers' discovery documents and key sets (iteration 55). */
+	readonly #issuers = issuerBudget();
 	readonly #allowedHosts: readonly string[];
 	readonly #logger: Logger | undefined;
 	readonly #timeoutMs: number;
@@ -286,6 +316,7 @@ export class ClientMetadataFetcher {
 	readonly #fetch: typeof fetch;
 	readonly #urls: UrlPolicy;
 	readonly #now: () => number;
+	readonly #issuerHosts: ReadonlySet<string>;
 
 	constructor(options: ClientMetadataFetcherOptions = {}) {
 		this.#allowedHosts = options.allowedHosts ?? [];
@@ -295,6 +326,7 @@ export class ClientMetadataFetcher {
 		this.#fetch = options.fetch ?? fetch;
 		this.#urls = options.urls ?? PUBLIC_HTTPS;
 		this.#now = options.now ?? Date.now;
+		this.#issuerHosts = options.issuerHosts ?? VENDOR_ISSUER_HOSTS;
 	}
 
 	/**
@@ -418,10 +450,41 @@ export class ClientMetadataFetcher {
 	}
 
 	/**
+	 * A document of an issuer of identity assertions (iteration 55): its
+	 * discovery document or its key set, under the same SSRF rules and a
+	 * budget of its own. Only an issuer that matched a trust or an operator's
+	 * entry exactly is ever fetched. Not limited to `TAB_MCP_CLIENT_ID_HOSTS`
+	 * (an issuer is no client). Charged to `issuer`'s own budget, then its
+	 * host's. Throws `ClientMetadataError`.
+	 */
+	async fetchIssuerDocument(target: string, issuer: string): Promise<unknown> {
+		const url = parseJwksUri(target, this.#urls);
+		if (url === undefined) {
+			throw new ClientMetadataError(
+				"invalid_issuer_url",
+				"The issuer's URL is not accepted.",
+			);
+		}
+		if (isIpLiteral(url.hostname) && !this.#urls.allowsAddress(url.hostname)) {
+			throw this.#notLoaded("private_address", url);
+		}
+		this.#admitIssuer(url, issuer, this.#now());
+		const signal = AbortSignal.timeout(this.#timeoutMs);
+		const address = await this.#vettedAddress(url, signal);
+		const response = await this.#fetchJson(
+			url,
+			address,
+			["application/json", "application/jwk-set+json"],
+			signal,
+		);
+		return response.doc;
+	}
+
+	/**
 	 * Charge a fetch to its host, its domain and the global limit; per host
 	 * and per domain only once the global limit admits it, so refusals cost
 	 * the others nothing (DEC-089). `budget`: new client ids, refreshes of
-	 * known ones, or keys (review of PR 65).
+	 * known ones, keys (review of PR 65), or issuers' documents.
 	 */
 	#admit(
 		url: URL,
@@ -464,6 +527,41 @@ export class ClientMetadataFetcher {
 		}
 		perHost.take(url.host, now);
 		perDomain.take(key, now);
+	}
+
+	/**
+	 * Charge an issuer's fetch: to the issuer, to its host (a vendor's issuer
+	 * host has a share for many organisations; any other host and its domain
+	 * the usual), and to the total, which is taken first so that refusals
+	 * cost the issuer and host nothing.
+	 */
+	#admitIssuer(url: URL, issuer: string, now: number): void {
+		const b = this.#issuers;
+		const vendor = this.#issuerHosts.has(url.host);
+		const domain = limitKey(url.hostname);
+		const hostOk = vendor
+			? b.vendorHost.available(url.host, now)
+			: b.perHost.available(url.host, now) &&
+				b.perDomain.available(domain, now);
+		if (!b.perIssuer.available(issuer, now) || !hostOk) {
+			throw new ClientMetadataError(
+				"rate_limited",
+				"Too many requests for this issuer's keys. Try again in a minute.",
+			);
+		}
+		if (!b.global.take("all", now)) {
+			throw new ClientMetadataError(
+				"rate_limited",
+				"The relay is busy. Try again in a minute.",
+			);
+		}
+		b.perIssuer.take(issuer, now);
+		if (vendor) {
+			b.vendorHost.take(url.host, now);
+		} else {
+			b.perHost.take(url.host, now);
+			b.perDomain.take(domain, now);
+		}
 	}
 
 	#checkJwksUri(jwksUri: string): URL {
@@ -546,6 +644,7 @@ export class ClientMetadataFetcher {
 		return new ClientMetadataError(
 			reason,
 			`The AI app's details could not be loaded from ${url.host}.`,
+			detail,
 		);
 	}
 

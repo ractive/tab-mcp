@@ -38,9 +38,12 @@ import { JwtError } from "../jwt.ts";
 import { errorFields, type Logger, truncateKey } from "../log.ts";
 import { displayName } from "../oauth/cimd.ts";
 import { escapeHtml, pageHeaders, renderPage } from "../oauth/html.ts";
+import { FRESH_SIGN_IN_MS, issuerMark, MAX_TRUSTS } from "../oauth/id-jag.ts";
 import { needsAdminApproval, OidcError } from "../oauth/oidc.ts";
 import {
+	type AutoConnectOffer,
 	type GrantInfo,
+	type GroupAutoConnect,
 	type GroupMember,
 	type GroupMessage,
 	type GroupPin,
@@ -48,14 +51,17 @@ import {
 	SIGN_IN_V2_CAPABILITY,
 	type SignInFailure,
 	type SignInRedirectError,
+	type TrustFailure,
 } from "../protocol.ts";
 import { RateLimiter } from "../ratelimit.ts";
 import { clientHost, type TabSession } from "../session.ts";
+import { hasTrusts } from "../store/guard.ts";
 import {
 	type BindingRecord,
 	type LegacyMerge,
 	REKEYED_PREFIX,
 	type TokenStore,
+	type TrustRecord,
 } from "../store/types.ts";
 import { newId } from "../tokens.ts";
 import {
@@ -64,6 +70,7 @@ import {
 	hashKeyCheck,
 	normaliseEmail,
 } from "./email.ts";
+import { type IssuerSettings, patternExample } from "./issuers.ts";
 import {
 	type SignInAccount,
 	type SignInEndpoints,
@@ -125,7 +132,21 @@ export interface SignInHost {
 		grantId: string,
 		reason: "revoked" | "expired",
 	): void;
+	/**
+	 * Auto-connect's issuers (iteration 55), when a `TAB_MCP_ID_JAG_*`
+	 * setting is set; the store then has the trust methods (`hasTrusts`).
+	 */
+	readonly issuers?: IssuerSettings;
+	/**
+	 * Whether an issuer publishes keys now (the authorization server's
+	 * `checkIssuer`): `trust.add` stores only an issuer that does.
+	 */
+	checkIssuer?(issuer: string): Promise<"ok" | "not_found" | "unavailable">;
 }
+
+type TrustMethods = Required<
+	Pick<TokenStore, "putTrust" | "getTrust" | "listTrusts" | "deleteTrust">
+>;
 
 type BindingMethods = Pick<
 	TokenStore,
@@ -205,6 +226,8 @@ interface GroupState {
 	grantIds?: string[];
 	/** The group's grants as last listed, for an announcement when the store cannot list them. */
 	grants?: GrantInfo[];
+	/** The group's trusts as last listed (auto-connect), likewise. */
+	trusts?: TrustRecord[];
 }
 
 /** Where a call without a pin goes now (`target`). */
@@ -265,6 +288,21 @@ export function redirectUrlFits(url: string, origin: string): boolean {
 		);
 	return extension && url === `${origin}${SIGN_IN_PAGE}`;
 }
+
+const TRUST_FAILURE_TEXT: Record<TrustFailure, string> = {
+	not_allowed:
+		"This relay does not accept auto-connect from that address. Copy the Issuer URL from your organisation's auto-connect setup (Claude: Organization settings > Connectors > the connector > Auto-connect).",
+	full: `This e-mail address already allows auto-connect from ${MAX_TRUSTS} organisations. Remove one first.`,
+	legacy:
+		"Sign in again first: this browser signed in before tab-mcp grouped browsers by e-mail address, and auto-connect works by the address.",
+	not_found:
+		"No issuer answers at that address: tab-mcp found no discovery document naming it (<issuer>/.well-known/openid-configuration) with its keys. Check the Issuer URL you copied from your organisation's auto-connect setup.",
+	unavailable:
+		"That issuer cannot be reached right now. Try again in a few minutes.",
+	rate_limited:
+		"Too many organisations were added in a short time. Try again in a minute.",
+	store_unavailable: "The relay cannot save this right now. Try again shortly.",
+};
 
 const FAILURE_TEXT: Record<SignInFailure, string> = {
 	not_offered: "This relay does not offer that sign-in.",
@@ -339,6 +377,15 @@ export class BrowserSignIn {
 		capacity: 60,
 		refillPerSecond: 1,
 		onLimited: (key) => this.#limited("signin_views", key),
+	});
+
+	/**
+	 * Issuers a group may try to add (each one fetched): 10, then one a
+	 * minute (review of #279). A trust the group has costs nothing.
+	 */
+	readonly #trustAddsPerGroup = new RateLimiter({
+		capacity: 10,
+		refillPerSecond: 1 / 60,
 	});
 
 	constructor(host: SignInHost, testMode: SignInTestMode = {}) {
@@ -535,6 +582,7 @@ export class BrowserSignIn {
 			reason: "disconnect_all",
 		});
 		void this.#announce(removed.group);
+		void this.#bindingEnded(removed.group);
 	}
 
 	/**
@@ -695,6 +743,14 @@ export class BrowserSignIn {
 					host: clientHost(g.clientId),
 				},
 				createdAt: new Date(g.createdAt).toISOString(),
+				...(g.issuer === undefined
+					? {}
+					: {
+							autoConnect: {
+								issuer: g.issuer,
+								name: this.#trustName(g.issuer),
+							},
+						}),
 			}));
 		} catch (error) {
 			this.#host.logger.error("store.error", {
@@ -704,6 +760,9 @@ export class BrowserSignIn {
 			grants = state.grants ?? [];
 			listed = false;
 		}
+		const autoConnect = await this.#groupAutoConnect(group, bindings, state);
+		// `signin.v1` sessions see the grants without `autoConnect`.
+		const grantsV1 = grants.map(({ autoConnect: _a, ...g }) => g);
 		const sessions = this.onlineMembers(group);
 		const online = new Set(sessions.map((s) => s.member?.memberId));
 		const members: GroupMember[] = bindings.map((b) => ({
@@ -737,11 +796,270 @@ export class BrowserSignIn {
 				members: s.signInV2 ? membersV2 : members,
 				...(state.pin === undefined ? {} : { pin: { ...state.pin } }),
 				...(focus === undefined ? {} : { focus }),
-				grants,
+				grants: s.signInV2 ? grants : grantsV1,
 				...(s.signInV2 && member.legacy ? { legacy: true } : {}),
+				// Trusts are an e-mail group's only (DEC-239).
+				...(s.signInV2 && autoConnect !== undefined && !member.legacy
+					? { autoConnect }
+					: {}),
 			};
 			s.send(message);
 		}
+	}
+
+	// Auto-connect (iteration 55)
+
+	/** The store's trust methods, when auto-connect is configured. */
+	#trusts(): (TokenStore & TrustMethods) | undefined {
+		const store = this.#host.store;
+		return this.#host.issuers?.configured === true && hasTrusts(store)
+			? store
+			: undefined;
+	}
+
+	/** An issuer's name: the operator's, or its pattern's (its kind); else its host. */
+	#trustName(issuer: string): string {
+		const name = this.#host.issuers?.policy(issuer)?.name;
+		if (name !== undefined) return name;
+		try {
+			return new URL(issuer).host;
+		} catch {
+			return issuer.slice(0, 64);
+		}
+	}
+
+	/** `session.signIn.autoConnect` for a `signin.v2` session: what the relay offers. */
+	autoConnectOffer(): { autoConnect?: AutoConnectOffer } {
+		const issuers = this.#host.issuers;
+		if (issuers === undefined || this.#trusts() === undefined) return {};
+		return {
+			autoConnect: {
+				operator: issuers.operator.map((o) => ({
+					issuer: o.issuer,
+					name: o.name,
+				})),
+				user: issuers.user.map((u) => ({
+					name: u.name,
+					example: patternExample(u.pattern),
+				})),
+			},
+		};
+	}
+
+	/** `group.autoConnect`: the trusts as the store lists them (else as last listed). */
+	async #groupAutoConnect(
+		group: string,
+		bindings: BindingRecord[],
+		state: GroupState,
+	): Promise<GroupAutoConnect | undefined> {
+		const store = this.#trusts();
+		if (store === undefined) return undefined;
+		let trusts: TrustRecord[];
+		try {
+			trusts = await store.listTrusts(group);
+			state.trusts = trusts;
+		} catch (error) {
+			this.#host.logger.error("store.error", {
+				op: "listTrusts",
+				...errorFields(error),
+			});
+			trusts = state.trusts ?? [];
+		}
+		const since = Date.now() - FRESH_SIGN_IN_MS;
+		return {
+			fresh: bindings.some((b) => b.createdAt >= since),
+			trusts: trusts.map((t) => ({
+				issuer: t.issuer,
+				name: this.#trustName(t.issuer),
+				addedAt: new Date(t.createdAt).toISOString(),
+				addedBy: t.memberId,
+			})),
+			maxTrusts: MAX_TRUSTS,
+		};
+	}
+
+	/**
+	 * `trust.add`: any member allows auto-connect from an issuer for the whole
+	 * group, if the settings accept it now (an operator's issuer, or one a
+	 * pattern admits). Every member gets `group`; a refusal is `trust.failed`.
+	 * Adding a trust the group has changes nothing.
+	 */
+	async addTrust(session: TabSession, issuer: string): Promise<void> {
+		const member = session.member;
+		const about = { type: "trust.add" as const, issuer };
+		if (member === undefined) {
+			session.refused("unknown_id", "this browser is not signed in", about);
+			return;
+		}
+		const fail = (reason: TrustFailure) => {
+			this.#host.logger.info("autoconnect.trust_refused", {
+				address: shortAddress(session.addressId ?? ""),
+				reason,
+				...issuerMark(issuer),
+			});
+			session.send({
+				type: "trust.failed",
+				issuer,
+				reason,
+				message: TRUST_FAILURE_TEXT[reason],
+			});
+		};
+		// Trusts belong to e-mail groups only: a sign-in of before (an
+		// account's group, DEC-239) signs in again first.
+		if (member.legacy) return fail("legacy");
+		const store = this.#trusts();
+		const policy = this.#host.issuers?.policy(issuer);
+		if (store === undefined || policy === undefined) return fail("not_allowed");
+		let result: "ok" | "exists" | "full";
+		try {
+			if (!(await this.#stillMember(session, member))) {
+				session.refused("unknown_id", "this browser is not signed in", about);
+				return;
+			}
+			// A new issuer must publish keys before it is stored: a wrong URL
+			// is told at once, and a made-up one never becomes a trust whose
+			// assertions make the relay fetch (review of #279).
+			if ((await store.getTrust(member.group, issuer)) === undefined) {
+				const trusts = await store.listTrusts(member.group);
+				if (trusts.length >= MAX_TRUSTS) return fail("full");
+				if (!this.#trustAddsPerGroup.take(member.group)) {
+					return fail("rate_limited");
+				}
+				const check = (await this.#host.checkIssuer?.(issuer)) ?? "ok";
+				if (check !== "ok") return fail(check);
+			}
+			result = await store.putTrust(
+				{
+					group: member.group,
+					issuer,
+					grantSeed: randomBase64url(16),
+					memberId: member.memberId,
+					createdAt: Date.now(),
+				},
+				MAX_TRUSTS,
+			);
+		} catch (error) {
+			this.#host.logger.error("store.error", {
+				op: "putTrust",
+				...errorFields(error),
+			});
+			return fail("store_unavailable");
+		}
+		if (result === "full") return fail("full");
+		this.#host.logger.info("autoconnect.trust_added", {
+			address: shortAddress(session.addressId ?? ""),
+			kind: policy.kind,
+			existed: result === "exists",
+			...issuerMark(issuer),
+		});
+		await this.#announce(member.group);
+	}
+
+	/**
+	 * `trust.remove`: any member stops auto-connect from an issuer for the
+	 * whole group; the trust's grants end at once (their requests in flight
+	 * too). Every member gets `group`.
+	 */
+	async removeTrust(session: TabSession, issuer: string): Promise<void> {
+		const member = session.member;
+		const about = { type: "trust.remove" as const, issuer };
+		if (member === undefined) {
+			session.refused("unknown_id", "this browser is not signed in", about);
+			return;
+		}
+		const store = this.#trusts();
+		// A sign-in of before (DEC-239) is in an account's group, which has
+		// no trusts.
+		if (store === undefined || member.legacy) {
+			session.refused("unknown_id", "no such trust", about);
+			return;
+		}
+		let removed: TrustRecord | undefined;
+		try {
+			if (!(await this.#stillMember(session, member))) {
+				session.refused("unknown_id", "this browser is not signed in", about);
+				return;
+			}
+			removed = await store.deleteTrust(member.group, issuer);
+		} catch (error) {
+			this.#host.logger.error("store.error", {
+				op: "deleteTrust",
+				...errorFields(error),
+			});
+			session.refused("store_unavailable", STORE_TEXT, about);
+			return;
+		}
+		if (removed === undefined) {
+			session.refused("unknown_id", "no such trust", about);
+			return;
+		}
+		this.#host.logger.info("autoconnect.trust_removed", {
+			address: shortAddress(session.addressId ?? ""),
+			by: "member",
+			...issuerMark(issuer),
+		});
+		await this.#endTrustGrants(member.group, new Set([issuer]));
+		await this.#announce(member.group);
+	}
+
+	/**
+	 * End the auto-connect grants of a group made through the given issuers'
+	 * trusts (all of them without `issuers`): revoked, with their requests in
+	 * flight. A store failure is logged; the tokens then end within their
+	 * lifetime (an hour, no refresh token), as no new one is issued.
+	 */
+	async #endTrustGrants(group: string, issuers?: Set<string>): Promise<void> {
+		const address = groupAddress(group);
+		const now = Date.now();
+		try {
+			const grants = await this.#host.store.listGrants(address, now);
+			for (const g of grants) {
+				if (g.issuer === undefined) continue;
+				if (issuers !== undefined && !issuers.has(g.issuer)) continue;
+				await this.#host.store.revoke(
+					{ grantId: g.grantId },
+					{ now, keepUntil: now + this.#host.config.grantLifetimeMs },
+				);
+				this.#host.logger.info("oauth.revoked", {
+					address: shortAddress(address),
+					by: "trust_removed",
+				});
+				this.#host.groupGrantRemoved(group, g.grantId, "revoked");
+			}
+		} catch (error) {
+			this.#host.logger.error("store.error", {
+				op: "endTrustGrants",
+				...errorFields(error),
+			});
+		}
+	}
+
+	/**
+	 * A binding of `group` ended: if it was the last, the group ends, and
+	 * with it its trusts and their grants (auto-connect stops at once, not
+	 * only at the store's next sweep).
+	 */
+	async #bindingEnded(group: string): Promise<void> {
+		const store = this.#trusts();
+		if (store === undefined) return;
+		try {
+			if ((await this.#host.store.listBindings(group, Date.now())).length > 0) {
+				return;
+			}
+			const trusts = await store.listTrusts(group);
+			if (trusts.length === 0) return;
+			for (const t of trusts) await store.deleteTrust(group, t.issuer);
+			this.#host.logger.info("autoconnect.trusts_ended", {
+				trusts: trusts.length,
+			});
+		} catch (error) {
+			this.#host.logger.error("store.error", {
+				op: "deleteTrust",
+				...errorFields(error),
+			});
+			return;
+		}
+		await this.#endTrustGrants(group);
 	}
 
 	// The group's routing (DEC-232)
@@ -986,8 +1304,25 @@ export class BrowserSignIn {
 		const now = Date.now();
 		try {
 			const grants = await this.#host.store.listGrants(address, now);
-			if (!grants.some((g) => g.grantId === grantId)) {
+			const grant = grants.find((g) => g.grantId === grantId);
+			if (grant === undefined) {
 				session.refused("unknown_id", "unknown grant", about);
+				return;
+			}
+			// An auto-connect grant (iteration 55): "Stop auto-connect". A
+			// revocation alone would not last: the AI app presents a new
+			// assertion at its next call.
+			const issuer = grant.issuer;
+			const store = this.#trusts();
+			if (issuer !== undefined && store !== undefined) {
+				await store.deleteTrust(member.group, issuer);
+				this.#host.logger.info("autoconnect.trust_removed", {
+					address: shortAddress(session.addressId ?? ""),
+					by: "grant_revoke",
+					...issuerMark(issuer),
+				});
+				await this.#endTrustGrants(member.group, new Set([issuer]));
+				await this.#announce(member.group);
 				return;
 			}
 			await this.#host.store.revoke(
@@ -1159,7 +1494,10 @@ export class BrowserSignIn {
 		}
 		const group = session.member?.group;
 		this.#end(session, "signed_out");
-		if (group !== undefined) void this.#announce(group);
+		if (group !== undefined) {
+			void this.#announce(group);
+			await this.#bindingEnded(group);
+		}
 	}
 
 	/** `member.rename`: any member renames any member of its group. */
@@ -1738,6 +2076,7 @@ export class BrowserSignIn {
 		void this.#announce(record.group);
 		if (previous !== undefined && previous !== record.group) {
 			void this.#announce(previous);
+			void this.#bindingEnded(previous);
 		}
 		return true;
 	}
@@ -1820,6 +2159,7 @@ export class BrowserSignIn {
 	sweep(now: number): void {
 		this.#sweep(now);
 		this.#focusPerSession.sweep(now);
+		this.#trustAddsPerGroup.sweep(now);
 		for (const [group, set] of [...this.#online]) {
 			let changed = false;
 			for (const s of [...set]) {

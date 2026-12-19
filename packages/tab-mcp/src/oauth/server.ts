@@ -13,7 +13,7 @@
  * - `/revoke` (RFC 7009).
  */
 
-import { shortAddress } from "../address.ts";
+import { groupAddress, shortAddress } from "../address.ts";
 import { readBodyWithDeadline } from "../body.ts";
 import {
 	isAppId,
@@ -27,16 +27,18 @@ import {
 	sha256Base64url,
 } from "../crypto.ts";
 import { networkKey } from "../ip.ts";
-import { JWT_ALGORITHMS, JwtError } from "../jwt.ts";
+import { decodeJwt, JWT_ALGORITHMS, JwtError, verifyJwt } from "../jwt.ts";
 import { errorFields, type Logger, truncateKey } from "../log.ts";
 import type { GrantInfo } from "../protocol.ts";
 import { RateLimiter } from "../ratelimit.ts";
 import { AccountPairing } from "../signin/accounts.ts";
+import { isEmailAddress } from "../signin/email.ts";
+import type { IssuerSettings } from "../signin/issuers.ts";
 import type { SignInProvider } from "../signin/providers.ts";
 import { StoreFailure } from "../store/guard.ts";
 import { NonceSet } from "../store/memory.ts";
-import type { TokenRecord, TokenStore } from "../store/types.ts";
-import { hashToken, issueTokenPair, newId } from "../tokens.ts";
+import type { TokenRecord, TokenStore, TrustRecord } from "../store/types.ts";
+import { hashToken, issueTokenPair, newId, newToken } from "../tokens.ts";
 import {
 	type ClientAuth,
 	type ClientMetadata,
@@ -55,6 +57,31 @@ import {
 	verifyClientAssertion,
 } from "./client-auth.ts";
 import { AUTHORIZE_CSS, escapeHtml, pageHeaders, renderPage } from "./html.ts";
+import {
+	autoConnectGrantId,
+	checkAudience,
+	checkJti,
+	checkTimes,
+	checkType,
+	emailDomain,
+	FRESH_SIGN_IN_MS,
+	ID_JAG_ALGORITHMS,
+	ID_JAG_PROFILE,
+	IdJagRefusal,
+	IssuerKeySets,
+	type IssuerProblem,
+	idJagNonceKey,
+	issuerMark,
+	JWT_BEARER_GRANT,
+	KEYS_UNAVAILABLE_TEXT,
+	MAX_GRANT_GENERATIONS,
+	NO_GROUP_TEXT,
+	NOT_ACCEPTED_TEXT,
+	normaliseResource,
+	REVOKED_TOO_OFTEN_TEXT,
+	resourceApp,
+	untrusted,
+} from "./id-jag.ts";
 import { OidcPairing } from "./oidc.ts";
 import {
 	PAIRING_METHODS,
@@ -117,7 +144,20 @@ export interface AuthorizationHost {
 	grantRemoved(addressId: string, grantId: string, reason: string): void;
 	/** An AI app's sign-in that pairs it with a group of browsers (DEC-232), when offered. */
 	readonly accounts?: AccountPairing;
+	/**
+	 * Auto-connect (iteration 55), when a `TAB_MCP_ID_JAG_*` setting is set:
+	 * the issuers the settings allow, and the group of a verified address.
+	 * The store then has the trust methods (`hasTrusts`).
+	 */
+	readonly autoConnect?: {
+		readonly issuers: IssuerSettings;
+		groupKey(email: string): string;
+	};
 }
+
+/** The store of a relay with auto-connect: bindings and trusts. */
+type TrustStore = TokenStore &
+	Required<Pick<TokenStore, "getTrust" | "listBindings">>;
 
 /** Test-only settings; never reachable from configuration. */
 export interface AuthorizationTestMode {
@@ -128,6 +168,8 @@ export interface AuthorizationTestMode {
 	 * public-looking name on loopback).
 	 */
 	cimdLookup?: (hostname: string) => Promise<string[]>;
+	/** Hosts that get the AI vendors' issuer share (a test issuer server's). */
+	cimdIssuerHosts?: readonly string[];
 	authCodeTtlMs?: number;
 	/** A smaller cap on open authorization requests on the instance. */
 	maxPending?: number;
@@ -137,6 +179,8 @@ export interface AuthorizationTestMode {
 	oidcMaxFlows?: number;
 	/** The clock of the AI apps' key sets (JWKS caching and refetching). */
 	clientKeysNow?: () => number;
+	/** The clock of the issuers' key sets (auto-connect). */
+	issuerKeysNow?: () => number;
 	/** A smaller ceiling on `/token` and `/revoke` requests per IP. */
 	tokenRequestsPerIp?: { capacity: number; refillPerSecond: number };
 }
@@ -188,6 +232,9 @@ interface RequestClient {
 	clientId: string;
 	/** It proved itself with a valid `private_key_jwt` assertion. */
 	assertion: boolean;
+	/** Its name and host from its metadata, when it authenticated. */
+	name?: string;
+	host?: string;
 }
 
 /**
@@ -222,7 +269,22 @@ interface Refusal {
 const KNOWN_GRANTS: ReadonlySet<string> = new Set([
 	"authorization_code",
 	"refresh_token",
+	JWT_BEARER_GRANT,
 ]);
+
+/**
+ * An identity assertion was refused (auto-connect): logged as
+ * `oauth.id_jag_refused`, with its reason and the issuer's host and mark.
+ */
+class IdJagRefused extends OAuthError {
+	readonly reason: string;
+	readonly issuer: string | undefined;
+	constructor(refusal: IdJagRefusal, issuer: string | undefined) {
+		super(refusal.status, refusal.code, refusal.message);
+		this.reason = refusal.reason;
+		this.issuer = issuer;
+	}
+}
 
 /** A per-IP limit of `/token` and `/revoke` refused the request. */
 class IpLimited extends OAuthError {}
@@ -299,6 +361,8 @@ export class AuthorizationServer {
 	readonly #host: AuthorizationHost;
 	readonly #cimd: ClientMetadataFetcher;
 	readonly #clientKeys: ClientKeySets;
+	/** The issuers' key sets (auto-connect), fetched only for an issuer that matched. */
+	readonly #issuerKeys: IssuerKeySets;
 	/** Used client assertion ids when the store has no `claimNonce` (per instance). */
 	readonly #nonces = new NonceSet();
 	readonly #nonceQuota = new NonceQuota(MAX_NONCES_PER_HOST, MAX_NONCES);
@@ -409,11 +473,18 @@ export class AuthorizationServer {
 			...(testMode?.cimdLookup === undefined
 				? {}
 				: { lookup: testMode.cimdLookup }),
+			...(testMode?.cimdIssuerHosts === undefined
+				? {}
+				: { issuerHosts: new Set(testMode.cimdIssuerHosts) }),
 		});
 		const cimd = this.#cimd;
 		this.#clientKeys = new ClientKeySets(
 			(url) => cimd.fetchJwks(url),
 			testMode?.clientKeysNow,
+		);
+		this.#issuerKeys = new IssuerKeySets(
+			(url, issuer) => cimd.fetchIssuerDocument(url, issuer),
+			testMode?.issuerKeysNow,
 		);
 	}
 
@@ -491,9 +562,14 @@ export class AuthorizationServer {
 		);
 	}
 
-	/** `/.well-known/oauth-authorization-server`. */
+	/**
+	 * `/.well-known/oauth-authorization-server`. With auto-connect the JWT
+	 * bearer grant and the ID-JAG profile are listed (never an issuer, draft
+	 * §9.7); without it the document is as before.
+	 */
 	metadata(): Response {
 		const issuer = this.#issuer;
+		const auto = this.#host.autoConnect !== undefined;
 		return this.#json(
 			200,
 			{
@@ -503,7 +579,14 @@ export class AuthorizationServer {
 				revocation_endpoint: `${issuer}/revoke`,
 				response_types_supported: ["code"],
 				response_modes_supported: ["query"],
-				grant_types_supported: ["authorization_code", "refresh_token"],
+				grant_types_supported: [
+					"authorization_code",
+					"refresh_token",
+					...(auto ? [JWT_BEARER_GRANT] : []),
+				],
+				...(auto
+					? { authorization_grant_profiles_supported: [ID_JAG_PROFILE] }
+					: {}),
 				code_challenge_methods_supported: ["S256"],
 				token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
 				token_endpoint_auth_signing_alg_values_supported: JWT_ALGORITHMS,
@@ -1295,6 +1378,7 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 		const refusal: Refusal = { endpoint: "token" };
 		try {
 			const params = await this.#formParams(req);
+			const auto = this.#host.autoConnect;
 			const p = single(params, [
 				"grant_type",
 				"client_id",
@@ -1306,6 +1390,8 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 				"scope",
 				"client_assertion",
 				"client_assertion_type",
+				// Only with auto-connect: without it the answers stay as before.
+				...(auto === undefined ? [] : ["assertion"]),
 			]);
 			if ("duplicate" in p) {
 				throw new OAuthError(
@@ -1327,6 +1413,8 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 				body = await this.#codeGrant(p, client);
 			} else if (p["grant_type"] === "refresh_token") {
 				body = await this.#refreshGrant(p, client);
+			} else if (p["grant_type"] === JWT_BEARER_GRANT && auto !== undefined) {
+				body = await this.#jwtBearerGrant(p, client, ip, auto);
 			} else if (p["grant_type"] === undefined) {
 				throw new OAuthError(400, "invalid_request", "grant_type is required");
 			} else {
@@ -1361,7 +1449,15 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 		refusal?: Refusal,
 	): Response {
 		if (error instanceof OAuthError) {
-			if (
+			if (error instanceof IdJagRefused) {
+				this.#host.logger.info("oauth.id_jag_refused", {
+					reason: error.reason,
+					...(error.issuer === undefined ? {} : issuerMark(error.issuer)),
+					status: error.status,
+					error: error.code,
+					client: logHost(refusal?.clientId),
+				});
+			} else if (
 				refusal !== undefined &&
 				!(error instanceof IpLimited) &&
 				error.status < 500
@@ -1537,7 +1633,7 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 			this.#assertionFailuresPerIp.take(network);
 			throw this.#clientAuthFailed(clientId, error.reason);
 		}
-		return { clientId, assertion: true };
+		return { clientId, assertion: true, name: client.name, host: client.host };
 	}
 
 	/** `invalid_client` (401) with one text for every reason, which goes to the log. */
@@ -1722,6 +1818,315 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 			createdAt: new Date(createdAt).toISOString(),
 		});
 		return this.#tokenBody(tokens, issued.scopes);
+	}
+
+	/**
+	 * The JWT bearer grant with an identity assertion (auto-connect,
+	 * iteration 55): the client authenticated with `private_key_jwt`, then
+	 * the assertion's checks in the order of Claude's developer guide (no
+	 * key is fetched before its issuer matched), then the group of its
+	 * address. One access token, no refresh token: the AI app presents a new
+	 * assertion when it ends.
+	 */
+	async #jwtBearerGrant(
+		p: Record<string, string | undefined>,
+		client: RequestClient,
+		ip: string,
+		auto: NonNullable<AuthorizationHost["autoConnect"]>,
+	): Promise<Record<string, unknown>> {
+		if (!client.assertion) {
+			throw new IdJagRefused(
+				new IdJagRefusal(
+					"no_client_auth",
+					"Auto-connect needs the client to authenticate with private_key_jwt (a client_assertion); with Claude that is the client id https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client.",
+					"invalid_client",
+					401,
+				),
+				undefined,
+			);
+		}
+		const assertion = p["assertion"];
+		if (assertion === undefined) {
+			throw new IdJagRefused(
+				new IdJagRefusal(
+					"no_assertion",
+					"The request needs an assertion: the identity assertion (ID-JAG).",
+					"invalid_request",
+				),
+				undefined,
+			);
+		}
+		// A network whose assertions keep failing is refused before the key
+		// work, as for client assertions (DEC-129).
+		const network = networkKey(ip);
+		if (!this.#assertionFailuresPerIp.available(network)) {
+			throw TOO_MANY_REQUESTS();
+		}
+		const seen: { issuer?: string } = {};
+		try {
+			return await this.#idJag(assertion, p, client, auto, seen);
+		} catch (error) {
+			if (!(error instanceof IdJagRefusal)) throw error;
+			if (error.code === "invalid_grant") {
+				this.#assertionFailuresPerIp.take(network);
+			}
+			throw new IdJagRefused(error, seen.issuer);
+		}
+	}
+
+	async #idJag(
+		assertion: string,
+		p: Record<string, string | undefined>,
+		client: RequestClient,
+		auto: NonNullable<AuthorizationHost["autoConnect"]>,
+		seen: { issuer?: string },
+	): Promise<Record<string, unknown>> {
+		const now = Date.now();
+		const store = this.#host.store as TrustStore;
+		// 1. The issuer, read without trusting the assertion: one the
+		// settings allow now, and, for one a user adds, trusted by the group
+		// of the asserted address. Nothing is fetched before this.
+		let decoded: ReturnType<typeof decodeJwt>;
+		try {
+			decoded = decodeJwt(assertion);
+		} catch {
+			throw new IdJagRefusal("malformed", NOT_ACCEPTED_TEXT);
+		}
+		const claimed = untrusted(decoded.payload);
+		const iss = claimed.iss;
+		seen.issuer = iss;
+		const policy = auto.issuers.policy(iss);
+		if (policy === undefined) {
+			throw new IdJagRefusal("issuer_not_allowed", NOT_ACCEPTED_TEXT);
+		}
+		let trust: TrustRecord | undefined;
+		if (policy.kind === "user") {
+			trust = isEmailAddress(claimed.email)
+				? await store.getTrust(auto.groupKey(claimed.email), iss)
+				: undefined;
+			if (trust === undefined) {
+				throw new IdJagRefusal("issuer_not_trusted", NOT_ACCEPTED_TEXT);
+			}
+		}
+		// 2-3. The keys from the issuer's discovery document; the signature,
+		// ES256 or RS256 only.
+		let verified: Awaited<ReturnType<typeof verifyJwt>>;
+		try {
+			verified = await verifyJwt(assertion, this.#issuerKeys.for(iss), {
+				algorithms: ID_JAG_ALGORITHMS,
+			});
+		} catch (error) {
+			if (!(error instanceof JwtError)) throw error;
+			if (error.reason === "jwks_unavailable") {
+				this.#host.logger.warn("oauth.id_jag_keys_unavailable", {
+					...issuerMark(iss),
+					...errorFields(error.cause),
+				});
+				// A user's issuer got here only because the address's group
+				// trusts it: any answer but the untrusted one would tell that
+				// (review of #279). The same text and status, and the
+				// network is charged as for any refused assertion.
+				if (policy.kind === "user") {
+					throw new IdJagRefusal("keys_unavailable", NOT_ACCEPTED_TEXT);
+				}
+				throw new IdJagRefusal(
+					"keys_unavailable",
+					KEYS_UNAVAILABLE_TEXT,
+					"temporarily_unavailable",
+					503,
+				);
+			}
+			throw new IdJagRefusal(error.reason, NOT_ACCEPTED_TEXT);
+		}
+		const { header, payload } = verified;
+		// 4. Type. 5. Audience.
+		checkType(header);
+		checkAudience(payload, this.#issuer);
+		// 6. Client: the one that authenticated, and one the settings allow.
+		if (payload["client_id"] !== client.clientId) {
+			throw new IdJagRefusal(
+				"client_id",
+				"The assertion's client_id must be the client that authenticated this request.",
+			);
+		}
+		if (
+			policy.clients !== undefined &&
+			!policy.clients.includes(client.clientId)
+		) {
+			throw new IdJagRefusal(
+				"client_not_allowed",
+				"This relay does not accept this issuer's assertions from this client.",
+			);
+		}
+		// 7. Subject, and the address the relay finds the browsers by.
+		const sub = payload["sub"];
+		if (typeof sub !== "string" || sub === "") {
+			throw new IdJagRefusal("sub", "The assertion has no sub.");
+		}
+		const email = payload["email"];
+		if (!isEmailAddress(email)) {
+			throw new IdJagRefusal(
+				"email",
+				"The assertion names no e-mail address (email): tab-mcp finds a user's browsers by the address they signed in with.",
+			);
+		}
+		// 8. Time, with 60 s of skew; at most ten minutes from iat to exp.
+		const keepUntil = checkTimes(payload, now);
+		// 9. Replay: each jti of an issuer once.
+		const jti = checkJti(payload);
+		if (!(await this.#claimIdJag(iss, jti, keepUntil, now))) {
+			throw new IdJagRefusal(
+				"replayed",
+				"The assertion was already used; present a new one.",
+			);
+		}
+		// 10. Resource: required in the claim (owner); the parameter one of it.
+		const apps = this.#host.config.signIn?.apps ?? [];
+		const app = resourceApp(
+			payload["resource"],
+			p["resource"],
+			(normalised) =>
+				apps.find(
+					(a) => normaliseResource(`${this.#issuer}/s/${a}/mcp`) === normalised,
+				),
+			`${this.#issuer}/s/${apps[0] ?? "tab-mcp-extension"}/mcp`,
+		);
+		// Scope: absent, or naming tools (the only one; the grant is tools).
+		if (this.#grantedScopes(p["scope"]) === undefined) {
+			throw new IdJagRefusal(
+				"scope",
+				"The scope must include tools, the only scope of tab-mcp.",
+				"invalid_scope",
+			);
+		}
+		// The group: it trusts the issuer, a member signed in during the last
+		// 30 days, and an operator's issuer asserts only its domains.
+		const group = auto.groupKey(email);
+		trust ??= await store.getTrust(group, iss);
+		const denied = (reason: string) =>
+			new IdJagRefusal(reason, NO_GROUP_TEXT, "access_denied");
+		if (trust === undefined || trust.group !== group) throw denied("no_trust");
+		if (
+			policy.domains !== undefined &&
+			!policy.domains.includes(emailDomain(email))
+		) {
+			throw denied("domain");
+		}
+		const bindings = await store.listBindings(group, now);
+		if (!bindings.some((b) => b.createdAt >= now - FRESH_SIGN_IN_MS)) {
+			throw denied(bindings.length === 0 ? "no_member" : "not_fresh");
+		}
+		// One grant per trust and client: every token joins it. A grant id
+		// the client revoked stays refused (its tombstone): the next one is
+		// taken, so a client's /revoke ends its tokens, not auto-connect.
+		const address = groupAddress(group);
+		const grants = await store.listGrants(address, now);
+		const config = this.#host.config;
+		const accessToken = newToken("access");
+		const expiresAt = now + config.accessTokenTtlMs;
+		const clientName = client.name ?? hostOf(client.clientId);
+		let grantId = "";
+		let existing: (typeof grants)[number] | undefined;
+		let stored = false;
+		for (let n = 0; n < MAX_GRANT_GENERATIONS && !stored; n++) {
+			grantId = autoConnectGrantId(trust.grantSeed, client.clientId, n);
+			existing = grants.find((g) => g.grantId === grantId);
+			stored = await store.put({
+				hash: hashToken(accessToken),
+				kind: "access",
+				grantId,
+				addressId: address,
+				app,
+				clientId: client.clientId,
+				clientName,
+				scopes: [SCOPE],
+				grantCreatedAt: existing?.createdAt ?? now,
+				issuedAt: now,
+				expiresAt,
+				clientAuth: "private_key_jwt",
+				group,
+				issuer: iss,
+			});
+		}
+		if (!stored) {
+			throw new IdJagRefusal(
+				"revoked_too_often",
+				REVOKED_TOO_OFTEN_TEXT,
+				"access_denied",
+			);
+		}
+		const createdAt = existing?.createdAt ?? now;
+		// The trust removed while this ran: its removal may have listed the
+		// grants before this token was stored, so the token goes here.
+		const still = await store.getTrust(group, iss);
+		if (still?.grantSeed !== trust.grantSeed) {
+			await this.#revokeGrant(address, grantId, "revoked");
+			throw denied("trust_removed");
+		}
+		this.#host.logger.info("oauth.id_jag_granted", {
+			...issuerMark(iss),
+			client: client.host ?? logHost(client.clientId),
+			app,
+			newGrant: existing === undefined,
+		});
+		if (existing === undefined) {
+			this.#host.grantAdded(address, {
+				grantId,
+				client: {
+					id: client.clientId,
+					name: clientName,
+					host: client.host ?? hostOf(client.clientId),
+				},
+				createdAt: new Date(createdAt).toISOString(),
+			});
+		}
+		return {
+			access_token: accessToken,
+			token_type: "Bearer",
+			expires_in: Math.floor(config.accessTokenTtlMs / 1000),
+			scope: SCOPE,
+		};
+	}
+
+	/**
+	 * Whether an issuer publishes keys now (`trust.add` asks before it stores
+	 * a trust, review of #279): fetched under the issuer's own limits, and
+	 * cached for its assertions.
+	 */
+	checkIssuer(issuer: string): Promise<"ok" | IssuerProblem> {
+		return this.#issuerKeys.check(issuer);
+	}
+
+	/**
+	 * The replay store for identity assertions: the token store's (shared by
+	 * every instance), else this process's memory; one issuer holds at most
+	 * its share of live entries on this instance, as a client host does.
+	 * A store failure is a 503: the jti could not be checked.
+	 */
+	async #claimIdJag(
+		issuer: string,
+		jti: string,
+		until: number,
+		now: number,
+	): Promise<boolean> {
+		if (this.#nonceQuota.sweep(now)) this.#nonces.sweep(now);
+		const domain = `id-jag ${issuer}`;
+		if (this.#nonceQuota.refusal(domain, now) !== undefined) {
+			throw new IdJagRefusal(
+				"nonces_full",
+				"Too many assertions of this issuer at once; try again shortly.",
+				"temporarily_unavailable",
+				503,
+			);
+		}
+		const key = idJagNonceKey(issuer, jti);
+		const store = this.#host.store;
+		const claimed =
+			store.claimNonce === undefined
+				? this.#nonces.claim(key, until, now)
+				: await store.claimNonce(key, until, now);
+		if (claimed) this.#nonceQuota.add(domain, until);
+		return claimed;
 	}
 
 	#tokenBody(

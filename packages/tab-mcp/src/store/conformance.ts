@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { hasBindings } from "./guard.ts";
+import { hasBindings, hasTrusts } from "./guard.ts";
 import {
 	type BindingRecord,
 	REKEYED_PREFIX,
 	type TokenRecord,
 	type TokenStore,
+	type TrustRecord,
 } from "./types.ts";
 
 /**
@@ -323,6 +324,140 @@ export function tokenStoreConformance(
 			expect(await store.get(groupGrant.hash)).toBeUndefined();
 			expect(await store.get(page.hash)).toEqual(page);
 			expect(await store.checkHashKey("check-2")).toBe("same");
+		});
+
+		const trust = (over: Partial<TrustRecord> = {}): TrustRecord => ({
+			group: "group-a",
+			issuer: "https://identity.anthropic.com/issuers/org-1",
+			grantSeed: "seed-1",
+			memberId: "m_a",
+			createdAt: now - 500,
+			...over,
+		});
+
+		test("trusts, if implemented: all four methods or none (iteration 55)", () => {
+			const methods = [
+				store.putTrust,
+				store.getTrust,
+				store.listTrusts,
+				store.deleteTrust,
+			].filter((m) => m !== undefined);
+			expect([0, 4]).toContain(methods.length);
+		});
+
+		test("trusts, if implemented: put once per group and issuer, get, list oldest first, delete", async () => {
+			if (!hasTrusts(store)) return;
+			const a = trust();
+			const b = trust({
+				issuer: "https://auth.openai.com/issuers/ws-1",
+				grantSeed: "seed-2",
+				createdAt: now - 1000,
+			});
+			const other = trust({ group: "group-b" });
+			expect(await store.putTrust(a, 8)).toBe("ok");
+			expect(await store.putTrust(b, 8)).toBe("ok");
+			expect(await store.putTrust(other, 8)).toBe("ok");
+			// The same group and issuer again changes nothing, the seed included.
+			expect(await store.putTrust({ ...a, grantSeed: "new" }, 8)).toBe(
+				"exists",
+			);
+			expect(await store.getTrust("group-a", a.issuer)).toEqual(a);
+			expect(await store.getTrust("group-c", a.issuer)).toBeUndefined();
+			// The issuer is matched exactly, path included.
+			expect(await store.getTrust("group-a", `${a.issuer}x`)).toBeUndefined();
+			expect(await store.listTrusts("group-a")).toEqual([b, a]);
+			expect(await store.listTrusts("group-none")).toEqual([]);
+			expect(await store.deleteTrust("group-a", a.issuer)).toEqual(a);
+			expect(await store.deleteTrust("group-a", a.issuer)).toBeUndefined();
+			expect(await store.listTrusts("group-a")).toEqual([b]);
+			expect(await store.listTrusts("group-b")).toEqual([other]);
+			// A returned record is a copy.
+			const got = await store.getTrust("group-a", b.issuer);
+			if (got !== undefined) got.grantSeed = "changed";
+			expect((await store.getTrust("group-a", b.issuer))?.grantSeed).toBe(
+				"seed-2",
+			);
+		});
+
+		test("trusts, if implemented: a full group refuses another; of concurrent puts for the last place exactly one wins", async () => {
+			if (!hasTrusts(store)) return;
+			for (let i = 0; i < 7; i++) {
+				expect(
+					await store.putTrust(
+						trust({ issuer: `https://issuer.example/i${i}` }),
+						8,
+					),
+				).toBe("ok");
+			}
+			const results = await Promise.all(
+				[7, 8, 9].map((i) =>
+					store.putTrust?.(
+						trust({ issuer: `https://issuer.example/i${i}` }),
+						8,
+					),
+				),
+			);
+			expect(results.filter((r) => r === "ok")).toHaveLength(1);
+			expect(results.filter((r) => r === "full")).toHaveLength(2);
+			expect(await store.listTrusts("group-a")).toHaveLength(8);
+			// Another group is not counted.
+			expect(await store.putTrust(trust({ group: "group-b" }), 8)).toBe("ok");
+		});
+
+		test("trusts, if implemented: deleteExpired drops the trusts of groups without a live binding", async () => {
+			if (!hasTrusts(store) || !hasBindings(store)) return;
+			await store.putBinding(binding(), 16, now);
+			await store.putBinding(
+				binding({
+					addressId: "addr-old",
+					group: "group-old",
+					memberId: "m_old",
+					expiresAt: now + 10,
+				}),
+				16,
+				now,
+			);
+			const kept = trust();
+			const ended = trust({ group: "group-old" });
+			const none = trust({ group: "group-none" });
+			for (const t of [kept, ended, none]) await store.putTrust(t, 8);
+			await store.deleteExpired(now + 20);
+			expect(await store.listTrusts("group-a")).toEqual([kept]);
+			expect(await store.listTrusts("group-old")).toEqual([]);
+			expect(await store.listTrusts("group-none")).toEqual([]);
+		});
+
+		test("trusts, if implemented: checkHashKey finding another key deletes every trust", async () => {
+			if (!hasTrusts(store) || store.checkHashKey === undefined) return;
+			expect(await store.checkHashKey("check-1")).toBe("first");
+			await store.putTrust(trust(), 8);
+			expect(await store.checkHashKey("check-1")).toBe("same");
+			expect(await store.listTrusts("group-a")).toHaveLength(1);
+			expect(await store.checkHashKey("check-2")).toBe("changed");
+			expect(await store.listTrusts("group-a")).toEqual([]);
+		});
+
+		test("the issuer of an auto-connect grant round-trips, and listGrants names it (iteration 55)", async () => {
+			const r = record({
+				grantId: "g_auto",
+				addressId: "group:group-a",
+				group: "group-a",
+				clientAuth: "private_key_jwt",
+				issuer: "https://identity.anthropic.com/issuers/org-1",
+			});
+			await store.put(r);
+			expect(await store.get(r.hash)).toEqual(r);
+			const plain = record({
+				grantId: "g_plain",
+				addressId: "group:group-a",
+				group: "group-a",
+			});
+			await store.put(plain);
+			const grants = await store.listGrants("group:group-a", now);
+			expect(grants.find((g) => g.grantId === "g_auto")?.issuer).toBe(r.issuer);
+			expect(
+				grants.find((g) => g.grantId === "g_plain")?.issuer,
+			).toBeUndefined();
 		});
 
 		test("bindings, if implemented: legacy is stored and returned unchanged, absent when false (DEC-239)", async () => {

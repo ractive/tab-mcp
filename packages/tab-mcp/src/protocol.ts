@@ -94,6 +94,46 @@ export interface GrantInfo {
 	grantId: string;
 	client: { id: string; name: string; host: string };
 	createdAt: string;
+	/**
+	 * `signin.v2` only, in `group.grants` (iteration 55): an auto-connect
+	 * grant, made through the group's trust of this issuer. Its
+	 * `group.grant.revoke` removes the trust ("Stop auto-connect").
+	 */
+	autoConnect?: { issuer: string; name: string };
+}
+
+/** The longest issuer URL in `trust.add` and `trust.remove` (iteration 55). */
+export const MAX_ISSUER = 2048;
+
+/**
+ * What the relay offers for auto-connect (iteration 55), in
+ * `session.signIn.autoConnect`: the operator's issuers, offered with
+ * "Allow", and the kinds a user may add, with an example URL.
+ */
+export interface AutoConnectOffer {
+	operator: { issuer: string; name: string }[];
+	user: { name: string; example: string }[];
+}
+
+/** One trust of a group, in `group.autoConnect.trusts`. */
+export interface TrustInfo {
+	issuer: string;
+	/** The operator's name for it, or its kind ("Claude"). */
+	name: string;
+	addedAt: string;
+	/** The member that added it. */
+	addedBy: string;
+}
+
+/** `group.autoConnect` (`signin.v2` sessions on a relay with auto-connect). */
+export interface GroupAutoConnect {
+	/**
+	 * A member signed in during the last 30 days: auto-connect works only
+	 * then (the address was verified recently).
+	 */
+	fresh: boolean;
+	trusts: TrustInfo[];
+	maxTrusts: number;
 }
 
 // Relay → tab
@@ -124,6 +164,11 @@ export interface SessionMessage {
 		 * `unknown`, it is not signed in.
 		 */
 		unknown?: true;
+		/**
+		 * `signin.v2` only (iteration 55): the relay offers auto-connect.
+		 * Absent: no auto-connect here.
+		 */
+		autoConnect?: AutoConnectOffer;
 		/**
 		 * `signin.v2` only (DEC-239): this browser signed in before groups
 		 * were e-mail addresses, so its group is its account's (as `group`'s
@@ -250,6 +295,31 @@ export interface GroupMessage {
 	 * (the next `group` message has no `legacy`).
 	 */
 	legacy?: true;
+	/** `signin.v2` only, on a relay with auto-connect (iteration 55): the group's trusts. */
+	autoConnect?: GroupAutoConnect;
+}
+/** Why `trust.add` was refused (iteration 55). */
+export type TrustFailure =
+	| "legacy"
+	| "not_allowed"
+	| "not_found"
+	| "unavailable"
+	| "rate_limited"
+	| "full"
+	| "store_unavailable";
+/**
+ * `trust.add` was refused: this browser's sign-in is one of before groups
+ * were e-mail addresses (`legacy`, DEC-239: sign in again first), the
+ * issuer is not one this relay accepts (`not_allowed`), no issuer answers at that URL (`not_found`: no discovery
+ * document naming it, or no keys), it cannot be reached now
+ * (`unavailable`), the group added too many at once (`rate_limited`), the
+ * group has its 8 trusts (`full`), or the store failed.
+ */
+export interface TrustFailedMessage {
+	type: "trust.failed";
+	issuer: string;
+	reason: TrustFailure;
+	message: string;
 }
 export interface PingMessage {
 	type: "ping";
@@ -328,6 +398,8 @@ export interface ErrorMessage {
 	grantId?: string;
 	/** With `for: "member.rename"` or `"member.remove"`: the member of that message. */
 	member?: string;
+	/** With `for: "trust.add"` or `"trust.remove"`: the issuer of that message. */
+	issuer?: string;
 }
 /** The page's messages an `error` can name in `for`. */
 export type ErrorAnswers =
@@ -339,7 +411,9 @@ export type ErrorAnswers =
 	| "member.remove"
 	| "group.unpin"
 	| "group.pin"
-	| "group.grant.revoke";
+	| "group.grant.revoke"
+	| "trust.add"
+	| "trust.remove";
 export type RelayMessage =
 	| SessionMessage
 	| PingMessage
@@ -357,6 +431,7 @@ export type RelayMessage =
 	| SignInFailedMessage
 	| SignInEndedMessage
 	| GroupMessage
+	| TrustFailedMessage
 	| ErrorMessage;
 
 export type ErrorCode =
@@ -436,6 +511,22 @@ export interface GroupGrantRevokeMessage {
 	type: "group.grant.revoke";
 	grantId: string;
 }
+/**
+ * `signin.v2` only (iteration 55): allow auto-connect from an issuer for the
+ * whole group. Answered by `group` to every member, or `trust.failed`.
+ */
+export interface TrustAddMessage {
+	type: "trust.add";
+	issuer: string;
+}
+/**
+ * `signin.v2` only (iteration 55): stop auto-connect from an issuer; its
+ * grants end at once. Answered by `group` to every member.
+ */
+export interface TrustRemoveMessage {
+	type: "trust.remove";
+	issuer: string;
+}
 /** A window of this browser gained the focus (while nothing is pinned); no URL, no title. */
 export interface FocusMessage {
 	type: "focus";
@@ -513,6 +604,8 @@ export type TabMessage =
 	| GroupUnpinMessage
 	| GroupPinMessage
 	| GroupGrantRevokeMessage
+	| TrustAddMessage
+	| TrustRemoveMessage
 	| FocusMessage
 	| PongMessage
 	| ByeMessage
@@ -582,7 +675,10 @@ export interface ParseOptions {
 	 * relay without them.
 	 */
 	signIn?: boolean;
-	/** The session named `signin.v2` (DEC-239): `signin.pick` is a message. */
+	/**
+	 * The session named `signin.v2` (DEC-239): `signin.pick`, `trust.add` and
+	 * `trust.remove` are messages.
+	 */
 	signInV2?: boolean;
 }
 
@@ -600,7 +696,11 @@ const SIGN_IN_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /** The messages of `signin.v2` only (DEC-239). */
-const SIGN_IN_V2_TYPES: ReadonlySet<string> = new Set(["signin.pick"]);
+const SIGN_IN_V2_TYPES: ReadonlySet<string> = new Set([
+	"signin.pick",
+	"trust.add",
+	"trust.remove",
+]);
 
 /** A tab id as a browser's `list_tabs` gives it (DEC-230): 1-15 decimal digits. */
 export const TAB_ID: RegExp = /^\d{1,15}$/;
@@ -756,6 +856,14 @@ export function parseTabMessage(
 			const grantId = v["grantId"];
 			if (!isId(grantId)) return bad("group.grant.revoke.grantId missing");
 			return { ok: true, message: { type, grantId } };
+		}
+		case "trust.add":
+		case "trust.remove": {
+			const issuer = v["issuer"];
+			if (!isString(issuer, MAX_ISSUER) || issuer === "") {
+				return bad(`${type}.issuer must be 1-${MAX_ISSUER} characters`);
+			}
+			return { ok: true, message: { type, issuer } };
 		}
 		case "focus":
 			return { ok: true, message: { type } };
