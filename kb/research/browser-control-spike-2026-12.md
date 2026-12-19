@@ -1,0 +1,220 @@
+---
+type: research
+title: "Browser control spike: pictures, synthetic input, hidden tabs, real pages"
+description: >-
+  PR 0 of iteration 57, run 2026-12-19 in the pinned test browsers (Chrome for Testing
+  156, the test Firefox 160) with throwaway extensions. Pictures need a click on the
+  icon (activeTab) or <all_urls>; as the plan expected, the http(s) and per-site grants
+  do not count. Synthetic clicks, execCommand("insertText"), Enter key handlers, submit
+  buttons, requestSubmit, select and checkbox work on plain DOM, React 19, Vue 3,
+  Svelte 5, ProseMirror and Lexical in both browsers; a click and typing also in a
+  Chrome tab hidden for 5.5 minutes. Real pages: a prototype outline takes 15-53 ms
+  and 8,000-243,000 characters; the word list matched link names that were nearly all
+  headlines, so a long link name no longer counts. No premise of the plan is
+  overturned.
+timestamp: 2026-12-19T21:00:00+01:00
+tags: [research, extension, browser-control, spike, performance]
+---
+# Browser control spike: pictures, synthetic input, hidden tabs, real pages
+
+For [iteration 57](/iterations/iteration-57-browser-control.md), PR 0. Run on
+2026-12-19 in the pinned test browsers: Chrome for Testing 156 (headless, the
+repository's harness, `packages/tab-mcp-extension/test/browser.ts`, pages served
+through the DevTools Protocol's Fetch domain on made-up origins `https://a.example` and
+`https://b.example`) and the test Firefox 160 (WebDriver BiDi, `test/firefox.ts`, pages
+on `http://localhost` and `http://127.0.0.1` as two origins). Each case used a minimal
+MV3 extension written for the spike (`activeTab`, `scripting`, the host access named
+per case); the actions ran as one function injected with `scripting.executeScript({
+func })` into the extension's isolated world, as `control.js` will. Framework pages
+were built from React 19.3, Vue 3.5, Svelte 5 (compiled with `svelte/compiler`),
+ProseMirror and Lexical 0.54, each with a text field, a counter button, a form without
+`method` or `action` whose submit handler calls `preventDefault`, an Enter `keydown`
+handler, a `select` and a checkbox, and a `<pre>` with the framework's state. The
+spike's scripts are not in the repository (throwaway, as the plan says).
+
+## Pictures (decision 3)
+
+`tabs.captureVisibleTab(windowId, { format: "jpeg" })` from the worker (Chrome) or an
+extension page (Firefox), the site tab in front:
+
+| Host access in the manifest | Chrome, before a click | Chrome, after a click on the icon | Chrome, same origin after navigating | Chrome, other origin | Firefox, before | Firefox, after the grant | Firefox, same origin after navigating |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| none (the store's shape: optional `http(s)://*`) | refused | works | works | refused | refused | works | refused |
+| `http://*/*`, `https://*/*` granted | refused | works | works | refused | refused | works | refused |
+| one origin granted (`https://a.example/*`) | refused | works | works | refused | not run | not run | not run |
+| `<all_urls>` | works | works | works | works | works | works | works |
+
+- Chrome's error without a grant: "Either the '<all_urls>' or 'activeTab' permission is
+  required." Firefox's: "Missing activeTab permission". As the plan expected, **the
+  http(s) grant and a site's origin do not count in either browser** (decision 3
+  stands).
+- Chrome keeps the click's grant for that tab across same-origin navigations; Firefox
+  drops it at any navigation, the same origin included. The Firefox grant was made by
+  calling `tabManager.addActiveTabPermission` from Firefox's own window over BiDi,
+  which BiDi can do and a click on the toolbar button presumably does too; BiDi cannot
+  click it. PR 3 checks the real click by hand, and route changes by `pushState`.
+- **Firefox has no `tabs.captureTab` at all without `<all_urls>`** (`browser.tabs.captureTab
+  is not a function`); with it, it works. So Firefox also uses `captureVisibleTab`.
+- A tab not in front cannot be captured: `captureVisibleTab` takes the window's tab in
+  front, and fails if the extension has no grant there (as in the hidden-tab case
+  below).
+- Chrome's quota: the spike's first runs, with captures back to back, failed with "This
+  request exceeds the MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND quota." (not recorded in
+  the outputs); with 600 ms between captures none failed. Chrome's constant is 2 a
+  second, so the extension waits 500 ms after the last capture.
+- Encoding: a PNG capture decoded with `createImageBitmap` and drawn into an
+  `OffscreenCanvas` at half size, `convertToBlob({ type: "image/jpeg", quality: 0.7 })`
+  works in Chrome's service worker (the ProseMirror page, 1280×657: PNG 8.7 KB, JPEG at
+  half size 5.8 KB) and in a Firefox extension page (the React page, 1366×683: 15.3 KB,
+  7.1 KB). A direct JPEG capture is a data URL of 24,239 characters in Chrome (the
+  plain page, quality 80) and 35,151 in Firefox. All of them near-empty test pages.
+- Not run (headless cannot): a minimized, covered or unfocused window. PR 3 checks it
+  by hand before the release.
+
+## Synthetic input
+
+The same sequence in each page, in both browsers: click the counter, type "hello" into
+the text field (focus, `select()`, `document.execCommand("insertText")`), type into the
+form's field, Enter (`keydown`, `keypress`, `keyup`), click the submit button,
+`form.requestSubmit()`, set the `select` to "b" with `input` and `change`, click the
+checkbox; then the value setter path alone (`HTMLInputElement.prototype` value setter,
+`input`, `change`).
+
+| Page | Chrome | Firefox |
+| --- | --- | --- |
+| plain DOM | all worked | all worked |
+| React 19 | all worked | all worked |
+| Vue 3 | all worked | all worked |
+| Svelte 5 | all worked | all worked |
+| ProseMirror (typing) | worked | worked |
+| Lexical (typing) | worked | worked |
+
+For the editors both browsers ran the final script: it targets the editing host itself
+(`#pm .ProseMirror`, chosen by hand, not the wrapper) and waits a fixed 50 ms after
+setting the selection, as Lexical reads it on `selectionchange`, which comes later. The
+first tries in Chrome, against the wrapper and without the wait, inserted nothing in
+Lexical; they are not in the outputs. Finding the host from a wrapper and waiting for
+the event itself (as the plan now says) were not tried.
+
+In every framework the state showed `count: 1`, `name: "hello"`, `submits: 2` (the
+synthetic click on the submit button submits the form, as `requestSubmit` does),
+`keys: 1` (the page's own Enter handler ran), `choice: "b"`, `check: true` (a synthetic
+click toggles a checkbox), and the value setter path also reached the framework's
+state. `execCommand("insertText")` returned `true` everywhere, in the isolated world.
+
+Limits seen:
+
+- Every event has `isTrusted: false`, and `navigator.userActivation.isActive` stays
+  `false`.
+- In Chrome a click on a button that calls `window.open` gets `null` (blocked), and a
+  synthetic click on a link with `target="_blank"` **did open a new tab** (one new
+  target): links follow their activation behaviour without a user gesture. Firefox was
+  not tried for either; PR 4's browser tests check it. Browser control does not handle
+  new tabs in this iteration, so the result says a new tab opened, and the new tab is
+  under the per-site rule like any other.
+
+## A tab not in front, hidden for 5 minutes (Chrome)
+
+A React page given a click's grant, then another tab put in front; only a click and
+typing were run there, and Firefox had no hidden-tab case:
+
+| | at once | after 5.5 minutes hidden |
+| --- | --- | --- |
+| `setTimeout(300)` took | 327 and 526 ms (two runs) | 972 ms |
+| "no DOM change for 300 ms" took | 993 and 998 ms | 1000 ms |
+| click and type (two `executeScript` calls from the worker over CDP) | | 202 ms together, both reached React's state |
+| `captureVisibleTab` | refused (the window's tab in front has no grant) | |
+
+The tab was already hidden in the "at once" column too. A hidden page's timers run on
+a one-second beat, so the plan's quiet wait of 300 ms takes about 1 s in a hidden tab
+and the 3 s cap holds. These were fresh timers and a `MutationObserver`, so Chrome's
+intensive throttling (chained timers aligned to one minute after 5 minutes hidden) did
+not apply; chained timeouts would get it, so `control.js` must not wait with them.
+Actions themselves are not slowed. No timer was measured in a tab in front.
+
+## Real pages: outline size and time, and the word list
+
+A prototype outline (`checkVisibility` with opacity and visibility, implicit roles from
+a small table, names from `aria-label`, `aria-labelledby`, labels, `alt`, `value`, the
+visible text, `title`; open shadow roots walked) run in the main world of real pages in
+Chrome for Testing, 3 s after load, on 2026-12-19. It is not the product's code: it has
+no header lines, no values, no `(label)` marks or levels, and a name function far
+cheaper than the full accessible-name algorithm, so its figures are lower bounds.
+
+| Page | Elements visited | Outline lines | Characters | Interactive elements (refs) | Time |
+| --- | --- | --- | --- | --- | --- |
+| srf.ch/news | 2,506 | 890 | 73,998 | 222 | 28 ms |
+| nzz.ch | 3,945 | 796 | 61,614 | 407 | 26 ms |
+| theguardian.com/international | 1,093 | 347 | 32,153 | 73 | 15 ms |
+| amazon.de | 1,231 | 378 | 21,760 | 156 | 17 ms |
+| github.com/microsoft/playwright | 2,092 | 464 | 21,517 | 264 | 16 ms |
+| en.wikipedia.org/wiki/Switzerland | 10,547 | 3,883 | 242,931 | 3,030 | 53 ms |
+| news.ycombinator.com | 776 | 202 | 7,932 | 199 | 16 ms |
+| digitec.ch | 16 | 2 | 202 | 0 | 1 ms (a bot check page in headless Chrome) |
+| zalando.ch | | | | | did not load within 30 s |
+
+- **Size**: most pages fit the plan's 100,000 characters; a long article (Wikipedia) is
+  2.4 times over and needs the cut (or `ref` for a part). A compact form (no
+  indentation for structural roles, links without the `link` word) might save much of
+  it; an estimate, not measured.
+- **Time**: tens of milliseconds for the walk; the outline with `dom-accessibility-api`
+  will cost more, measured in PR 2 on the same pages.
+
+The plan's word list, matched against the names of interactive elements (not against
+addresses). The count is of matches per kind: one element can match two kinds.
+
+| Page | Matches | Which |
+| --- | --- | --- |
+| srf.ch | 1 | a headline link ("Wir kaufen einen Bauernhof") |
+| nzz.ch | 3 | the cookie banner's "Alle Anbieter akzeptieren" (button), a newsletter link "…abonnieren…", the link "NZZ Connect" |
+| theguardian.com | 1 | link "Sign up for our email" |
+| amazon.de | 6 | links "Jetzt kaufen" (a product teaser), "Amazon Pay", "Verträge kündigen", "…veröffentlichen" |
+| github.com | 2 | commit-message links ("publish", "remove") |
+| wikipedia | 9 (8 elements) | "Donate", "Create account", and headlines and references with "commander", "agree", "steigt", "Zahlen"; "EU and Switzerland agree on free movement" matched send and consent |
+| news.ycombinator.com | 4 | the "submit" link and headlines |
+
+Every match on a link's name was a link to another page, most of them headlines; the
+one match on a button was the cookie banner, a real one. Short link names matched too
+("Amazon Pay", "Verträge kündigen", "submit", "Donate"), and they were navigation as
+well. These were logged-out landing pages, not the pages where actions happen (a cart,
+account settings, web mail), so buttons' false positives are not measured: one sample.
+
+What the plan takes from it: the name of a link that navigates (an `http(s)` address,
+not a fragment of the same document, no other role) counts only when it has at most
+three words, because "Delete" or "Unsubscribe" links act through GET on many sites; its
+address still counts. Everything else is matched whatever its name: buttons and other
+controls, anchors that run script, role-less clickable elements. The three-word cut-off
+is a guess; PR 2 measures it, how often addresses match, and buttons on pages where
+actions happen, before trimming the list. The consent group stays: it matched the
+cookie banner, and once a headline link, which the link rule now leaves out.
+
+## Numbers for the performance plan
+
+For `kb/research/browser-performance-2026-12.md` (written in parallel):
+
+- Outline walk (prototype, lower bounds): 15-53 ms on real pages; 8,000-243,000
+  characters, median about 32,000; 73-3,030 interactive elements.
+- Two actions through `scripting.executeScript` from the worker, in a hidden tab: 202 ms
+  together, including the test's DevTools round trip. Not measured in a tab in front.
+- Settle wait in a hidden tab: about 1 s whatever the quiet time asked for (timers on a
+  one-second beat).
+- Pictures: Chrome allows two a second; a near-empty page's JPEG is a data URL of about
+  24,000 characters (Chrome) to 35,000 (Firefox).
+
+## What changes in the plan
+
+Nothing in its premises. Written into the plan with this note: the word check's
+exception for links that navigate, with fixtures, a remaining risk and PR 2's
+measurements; 500 ms between pictures; Firefox's grant per page and its texts; the
+editing host as a `textbox` and the `selectionchange` wait; the new tab a
+`target=_blank` link opens; the one-second beat of a hidden tab and no chained timers;
+the checks moved to PR 3 (windows, the real Firefox click, the AI apps' image blocks)
+and PR 4 (Firefox's new tabs and popups, the rest of the hidden-tab sequence).
+
+# Citations
+
+- [Iteration 57: browser control](/iterations/iteration-57-browser-control.md)
+- [Chrome: `tabs.captureVisibleTab`](https://developer.chrome.com/docs/extensions/reference/api/tabs#method-captureVisibleTab)
+- [MDN: `tabs.captureVisibleTab`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/captureVisibleTab)
+- [MDN: `tabs.captureTab`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/captureTab)
+- [Chrome: timer throttling of hidden pages](https://developer.chrome.com/blog/timer-throttling-in-chrome-88)
