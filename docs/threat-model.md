@@ -940,9 +940,8 @@ like any other, `chrome-extension://<id>` (A11).
     never gets another member's tabs.
   - While nothing is pinned the relay learns when a window of this browser gains the
     focus (no address, no title, no tab); while a tab is pinned nothing of it.
-  - The account's name (an e-mail address for Google) and Microsoft's kind stay in the
-    extension's IndexedDB, for the panel; they go to no page, no AI app and back to no
-    relay. The member's label ("Chrome on macOS", or the user's) is what the other
+  - The account's verified e-mail address stays in the extension's IndexedDB, for the
+    panel; it goes to no page, no AI app and back to no relay. The member's label ("Chrome on macOS", or the user's) is what the other
     members see.
   - A Microsoft work account whose company requires an administrator's consent is told so
     in the panel's words, never with the provider's raw error.

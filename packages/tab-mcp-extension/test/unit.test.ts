@@ -3,7 +3,7 @@
  * reading a page, the tool and the refusals.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import {
@@ -14,7 +14,13 @@ import {
 	readKey,
 	STORE_ID,
 } from "../scripts/build.ts";
-import { openSidebar, type SidebarAction } from "../src/browser.ts";
+import {
+	askBeforeSignIn,
+	openSidebar,
+	type RequestDataCollection,
+	SIGN_IN_DATA,
+	type SidebarAction,
+} from "../src/browser.ts";
 import { connectPolyfill } from "../src/chrome/webmcp-port.ts";
 import {
 	callTool,
@@ -28,7 +34,11 @@ import {
 	SHARE_READ_MS,
 	ToolReads,
 } from "../src/content.ts";
-import { SERVER_NAME } from "../src/protocol.ts";
+import {
+	type PanelCommand,
+	parseCommand,
+	SERVER_NAME,
+} from "../src/protocol.ts";
 import { relayProblem } from "../src/relay.ts";
 import { ask, callFailed, noAccess } from "../src/tabs.ts";
 import {
@@ -171,6 +181,33 @@ describe("manifest", () => {
 			if (usesStorage(text)) users.push(file);
 		}
 		expect(users).toEqual([]);
+	});
+
+	test("data collection, Firefox only: what the page gives the AI app required, a sign-in's data optional", () => {
+		for (const options of [{}, { test: true }, { allSites: true }]) {
+			const gecko = (
+				createFirefoxManifest("1.0.0", options)[
+					"browser_specific_settings"
+				] as {
+					gecko: Record<string, unknown>;
+				}
+			).gecko;
+			expect(gecko["data_collection_permissions"]).toEqual({
+				required: ["websiteContent", "websiteActivity"],
+				optional: ["personallyIdentifyingInfo", "authenticationInfo"],
+			});
+			// Firefox 140 has the data collection permissions and asks for the optional ones.
+			expect(gecko["strict_min_version"]).toBe("140.0");
+		}
+		expect(SIGN_IN_DATA).toEqual([
+			"personallyIdentifyingInfo",
+			"authenticationInfo",
+		]);
+		// Chrome and Edge have no such key.
+		for (const options of [{}, { test: true }, { key: "KEY" }])
+			expect(JSON.stringify(createManifest("1.0.0", options))).not.toMatch(
+				/data_collection|browser_specific_settings/,
+			);
 	});
 
 	test("the description is the store summary: at most 132 characters", () => {
@@ -993,7 +1030,72 @@ describe("Firefox's sidebar for a question", () => {
 	});
 });
 
+describe("Firefox: a sign-in asks for the data it sends first", () => {
+	function gate(answer: () => Promise<boolean>) {
+		const sent: PanelCommand[] = [];
+		const asked: unknown[] = [];
+		const request: RequestDataCollection = (permissions) => {
+			asked.push(permissions);
+			return answer();
+		};
+		const send = askBeforeSignIn((command) => sent.push(command), request);
+		return { send, sent, asked };
+	}
+	const SIGN_IN: PanelCommand = { type: "sign-in", provider: "google" };
+	const settle = () => Bun.sleep(0);
+
+	test("asked at once in the click; allowed (or allowed before: Firefox does not ask again), the sign-in starts", async () => {
+		const { send, sent, asked } = gate(() => Promise.resolve(true));
+		send(SIGN_IN);
+		// In the click's gesture: before any await.
+		expect(asked).toEqual([
+			{ data_collection: ["personallyIdentifyingInfo", "authenticationInfo"] },
+		]);
+		expect(sent).toEqual([]);
+		await settle();
+		expect(sent).toEqual([SIGN_IN]);
+	});
+
+	test("declined: no sign-in, the worker says why", async () => {
+		const { send, sent } = gate(() => Promise.resolve(false));
+		send(SIGN_IN);
+		await settle();
+		expect(sent).toEqual([{ type: "sign-in-declined" }]);
+	});
+
+	test("not asked (Firefox refused the request, or it threw): no sign-in either", async () => {
+		const refused = gate(() =>
+			Promise.reject(new Error("only from a user input handler")),
+		);
+		refused.send(SIGN_IN);
+		await settle();
+		expect(refused.sent).toEqual([{ type: "sign-in-declined" }]);
+		const threw = gate(() => {
+			throw new Error("no data_collection");
+		});
+		threw.send(SIGN_IN);
+		await settle();
+		expect(threw.sent).toEqual([{ type: "sign-in-declined" }]);
+	});
+
+	test("every other command goes as it is, without asking", () => {
+		const { send, sent, asked } = gate(() => Promise.resolve(false));
+		send({ type: "sign-out" });
+		send({ type: "connect" });
+		expect(sent).toEqual([{ type: "sign-out" }, { type: "connect" }]);
+		expect(asked).toEqual([]);
+	});
+
+	test("the worker takes sign-in-declined from the panel", () => {
+		expect(parseCommand({ type: "sign-in-declined" })).toEqual({
+			type: "sign-in-declined",
+		});
+	});
+});
+
 describe("Chrome's page-world polyfill: the content script's port", () => {
+	afterEach(() => jest.useRealTimers());
+
 	test("a hello that comes late (a page busy after its load) still counts", async () => {
 		const win = {
 			postMessage: (
@@ -1007,10 +1109,14 @@ describe("Chrome's page-world polyfill: the content script's port", () => {
 					if (request.type === "list")
 						port.postMessage({ type: "tools", id: request.id, tools: [] });
 				};
-				setTimeout(() => port.postMessage({ type: "hello" }), 1_500);
+				setTimeout(() => port.postMessage({ type: "hello" }), 60_000);
 			},
 		} as unknown as Window;
-		const context = await connectPolyfill(win);
+		// A minute on a fake clock: the code has no time limit on the hello.
+		jest.useFakeTimers();
+		const connecting = connectPolyfill(win);
+		jest.advanceTimersByTime(60_000);
+		const context = await connecting;
 		expect(await context.getTools()).toEqual([]);
 	});
 });

@@ -95,6 +95,11 @@ export type PanelCommand =
 	| { type: "forget-fill-host"; host: string }
 	/** "Sign in with <provider>" (DEC-233). */
 	| { type: "sign-in"; provider: string }
+	/**
+	 * "Sign in with …" in Firefox, and the user did not allow the data a
+	 * sign-in sends (`askBeforeSignIn`): no sign-in, the panel says why.
+	 */
+	| { type: "sign-in-declined" }
 	| { type: "sign-out" }
 	/** A member of the group renamed, this browser or another. */
 	| { type: "rename-member"; member: string; label: string }
@@ -675,6 +680,7 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 			return isString(m["provider"])
 				? { type: "sign-in", provider: m["provider"] }
 				: undefined;
+		case "sign-in-declined":
 		case "sign-out":
 		case "dismiss-sign-in-notice":
 			return { type: m["type"] };

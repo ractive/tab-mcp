@@ -29,6 +29,7 @@ import {
 	profileFlag,
 	sweep,
 } from "../test/browser-sweep.ts";
+import { ciOnly } from "../test/ci-only.ts";
 
 const LOCK = resolve(import.meta.dir, "../test/browser-lock.ts");
 let base: string;
@@ -82,21 +83,25 @@ async function firstLine(stream: ReadableStream<Uint8Array>): Promise<string> {
 	return text.split("\n")[0] as string;
 }
 
-test("a second run waits, says who holds the lock, and runs once it is free", async () => {
-	const first = holder("first", 600);
-	expect(await firstLine(first.stdout)).toStartWith("taken");
-	const second = holder("second", 0, { TAB_MCP_BROWSER_WAIT_MS: "20000" });
-	const [line, firstEnd] = await Promise.all([
-		firstLine(second.stdout),
-		first.exited.then(() => Date.now()),
-	]);
-	expect(line).toStartWith("taken");
-	expect(Number(line.split(" ")[1])).toBeGreaterThanOrEqual(firstEnd - 50);
-	const said = await new Response(second.stderr).text();
-	expect(said).toContain(`browser tests of PID ${first.pid}`);
-	expect(said).toContain("(first); waiting");
-	expect(await second.exited).toBe(0);
-}, 30_000);
+ciOnly(
+	"a second run waits, says who holds the lock, and runs once it is free",
+	async () => {
+		const first = holder("first", 600);
+		expect(await firstLine(first.stdout)).toStartWith("taken");
+		const second = holder("second", 0, { TAB_MCP_BROWSER_WAIT_MS: "20000" });
+		const [line, firstEnd] = await Promise.all([
+			firstLine(second.stdout),
+			first.exited.then(() => Date.now()),
+		]);
+		expect(line).toStartWith("taken");
+		expect(Number(line.split(" ")[1])).toBeGreaterThanOrEqual(firstEnd - 50);
+		const said = await new Response(second.stderr).text();
+		expect(said).toContain(`browser tests of PID ${first.pid}`);
+		expect(said).toContain("(first); waiting");
+		expect(await second.exited).toBe(0);
+	},
+	30_000,
+);
 
 test("--no-wait fails at once while another run holds the lock", async () => {
 	const first = holder("first", 3_000);
@@ -216,25 +221,29 @@ async function lines(proc: ReturnType<typeof holder>) {
 		.map((l) => l.split(" ") as [string, string]);
 }
 
-test("two runs taking over the same stale lock: one wins, the other waits for it", async () => {
-	await staleLock(await goneOwner());
-	const env = { TAB_MCP_BROWSER_WAIT_MS: "20000" };
-	const a = holder("a", 300, env);
-	const b = holder("b", 300, env);
-	const [la, lb] = await Promise.all([lines(a), lines(b)]);
-	expect(await a.exited).toBe(0);
-	expect(await b.exited).toBe(0);
-	const span = (l: [string, string][]) => {
-		expect(l.map((x) => x[0])).toEqual(["taken", "done"]);
-		return [Number(l[0]?.[1]), Number(l[1]?.[1])] as const;
-	};
-	const [as, ae] = span(la);
-	const [bs, be] = span(lb);
-	// Never both at once: one holds it from taking to done, then the other.
-	expect(ae <= bs || be <= as).toBe(true);
-}, 30_000);
+ciOnly(
+	"two runs taking over the same stale lock: one wins, the other waits for it",
+	async () => {
+		await staleLock(await goneOwner());
+		const env = { TAB_MCP_BROWSER_WAIT_MS: "20000" };
+		const a = holder("a", 300, env);
+		const b = holder("b", 300, env);
+		const [la, lb] = await Promise.all([lines(a), lines(b)]);
+		expect(await a.exited).toBe(0);
+		expect(await b.exited).toBe(0);
+		const span = (l: [string, string][]) => {
+			expect(l.map((x) => x[0])).toEqual(["taken", "done"]);
+			return [Number(l[0]?.[1]), Number(l[1]?.[1])] as const;
+		};
+		const [as, ae] = span(la);
+		const [bs, be] = span(lb);
+		// Never both at once: one holds it from taking to done, then the other.
+		expect(ae <= bs || be <= as).toBe(true);
+	},
+	30_000,
+);
 
-test("owner.json must have its shape; a bad one is taken over after the grace time", async () => {
+test("owner.json must have its shape (parseOwner)", async () => {
 	for (const bad of [
 		"",
 		"null",
@@ -245,19 +254,26 @@ test("owner.json must have its shape; a bad one is taken over after the grace ti
 	])
 		expect({ bad, owner: parseOwner(bad) }).toEqual({ bad, owner: undefined });
 	expect(parseOwner(await goneOwner())).toBeDefined();
-	// Fresh: being made, perhaps; a run with --no-wait gives up after a short while.
-	await staleLock("null");
-	const fresh = holder("fresh", 0, { TAB_MCP_BROWSER_NO_WAIT: "1" });
-	expect(await firstLine(fresh.stdout)).toContain("no valid owner.json");
-	expect(await fresh.exited).toBe(1);
-	for (const bad of ["null", '{"pid": 1}', "not json"]) {
-		// Older than the grace time: stale, taken over.
-		await staleLock(bad, GRACE_MS + 5_000);
-		const next = holder("next", 0, { TAB_MCP_BROWSER_NO_WAIT: "1" });
-		expect(await firstLine(next.stdout)).toStartWith("taken");
-		expect(await next.exited).toBe(0);
-	}
-}, 60_000);
+});
+
+ciOnly(
+	"a bad owner.json is taken over after the grace time",
+	async () => {
+		// Fresh: being made, perhaps; a run with --no-wait gives up after a short while.
+		await staleLock("null");
+		const fresh = holder("fresh", 0, { TAB_MCP_BROWSER_NO_WAIT: "1" });
+		expect(await firstLine(fresh.stdout)).toContain("no valid owner.json");
+		expect(await fresh.exited).toBe(1);
+		for (const bad of ["null", '{"pid": 1}', "not json"]) {
+			// Older than the grace time: stale, taken over.
+			await staleLock(bad, GRACE_MS + 5_000);
+			const next = holder("next", 0, { TAB_MCP_BROWSER_NO_WAIT: "1" });
+			expect(await firstLine(next.stdout)).toStartWith("taken");
+			expect(await next.exited).toBe(0);
+		}
+	},
+	60_000,
+);
 
 test("a wait that is not a positive number of milliseconds is the default", () => {
 	for (const value of [undefined, "", "10m", "NaN", "-5", "0", "Infinity"])
