@@ -645,6 +645,7 @@ test("a filter narrows test:browser to the files whose name contains it", async 
 		"packages/tab-mcp-extension/test/firefox-fill-smoke.browser.test.ts",
 	]);
 	expect(await browserTestFiles(ROOT, ["extension"])).toEqual([
+		"packages/tab-mcp-extension/test/extension-control.browser.test.ts",
 		"packages/tab-mcp-extension/test/extension-managed-full.browser.test.ts",
 		"packages/tab-mcp-extension/test/extension-managed.browser.test.ts",
 		"packages/tab-mcp-extension/test/extension-signin.browser.test.ts",

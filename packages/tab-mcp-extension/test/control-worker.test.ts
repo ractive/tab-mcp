@@ -1,0 +1,602 @@
+/**
+ * Browser control in the worker (iteration 57): the blocked sites, the
+ * per-site setting, and the gate's order (steps 1-7) with the browser and
+ * the page faked.
+ */
+
+import { describe, expect, test } from "bun:test";
+import type {
+	RunRequest,
+	RunResult,
+	Snapshot,
+	Step,
+} from "../src/control/protocol.ts";
+import type { TargetTab } from "../src/tabs.ts";
+import { blockedReason, registrableDomain } from "../src/worker/blocked.ts";
+import {
+	BEING_ASKED,
+	BrowserControl,
+	type ControlDeps,
+	type ControlQuestion,
+	KEY_CLASH,
+	localTab,
+	OTHER_MEMBER,
+	OTHER_PAGE,
+	PAGE_CHANGED,
+	type PageTarget,
+	POLICY_OFF,
+} from "../src/worker/control.ts";
+import {
+	CONTROL_SITES_KEY,
+	controlOn,
+	loadControlSites,
+	removeControlSite,
+	setControlSite,
+} from "../src/worker/control-sites.ts";
+import { memoryKv } from "../src/worker/kv.ts";
+
+const CONTEXT = {
+	relay: "https://relay.example",
+	appHosts: ["claude.ai", "chatgpt.com"],
+};
+const blocked = (url: string) => blockedReason(url, CONTEXT);
+
+describe("blocked sites, one test per row", () => {
+	test("browser pages, add-on stores, non-http(s)", () => {
+		expect(blocked("chrome://settings")).toContain("only on web pages");
+		expect(blocked("https://chromewebstore.google.com/detail/x")).toContain(
+			"only on web pages",
+		);
+		expect(blocked("file:///etc/hosts")).toContain("only on web pages");
+	});
+
+	test("the relay's own site, any page", () => {
+		expect(blocked("https://relay.example/pair?code=1")).toContain(
+			"relay's own pages",
+		);
+	});
+
+	test("the connected AI apps' sites and their registrable domains (Claude Code's host too); the vendors' consoles", () => {
+		expect(blocked("https://claude.ai/chat/1")).toContain("AI app's own site");
+		expect(blocked("https://www.chatgpt.com/")).toContain("AI app's own site");
+		expect(
+			blockedReason("https://claude.ai/", {
+				...CONTEXT,
+				appHosts: ["code.claude.ai"],
+			}),
+		).toContain("AI app's own site");
+		// A host with a port: the name counts.
+		expect(
+			blockedReason("https://chat.example.com/x", {
+				...CONTEXT,
+				appHosts: ["chat.example.com:8443"],
+			}),
+		).toContain("AI app's own site");
+		expect(blocked("https://console.anthropic.com/keys")).toContain("console");
+		expect(blocked("https://platform.openai.com/api-keys")).toContain(
+			"console",
+		);
+		expect(blocked("https://aistudio.google.com/")).toContain("console");
+	});
+
+	test("sign-in and consent pages: providers, paths, and an OAuth authorisation on any host", () => {
+		expect(blocked("https://accounts.google.com/o/oauth2")).toContain(
+			"sign-in",
+		);
+		expect(blocked("https://login.microsoftonline.com/common")).toContain(
+			"sign-in",
+		);
+		expect(blocked("https://github.com/login")).toContain("sign-in");
+		expect(blocked("https://github.com/settings/tokens")).toContain("sign-in");
+		expect(blocked("https://gitlab.com/oauth/authorize")).toContain("sign-in");
+		expect(
+			blocked(
+				"https://id.unknown.example/authorize?client_id=a&redirect_uri=b",
+			),
+		).toContain("sign-in");
+		expect(
+			blocked("https://id.unknown.example/x?client_id=a&response_type=code"),
+		).toContain("sign-in");
+		// A switched-on host keeps its blocked paths; the rest is fine.
+		expect(blocked("https://github.com/microsoft/playwright")).toBeUndefined();
+		expect(blocked("https://shop.example/?client_id=a")).toBeUndefined();
+	});
+
+	test("password manager vaults", () => {
+		for (const url of [
+			"https://vault.bitwarden.com/#/vault",
+			"https://my.1password.com/",
+			"https://lastpass.com/vault/",
+			"https://keepersecurity.com/vault/#",
+			"https://app.dashlane.com/",
+			"https://pass.proton.me/",
+		])
+			expect(blocked(url)).toContain("password manager");
+		expect(blocked("https://lastpass.com/pricing")).toBeUndefined();
+	});
+
+	test("registrable domains, approximately", () => {
+		expect(registrableDomain("chat.claude.ai")).toBe("claude.ai");
+		expect(registrableDomain("www.shop.co.uk")).toBe("shop.co.uk");
+		expect(registrableDomain("localhost")).toBe("localhost");
+		expect(registrableDomain("127.0.0.1")).toBe("127.0.0.1");
+	});
+});
+
+describe("the per-site setting (browserControlSites)", () => {
+	test("garbage loads as nothing; invalid entries are left out; unknown fields are kept; no other key is written", async () => {
+		expect(
+			await loadControlSites(memoryKv({ [CONTROL_SITES_KEY]: "x" })),
+		).toEqual({});
+		expect(
+			await loadControlSites(memoryKv({ [CONTROL_SITES_KEY]: [1] })),
+		).toEqual({});
+		const kv = memoryKv({
+			[CONTROL_SITES_KEY]: {
+				"https://a.example": {
+					ask: "risky",
+					requested: true,
+					since: 1,
+					later: "kept",
+				},
+				"https://b.example": { ask: "sometimes", requested: true, since: 1 },
+				null: { ask: "risky", requested: false, since: 1 },
+			},
+			allowedTools: { "https://a.example": ["x"] },
+		});
+		const sites = await loadControlSites(kv);
+		expect(Object.keys(sites)).toEqual(["https://a.example"]);
+		const after = await setControlSite(
+			kv,
+			"https://c.example",
+			{ requested: true },
+			5,
+		);
+		expect(after["https://a.example"]?.["later"]).toBe("kept");
+		expect(after["https://c.example"]).toEqual({
+			ask: "risky",
+			requested: true,
+			since: 5,
+		});
+		expect([...kv.data.keys()].sort()).toEqual([
+			"allowedTools",
+			CONTROL_SITES_KEY,
+		]);
+		expect(kv.data.get("allowedTools")).toEqual({ "https://a.example": ["x"] });
+	});
+
+	test("on by exact origin; ask mode changes keep since; off returns what was there; an opaque origin changes nothing", async () => {
+		const kv = memoryKv();
+		await setControlSite(kv, "https://a.example", {}, 1);
+		const changed = await setControlSite(
+			kv,
+			"https://a.example",
+			{ ask: "every" },
+			9,
+		);
+		expect(changed["https://a.example"]).toEqual({
+			ask: "every",
+			requested: false,
+			since: 1,
+		});
+		expect(controlOn(changed, "https://a.example")).toBe(true);
+		expect(controlOn(changed, "http://a.example")).toBe(false);
+		expect(controlOn(changed, "https://sub.a.example")).toBe(false);
+		expect(await setControlSite(kv, "null", {})).toEqual(changed);
+		const { sites, removed } = await removeControlSite(kv, "https://a.example");
+		expect(sites).toEqual({});
+		expect(removed?.ask).toBe("every");
+	});
+});
+
+describe("the gate, in order", () => {
+	const SITE = "https://shop.example";
+	const tabs = new Map<number, TargetTab>([
+		[1, { id: 1, url: `${SITE}/cart`, title: "Cart" }],
+		[2, { id: 2, url: `${SITE}/other`, title: "Other" }],
+		[3, { id: 3, url: "https://off.example/", title: "Off" }],
+	]);
+	const snapshotOf = (key: string, url: string): Snapshot => ({
+		key,
+		url,
+		title: "",
+		outline: "",
+		cut: 0,
+	});
+
+	interface Fake {
+		deps: ControlDeps;
+		runs: { target: PageTarget; request: RunRequest }[];
+		questions: ControlQuestion[];
+		front: number;
+		answer: boolean | (() => Promise<boolean>);
+		answers: RunResult[];
+	}
+
+	function fake(more: Partial<ControlDeps> = {}): Fake {
+		const f: Fake = {
+			runs: [],
+			questions: [],
+			front: 1,
+			answer: true,
+			answers: [],
+			deps: undefined as unknown as ControlDeps,
+		};
+		f.deps = {
+			forCall: async (tab) => {
+				const id = tab === undefined ? f.front : Number(tab);
+				const found = tabs.get(id);
+				if (!found) throw new Error(`No tab ${tab}`);
+				return found;
+			},
+			getTab: async (id) => tabs.get(id),
+			ownMember: () => "m_self",
+			blocked: () => CONTEXT,
+			sites: async () => ({
+				[SITE]: { ask: "risky", requested: false, since: 1 },
+			}),
+			granted: async () => true,
+			policyOff: () => false,
+			run: async (target, request) => {
+				f.runs.push({ target, request });
+				const next = f.answers.shift();
+				const key = request.key ?? `p${target.tabId}aaaa`;
+				return {
+					result: next ?? {
+						key,
+						url: request.href,
+						steps: request.steps.map(() => ({ notes: [] })),
+						...(request.snapshot
+							? { snapshot: snapshotOf(key, request.href) }
+							: {}),
+					},
+					documentId: `doc${target.tabId}`,
+				};
+			},
+			ask: async (question) => {
+				f.questions.push(question);
+				return typeof f.answer === "function" ? f.answer() : f.answer;
+			},
+			waitForLoad: async () => {},
+			...more,
+		};
+		return f;
+	}
+
+	test("step 1: the member form of tab; own member accepted, another refused", () => {
+		expect(localTab("m_self:12", "m_self")).toBe("12");
+		expect(localTab("12", "m_self")).toBe("12");
+		expect(localTab(undefined, "m_self")).toBeUndefined();
+		expect(() => localTab("m_other:12", "m_self")).toThrow(OTHER_MEMBER);
+		expect(() => localTab("m_other:12", undefined)).toThrow(OTHER_MEMBER);
+	});
+
+	test("step 1: a reference goes to its own tab, also after a tab switch; a tab that disagrees, or an unknown page key, is refused", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		const { snapshot } = await control.snapshot({});
+		expect(snapshot.key).toBe("p1aaaa");
+		f.front = 2; // the user switched tabs
+		const signal = new AbortController().signal;
+		await control.act({ steps: [{ op: "click", ref: "p1aaaa.e1" }] }, signal);
+		expect(f.runs.at(-1)?.target).toEqual({ tabId: 1, documentId: "doc1" });
+		expect(f.runs.at(-1)?.request.key).toBe("p1aaaa");
+		await expect(
+			control.act(
+				{ tab: "2", steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+				signal,
+			),
+		).rejects.toThrow("The ref is from another tab than the one tab names.");
+		await expect(
+			control.act({ steps: [{ op: "click", ref: "zz9999.e1" }] }, signal),
+		).rejects.toThrow(OTHER_PAGE);
+		await expect(
+			control.act(
+				{
+					steps: [
+						{ op: "click", ref: "p1aaaa.e1" },
+						{ op: "click", ref: "p2aaaa.e1" },
+					],
+				},
+				signal,
+			),
+		).rejects.toThrow("The refs are from different pages.");
+	});
+
+	test("steps 2-4: policy off, a blocked site, a site that is off, access taken away", async () => {
+		const policy = new BrowserControl(fake({ policyOff: () => true }).deps);
+		await expect(policy.snapshot({})).rejects.toThrow(POLICY_OFF);
+		const f = fake();
+		f.front = 3;
+		await expect(new BrowserControl(f.deps).snapshot({})).rejects.toThrow(
+			"Browser control is off on off.example. Ask the user to turn it on for this site in the tab-mcp",
+		);
+		const claude = fake({
+			forCall: async () => ({
+				id: 9,
+				url: "https://claude.ai/chat",
+				title: "",
+			}),
+			getTab: async () => ({ id: 9, url: "https://claude.ai/chat", title: "" }),
+			sites: async () => ({
+				"https://claude.ai": { ask: "risky", requested: false, since: 1 },
+			}),
+		});
+		await expect(new BrowserControl(claude.deps).snapshot({})).rejects.toThrow(
+			"AI app's own site",
+		);
+		const revoked = new BrowserControl(
+			fake({ granted: async () => false }).deps,
+		);
+		await expect(revoked.snapshot({})).rejects.toThrow(
+			"tab-mcp no longer has access to shop.example",
+		);
+	});
+
+	test("steps 6-7: a risky step asks; while the question is open, every other call on the tab is refused; Allow runs the rest with the token", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		let release!: (yes: boolean) => void;
+		f.answer = () => new Promise<boolean>((resolve) => (release = resolve));
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [] }],
+			ask: {
+				index: 1,
+				verb: "click",
+				target: "button “Place order”",
+				reasons: ["it submits a form"],
+				token: "t1",
+			},
+		});
+		const signal = new AbortController().signal;
+		const steps = [
+			{ op: "type", ref: "p1aaaa.e2", text: "2" },
+			{ op: "click", ref: "p1aaaa.e3" },
+			{ op: "scroll", direction: "down" },
+		] as const;
+		const acting = control.act({ steps: [...steps], snapshot: true }, signal);
+		await Bun.sleep(1);
+		expect(f.questions).toHaveLength(1);
+		expect(f.questions[0]).toMatchObject({
+			verb: "click",
+			origin: SITE,
+			step: steps[1],
+		});
+		await expect(control.snapshot({})).rejects.toThrow(BEING_ASKED);
+		await expect(
+			control.act({ steps: [{ op: "click", ref: "p1aaaa.e1" }] }, signal),
+		).rejects.toThrow(BEING_ASKED);
+		release(true);
+		const outcome = await acting;
+		const second = f.runs.at(-1)?.request;
+		expect(second?.steps).toEqual([steps[1], steps[2]]);
+		expect(second?.allowed).toEqual({ index: 0, token: "t1" });
+		expect(second?.snapshot).toEqual({});
+		expect(outcome.steps).toHaveLength(3);
+		// The tab is free again.
+		await control.snapshot({});
+	});
+
+	test("Don't allow ends the run there; nothing more is sent", async () => {
+		const f = fake();
+		f.answer = false;
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [],
+			ask: {
+				index: 0,
+				verb: "click",
+				target: "button “Delete”",
+				reasons: ["its words say “delete”"],
+				token: "t",
+			},
+		});
+		const outcome = await control.act(
+			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			new AbortController().signal,
+		);
+		expect(outcome.declined).toEqual({
+			verb: "click",
+			target: "button “Delete”",
+		});
+		expect(f.runs).toHaveLength(1);
+	});
+
+	test("a navigation: wait for the load, then the new page's snapshot where browser control is on; where it is off, why", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		let loaded = 0;
+		f.deps.waitForLoad = async () => {
+			loaded++;
+			tabs.set(1, { id: 1, url: `${SITE}/done`, title: "Done" });
+		};
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [], left: true }],
+		});
+		const outcome = await control.act(
+			{ steps: [{ op: "click", ref: "p1aaaa.e1" }], snapshot: true },
+			new AbortController().signal,
+		);
+		expect(loaded).toBe(1);
+		expect(outcome.wentTo).toBe(`${SITE}/done`);
+		expect(outcome.snapshot?.url).toBe(`${SITE}/done`);
+		f.deps.waitForLoad = async () => {
+			tabs.set(1, { id: 1, url: "https://off.example/x", title: "Off" });
+		};
+		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/done`,
+			steps: [{ notes: [], left: true }],
+		});
+		const away = await control.act(
+			{ steps: [{ op: "click", ref: "p1aaaa.e1" }], snapshot: true },
+			new AbortController().signal,
+		);
+		expect(away.stoppedThere).toContain(
+			"Browser control is off on off.example",
+		);
+		expect(away.snapshot).toBeUndefined();
+		tabs.set(1, { id: 1, url: `${SITE}/cart`, title: "Cart" });
+	});
+
+	test("the address moves within the page (pushState): the new one is checked, then the rest runs", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart/2`,
+			steps: [{ notes: [] }],
+			moved: `${SITE}/cart/2`,
+		});
+		const steps: Step[] = [
+			{ op: "click", ref: "p1aaaa.e1" },
+			{ op: "click", ref: "p1aaaa.e2" },
+		];
+		const outcome = await control.act(
+			{ steps, snapshot: true },
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(2);
+		expect(f.runs[1]?.request.href).toBe(`${SITE}/cart/2`);
+		expect(f.runs[1]?.request.steps).toEqual(steps.slice(1));
+		expect(outcome.steps).toHaveLength(2);
+		expect(outcome.wentTo).toBe(`${SITE}/cart/2`);
+		expect(outcome.snapshot?.url).toBe(`${SITE}/cart/2`);
+	});
+
+	test("the address moves to a blocked page: nothing more is done or read there", async () => {
+		const github = { id: 5, url: "https://github.com/foo", title: "" };
+		const f = fake({
+			forCall: async () => github,
+			getTab: async () => github,
+			sites: async () => ({
+				"https://github.com": { ask: "risky", requested: false, since: 1 },
+			}),
+		});
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		const settings = "https://github.com/settings/tokens";
+		f.answers.push({
+			key: "p5aaaa",
+			url: settings,
+			steps: [{ notes: [] }],
+			moved: settings,
+		});
+		const outcome = await control.act(
+			{
+				steps: [
+					{ op: "click", ref: "p5aaaa.e1" },
+					{ op: "click", ref: "p5aaaa.e2" },
+				],
+				snapshot: true,
+			},
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(1);
+		expect(outcome.steps).toHaveLength(1);
+		expect(outcome.stoppedThere).toContain("account settings pages");
+		expect(outcome.snapshot).toBeUndefined();
+		// A snapshot whose page moved there is refused too.
+		f.answers.push({
+			key: "p5aaaa",
+			url: settings,
+			steps: [],
+			moved: settings,
+		});
+		await expect(control.snapshot({})).rejects.toThrow(
+			"account settings pages",
+		);
+	});
+
+	test("a second call that comes before the first one's question waits for it to end; its steps never run under the question", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		let release!: (yes: boolean) => void;
+		f.answer = () => new Promise<boolean>((resolve) => (release = resolve));
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [],
+			ask: {
+				index: 0,
+				verb: "click",
+				target: "button “Pay”",
+				reasons: ["it submits a form"],
+				token: "t",
+			},
+		});
+		const signal = new AbortController().signal;
+		const first = control.act(
+			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			signal,
+		);
+		// Started before the first call's run has answered with its question.
+		const second = control.act(
+			{ steps: [{ op: "click", ref: "p1aaaa.e2" }] },
+			signal,
+		);
+		await Bun.sleep(5);
+		expect(f.questions).toHaveLength(1);
+		expect(f.runs).toHaveLength(1);
+		release(true);
+		await first;
+		await second;
+		expect(f.runs.map((run) => run.request.steps[0])).toEqual([
+			{ op: "click", ref: "p1aaaa.e1" },
+			{ op: "click", ref: "p1aaaa.e1" },
+			{ op: "click", ref: "p1aaaa.e2" },
+		]);
+	});
+
+	test("Chrome: the document the refs name is gone (a reload): the page changed, nothing ran", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.deps.run = async () => {
+			throw new Error("No document with id doc1 in tab with id 1.");
+		};
+		await expect(
+			control.act(
+				{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+				new AbortController().signal,
+			),
+		).rejects.toThrow(PAGE_CHANGED);
+	});
+
+	test("a page key already known for another tab is refused, not taken over", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.front = 2;
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/other`,
+			steps: [],
+			snapshot: snapshotOf("p1aaaa", `${SITE}/other`),
+		});
+		await expect(control.snapshot({})).rejects.toThrow(KEY_CLASH);
+		f.front = 1;
+		f.runs.length = 0;
+		await control.act(
+			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			new AbortController().signal,
+		);
+		expect(f.runs[0]?.target.tabId).toBe(1);
+	});
+});

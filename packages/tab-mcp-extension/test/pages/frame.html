@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Frame</title></head>
+<body><button type="button" id="b">Button in a frame</button>
+<script>
+	window.clicks = 0;
+	document.getElementById("b").addEventListener("click", () => window.clicks++);
+</script>
+</body>
+</html>

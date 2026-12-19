@@ -1,0 +1,999 @@
+/**
+ * Browser control's engine in the page (iteration 57): runs the worker's
+ * steps on the elements its references name, with the risk check before
+ * each, and answers with what happened and, if asked, a snapshot.
+ *
+ * Events are synthetic (`isTrusted: false`, no user activation): the
+ * spike (`kb/research/browser-control-spike-2026-12.md`) found that plain
+ * pages, React, Vue, Svelte, ProseMirror and Lexical take them.
+ */
+
+import { isTextField } from "./fields.ts";
+import {
+	nameOf,
+	type Outline,
+	type OutlineOptions,
+	outline,
+	Refs,
+	roleOf,
+} from "./outline.ts";
+import type {
+	AskAnswer,
+	AskMode,
+	RunRequest,
+	RunResult,
+	Snapshot,
+	Step,
+	StepResult,
+} from "./protocol.ts";
+import {
+	activated,
+	clickRisk,
+	closestFlat,
+	flatParent,
+	type Key,
+	keyRisk,
+	parseKey,
+	type Risk,
+	scrollRisk,
+	selectRisk,
+	typeRisk,
+} from "./risk.ts";
+
+/** Quiet time after which the page counts as settled. */
+export const QUIET_MS = 300;
+/** The settle wait's cap. */
+export const SETTLE_CAP_MS = 3_000;
+/** How long typing into an editor waits for its `selectionchange`. */
+const SELECTION_WAIT_MS = 100;
+
+/** An error the AI app reads; the run stops at its step. */
+export class StepError extends Error {}
+
+const PAGE_CHANGED =
+	"The page changed since the snapshot. Call browser_snapshot again.";
+
+const describe = (role: string, name: string) =>
+	name ? `${role} “${name}”` : role;
+
+/** The element at the deepest point through open shadow roots. */
+function deepElementFromPoint(
+	document: Document,
+	x: number,
+	y: number,
+): Element | null {
+	let element = document.elementFromPoint(x, y);
+	while (element?.shadowRoot) {
+		const inner = element.shadowRoot.elementFromPoint(x, y);
+		if (!inner || inner === element) break;
+		element = inner;
+	}
+	return element;
+}
+
+/** Whether `inner` is `outer` or inside it in the flat tree (shadow roots, slots). */
+function within(inner: Element, outer: Element): boolean {
+	for (let node: globalThis.Node | null = inner; node; node = flatParent(node))
+		if (node === outer) return true;
+	return false;
+}
+
+/** An address without its fragment: a fragment changes no check. */
+const withoutHash = (href: string) => href.split("#")[0];
+
+/**
+ * What a click can change that no DOM mutation shows: a box's or radio's
+ * checkedness, a field's value, a list's choice, a `details`' state.
+ */
+function quietState(element: Element): string {
+	const target = activated(element) as HTMLInputElement & HTMLSelectElement;
+	return JSON.stringify([
+		target.checked,
+		target.indeterminate,
+		target.value,
+		target.selectedIndex,
+		(closestFlat(element, "details") as HTMLDetailsElement | null)?.open,
+	]);
+}
+
+/** The focused element, through open shadow roots. */
+function deepActive(document: Document): Element | null {
+	let element = document.activeElement;
+	while (element?.shadowRoot?.activeElement)
+		element = element.shadowRoot.activeElement;
+	return element;
+}
+
+/** Wait until no DOM change for `QUIET_MS`, at most `SETTLE_CAP_MS`. */
+export function settle(
+	document: Document,
+	quiet = QUIET_MS,
+	cap = SETTLE_CAP_MS,
+): Promise<{ changed: boolean; timedOut: boolean }> {
+	return new Promise((resolve) => {
+		let changed = false;
+		let timer: ReturnType<typeof setTimeout>;
+		const done = (timedOut: boolean) => {
+			observer.disconnect();
+			clearTimeout(timer);
+			clearTimeout(capTimer);
+			resolve({ changed, timedOut });
+		};
+		// One timer, re-armed from the observer, never chained: in a tab
+		// hidden for over 5 minutes, chained timers run once a minute.
+		const Observer = document.defaultView?.MutationObserver ?? MutationObserver;
+		const observer = new Observer(() => {
+			changed = true;
+			clearTimeout(timer);
+			timer = setTimeout(() => done(false), quiet);
+		});
+		observer.observe(document, {
+			subtree: true,
+			childList: true,
+			attributes: true,
+			characterData: true,
+		});
+		timer = setTimeout(() => done(false), quiet);
+		const capTimer = setTimeout(() => done(true), cap);
+	});
+}
+
+const pointerInit = (element: Element) => {
+	const rect = element.getBoundingClientRect();
+	return {
+		bubbles: true,
+		composed: true,
+		cancelable: true,
+		clientX: rect.left + rect.width / 2,
+		clientY: rect.top + rect.height / 2,
+		button: 0,
+		view: element.ownerDocument.defaultView,
+	};
+};
+
+/** `document.execCommand`, false where there is none (happy-dom). */
+function exec(
+	document: Document,
+	command: string,
+	ui = false,
+	value?: string,
+): boolean {
+	if (typeof document.execCommand !== "function") return false;
+	return document.execCommand(command, ui, value);
+}
+
+/** The native value setter, which frameworks' trackers see. */
+function setValue(
+	field: HTMLInputElement | HTMLTextAreaElement,
+	value: string,
+): void {
+	const proto = Object.getPrototypeOf(field) as object;
+	const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+	if (setter) setter.call(field, value);
+	else field.value = value;
+}
+
+export interface EngineOptions extends Partial<OutlineOptions> {
+	/** The settle wait's times (tests shorten them). */
+	quietMs?: number;
+	capMs?: number;
+}
+
+/** The engine of one document. */
+export class Engine {
+	readonly refs: Refs;
+	readonly #document: Document;
+	readonly #options: EngineOptions;
+	/** Questions asked: token → what the page was when asked. */
+	readonly #asked = new Map<string, string>();
+	/** Element numbers for questions' states (`#idOf`). */
+	readonly #ids = new WeakMap<Element, number>();
+	#lastId = 0;
+	#left = false;
+
+	constructor(
+		document: Document,
+		options: EngineOptions = {},
+		refs = new Refs(),
+	) {
+		this.#document = document;
+		this.#options = options;
+		this.refs = refs;
+		document.defaultView?.addEventListener("pagehide", () => {
+			this.#left = true;
+		});
+		document.defaultView?.addEventListener("beforeunload", () => {
+			this.#left = true;
+		});
+	}
+
+	get key(): string {
+		return this.refs.key;
+	}
+
+	/** The outline of the page, or of `ref`'s element. */
+	snapshot(ref?: string): Snapshot & Pick<Outline, "interactive" | "elements"> {
+		const document = this.#document;
+		let root: Element = document.body ?? document.documentElement;
+		if (ref !== undefined) root = this.#resolve(ref).element;
+		const result = outline(root, this.refs, this.#options);
+		return {
+			key: this.key,
+			url: document.location.href,
+			title: document.title,
+			outline: result.outline,
+			cut: result.cut,
+			interactive: result.interactive,
+			elements: result.elements,
+		};
+	}
+
+	/** Run a request's steps; the answer says how far it got. */
+	async run(request: RunRequest): Promise<RunResult> {
+		const document = this.#document;
+		const location = document.location;
+		const result: RunResult = { key: this.key, url: location.href, steps: [] };
+		if (request.key !== undefined && request.key !== this.key)
+			return { ...result, error: { index: 0, message: PAGE_CHANGED } };
+		if (location.origin !== request.origin)
+			return {
+				...result,
+				error: {
+					index: 0,
+					message:
+						"The page in the tab is now of another site. Call browser_snapshot again.",
+				},
+			};
+		// A download or a cancelled navigation fires `beforeunload` and stays.
+		this.#left = false;
+		const context = { href: location.href, ask: request.ask };
+		/**
+		 * The address moved from the one the worker checked (a script's
+		 * `pushState` on a single-page site): stop, so the worker checks the
+		 * new one (blocked, on, granted) before anything else is read or done.
+		 */
+		const moved = () => {
+			if (withoutHash(location.href) === withoutHash(request.href))
+				return false;
+			result.url = location.href;
+			result.moved = location.href;
+			return true;
+		};
+		for (const [index, step] of request.steps.entries()) {
+			if (moved()) return result;
+			try {
+				const risk = this.#risk(step, request.ask);
+				if (risk.refuse) {
+					result.error = { index, message: risk.refuse };
+					return result;
+				}
+				if (risk.reasons.length > 0) {
+					const allowed = request.allowed;
+					const state = this.#state(step);
+					if (allowed?.index === index) {
+						const asked = this.#asked.get(allowed.token);
+						this.#asked.delete(allowed.token);
+						if (asked !== state) {
+							result.error = {
+								index,
+								message:
+									"The page changed while the user was asked; nothing was done.",
+							};
+							return result;
+						}
+					} else {
+						result.ask = this.#question(index, step, risk, state);
+						return result;
+					}
+				}
+				const clicked =
+					step.op === "click" ? this.#resolve(step.ref).element : undefined;
+				const before = clicked ? quietState(clicked) : undefined;
+				const done = await this.#do(step, context.href);
+				result.steps.push(done);
+				if (done.left || this.#left) {
+					done.left = true;
+					return result;
+				}
+				if (request.settle !== false) {
+					const settled = await settle(
+						document,
+						this.#options.quietMs,
+						this.#options.capMs,
+					);
+					if (settled.timedOut) done.stillChanging = true;
+					if (
+						!settled.changed &&
+						step.op === "click" &&
+						document.location.href === context.href &&
+						done.notes.length === 0 &&
+						clicked !== undefined &&
+						before === quietState(clicked)
+					)
+						done.notes.push(
+							"The page did not react to the click (nothing changed).",
+						);
+				}
+				if (this.#left) {
+					done.left = true;
+					return result;
+				}
+			} catch (error) {
+				result.error = {
+					index,
+					message: error instanceof Error ? error.message : String(error),
+				};
+				return result;
+			}
+		}
+		if (moved()) return result;
+		result.url = document.location.href;
+		if (request.snapshot) {
+			try {
+				const {
+					interactive: _,
+					elements: __,
+					...snapshot
+				} = this.snapshot(request.snapshot.ref);
+				result.snapshot = snapshot;
+			} catch (error) {
+				result.error = {
+					index: request.steps.length,
+					message: error instanceof Error ? error.message : String(error),
+				};
+			}
+		}
+		return result;
+	}
+
+	#resolve(ref: string): { element: Element; role: string; name: string } {
+		const resolved = this.refs.resolve(ref);
+		if ("problem" in resolved) {
+			if (resolved.problem === "other-page")
+				throw new StepError(
+					"This element is from a page of another tab or browser. Call browser_snapshot there, or use_tab first.",
+				);
+			if (resolved.problem === "unknown")
+				throw new StepError(
+					`No element ${ref} in this page. Use a ref from the last browser_snapshot.`,
+				);
+			throw new StepError(PAGE_CHANGED);
+		}
+		// The element must still be what the snapshot showed.
+		const view = resolved.element.ownerDocument.defaultView;
+		const role = roleOf(
+			resolved.element,
+			view ? view.getComputedStyle(resolved.element) : undefined,
+		);
+		if (
+			role !== resolved.role ||
+			nameOf(resolved.element, role) !== resolved.name
+		)
+			throw new StepError(PAGE_CHANGED);
+		return resolved;
+	}
+
+	#risk(step: Step, ask: AskMode): Risk {
+		const context = { href: this.#document.location.href, ask };
+		switch (step.op) {
+			case "click": {
+				const { element, name } = this.#resolve(step.ref);
+				return clickRisk(element, context, name);
+			}
+			case "type": {
+				const { element } = this.#resolve(step.ref);
+				return typeRisk(element, context, step.submit === true);
+			}
+			case "select": {
+				const { element } = this.#resolve(step.ref);
+				if (element.localName !== "select")
+					throw new StepError(
+						"browser_select works on a list (select) only; click a custom list's options instead.",
+					);
+				const select = element as HTMLSelectElement;
+				return selectRisk(
+					select,
+					this.#chosen(select, step.values).map((o) =>
+						(o.label || o.text).trim(),
+					),
+					context,
+				);
+			}
+			case "key": {
+				const key = this.#key(step.key);
+				const focused = step.ref
+					? this.#resolve(step.ref).element
+					: deepActive(this.#document);
+				const name = focused ? this.#describe(focused).name : "";
+				return keyRisk(key, focused, context, name);
+			}
+			case "scroll":
+				if (step.ref) this.#resolve(step.ref);
+				return scrollRisk(context);
+		}
+	}
+
+	/** The element a step acts on: its ref's, or for a key without one the focused element. */
+	#target(step: Step): Element | undefined {
+		const ref = "ref" in step ? step.ref : undefined;
+		if (ref) {
+			const resolved = this.refs.resolve(ref);
+			return "problem" in resolved ? undefined : resolved.element;
+		}
+		if (step.op !== "key") return undefined;
+		const focused = deepActive(this.#document);
+		return focused && focused !== this.#document.body ? focused : undefined;
+	}
+
+	/** A number per element, so a question's state names the very element. */
+	#idOf(element: Element): number {
+		let id = this.#ids.get(element);
+		if (id === undefined) {
+			id = ++this.#lastId;
+			this.#ids.set(element, id);
+		}
+		return id;
+	}
+
+	/**
+	 * What must not change while the user is asked: the address, the step,
+	 * the element it acts on (for a key without ref, the focused one), its
+	 * form's values.
+	 */
+	#state(step: Step): string {
+		const parts: unknown[] = [this.#document.location.href, step];
+		const element = this.#target(step);
+		parts.push(element ? this.#idOf(element) : null);
+		if (element) {
+			const target = activated(element);
+			const form =
+				(target as HTMLButtonElement).form ??
+				(target.closest("form") as HTMLFormElement | null);
+			if (form)
+				parts.push(
+					Array.from(form.elements).map((field) => [
+						field.getAttribute("name"),
+						(field as HTMLInputElement).type,
+						(field as HTMLInputElement).value,
+						(field as HTMLInputElement).checked,
+					]),
+				);
+		}
+		return JSON.stringify(parts);
+	}
+
+	#question(index: number, step: Step, risk: Risk, state: string): AskAnswer {
+		const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
+			b.toString(16).padStart(2, "0"),
+		).join("");
+		this.#asked.set(token, state);
+		// A page could make questions forever: keep the last few.
+		while (this.#asked.size > 8) {
+			const oldest = this.#asked.keys().next().value;
+			if (oldest === undefined) break;
+			this.#asked.delete(oldest);
+		}
+		let target = "the page";
+		const element = this.#target(step);
+		if (element) {
+			const { role, name } = this.#describe(element);
+			target = describe(role, name);
+		}
+		const verb =
+			step.op === "click"
+				? "click"
+				: step.op === "type"
+					? "type into"
+					: step.op === "select"
+						? "choose in"
+						: step.op === "key"
+							? `press ${step.key} in`
+							: "scroll";
+		return {
+			index,
+			verb,
+			target,
+			reasons: risk.reasons,
+			...(step.op === "type" ? { text: step.text } : {}),
+			token,
+		};
+	}
+
+	#key(text: string): Key {
+		const key = parseKey(text);
+		if (!key)
+			throw new StepError(
+				`Not a key: ${JSON.stringify(text)}. Use a key name such as Enter, Tab, ArrowDown or a, with modifiers as Shift+Tab or Control+a.`,
+			);
+		return key;
+	}
+
+	#chosen(select: HTMLSelectElement, values: string[]): HTMLOptionElement[] {
+		const options = Array.from(select.options);
+		const chosen: HTMLOptionElement[] = [];
+		for (const value of values) {
+			const wanted = value.trim();
+			const option =
+				options.find((o) => (o.label || o.text).trim() === wanted) ??
+				options.find((o) => o.value === value);
+			if (!option) {
+				const known = options
+					.slice(0, 20)
+					.map((o) => JSON.stringify((o.label || o.text).trim()))
+					.join(", ");
+				throw new StepError(
+					`No option ${JSON.stringify(value)} in this list. Its options: ${known}${options.length > 20 ? ", …" : ""}.`,
+				);
+			}
+			if (option.disabled)
+				throw new StepError(`The option ${JSON.stringify(value)} is disabled.`);
+			chosen.push(option);
+		}
+		if (chosen.length > 1 && !select.multiple)
+			throw new StepError("This list takes one choice only.");
+		return chosen;
+	}
+
+	async #do(step: Step, href: string): Promise<StepResult> {
+		switch (step.op) {
+			case "click":
+				return this.#click(
+					this.#resolve(step.ref).element,
+					step.double === true,
+				);
+			case "type":
+				return this.#type(
+					this.#resolve(step.ref),
+					step.text,
+					step.clear !== false,
+					step.submit === true,
+				);
+			case "select": {
+				const select = this.#resolve(step.ref).element as HTMLSelectElement;
+				return this.#select(select, this.#chosen(select, step.values));
+			}
+			case "key":
+				return this.#press(
+					this.#key(step.key),
+					step.ref ? this.#resolve(step.ref).element : undefined,
+					href,
+				);
+			case "scroll":
+				return this.#scroll(step);
+		}
+	}
+
+	/** Checks a click needs: enabled, visible, not covered. */
+	#clickable(element: Element): void {
+		const { role, name } = this.#describe(element);
+		if (
+			(element as HTMLButtonElement).disabled === true ||
+			element.getAttribute("aria-disabled") === "true"
+		)
+			throw new StepError(`It is disabled: ${describe(role, name)}.`);
+		element.scrollIntoView({
+			block: "center",
+			inline: "center",
+			behavior: "instant",
+		});
+		const rect = element.getBoundingClientRect();
+		if (this.#options.layout === false) return;
+		if (rect.width === 0 && rect.height === 0)
+			throw new StepError(`It is not visible: ${describe(role, name)}.`);
+		const document = element.ownerDocument;
+		const hit = deepElementFromPoint(
+			document,
+			rect.left + rect.width / 2,
+			rect.top + rect.height / 2,
+		);
+		if (hit && !within(hit, element) && !within(element, hit)) {
+			const cover = this.#describe(hit);
+			throw new StepError(
+				`Another element covers it: ${describe(cover.role, cover.name)}.`,
+			);
+		}
+	}
+
+	#describe(element: Element): { role: string; name: string } {
+		const view = element.ownerDocument.defaultView;
+		const role =
+			roleOf(element, view ? view.getComputedStyle(element) : undefined) ||
+			element.localName;
+		return { role, name: nameOf(element, role) };
+	}
+
+	#click(element: Element, double: boolean): StepResult {
+		this.#clickable(element);
+		const view = element.ownerDocument.defaultView;
+		if (!view) throw new StepError(PAGE_CHANGED);
+		const init = pointerInit(element);
+		const pointer = (type: string) =>
+			element.dispatchEvent(
+				new view.PointerEvent(type, {
+					...init,
+					pointerId: 1,
+					pointerType: "mouse",
+					isPrimary: true,
+				}),
+			);
+		const mouse = (type: string, detail: number) =>
+			element.dispatchEvent(new view.MouseEvent(type, { ...init, detail }));
+		const once = (detail: number) => {
+			pointer("pointerdown");
+			mouse("mousedown", detail);
+			(element as HTMLElement).focus?.({ preventScroll: true });
+			pointer("pointerup");
+			mouse("mouseup", detail);
+			mouse("click", detail);
+		};
+		once(1);
+		if (double) {
+			once(2);
+			mouse("dblclick", 2);
+		}
+		return { notes: [] };
+	}
+
+	async #type(
+		resolved: { element: Element; role: string; name: string },
+		text: string,
+		clear: boolean,
+		submit: boolean,
+	): Promise<StepResult> {
+		let field = resolved.element;
+		if (!isTextField(field)) {
+			// An editor's wrapper: the editing host inside it.
+			const host = field.querySelector(
+				"[contenteditable]:not([contenteditable=false])",
+			);
+			if (host && isTextField(host)) field = host;
+			else
+				throw new StepError(
+					`It does not take text: ${describe(resolved.role, resolved.name)}. Use a textbox's ref.`,
+				);
+		}
+		if (
+			(field as HTMLInputElement).readOnly === true ||
+			(field as HTMLInputElement).disabled === true
+		)
+			throw new StepError(
+				`It does not take text now (read-only or disabled): ${describe(resolved.role, resolved.name)}.`,
+			);
+		const document = field.ownerDocument;
+		const html = field as HTMLElement;
+		html.focus({ preventScroll: true });
+		const notes: string[] = [];
+		const input = field.localName === "input" || field.localName === "textarea";
+		if (input) {
+			const control = field as HTMLInputElement;
+			if (clear) control.select();
+			else {
+				const end = control.value.length;
+				try {
+					control.setSelectionRange(end, end);
+				} catch {
+					// Not every input type has a selection (email, number).
+				}
+			}
+			const before = control.value;
+			const inserted =
+				text === ""
+					? clear && before !== ""
+						? exec(document, "delete")
+						: true
+					: exec(document, "insertText", false, text);
+			const wanted = clear ? text : before + text;
+			if (!inserted || control.value !== wanted) {
+				setValue(control, wanted);
+				const view = document.defaultView;
+				if (view)
+					control.dispatchEvent(
+						new view.InputEvent("input", {
+							bubbles: true,
+							composed: true,
+							inputType: "insertText",
+							data: text,
+						}),
+					);
+			}
+			const view = document.defaultView;
+			if (view)
+				control.dispatchEvent(new view.Event("change", { bubbles: true }));
+		} else {
+			const selection = document.getSelection();
+			if (selection) {
+				const range = document.createRange();
+				range.selectNodeContents(field);
+				if (!clear) range.collapse(false);
+				const changed = new Promise<void>((resolve) => {
+					const timer = setTimeout(resolve, SELECTION_WAIT_MS);
+					document.addEventListener(
+						"selectionchange",
+						() => {
+							clearTimeout(timer);
+							// Editors read the selection in their own handler of this event.
+							setTimeout(resolve, 0);
+						},
+						{ once: true },
+					);
+				});
+				selection.removeAllRanges();
+				selection.addRange(range);
+				await changed;
+			}
+			const inserted =
+				text === ""
+					? exec(document, "delete")
+					: exec(document, "insertText", false, text);
+			if (!inserted) notes.push("The editor did not take the text.");
+		}
+		if (submit) {
+			const form = (field as HTMLInputElement).form;
+			if (form) form.requestSubmit();
+			else notes.push("The field is in no form, so nothing was submitted.");
+		}
+		return { notes };
+	}
+
+	#select(select: HTMLSelectElement, chosen: HTMLOptionElement[]): StepResult {
+		if (select.disabled) throw new StepError("The list is disabled.");
+		for (const option of Array.from(select.options))
+			option.selected = chosen.includes(option);
+		const view = select.ownerDocument.defaultView;
+		if (view) {
+			select.dispatchEvent(
+				new view.Event("input", { bubbles: true, composed: true }),
+			);
+			select.dispatchEvent(new view.Event("change", { bubbles: true }));
+		}
+		return { notes: [] };
+	}
+
+	async #press(
+		key: Key,
+		element: Element | undefined,
+		href: string,
+	): Promise<StepResult> {
+		const document = this.#document;
+		if (element) (element as HTMLElement).focus?.({ preventScroll: true });
+		const target = element ?? deepActive(document) ?? document.body;
+		const view = target.ownerDocument.defaultView;
+		if (!view) throw new StepError(PAGE_CHANGED);
+		const init = {
+			key: key.key,
+			code: "",
+			bubbles: true,
+			composed: true,
+			cancelable: true,
+			shiftKey: key.shift,
+			ctrlKey: key.control,
+			altKey: key.alt,
+			metaKey: key.meta,
+			view,
+		};
+		const notCancelled = target.dispatchEvent(
+			new view.KeyboardEvent("keydown", init),
+		);
+		const printable = [...key.key].length === 1;
+		if (notCancelled && (printable || key.key === "Enter"))
+			target.dispatchEvent(new view.KeyboardEvent("keypress", init));
+		const notes: string[] = [];
+		if (notCancelled) {
+			const did = await this.#defaultAction(key, target, href);
+			if (!did)
+				notes.push(
+					"The browser did nothing else (only the key's events were sent).",
+				);
+		}
+		target.dispatchEvent(new view.KeyboardEvent("keyup", init));
+		return { notes };
+	}
+
+	/** What the browser does for a real key, done here: synthetic keys do nothing. */
+	async #defaultAction(
+		key: Key,
+		target: Element,
+		href: string,
+	): Promise<boolean> {
+		const document = target.ownerDocument;
+		const modified = key.control || key.alt || key.meta;
+		const field = isTextField(target)
+			? (target as HTMLInputElement)
+			: undefined;
+		const tag = target.localName;
+		if (key.key === "Enter") {
+			if (
+				field &&
+				(tag === "textarea" || (target as HTMLElement).isContentEditable) &&
+				!modified
+			)
+				return exec(
+					document,
+					tag === "textarea" ? "insertLineBreak" : "insertParagraph",
+				);
+			if (field) {
+				const form = field.form;
+				if (!form) return false;
+				form.requestSubmit();
+				return true;
+			}
+			if (
+				tag === "button" ||
+				tag === "a" ||
+				tag === "summary" ||
+				target.getAttribute("role") === "button" ||
+				target.getAttribute("role") === "link"
+			) {
+				this.#click(target, false);
+				return true;
+			}
+			return false;
+		}
+		if (key.key === " " && !field && !modified) {
+			const type = (target.getAttribute("type") ?? "").toLowerCase();
+			if (
+				tag === "button" ||
+				tag === "summary" ||
+				(tag === "input" &&
+					["checkbox", "radio", "button", "submit"].includes(type)) ||
+				["button", "checkbox", "radio", "switch"].includes(
+					target.getAttribute("role") ?? "",
+				)
+			) {
+				this.#click(target, false);
+				return true;
+			}
+		}
+		if (key.key === "Tab" && !modified) {
+			this.#moveFocus(target, key.shift);
+			return true;
+		}
+		if (field && !modified && (key.key === "Backspace" || key.key === "Delete"))
+			return exec(
+				document,
+				key.key === "Backspace" ? "delete" : "forwardDelete",
+			);
+		if (field && !modified && [...key.key].length === 1)
+			return exec(document, "insertText", false, key.key);
+		if (tag === "select" && !modified) {
+			const select = target as HTMLSelectElement;
+			const step = {
+				ArrowDown: 1,
+				ArrowUp: -1,
+				PageDown: 5,
+				PageUp: -5,
+				Home: -Infinity,
+				End: Infinity,
+			}[key.key];
+			if (step === undefined) return false;
+			const last = select.options.length - 1;
+			const next = Math.max(0, Math.min(last, select.selectedIndex + step));
+			if (next !== select.selectedIndex) {
+				select.selectedIndex = next;
+				const view = document.defaultView;
+				if (view) {
+					select.dispatchEvent(new view.Event("input", { bubbles: true }));
+					select.dispatchEvent(new view.Event("change", { bubbles: true }));
+				}
+			}
+			return true;
+		}
+		const scrolls: Record<string, [number, number]> = {
+			ArrowDown: [0, 40],
+			ArrowUp: [0, -40],
+			ArrowRight: [40, 0],
+			ArrowLeft: [-40, 0],
+			PageDown: [0, 0.9],
+			PageUp: [0, -0.9],
+			Home: [0, -Infinity],
+			End: [0, Infinity],
+			" ": [0, 0.9],
+		};
+		const move = scrolls[key.key];
+		if (move && !field && !modified) {
+			const scroller = scrollContainer(target);
+			const page =
+				Math.abs(move[1]) < 1 ? scroller.clientHeight * move[1] : move[1];
+			const y = Number.isFinite(page)
+				? page
+				: page > 0
+					? scroller.scrollHeight
+					: -scroller.scrollHeight;
+			scroller.scrollBy({ left: move[0], top: y, behavior: "instant" });
+			return true;
+		}
+		void href;
+		return false;
+	}
+
+	#moveFocus(from: Element, back: boolean): void {
+		const document = from.ownerDocument;
+		const focusable = Array.from(
+			document.querySelectorAll<HTMLElement>(
+				"a[href], area[href], button, input:not([type=hidden]), select, textarea, summary, iframe, [tabindex], [contenteditable]:not([contenteditable=false])",
+			),
+		).filter(
+			(element) =>
+				element.tabIndex >= 0 &&
+				!(element as HTMLButtonElement).disabled &&
+				element.getClientRects().length > 0,
+		);
+		if (focusable.length === 0) return;
+		const index = focusable.indexOf(from as HTMLElement);
+		const next =
+			index < 0
+				? back
+					? focusable.length - 1
+					: 0
+				: (index + (back ? -1 : 1) + focusable.length) % focusable.length;
+		focusable[next]?.focus();
+	}
+
+	#scroll(step: Extract<Step, { op: "scroll" }>): StepResult {
+		const element = step.ref ? this.#resolve(step.ref).element : undefined;
+		if (element && !step.direction) {
+			element.scrollIntoView({
+				block: "center",
+				inline: "center",
+				behavior: "instant",
+			});
+			const scroller = scrollContainer(element);
+			return { notes: [], scroll: position(scroller) };
+		}
+		const scroller = element
+			? scrollContainer(element)
+			: scrollingElement(this.#document);
+		const pages = Math.min(10, Math.max(0.1, step.pages ?? 1));
+		const direction = step.direction ?? "down";
+		const horizontal = direction === "left" || direction === "right";
+		const sign = direction === "up" || direction === "left" ? -1 : 1;
+		const amount =
+			(horizontal ? scroller.clientWidth : scroller.clientHeight) *
+			pages *
+			sign;
+		scroller.scrollBy({
+			left: horizontal ? amount : 0,
+			top: horizontal ? 0 : amount,
+			behavior: "instant",
+		});
+		return { notes: [], scroll: position(scroller, direction) };
+	}
+}
+
+function scrollingElement(document: Document): Element {
+	return document.scrollingElement ?? document.documentElement;
+}
+
+/** The nearest ancestor that scrolls, else the page. */
+function scrollContainer(element: Element): Element {
+	const view = element.ownerDocument.defaultView;
+	for (let node = element.parentElement; node; node = node.parentElement) {
+		if (!view) break;
+		const style = view.getComputedStyle(node);
+		const scrolls = (overflow: string) =>
+			overflow === "auto" || overflow === "scroll";
+		if (
+			(scrolls(style.overflowY) && node.scrollHeight > node.clientHeight) ||
+			(scrolls(style.overflowX) && node.scrollWidth > node.clientWidth)
+		)
+			return node;
+	}
+	return scrollingElement(element.ownerDocument);
+}
+
+function position(
+	scroller: Element,
+	direction: "up" | "down" | "left" | "right" = "down",
+): { x: number; y: number; atEnd: boolean } {
+	const x = Math.round(scroller.scrollLeft);
+	const y = Math.round(scroller.scrollTop);
+	const atEnd =
+		direction === "down"
+			? y + scroller.clientHeight >= scroller.scrollHeight - 1
+			: direction === "up"
+				? y <= 0
+				: direction === "right"
+					? x + scroller.clientWidth >= scroller.scrollWidth - 1
+					: x <= 0;
+	return { x, y, atEnd };
+}

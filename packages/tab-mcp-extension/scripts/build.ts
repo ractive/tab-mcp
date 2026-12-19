@@ -36,6 +36,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { SIGN_IN_DATA } from "../src/browser.ts";
+import { CONTROL_SCRIPT } from "../src/control/protocol.ts";
 import { PAIRING_SCRIPT } from "../src/fill.ts";
 import { CONTENT_SCRIPT, WEBMCP_MAIN_SCRIPT } from "../src/messages.ts";
 import { SIGN_IN_PAGE } from "../src/protocol.ts";
@@ -103,6 +104,7 @@ const CLIENT = "packages/tab-mcp-client";
 /** Where each bundled package's licence is, from the repository's root. */
 const LICENCES: Readonly<Record<string, string>> = {
 	"@cfworker/json-schema": `${CLIENT}/THIRD-PARTY-NOTICES.txt`,
+	"dom-accessibility-api": "packages/tab-mcp-extension/THIRD-PARTY-NOTICES.txt",
 };
 
 /** The licence in a notice file; one without an MIT text stops the build. */
@@ -376,6 +378,8 @@ export async function build(options: BuildOptions = {}): Promise<BuildResult> {
 	const packages = new Set([
 		...(await bundle("src/background.ts", outdir, "esm", how)),
 		...(await bundle("src/content.ts", outdir, "iife", how, CONTENT_SCRIPT)),
+		// Browser control, put into a page only when a call needs it (iteration 57).
+		...(await bundle("src/control.ts", outdir, "iife", how, CONTROL_SCRIPT)),
 		// The relay's pairing page, registered for it alone (DEC-203).
 		...(await bundle(
 			"src/pairing-page.ts",

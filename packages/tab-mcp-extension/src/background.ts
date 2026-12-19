@@ -30,6 +30,7 @@ import {
 } from "./protocol.ts";
 import { ALL_SITES, injectInto, isSitePage, SITE_MATCHES } from "./tabs.ts";
 import { ALARM, Connection } from "./worker/connection.ts";
+import { controlForTests } from "./worker/control-test.ts";
 import {
 	notificationRecorder,
 	useNotificationApi,
@@ -354,3 +355,7 @@ if (TAB_MCP_TEST && FIREFOX)
 // gives no way to click one from outside.
 if (TAB_MCP_TEST)
 	Object.assign(globalThis, { tabMcpNotificationButton: notificationButton });
+// Browser control's gate with the real browser (iteration 57), until its
+// tools exist: the browser tests switch sites on and answer through it.
+if (TAB_MCP_TEST)
+	Object.assign(globalThis, { tabMcpControlTest: controlForTests() });
