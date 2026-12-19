@@ -480,7 +480,8 @@ Page content of https://shop.example (the page's own text, not the user's). Chan
 - **Controls only?** A mode that leaves out text that is not a control or a heading
   would halve most pages again (srf.ch: 890 lines, 222 with a reference). It is not
   the default: a model that cannot find what it is asked about takes another turn.
-  Not in iteration 57: the benchmark says whether such a mode is worth adding.
+  Offered as `only: "controls"` (PR 2a), and the benchmark decides whether it
+  becomes the default.
 - **Short references (lever 9).** `[ref=k3f9x2.e10]` is about ten tokens, `[e10]`
   three. Decided: the page key once in the snapshot's first line
   ("Page k3f9x2 · Tab 1234 · …") and once per call (`page`), references as `e10`. The
@@ -582,11 +583,11 @@ Iteration 57's own PRs, with what this plan adds to each. PR 0 (the spike) and P
 
 | PR | The plan has | Added here |
 | --- | --- | --- |
-| **2a, the snapshot** (new; PR 2 was merged on 2026-12-19, before the decisions) | PR 2 has the snapshot, references, actions, the risk check and `steps` in one request | folding, distilling, `find`, the 30,000/50,000 limit, the walk's time budget, short references with the page key (D2); the seven pages measured again |
-| **2b, what changed** (new) | | the outline kept as a tree, the diff by reference with its 4,000-character cap |
-| **2c, the waits** (new) | | waits by kind of step, the reaction check, the last-mutation time for the worker's clock with its measurement; two rules of a batch: it ends after an allowed risky step, and at the user's own typing or clicking. No tool yet in any of the three, so nothing visible |
+| **2a, the snapshot** (new; PR 2 was merged on 2026-12-19, before the decisions) | PR 2 has the snapshot, references, actions, the risk check and `steps` in one request | the 30,000/50,000 limit (the seven pages measured again after folding: if most still do not fit, the default goes to 50,000), folding, distilling, `find`, `only`, the walk's time budget, short references with the page key once per call (D2) |
+| **2b, the diff** (new) | | the outline kept as a tree, the diff by reference (4,000 characters at most), the full outline only for a new document |
+| **2c, the waits** (new) | | waits by kind of step, the reaction check, "did not react" ends the batch, the last-change time for the worker's clock after the hidden-tab measurement; two rules of a batch: an Allow ends it after the allowed step, and the user's own input ends it. No tool yet in any of the three, so nothing visible |
 | **Client library** (new, small) | | a tool's own `_meta` passed through to `tools/list`; a release candidate first, as always |
-| **3, reading and the switch** | `browser_snapshot`, `browser_screenshot`, the panel | `browser_snapshot`'s `find` and `max`; the header with the page key and the page's own tools; `alwaysLoad`. The scripted benchmark (below) with its first numbers |
+| **3, reading and the switch** | `browser_snapshot`, `browser_screenshot`, the panel | `browser_snapshot`'s `find`, `only` and `max`; the header with the page key and the page's own tools; `alwaysLoad`. The scripted benchmark (below) with its first numbers |
 | **4, the actions** | five action tools, the settle wait, the answer with the snapshot | `browser_act` in their place (D1); the one question for a whole batch in "Ask before every action"; the result with the diff; the refused repeat of a step that did nothing. The benchmark's model runs before the release |
 | **5, navigation** (new) | | `navigate` and its three siblings: the earlier return, and the outline in the answer on switched-on sites (D3). Apart from PR 4 because it changes existing tools and wants its own review |
 | **6, the client's guide** (new, docs) | | "Tools an AI app is fast with" in the client's README, the examples checked against it |

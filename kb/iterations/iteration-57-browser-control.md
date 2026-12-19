@@ -350,10 +350,13 @@ pointer events). The extension does the same in its content script, with no
 
 Reads the page in the tab as an outline with references.
 
-Input: `{ tab?: string, ref?: string, find?: string, max?: number }`. `ref` limits the
-outline to that element. `find` is a word or phrase: the answer is the lines that
-have it, with their parents, at most 50 matches, matched in the content script.
-`max` raises the limit (below).
+Input: `{ tab?: string, ref?: string, find?: string, only?: "controls", max?: number
+}`. `ref` limits the outline to that element. `find` is a word or phrase: the answer
+is the lines that have it, with their parents, at most 50 matches, matched in the
+content script. `only: "controls"` leaves out text that is neither a control nor a
+heading, for an AI app that wants to act and not to read; it is not the default,
+because an AI app that cannot find what it was asked about takes another turn. `max`
+raises the limit (below).
 
 Output: one text block:
 
@@ -1174,32 +1177,34 @@ Nothing visible; releasable as is.
 PR 2 was merged before these decisions; three small PRs follow it, before PR 3 shows
 any of it to an AI app. Nothing visible in any of them.
 
-**PR 2a: the snapshot**
+**PR 2a: the outline**
 
 - [ ] The outline (decision 6): 30,000 characters by default and 50,000 at most,
       long lists folded, repeated names and single-child containers left out, `find`,
-      the walk's time limit.
+      `only`, the walk's time limit.
 - [ ] Short references: `e10`, with the page key (six characters since PR 2) in the
       first line and once per request, in place of `k3f9x2.e10` in every reference.
 - [ ] Measured again on PR 0's seven pages: characters before and after. Five of the
       seven are over 30,000 with PR 2's engine; if most still are after folding, the
       default goes to 50,000 (a cut page costs the AI app a turn), said before PR 3.
 
-**PR 2b: what changed**
+**PR 2b: the diff**
 
-- [ ] The outline kept as a tree, and the changes between two of them (added,
-      removed, changed, under their parents, at most 4,000 characters).
+- [ ] The outline kept as a tree, and the changes between two of them by reference
+      (added, removed, changed, under their parents, at most 4,000 characters); the
+      full outline only for a new document.
 
 **PR 2c: the waits and two rules of a batch**
 
-- [ ] The waits by kind of step, in place of one wait after every step; a step
-      without a reaction ends the run.
+- [ ] The waits by kind of step, in place of one wait after every step; the check
+      for a reaction, and "the page did not react" ends the batch.
 - [ ] The two rules (decisions 5 and 10): after an Allow the run ends with that step
       (today the rest runs in the same document); the user's own typing or clicking
       ends it. The one question for a whole batch in "Ask before every action" comes
       with `browser_act` in PR 4.
 - [ ] Measured in both browsers: whether the worker can time the wait in a hidden tab
-      through messages (hidden for seconds and for more than 5 minutes).
+      through messages (hidden for seconds and for more than 5 minutes); after that,
+      the time of the last DOM change for the worker's clock.
 
 ### PR 3: extension, reading (snapshot and picture) and the switch
 
@@ -1207,7 +1212,7 @@ Releasable as "read-only browser control".
 
 - [ ] The panel section, Settings list, the host access per site, `permissions.onRemoved`,
       the policy key; panel gallery and contrast.
-- [ ] `browser_snapshot` (with `find` and `max`), `browser_screenshot`, announced while
+- [ ] `browser_snapshot` (with `find`, `only` and `max`), `browser_screenshot`, announced while
       a site is on; the outline's first lines with the page key and the page's own
       tools.
 - [ ] `anthropic/alwaysLoad` on `browser_snapshot` (decision 8), once the client
