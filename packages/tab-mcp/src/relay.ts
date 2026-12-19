@@ -1718,7 +1718,7 @@ function startRelay(
 			return groupNotOpen(g);
 		}
 		remember(groupGrantApps, g.auth.grantId, g.app);
-		const call = toolCall(g.body.value);
+		const call = toolCall(g.body.value, g.app);
 		g.idle(false);
 		if (call?.name === "list_tabs") {
 			const answer = await groupListTabs(g, sign);
@@ -2010,6 +2010,7 @@ function startRelay(
 						label: labels.get(target.member) ?? "Browser",
 					},
 			LIST_TABS_BUDGET,
+			g.app,
 		);
 		const answering = answers.filter((a) => a.result !== undefined);
 		const text =
