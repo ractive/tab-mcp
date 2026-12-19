@@ -38,6 +38,7 @@
  * pin.
  */
 
+import { SIGN_IN_DECLINED } from "../browser.ts";
 import type { GrantView } from "../protocol.ts";
 import type { Kv } from "./kv.ts";
 import type { TargetSetting, TargetStore } from "./targets.ts";
@@ -1595,6 +1596,17 @@ export class SignIn {
 			this.#trustProblem = undefined;
 			this.#host.changed();
 		}
+	}
+
+	/**
+	 * "Sign in with …" in Firefox, and the user did not allow the data a
+	 * sign-in sends: nothing starts, the panel says why. A sign-in under way
+	 * (one allowed by an earlier click) goes on.
+	 */
+	declined(): void {
+		if (this.#pending !== undefined) return;
+		this.#problem = SIGN_IN_DECLINED;
+		this.#host.changed();
 	}
 
 	/** The panel's OK under a notice. */

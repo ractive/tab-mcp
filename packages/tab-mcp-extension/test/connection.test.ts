@@ -13,6 +13,7 @@ import {
 	type ToolExecuteCallbackOptions,
 } from "@ractive-ch/tab-mcp-client";
 import type { PagePort } from "@ractive-ch/tab-mcp-client/extension";
+import { SIGN_IN_DECLINED } from "../src/browser.ts";
 import type { ExtensionState, PageTool, PageTools } from "../src/messages.ts";
 import type { PanelState } from "../src/protocol.ts";
 import { APP_ID } from "../src/protocol.ts";
@@ -1372,6 +1373,46 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		});
 		// The name goes nowhere but the panel: not to the relay, not to pages.
 		expect(JSON.stringify(socket.sent)).not.toContain("ada@example.ch");
+		await stop();
+	});
+
+	test("Firefox, the sign-in's data not allowed (sign-in-declined): nothing starts, the panel says why; the next sign-in clears it; one under way goes on", async () => {
+		const { panel, receive, socket, stop } = await signedIn({
+			providers: PROVIDERS,
+		});
+		receive({ type: "sign-in-declined" });
+		await until(
+			() => panel.state()?.signIn?.problem === SIGN_IN_DECLINED,
+			"why",
+		);
+		expect(socket.of("signin.start")).toEqual([]);
+		expect(panel.state()?.signIn?.pending).toBeUndefined();
+		receive({ type: "sign-in", provider: "google" });
+		await until(() => socket.of("signin.start").length === 1, "the start");
+		expect(panel.state()?.signIn?.problem).toBeUndefined();
+		// A second click declined while the first one's sign-in is under way.
+		receive({ type: "sign-in-declined" });
+		await Bun.sleep(10);
+		expect(panel.state()?.signIn).toMatchObject({ pending: "Google" });
+		expect(panel.state()?.signIn?.problem).toBeUndefined();
+		await stop();
+	});
+
+	test("Firefox, signed in, a sign-in again (a sign-in of before) declined: still signed in, the same sentence, no start", async () => {
+		const { panel, receive, socket, stop } = await signedIn(
+			{ providers: PROVIDERS, member: SELF, legacy: true },
+			{ stored: { signInAccount: ACCOUNT } },
+		);
+		socket.deliver(group());
+		await until(() => panel.state()?.signIn?.members !== undefined, "group");
+		receive({ type: "sign-in-declined" });
+		await until(
+			() => panel.state()?.signIn?.problem === SIGN_IN_DECLINED,
+			"why",
+		);
+		expect(panel.state()?.signIn?.account?.displayName).toBe("ada@example.com");
+		expect(socket.of("signin.start")).toEqual([]);
+		expect(socket.of("signin.out")).toEqual([]);
 		await stop();
 	});
 

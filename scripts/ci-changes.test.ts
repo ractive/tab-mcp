@@ -1,6 +1,7 @@
 /**
- * scripts/ci-changes.sh, CI's check whether a pull request changes only kb/,
- * on a scratch repository: a merge commit per case, as GitHub makes one.
+ * scripts/ci-changes.sh, CI's check whether a pull request changes only kb/
+ * (nothing runs) or only kb/ and Markdown files (no browser job), on a
+ * scratch repository: a merge commit per case, as GitHub makes one.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -41,51 +42,80 @@ async function pullRequest(name: string, change: () => Promise<unknown>) {
 	await git("merge", "-q", "--no-ff", "-m", `merge ${name}`, name);
 }
 
-async function code(event: string): Promise<string> {
+/** The script's outputs, as `code=… browser=…`. */
+async function outputs(event: string): Promise<string> {
 	const out = join(dir, "output");
 	rmSync(out, { force: true });
 	await $`bash ${SCRIPT}`
 		.cwd(repo)
 		.env({ ...process.env, EVENT: event, GITHUB_OUTPUT: out })
 		.quiet();
-	return (await Bun.file(out).text()).trim();
+	return (await Bun.file(out).text()).trim().split("\n").join(" ");
 }
+
+const ALL = "code=true browser=true";
+const NOTHING = "code=false browser=false";
+const NO_BROWSER = "code=true browser=false";
 
 test("a pull request that changes only kb/ skips; as a push it runs", async () => {
 	await pullRequest("kb-only", () => Bun.write(join(repo, "kb/a.md"), "a2\n"));
-	expect(await code("pull_request")).toBe("code=false");
-	expect(await code("push")).toBe("code=true");
+	expect(await outputs("pull_request")).toBe(NOTHING);
+	expect(await outputs("push")).toBe(ALL);
 });
 
-test("kb/ and anything else runs", async () => {
+test("kb/ and Markdown files: the fast job runs, the browser jobs skip; as a push everything runs", async () => {
 	await pullRequest("kb-and-docs", async () => {
 		await Bun.write(join(repo, "kb/a.md"), "a3\n");
 		await Bun.write(join(repo, "docs/b.md"), "b2\n");
 	});
-	expect(await code("pull_request")).toBe("code=true");
+	expect(await outputs("pull_request")).toBe(NO_BROWSER);
+	expect(await outputs("push")).toBe(ALL);
+	await pullRequest("docs-only", () =>
+		Bun.write(join(repo, "docs/b.md"), "b3\n"),
+	);
+	expect(await outputs("pull_request")).toBe(NO_BROWSER);
 });
 
-test("a file moved into kb/ runs: its old path counts as deleted", async () => {
+test("Markdown and anything else runs everything", async () => {
+	await pullRequest("docs-and-code", async () => {
+		await Bun.write(join(repo, "docs/b.md"), "b4\n");
+		await Bun.write(join(repo, "src/c.ts"), "c2\n");
+	});
+	expect(await outputs("pull_request")).toBe(ALL);
+	// A name that only contains .md, and a Markdown-like other extension,
+	// each alone.
+	await pullRequest("md-in-name", () =>
+		Bun.write(join(repo, "src/x.md.ts"), "x\n"),
+	);
+	expect(await outputs("pull_request")).toBe(ALL);
+	await pullRequest("mdx", () => Bun.write(join(repo, "docs/y.mdx"), "y\n"));
+	expect(await outputs("pull_request")).toBe(ALL);
+});
+
+test("a file moved into kb/ or renamed to .md runs: its old path counts as deleted", async () => {
 	await pullRequest("move-into-kb", () => git("mv", "docs/b.md", "kb/b.md"));
-	expect(await code("pull_request")).toBe("code=true");
+	// docs/b.md is Markdown: the fast job runs, no browser job.
+	expect(await outputs("pull_request")).toBe(NO_BROWSER);
+	await pullRequest("code-to-md", () => git("mv", "src/c.ts", "src/c.md"));
+	expect(await outputs("pull_request")).toBe(ALL);
 });
 
 test("a deletion outside kb/ runs, a deletion in kb/ alone skips", async () => {
 	await pullRequest("delete-code", () => git("rm", "-q", "src/c.ts"));
-	expect(await code("pull_request")).toBe("code=true");
+	expect(await outputs("pull_request")).toBe(ALL);
 	await pullRequest("delete-kb", () => git("rm", "-q", "kb/a.md"));
-	expect(await code("pull_request")).toBe("code=false");
+	expect(await outputs("pull_request")).toBe(NOTHING);
 });
 
 test("a type change outside kb/ (a file made a link) runs", async () => {
 	await pullRequest("type-change", async () => {
-		rmSync(join(repo, "docs/b.md"));
-		await $`ln -s ../kb/a.md docs/b.md`.cwd(repo).quiet();
+		rmSync(join(repo, "src/c.ts"));
+		await $`ln -s ../kb/a.md src/c.ts`.cwd(repo).quiet();
 	});
-	expect(await code("pull_request")).toBe("code=true");
+	expect(await outputs("pull_request")).toBe(ALL);
 });
 
 test("no merge commit runs", async () => {
 	await git("checkout", "-q", "--detach", "main");
-	expect(await code("pull_request")).toBe("code=true");
+	expect(await outputs("pull_request")).toBe(ALL);
 });

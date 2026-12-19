@@ -35,6 +35,7 @@
 import { readdir, rm } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { SIGN_IN_DATA } from "../src/browser.ts";
 import { PAIRING_SCRIPT } from "../src/fill.ts";
 import { CONTENT_SCRIPT, WEBMCP_MAIN_SCRIPT } from "../src/messages.ts";
 import { SIGN_IN_PAGE } from "../src/protocol.ts";
@@ -232,8 +233,11 @@ export function createFirefoxManifest(
 				strict_min_version: "140.0",
 				// Required for new add-ons on addons.mozilla.org since 2025-11:
 				// the page's tools, their inputs and results go to the AI app.
+				// Optional: what a sign-in at the relay sends, asked for when
+				// the user starts one (`SIGN_IN_DATA`).
 				data_collection_permissions: {
 					required: ["websiteContent", "websiteActivity"],
+					optional: [...SIGN_IN_DATA],
 				},
 			},
 		},

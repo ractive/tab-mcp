@@ -1,14 +1,20 @@
 name: CI
 
-# Two test jobs in parallel: fast (Biome, type check, the tests without a
-# browser, conformance: `bun run verify`) and browser (the *.browser.test.ts
-# files but the full run's: `bun run test:browser --no-full`; all of them run
-# in browser-full.yml, not required). The job verify, the required check of main,
-# waits for both and passes only when both passed, so a red browser job blocks
-# a merge as before the split (DEC-218). No path filter: a required check that
-# never reports leaves a pull request unmergeable. A pull request that changes
-# only kb/ (which no build and no test reads) passes both test jobs at once
-# instead (scripts/ci-changes.sh), so verify passes too.
+# Test jobs in parallel: fast (Biome, type check, the tests without a
+# browser, conformance: `bun run verify`) and browser, the *.browser.test.ts
+# files but the full run's (`bun run test:browser --no-full`) in three legs of
+# a matrix, each on its own runner with only the browser it needs (iteration
+# 56): the extension's Chrome file, the other Chrome files, the Firefox files.
+# The legs' files together are every file `--no-full` runs, each once
+# (scripts/test-browser.test.ts checks it); all of them run in
+# browser-full.yml, not required. The job verify, the required check of main,
+# waits for all of them and passes only when every one passed, so a red leg
+# blocks a merge as before the split (DEC-218). No path filter: a required
+# check that never reports leaves a pull request unmergeable. A pull request
+# that changes only kb/ (which no build and no test reads) passes the test
+# jobs at once instead (scripts/ci-changes.sh), so verify passes too; one that
+# changes only kb/ and Markdown files runs the fast job (unit tests read the
+# docs) and passes the browser jobs at once (no browser test reads a .md).
 
 on:
   push:
@@ -60,45 +66,67 @@ jobs:
         run: bun run verify
 
   browser:
+    name: browser (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      # Every leg runs to its end: a red one does not cancel the others.
+      fail-fast: false
+      # Balanced by the files' times on CI (iteration 56): the extension's
+      # Chrome file alone about 70 s, the other Chrome files about 55 s, the
+      # Firefox files about 40 s. A new Chrome file goes to the second leg,
+      # a new Firefox file to the third; nothing needs naming here.
+      matrix:
+        include:
+          - name: chrome-extension
+            args: --no-firefox --no-full extension.browser
+            chrome: true
+          - name: chrome
+            args: --no-firefox --no-full --skip=extension.browser
+            chrome: true
+          - name: firefox
+            args: --no-chrome --no-full
+            firefox: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Changes outside kb/
+      - name: Changes outside kb/ and Markdown files
         id: changes
         env:
           EVENT: ${{ github.event_name }}
         run: bash scripts/ci-changes.sh
-      - if: steps.changes.outputs.code == 'true'
+      - if: steps.changes.outputs.browser == 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      # The pinned test browsers (test/browsers.ts): Chrome for Testing from
-      # setup-chrome, the test Firefox from Puppeteer's cache, as locally
-      # (not the runner image's own). test:browser prints both with their version.
-      - if: steps.changes.outputs.code == 'true'
+      # The pinned test browsers (test/browsers.ts), each leg only its own:
+      # Chrome for Testing from setup-chrome, the test Firefox from
+      # Puppeteer's cache, as locally (not the runner image's own).
+      # test:browser prints the ones it uses with their version.
+      - if: steps.changes.outputs.browser == 'true' && matrix.firefox
         name: The pinned test Firefox
         run: bunx @puppeteer/browsers@3.3.1 install firefox@stable_160.0.1 --path ~/.cache/puppeteer
-      - if: steps.changes.outputs.code == 'true'
+      - if: steps.changes.outputs.browser == 'true' && matrix.chrome
         uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
         id: chrome
         with:
           chrome-version: ${{ env.CHROME_VERSION }}
-      - if: steps.changes.outputs.code == 'true'
+      - if: steps.changes.outputs.browser == 'true'
         run: bun install --frozen-lockfile
-      # Every browser file but the full run's (*-full.browser.test.ts: the
+      # The leg's files, never the full run's (*-full.browser.test.ts: the
       # rest of Firefox), which browser-full.yml runs.
-      - if: steps.changes.outputs.code == 'true'
-        run: bun run test:browser --no-full
+      - if: steps.changes.outputs.browser == 'true'
+        run: bun run test:browser ${{ matrix.args }}
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
 
   # The required check. It runs even when a test job failed or was cancelled
-  # (always()), and fails unless both report success; a kb-only pull request's
-  # test jobs report success (their steps are skipped, not the jobs).
+  # (always()), and fails unless both report success: needs.browser.result is
+  # success only when every leg of the matrix succeeded. A test job that
+  # scripts/ci-changes.sh lets off (kb/ only; kb/ and Markdown only for the
+  # browser jobs) reports success: its steps are skipped, not the job.
   verify:
     needs: [fast, browser]
     if: always()
@@ -110,6 +138,6 @@ jobs:
           FAST: ${{ needs.fast.result }}
           BROWSER: ${{ needs.browser.result }}
         run: |
-          echo "fast: $FAST, browser: $BROWSER"
+          echo "fast: $FAST, browser (every leg): $BROWSER"
           test "$FAST" = success
           test "$BROWSER" = success
