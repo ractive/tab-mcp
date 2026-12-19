@@ -48,8 +48,8 @@ T→R is tab to relay, R→T is relay to tab.
 
 | Type | Dir | Fields | Meaning |
 |---|---|---|---|
-| `hello` | T→R | `library: {name, version}`, `app: {id, name?}`, `secret`, `revokeAll?`, `capabilities?` | First message after the open. `app.id` names the app whose address the page serves, `https://<relay>/s/<app.id>/mcp` (see [the app id](#session)): 1 to 32 characters of `a-z`, `0-9` and `-`, not starting or ending with `-`. A `hello` without it (libraries before 0.17 send none) gets `bad_message` and close 1008. If the relay's configuration does not let the page's origin serve that app ([`sites[].apps`](configuration.md#sites)), the relay answers `error` `app_not_allowed` and closes with 1008; no session opens, and no open session is replaced. The relay ignores a `page` field, which libraries before 0.17 sent. `app.name` (for example `saturnus`) must be 1-64 characters without control characters, else `bad_message` and close 1008. It is the page's own claim, a name for people; the relay uses it in its ["the page is not open"](#when-the-page-is-not-open) answers unless the relay configures a name for the site. The relay removes bidi, zero-width and other invisible characters from it, and ignores a name that is empty then or names a domain other than the page origin's host (`session` then has no `appName`). Any dotted word that ends in two or more letters counts as a domain, as in AI apps' names (DEC-092): "Node.js tools" on `https://example.com` is ignored; a page that wants such a name configures it as the site's `name`. `revokeAll: true` takes the page's address id back after a takeover (DEC-095): the relay claims the address id for this session and revokes every grant of it before it lists the grants for `session`, whatever session claims it next, and `session` then lists none, which confirms it. A store error ends the session with 1008 instead. Anything but a boolean is `bad_message`. Only a holder of the secret can send it, and it could send `grants.revokeAll` anyway. Relays 0.4 and older ignore the field and list the grants: the library then closes the connection and `disconnectAll()` rejects (DEC-136). `capabilities` lists what the tab understands beyond the messages of this document's other sections: at most 16 names of 1 to 32 characters of `a-z`, `0-9`, `.` and `-`, starting with a letter or digit; anything else is `bad_message` and close 1008. The relay ignores names it does not know. The one name so far is `signin.v1` ([Browser sign-in](#browser-sign-in)). A tab that sends no list, or a list without a name, gets none of the messages that name brings, and the relay answers it as a relay without them would. A name stands for one form of its messages; an incompatible change gets a new name (`signin.v2`), and a tab may offer both during a transition. |
-| `session` | R→T | `sessionId`, `address`, `origin`, `appName?`, `pairing`, `expiresAt`, `limits`, `grants`, `signIn?` | The session exists. `address` is the MCP URL the user gives to the AI app: the app's, `https://<relay>/s/<app.id>/mcp`, the same for every page of the app. `pairing` is `code` or `oidc` (identity binding). `signIn` only for a tab that named `signin.v1` and whose app may sign in ([Browser sign-in](#browser-sign-in)). |
+| `hello` | T→R | `library: {name, version}`, `app: {id, name?}`, `secret`, `revokeAll?`, `capabilities?` | First message after the open. `app.id` names the app whose address the page serves, `https://<relay>/s/<app.id>/mcp` (see [the app id](#session)): 1 to 32 characters of `a-z`, `0-9` and `-`, not starting or ending with `-`. A `hello` without it (libraries before 0.17 send none) gets `bad_message` and close 1008. If the relay's configuration does not let the page's origin serve that app ([`sites[].apps`](configuration.md#sites)), the relay answers `error` `app_not_allowed` and closes with 1008; no session opens, and no open session is replaced. The relay ignores a `page` field, which libraries before 0.17 sent. `app.name` (for example `saturnus`) must be 1-64 characters without control characters, else `bad_message` and close 1008. It is the page's own claim, a name for people; the relay uses it in its ["the page is not open"](#when-the-page-is-not-open) answers unless the relay configures a name for the site. The relay removes bidi, zero-width and other invisible characters from it, and ignores a name that is empty then or names a domain other than the page origin's host (`session` then has no `appName`). Any dotted word that ends in two or more letters counts as a domain, as in AI apps' names (DEC-092): "Node.js tools" on `https://example.com` is ignored; a page that wants such a name configures it as the site's `name`. `revokeAll: true` takes the page's address id back after a takeover (DEC-095): the relay claims the address id for this session and revokes every grant of it before it lists the grants for `session`, whatever session claims it next, and `session` then lists none, which confirms it. A store error ends the session with 1008 instead. Anything but a boolean is `bad_message`. Only a holder of the secret can send it, and it could send `grants.revokeAll` anyway. Relays 0.4 and older ignore the field and list the grants: the library then closes the connection and `disconnectAll()` rejects (DEC-136). `capabilities` lists what the tab understands beyond the messages of this document's other sections: at most 16 names of 1 to 32 characters of `a-z`, `0-9`, `.` and `-`, starting with a letter or digit; anything else is `bad_message` and close 1008. The relay ignores names it does not know. The names so far are `signin.v1` and `signin.v2` ([Browser sign-in](#browser-sign-in)): either one brings sign-in, and `signin.v2` adds its own messages and fields. A tab that sends no list, or a list without a name, gets none of the messages that name brings, and the relay answers it as a relay without them would. A name stands for one form of its messages; a change gets a new name (as `signin.v2` did), and a tab may offer both during a transition. |
+| `session` | R→T | `sessionId`, `address`, `origin`, `appName?`, `pairing`, `expiresAt`, `limits`, `grants`, `signIn?` | The session exists. `address` is the MCP URL the user gives to the AI app: the app's, `https://<relay>/s/<app.id>/mcp`, the same for every page of the app. `pairing` is `code` or `oidc` (identity binding). `signIn` only for a tab that named `signin.v1` or `signin.v2` and whose app may sign in ([Browser sign-in](#browser-sign-in)). |
 | `ping` | R→T | `t` | Heartbeat, every `limits.heartbeatMs`. |
 | `pong` | T→R | `t` | Answer to `ping` with the same `t`. |
 | `bye` | both | `reason` | Orderly end; the sender closes the socket after it. Reasons from the relay: `replaced`, `expired`, `idle`, `shutdown`. |
@@ -162,30 +162,37 @@ the grants of the previous one and ends their requests in flight.
 ### Browser sign-in
 
 From relay 0.14 on (DEC-231): a browser extension can sign in at the relay with an
-account at Google, Microsoft or GitHub. Every browser signed in with the same account is
-a member of that account's *group*. This section is the relay's side: it binds the
-session's address id to the account and keeps the group's members informed. An AI app
-connected to the whole group, and where its calls go, is the next section,
-[Group grants](#group-grants).
+account at Google, Microsoft or GitHub. From the next relay on (DEC-239), every browser
+signed in with the same **verified e-mail address**, with any of the three, is a member
+of that address's *group* (before, a group was one provider's account). This section is
+the relay's side: it binds the session's address id to the address's group and keeps the
+group's members informed. An AI app connected to the whole group, and where its calls
+go, is the next section, [Group grants](#group-grants).
 
-Only a session whose `hello` named `signin.v1` in `capabilities`, and whose app the
-relay lets sign in (`TAB_MCP_SIGN_IN_APPS`, [configuration](configuration.md#browser-sign-in)),
-gets any message of this section and the next, and only for it are `signin.*`,
-`member.*`, `group.*` and `focus` messages. For every other session they are unknown types (`unknown_type` when they carry
-an `id`, else ignored), and its `session` has no `signIn`: it is answered byte for byte
-as by a relay without sign-in.
+Only a session whose `hello` named `signin.v1` or `signin.v2` in `capabilities`, and
+whose app the relay lets sign in (`TAB_MCP_SIGN_IN_APPS`,
+[configuration](configuration.md#browser-sign-in)), gets any message of this section and
+the next, and only for it are `signin.*`, `member.*`, `group.*` and `focus` messages.
+For every other session they are unknown types (`unknown_type` when they carry an `id`,
+else ignored), and its `session` has no `signIn`: it is answered byte for byte as by a
+relay without sign-in. `signin.v2` (DEC-239) adds `signin.choose` and `signin.pick`,
+`group.members[].provider`, `signin.ended` `rekeyed` and `legacy` in `session.signIn`
+and `group`; a session that names only `signin.v1` gets none of them (`signin.pick` is an unknown type for it) and signs in with
+the provider's primary address.
 
 | Type | Dir | Fields | Meaning |
 |---|---|---|---|
-| `session` | R→T | `signIn: {providers, member?, unknown?}` | `providers`: the providers this relay offers, in the order to show them, each `{id, name}` (`google` "Google", `microsoft` "Microsoft", `github` "GitHub"). `member`: this browser's member id while it is signed in; a `group` message follows the `session`. Without `member` the browser is not signed in, and the extension forgets a sign-in it kept (another browser removed it while it was offline, or it expired). `unknown: true` instead: the relay could not read its sign-in (a store failure, logged as `store.error`); it counts as signed out until it connects again, and the extension keeps its sign-in. A `hello` with `revokeAll` ("Disconnect all apps", after which the page uses a new secret) also ends the address's sign-in: its binding is deleted, and its group no longer lists it (relays 0.14 on). |
+| `session` | R→T | `signIn: {providers, member?, unknown?, legacy?}` | `providers`: the providers this relay offers, in the order to show them, each `{id, name}` (`google` "Google", `microsoft` "Microsoft", `github` "GitHub"). `member`: this browser's member id while it is signed in; a `group` message follows the `session`. `legacy: true` (`signin.v2` only, DEC-239): with `member`, the browser signed in before groups were e-mail addresses, and its group is its account's of before (see "Sign-ins of before" below); it stays signed in. Without `member` the browser is not signed in, and the extension forgets a sign-in it kept (another browser removed it while it was offline, or it expired). `unknown: true` instead: the relay could not read its sign-in (a store failure, logged as `store.error`); it counts as signed out until it connects again, and the extension keeps its sign-in. A `hello` with `revokeAll` ("Disconnect all apps", after which the page uses a new secret) also ends the address's sign-in: its binding is deleted, and its group no longer lists it (relays 0.14 on). |
 | `signin.start` | T→R | `provider`, `redirectUrl`, `label?` | Start a sign-in. `redirectUrl` is the extension's own sign-in page, exactly `<the session's origin>/signin.html`: `chrome-extension://<extension id>/signin.html` (Chrome, Edge) or `moz-extension://<installation id>/signin.html` (Firefox). The sign-in runs in a normal tab and ends there (relay 0.14 on; not `identity.launchWebAuthFlow`, whose window has no password manager, none of the user's sessions and no address bar). `label` (1-64 characters, cleaned of invisible characters) names the browser in its group, e.g. "Chrome on macOS"; default "Browser". A new `signin.start` ends the session's open sign-in. Answered with `signin.url` or `signin.failed`. |
 | `signin.url` | R→T | `provider`, `url`, `expiresAt` | The URL to open in a normal tab: the relay's own, `https://<relay>/signin?flow=…`. It works once, until `expiresAt` (10 minutes). |
-| `signin.complete` | T→R | `code` | The completion code that the extension's sign-in page got (`redirectUrl?signin=<code>`). Only now does the relay bind: the code must come from a sign-in this same session started, be unused and at most 2 minutes old. Any use spends it. Answered with `signin.done`, or `signin.failed` (`code_refused`, `group_full`, `store_unavailable`). |
-| `signin.done` | R→T | `provider`, `displayName`, `kind?`, `member` | The browser is signed in. `displayName` is what to show as "Signed in as …": Google's `email`, Microsoft's `preferred_username`, GitHub's login. `kind`, for Microsoft only: `personal` (the token's `tid` is the consumer tenant `9188040d-6c67-4c5b-b112-36a304b66dad`) or `work` (work or school). One address can name both a personal account and a work account; they are two accounts and two groups, with the same `displayName`, so a tab shows the kind beside the name. The relay keeps neither and sends them only here; the tab keeps them if it wants to show them later. `member` is this browser's member id. A `group` message follows. |
-| `signin.failed` | R→T | `provider?`, `reason`, `message` | The sign-in did not happen. `reason`: `not_offered` (no such provider here), `bad_redirect` (the redirect URL is not the extension's, or the page is no extension), `rate_limited`, `busy` (too many sign-ins open on the relay), `provider_unavailable` (its metadata cannot be fetched), `code_refused` (a `signin.complete` whose code is unknown, used, expired or another session's), `group_full` (the account has 16 browsers), `store_unavailable`. `message` is a fixed text per reason. A binding the browser had stays. What goes wrong between the relay's URL and the redirect back is not sent here: it comes back in the redirect URL (below). |
+| `signin.complete` | T→R | `code` | The completion code that the extension's sign-in page got (`redirectUrl?signin=<code>`). Only now does the relay bind: the code must come from a sign-in this same session started, be unused and at most 2 minutes old. Any use spends it. Answered with `signin.done`, `signin.choose` (`signin.v2`, several verified addresses), or `signin.failed` (`code_refused`, `group_full`, `store_unavailable`). |
+| `signin.choose` | R→T | `provider`, `emails`, `expiresAt` | `signin.v2` only (DEC-239). The account has several verified addresses (GitHub): `emails`, the provider's primary first, at most 100. Nothing is bound yet. The extension asks the user which address is theirs (the one their other browsers use) and answers `signin.pick` before `expiresAt` (2 minutes). The relay keeps the list in memory for this session only. |
+| `signin.pick` | T→R | `email` | `signin.v2` only. The address chosen, one of the last `signin.choose`'s `emails` (compared trimmed and lower-case), 1-254 characters. Answered with `signin.done`, or `signin.failed` `code_refused` (no choice open for this session, too late, or not one of the addresses) and the choice is spent either way; or `group_full`, `store_unavailable` as for `signin.complete`. |
+| `signin.done` | R→T | `provider`, `displayName`, `kind?`, `member` | The browser is signed in. `displayName` is the verified e-mail address its group is keyed by (DEC-239), to show as "Signed in as <address> with <provider>". `kind`, for Microsoft only: `personal` (the token's `tid` is the consumer tenant `9188040d-6c67-4c5b-b112-36a304b66dad`) or `work` (work or school). A personal and a work account with the same address are one group. The relay keeps neither and sends them only here; the tab keeps them if it wants to show them later. `member` is this browser's member id. A `group` message follows. |
+| `signin.failed` | R→T | `provider?`, `reason`, `message` | The sign-in did not happen. `reason`: `not_offered` (no such provider here), `bad_redirect` (the redirect URL is not the extension's, or the page is no extension), `rate_limited`, `busy` (too many sign-ins open on the relay), `provider_unavailable` (its metadata cannot be fetched), `code_refused` (a `signin.complete` whose code is unknown, used, expired or another session's, or a refused `signin.pick`), `group_full` (the address has 16 browsers), `store_unavailable`. `message` is a fixed text per reason. A binding the browser had stays. What goes wrong between the relay's URL and the redirect back is not sent here: it comes back in the redirect URL (below), `no_verified_email` included. |
 | `signin.out` | T→R | none | Sign out: the binding ends. Answered with `signin.ended` `signed_out` (also when the browser was not signed in), or `error` `store_unavailable` with `for: "signin.out"`, the binding then kept. |
-| `signin.ended` | R→T | `reason` | The browser is no longer signed in: `signed_out` (its own `signin.out`), `removed` (another member removed it), `expired` (90 days after its sign-in). It may sign in again. |
-| `group` | R→T | `provider`, `self`, `expiresAt`, `maxMembers`, `members`, `pin?`, `focus?`, `grants` | The group's state: to every online member when a member joins, leaves, is renamed, connects or goes offline, when the pin, the member calls go to or the group's grants change, and to a member when it connects. `self` is this browser's member id, `expiresAt` when its sign-in ends unless it signs in again, `maxMembers` 16. `members`, oldest sign-in first, this browser included: `{id, label, online, signedInAt}`. A member id is random (`m_…`, `m_` and 16 characters of `A-Z`, `a-z`, `0-9`, `-`, `_`) and tells nothing about the address id. `pin`, `focus` and `grants` (relay 0.14 on, DEC-232): see [Group grants](#group-grants). A tab ignores fields it does not know: later relays add some. |
+| `signin.ended` | R→T | `reason` | The browser is no longer signed in: `signed_out` (its own `signin.out`), `removed` (another member removed it), `expired` (90 days after its sign-in), `rekeyed` (`signin.v2` only, DEC-239: the relay's groups were made anew by a new `TAB_MCP_HASH_KEY`; sent right after the `session` that names no `member`). It may sign in again. A `signin.v1` session whose binding was rekeyed gets only the `session` without `member`, as for a removed browser. |
+| `group` | R→T | `provider`, `self`, `expiresAt`, `maxMembers`, `members`, `pin?`, `focus?`, `grants`, `legacy?` | The group's state: to every online member when a member joins, leaves, is renamed, connects or goes offline, when the pin, the member calls go to or the group's grants change, and to a member when it connects. `provider` is the one this browser signed in with. `self` is this browser's member id, `expiresAt` when its sign-in ends unless it signs in again, `maxMembers` 16. `members`, oldest sign-in first, this browser included: `{id, label, online, signedInAt}`, and for a `signin.v2` session `provider` too (the provider each member signed in with: members of one group may have used different ones). A member id is random (`m_…`, `m_` and 16 characters of `A-Z`, `a-z`, `0-9`, `-`, `_`) and tells nothing about the address id. `pin`, `focus` and `grants` (relay 0.14 on, DEC-232): see [Group grants](#group-grants). `legacy: true` (`signin.v2` only, DEC-239): the group is an account's group of before; the first `group` without it follows the move into the address's group. A tab ignores fields it does not know: later relays add some. |
 | `member.rename` | T→R | `member`, `label` | Rename a member of this browser's group, itself or another (1-64 characters, cleaned; nothing visible left is `bad_message`). Every member then gets `group`. |
 | `member.remove` | T→R | `member` | Remove a member of this browser's group: its binding ends and, if it is online, it gets `signin.ended` `removed`; every member left gets `group`. Removing itself is `signin.out`. |
 
@@ -202,8 +209,9 @@ budget of its own ([Group grants](#group-grants)).
 2. The extension opens the URL in a normal tab. The relay sets a
    cookie for this sign-in (`HttpOnly`, `SameSite=Lax`, at most 10 minutes) and sends
    the browser to the provider: OpenID Connect for Google (scopes `openid email`) and
-   Microsoft (the multi-tenant `common` endpoint, scopes `openid profile`), OAuth 2.0
-   for GitHub (an OAuth App, no scope), always with PKCE S256 and a `state`, and with a
+   Microsoft (the multi-tenant `common` endpoint, scopes `openid profile email`), OAuth
+   2.0 for GitHub (an OAuth App, scope `user:email`), always with PKCE S256 and a
+   `state`, and with a
    `nonce` for OpenID Connect. The `state` of a browser's sign-in starts with
    `browser.` and names the provider; on the one callback
    `https://<relay>/authorize/callback` the relay tells its sign-ins from identity
@@ -219,9 +227,11 @@ budget of its own ([Group grants](#group-grants)).
    error page, and no redirect), redeems the code and checks the account: the ID token
    as for identity binding (signature, `iss`, `aud`, `azp`, `exp`, `iat`, `nonce`;
    Microsoft's `iss` must be `https://login.microsoftonline.com/{tid}/v2.0` with the
-   token's own `tid`), or for GitHub one `GET https://api.github.com/user` with the
-   access token, which the relay then drops. It binds nothing yet and sends nothing to
-   the session.
+   token's own `tid`), or for GitHub `GET https://api.github.com/user/emails` and
+   `GET https://api.github.com/user` (the numeric id, only for the account's key of
+   before, "Sign-ins of before" below) with the access token, which the relay then
+   drops. Then the account's verified addresses
+   (below). It binds nothing yet and sends nothing to the session.
 4. The relay sends the browser to `redirectUrl?signin=<code>`: a random completion
    code, single use, valid 2 minutes, for this sign-in and its session. On a failure it
    sends `redirectUrl?signin_error=<reason>` instead: `provider_error` (the provider
@@ -229,12 +239,18 @@ budget of its own ([Group grants](#group-grants)).
    account's organisation must approve the relay first: AADSTS65001, AADSTS90094 or
    AADSTS90095 in the callback's `error_description` or in the token endpoint's
    `error_description` or `error_codes`; relay 0.14 on, DEC-232), `unchecked` (the code
-   or the account did not check out), `session_gone` (the session that started the sign-in is gone, or another
-   session of its address replaced it; nothing is redeemed then), `cancelled` (Cancel
-   on the relay's page). Either URL loads the extension's sign-in page in the tab. The provider's own
+   or the account did not check out), `no_verified_email` (DEC-239: the provider
+   vouched for no e-mail address of the account; for a `signin.v1` session also a
+   GitHub account whose primary address is not verified; sent only to a `signin.v2`
+   session: a `signin.v1` session gets `provider_error` instead, which its extension
+   shows as the provider's refusal rather than "Try again"), `session_gone` (the session
+   that started the sign-in is gone, or another session of its address replaced it;
+   nothing is redeemed then), `cancelled` (Cancel on the relay's page). Either URL loads the extension's sign-in page in the tab. The provider's own
    description is never passed on; a tab shows its own text for each reason.
 5. The extension sends `signin.complete` with the code. The relay binds the session's
-   address id to the account and sends `signin.done` and `group`.
+   address id to the address's group and sends `signin.done` and `group`. A
+   `signin.v2` session of an account with several verified addresses gets
+   `signin.choose` first, and the relay binds after its `signin.pick`.
 
 The redirect URL is the page of the extension whose session started the sign-in: the
 page hands the code to its extension, which uses it at once (it accepts a code only for
@@ -252,14 +268,42 @@ link was opened from another network. The relay's URL and the callback each work
 A session's sign-in that nobody opened yet ends with the session; at most 3 such are
 open per network.
 
-**The account and the group.** The relay keeps a hash of the provider and the account's
-stable id, never the id itself, the e-mail address or the name: Google `iss` and `sub`,
-Microsoft `tid` and `oid` (personal accounts have the tenant
-`9188040d-6c67-4c5b-b112-36a304b66dad`), GitHub the numeric user id (the login can
-change). Accounts are not linked across providers: one person's Google and GitHub
-accounts are two groups. A group has at most 16 members. A browser that signs in again
-with the same account keeps its member id and label, and its 90 days start again; with
-another account it leaves its group for that account's. A binding outlasts reconnects
+**The address and the group** (DEC-239). A group is a verified e-mail address. Only an
+address the provider vouches for counts: Google's `email` with `email_verified: true`;
+a Microsoft personal account's (the tenant `9188040d-6c67-4c5b-b112-36a304b66dad`)
+`email`, else its `preferred_username` when that is an address (its sign-in name, which
+Microsoft verified); a Microsoft work or school account's `email` only with the optional
+claim `xms_edov: true` (its tenant verified the address's domain); GitHub's addresses
+marked `verified`. An account without one cannot sign in (`no_verified_email`). The
+group's key is `base64url(HMAC-SHA256(TAB_MCP_HASH_KEY, "tab-mcp e-mail\n" +
+address))`, the address trimmed and lower-cased and nothing else (dots and `+` tags
+stay). The relay keeps that key, the provider each browser used and its label, never the
+address, the account id or the name; the address goes to the extension once, in
+`signin.done` (or `signin.choose`). So browsers signed in with Google, Microsoft and
+GitHub under one address are one group, and a person's two addresses are two groups. A
+group has at most 16 members. A browser that signs in again with the same address keeps
+its member id and label, and its 90 days start again; with another address it leaves its
+group for that address's.
+
+**Sign-ins of before** (DEC-239; owner, 2026-12-18: existing sign-ins keep working).
+A browser signed in with a relay before groups were addresses keeps its binding, in its
+account's group of before (DEC-231's key: a hash of the provider and the account's id),
+and works as before: its group, its members and the AI apps connected to its group. A
+`signin.v1` session sees no difference. A `signin.v2` session gets `legacy: true` in
+`session.signIn` and in every `group` while its group is one of before, so the extension
+can offer to sign in again. The next sign-in with that account, a browser's or an AI
+app's on the pairing page, moves the account's group of before into its address's
+group, in one step: every member keeps its member id and label and gets a `group`
+without `legacy`, and every AI app connected to the group of before is connected to the
+address's group, without pairing again. Should both together be more than 16, nothing
+moves (logged as `signin.merge_full`), and the sign-in goes on. Nothing new is keyed by
+account; a group of before ends with its last binding.
+
+**Rekeyed.** A relay started with another `TAB_MCP_HASH_KEY` than its store was used
+with (the store keeps a check value of the key) ends every binding, those of before
+included, and deletes every group grant: their keys match nothing any more. A browser
+whose binding was ended so gets a `session` without `member` and, with `signin.v2`,
+`signin.ended` `rekeyed`; it signs in again. A binding outlasts reconnects
 and restarts of the browser (its address secret stays) and ends 90 days after the
 sign-in: the relay then sends `signin.ended` `expired`, at the latest one sweep (10
 minutes) later. A signed-in browser's session is not closed early as unpaired
@@ -268,7 +312,8 @@ minutes) later. A signed-in browser's session is not closed early as unpaired
 ### Group grants
 
 From relay 0.14 on (DEC-232): an AI app can be connected to a whole group, every browser
-signed in with one account, instead of to one browser. Its calls then go to the member
+signed in with one verified e-mail address (one account before DEC-239), instead of to
+one browser. Its calls then go to the member
 the relay chooses, and within the member to the tab the extension chooses. Only the
 sessions of [Browser sign-in](#browser-sign-in) take part; a page grant, also one of a
 signed-in browser, is tunnelled exactly as before (below), byte for byte.
@@ -280,11 +325,20 @@ browsers' sign-in, the one callback `https://<relay>/authorize/callback` with a 
 that starts with `account.` (a browser's starts with `browser.`, identity binding's has
 neither), PKCE, and the pairing page's rules otherwise: the AI app's verified host, the
 page's cookie, a sign-in counts as a guess against the network's limit and is given back
-when it pairs. The account's key (as for a browser's sign-in) selects the group. It pairs
-when the group exists, that is when at least one browser is signed in with the account,
-online or not; the page says so beside the buttons. Without one the page says: "No
-browser is signed in with this … account. In the tab-mcp browser extension, sign in with
-the same account, then sign in here again, or type the code." A Microsoft sign-in refused
+when it pairs. The verified address's key (as for a browser's sign-in, DEC-239) selects
+the group, whichever provider the browsers used; the account's group of before joins it
+first, as at a browser's sign-in ("Sign-ins of before" above), so browsers signed in with
+this account before groups were addresses count. An account with several verified
+addresses (GitHub) gets a page of the relay that asks "Which e-mail address is yours
+here?" with one choice per address and "Use this address" (`action=account.pick`,
+`email`; 2 minutes, this browser and request only, spent by any answer) before it pairs.
+An account without a verified address gets "This account has no verified e-mail
+address, so tab-mcp cannot tell who you are. Verify one at <provider>, or sign in with
+another provider, or type the code." It pairs when the group exists, that is when at
+least one browser is signed in with the address, online or not; the page says so beside
+the buttons. Without one the page says: "No browser is signed in with <address>. In the
+tab-mcp browser extension, sign in with the same e-mail address (with Google, Microsoft
+or GitHub), then sign in here again, or type the code." A Microsoft sign-in refused
 for an administrator's approval (as `admin_approval` above) gets "This account's
 organisation requires an administrator to approve tab-mcp relay first.", never
 Microsoft's text. The grant is the group's:

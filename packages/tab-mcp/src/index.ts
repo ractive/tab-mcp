@@ -42,9 +42,12 @@ export type {
 	BindingRecord,
 	BindingSelector,
 	GrantSummary,
+	HashKeyCheck,
+	LegacyMerge,
 	RevokeOptions,
 	RevokeSelector,
 	TokenKind,
 	TokenRecord,
 	TokenStore,
 } from "./store/types.ts";
+export { REKEYED_PREFIX } from "./store/types.ts";

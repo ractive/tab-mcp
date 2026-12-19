@@ -75,9 +75,9 @@ test("review of PR 65: the file records the oldest relay schema that may open it
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
 	).toEqual({ value: 6 });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
-	// A later release marks the file as needing schema 9.
-	db.run("UPDATE meta SET value = 9 WHERE key = 'min_reader_version'");
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+	// A later release marks the file as needing schema 10.
+	db.run("UPDATE meta SET value = 10 WHERE key = 'min_reader_version'");
 	db.close();
 	expect(() => new SqliteTokenStore(path)).toThrow(/needs a newer relay/);
 	// Opening never lowers it.
@@ -86,7 +86,7 @@ test("review of PR 65: the file records the oldest relay schema that may open it
 		again
 			.query("SELECT value FROM meta WHERE key = 'min_reader_version'")
 			.get(),
-	).toEqual({ value: 9 });
+	).toEqual({ value: 10 });
 	again.close();
 });
 
@@ -156,7 +156,7 @@ test("a schema 5 file opens and gains the app column; its tokens go, as they wer
 			(c) => c.name,
 		),
 	).toContain("app");
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
 	// A relay of schema 5 would drop the column on write: it must refuse the file.
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
@@ -288,7 +288,7 @@ test("DEC-231: a schema 6 file opens with a bindings table; its tokens stay as t
 	expect(await store.putBinding(binding, 16, 10)).toBe("ok");
 	await store.close();
 	const db = new Database(path, { strict: true });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
 	).toEqual({ value: 6 });
@@ -339,7 +339,7 @@ test("DEC-232: a schema 7 file gains the tokens' group; its tokens stay page gra
 	expect(await store.get("hg")).toEqual(grant);
 	await store.close();
 	const db = new Database(path, { strict: true });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
 	// Readable by relays from schema 6 on (coordinator for the owner,
 	// 2026-11-26): an older relay fails closed on a group grant.
 	expect(
@@ -358,4 +358,113 @@ test("DEC-232: a schema 7 file gains the tokens' group; its tokens stay page gra
 	expect(old?.addressId).toBe("group:grp");
 	expect(old !== undefined && "group" in old).toBe(false);
 	await again.close();
+});
+
+test("DEC-239: a schema 8 file goes to 9: its bindings keep working, marked legacy, and its grants stay; a merge moves them; older relays may still open it, and what they write is legacy", async () => {
+	const path = join(dir, "v8.db");
+	const first = new SqliteTokenStore(path);
+	await first.close();
+	// A file as a relay of schema 8 left it: account-keyed bindings and a group grant.
+	const v8 = new Database(path, { strict: true });
+	v8.run("ALTER TABLE bindings DROP COLUMN legacy");
+	v8.run("DROP TABLE hash_key");
+	v8.run("PRAGMA user_version = 8");
+	v8.run(
+		`INSERT INTO bindings VALUES ('addr-1', 'account-key', 'm_1', 'github', 'tab-mcp-extension', 'Chrome', 1, 9999999999999)`,
+	);
+	v8.run(
+		`INSERT INTO tokens (hash, kind, grant_id, address_id, client_id, client_name, scopes,
+		grant_created_at, issued_at, expires_at, app, group_key)
+		VALUES ('hg', 'access', 'gg', 'group:account-key', 'c', 'C', '["tools"]', 1, 1, 9999999999999, 'tab-mcp-extension', 'account-key'),
+		('hp', 'access', 'gp', 'a1', 'c', 'C', '["tools"]', 1, 1, 9999999999999, 'my-app', NULL)`,
+	);
+	v8.close();
+
+	const store = new SqliteTokenStore(path);
+	const before = {
+		addressId: "addr-1",
+		group: "account-key",
+		memberId: "m_1",
+		provider: "github",
+		app: "tab-mcp-extension",
+		label: "Chrome",
+		createdAt: 1,
+		expiresAt: 9_999_999_999_999,
+		legacy: true as const,
+	};
+	expect(await store.getBinding("addr-1", 2)).toEqual(before);
+	expect(await store.listBindings("account-key", 2)).toEqual([before]);
+	expect((await store.get("hg"))?.group).toBe("account-key");
+	expect((await store.get("hp"))?.grantId).toBe("gp");
+	// The key's check value: first kept, then the same; nothing is ended.
+	expect(await store.checkHashKey("check")).toBe("first");
+	expect(await store.checkHashKey("check")).toBe("same");
+	expect((await store.getBinding("addr-1", 2))?.group).toBe("account-key");
+	await store.close();
+	const db = new Database(path, { strict: true });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
+	expect(
+		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
+	).toEqual({ value: 6 });
+	// A relay of schema 8 started on the file (a rollback) signs a browser
+	// in by account, without the column: the binding is legacy.
+	db.run(
+		`INSERT OR REPLACE INTO bindings (address_id, group_key, member_id, provider, app, label, created_at, expires_at)
+		VALUES ('addr-3', 'account-key', 'm_3', 'github', 'tab-mcp-extension', 'Edge', 2, 9999999999999)`,
+	);
+	db.close();
+	const again = new SqliteTokenStore(path);
+	expect((await again.getBinding("addr-3", 4))?.legacy).toBe(true);
+	// A binding this relay makes is not.
+	await again.putBinding(
+		{
+			addressId: "addr-2",
+			group: "email-key",
+			memberId: "m_2",
+			provider: "google",
+			app: "tab-mcp-extension",
+			label: "Firefox",
+			createdAt: 3,
+			expiresAt: 9_999_999_999_999,
+		},
+		16,
+		3,
+	);
+	await again.close();
+	const third = new SqliteTokenStore(path);
+	const made = await third.getBinding("addr-2", 4);
+	expect(made?.group).toBe("email-key");
+	expect(made !== undefined && "legacy" in made).toBe(false);
+	// The account signs in again: its group of before joins the address's.
+	const merged = await third.mergeLegacyGroup(
+		"account-key",
+		"email-key",
+		16,
+		4,
+	);
+	if (merged === "full") throw new Error("not full");
+	expect(merged.tokens).toBe(1);
+	const { legacy: _legacy, ...moved } = before;
+	expect(merged.bindings[0]).toEqual({ ...moved, group: "email-key" });
+	expect(
+		merged.bindings.map((b) => [b.addressId, b.group, "legacy" in b]),
+	).toEqual([
+		["addr-1", "email-key", false],
+		["addr-3", "email-key", false],
+	]);
+	expect(
+		(await third.listBindings("email-key", 4)).map((b) => b.addressId),
+	).toEqual(["addr-1", "addr-3", "addr-2"]);
+	expect(
+		(await third.listBindings("email-key", 4)).some((b) => "legacy" in b),
+	).toBe(false);
+	const grant = await third.get("hg");
+	expect(grant?.group).toBe("email-key");
+	expect(grant?.addressId).toBe("group:email-key");
+	expect(
+		(await third.listGrants("group:email-key", 4)).map((g) => g.grantId),
+	).toEqual(["gg"]);
+	expect((await third.get("hp"))?.addressId).toBe("a1");
+	expect(await third.checkHashKey("check")).toBe("same");
+	await third.close();
 });

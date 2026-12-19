@@ -62,8 +62,9 @@ export interface TokenRecord {
 	 */
 	clientAuth?: "private_key_jwt";
 	/**
-	 * A group grant (DEC-232): the group (a binding's `group`, the hash of a
-	 * signed-in account) the grant was made for, instead of one browser. Its
+	 * A group grant (DEC-232): the group (a binding's `group`, the HMAC of a
+	 * verified e-mail address, DEC-239, or an account's key for a grant made
+	 * before) the grant was made for, instead of one browser. Its
 	 * `addressId` is then the group's own (`groupAddress`), which no page
 	 * has. Must be stored and returned unchanged: a store that drops it makes
 	 * such a grant reach no browser (the relay answers that the page is not
@@ -94,14 +95,29 @@ export interface RevokeOptions {
 
 /**
  * A browser's sign-in (DEC-231): the address id of a signed-in browser
- * (its extension's page) bound to an account. Every binding with the same
- * `group` is a member of that account's group.
+ * (its extension's page) bound to a verified e-mail address (DEC-239).
+ * Every binding with the same `group` is a member of that address's group.
  */
 export interface BindingRecord {
 	/** The browser's address id; one binding per address. */
 	addressId: string;
-	/** A hash of the provider and the account's stable id, never the account itself. */
+	/**
+	 * The HMAC of the verified e-mail address with the relay's hash key
+	 * (`TAB_MCP_HASH_KEY`), never the address itself. With `legacy`, the
+	 * account's key of before (DEC-231: a hash of the provider and the
+	 * account's id). `rekeyed.<memberId>` (`REKEYED_PREFIX`) for a binding
+	 * made with another hash key: it is no group's, and the browser is told
+	 * to sign in again when it connects.
+	 */
 	group: string;
+	/**
+	 * A binding made before groups were e-mail addresses (DEC-239): its
+	 * `group` is its account's key. It works as before until it ends or its
+	 * account signs in again, which moves it into the address's group
+	 * (`mergeLegacyGroup`). The relay never makes one; it must be stored and
+	 * returned unchanged (absent when false).
+	 */
+	legacy?: true;
 	/** The member's id as the group sees it; it does not reveal the address id. */
 	memberId: string;
 	/** The provider signed in with (`google`, `microsoft`, `github`). */
@@ -114,6 +130,24 @@ export interface BindingRecord {
 	createdAt: number;
 	/** When the binding ends without a new sign-in (90 days after it). */
 	expiresAt: number;
+}
+
+/**
+ * The start of a rekeyed binding's `group` (DEC-239): `rekeyed.` and the
+ * member id, so that it matches no group (a group key is base64url, without
+ * dots) and no other rekeyed binding.
+ */
+export const REKEYED_PREFIX = "rekeyed.";
+
+/** What `checkHashKey` found: no check value yet, the same one, or another. */
+export type HashKeyCheck = "first" | "same" | "changed";
+
+/** What `mergeLegacyGroup` moved. */
+export interface LegacyMerge {
+	/** The bindings moved, with their new group and without `legacy`. */
+	bindings: BindingRecord[];
+	/** How many token records (of group grants) moved. */
+	tokens: number;
 }
 
 /** One binding, by its address or by its member id in a group. */
@@ -201,6 +235,36 @@ export interface TokenStore {
 	): Promise<boolean>;
 	/** Delete one binding; returns it (live or not), or `undefined` if there was none. */
 	deleteBinding?(selector: BindingSelector): Promise<BindingRecord | undefined>;
+	/**
+	 * Optional, for a store with bindings (DEC-239): keep `check`, the check
+	 * value of the relay's hash key (`TAB_MCP_HASH_KEY`), and compare it with
+	 * the one kept before. If it differs, every binding and every group grant
+	 * was made with another key and matches nothing any more: in one atomic
+	 * step, every binding's `group` becomes `REKEYED_PREFIX` + its `memberId`,
+	 * every token record with a `group` is deleted, and `check` is kept.
+	 * Returns `"changed"` then, `"same"` for the value kept, `"first"` when
+	 * none was. Without it the relay cannot notice a new key: old bindings
+	 * then stay until they expire, in groups of their own.
+	 */
+	checkHashKey?(check: string): Promise<HashKeyCheck>;
+	/**
+	 * Optional, for a store with bindings (DEC-239): an account signed in
+	 * again, and its group of before (`from`, the account's key) joins the
+	 * group of its e-mail address (`to`). In one atomic step: every live
+	 * binding with `legacy` and group `from` gets group `to` and loses
+	 * `legacy` (its member id, label and times stay), and every token record
+	 * with group `from` gets group `to` and the address id `group:<to>`.
+	 * Returns the bindings moved (as they are now) and how many token records
+	 * moved. Returns `"full"`, changing nothing, when the live bindings of
+	 * `to` and those moving together would be more than `maxMembers`.
+	 * Without it, bindings of before stay in their groups until they end.
+	 */
+	mergeLegacyGroup?(
+		from: string,
+		to: string,
+		maxMembers: number,
+		now: number,
+	): Promise<LegacyMerge | "full">;
 	/** Release resources (database handles). Optional. */
 	close?(): Promise<void>;
 }

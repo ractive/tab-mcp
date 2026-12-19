@@ -6879,3 +6879,70 @@ relay's https address; nothing else. Iteration 54.
   and the alarm or the user's "connect" does it again; `relayInUse` is the switch's
   last write; a policy that cannot be read is read again by the alarm (rather than
   holding the user's relay off until a read succeeds).
+
+## DEC-239: a sign-in group is a verified e-mail address; auto-connect reaches it from an issuer it trusts (owner)
+
+2026-12-18, [iteration 55](/iterations/iteration-55-auto-connect.md). **Accepted**: the
+owner approved the updated plan on 2026-12-18 ("implement the auto connect etc."), with
+the answers to its last three questions: accounts without a verified address cannot sign
+in; the relay keeps a check value of `TAB_MCP_HASH_KEY` in the store and, when the key
+changed, ends every binding with `rekeyed`; an operator's identity-provider issuer
+without `domains` stops the relay from starting. Later the same day the owner asked that
+existing sign-ins keep working: they are merged at the account's next sign-in (below).
+**Supersedes DEC-231's account key.**
+
+Claude (Team, Enterprise) and ChatGPT (Business, Enterprise, beta) sign a short ID-JAG
+per member (MCP Enterprise-Managed Authorization, 2026-07-28;
+draft-ietf-oauth-identity-assertion-authz-grant-06) and present it at `/token` as a
+JWT-bearer grant. The ID-JAG names the member by `email`; the draft (§9.8) and Claude's
+guide allow matching by e-mail only where the server trusts the issuer for that address
+and has verified it itself.
+
+- **The user is a verified e-mail address** (owner). A sign-in group's key is
+  `HMAC-SHA256(TAB_MCP_HASH_KEY, normalised address)` (trim, lower-case, nothing
+  else), not DEC-231's hash of provider and account id: every browser signed in with the
+  same verified address, with Google, Microsoft or GitHub, is one group, and an AI app's
+  sign-in on the pairing page uses the same key. This also ends the owner's concern that
+  another provider in another browser splits the group. `TAB_MCP_HASH_KEY` is required
+  with sign-in and set once (a new key splits every group). The relay stores only the
+  HMAC; the address goes to the extension for display ("Signed in as <address> with
+  <provider>"). **Existing sign-ins keep working** (owner, 2026-12-18, replacing "no
+  migration": "is this backwards compatible? Existing logins should still work"):
+  schema 9 keeps the account-keyed bindings (marked `legacy`) and their group grants,
+  which work as before; the next sign-in with that account (a browser's, or an AI app's
+  on the pairing page) moves the account's group into its address's group in one
+  transaction (`mergeLegacyGroup`), member ids, labels and group grants included, so no
+  AI app pairs again. The providers still compute the account's old key, only to find
+  those rows. A legacy group cannot be reached by an ID-JAG and cannot hold trusts.
+- **Verified**: Google `email_verified`; GitHub a verified address from `user:email`, the
+  user choosing when there are several (`signin.choose` / `signin.pick`); Microsoft
+  personal accounts always (to confirm in the spike), work accounts only with
+  `xms_edov: true`. An account without one cannot sign in; codes stay. No safeguard
+  beyond that (owner: whoever owns someone's mailbox has won anyway).
+- **Auto-connect.** An ID-JAG from issuer `I` for address `E` gives a group grant
+  (DEC-232) for the group `HMAC(E)` only if a member added a trust for `I` and a member
+  signed in within the last 30 days (owner). Company relay: `TAB_MCP_ID_JAG_ISSUERS`
+  (exact issuers, `domains`, `clients`), one click per user (owner); an identity
+  provider's issuer without `domains` refused at start (owner).
+  Hosted relay: `TAB_MCP_ID_JAG_USER_ISSUERS`, only Anthropic's and OpenAI's own issuer
+  forms (owner).
+- **The grant.** `private_key_jwt` required (draft -06 §4.4; Claude then uses
+  `https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client`, ES256);
+  Claude's checks (issuer exact before any fetch, keys from
+  `<iss>/.well-known/openid-configuration`, ES256/RS256, `typ` `oauth-id-jag+jwt`, `aud`
+  the relay's issuer, `client_id` the authenticated client, `sub`, times with 60 s skew,
+  `jti` once per issuer, `resource` required and the relay's (owner)); an access token of
+  one hour, no refresh token. One grant per trust and client; removing the trust (the
+  panel's "Stop auto-connect") revokes it and is the only lasting stop.
+- **Store and protocol.** A `trusts` table, `TokenRecord.issuer`, SQLite schema 9
+  (`min_reader_version` 6); capability `signin.v2` with `signin.choose`, `signin.pick`,
+  `trust.add`, `trust.remove`, `group.autoConnect`, `group.members[].provider`, reasons
+  `no_verified_email` and `rekeyed`.
+- **Not confirmed** (PR 0, a spike against the owner's Claude Team organisation): the
+  Auto-connect row for a custom connector in Claude; Microsoft personal accounts'
+  `email`; ChatGPT at all (its beta does not support custom plugins), its issuer's keys
+  and claims.
+- **Later**: Claude's express admin setup (`ema_issuer:manage`) for company relays; it
+  needs an administrator login at the relay and does not fit the hosted relay (owner).
+- **Not planned:** issuer trust by browser policy (iteration 54), the connection-model
+  change the owner proposed separately.

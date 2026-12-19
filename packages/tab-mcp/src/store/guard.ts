@@ -35,6 +35,8 @@ const METHODS = [
 	"deleteExpired",
 	"claimNonce",
 	...BINDING_METHODS,
+	"checkHashKey",
+	"mergeLegacyGroup",
 ] as const;
 
 /** Whether a store keeps browsers' sign-ins: all five binding methods (DEC-231). */
@@ -47,7 +49,7 @@ export function hasBindings(
 /**
  * The same store, with every failure of its methods (a rejection or a
  * synchronous throw) turned into a rejected `StoreFailure`. Results pass
- * through unchanged; `claimNonce` and `close` stay optional.
+ * through unchanged; `claimNonce`, `checkHashKey` and `close` stay optional.
  */
 export function guardStore(store: TokenStore): TokenStore {
 	const guarded: Record<string, unknown> = {};

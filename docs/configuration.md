@@ -70,7 +70,8 @@ than 0.
 | `TAB_MCP_OIDC_SUBJECT_CLAIM` | `sub` | The ID token claim compared with the page's user: `sub`, or `oid` for Microsoft Entra ID (whose `sub` differs per application). |
 | `TAB_MCP_TAB_ASSERTION_ISSUER` | none | The `iss` of the tab assertions your web app's backend signs. Required for `oidc`. |
 | `TAB_MCP_TAB_ASSERTION_JWKS_URL` | none | The URL of the public keys (JWKS) that sign those assertions. Required for `oidc`. |
-| `TAB_MCP_SIGN_IN_APPS` | empty: no browser signs in | Comma-separated app ids whose pages may sign in at the relay (see [Browser sign-in](#browser-sign-in)), e.g. `tab-mcp-extension,tab-mcp-extension-firefox`. Needs at least one provider below. |
+| `TAB_MCP_SIGN_IN_APPS` | empty: no browser signs in | Comma-separated app ids whose pages may sign in at the relay (see [Browser sign-in](#browser-sign-in)), e.g. `tab-mcp-extension,tab-mcp-extension-firefox`. Needs at least one provider below, and `TAB_MCP_HASH_KEY`. |
+| `TAB_MCP_HASH_KEY` | none | Required with browser sign-in: at least 32 random bytes, base64 or base64url, e.g. from `openssl rand -base64 32`. A sign-in group's key is the HMAC of a verified e-mail address with it (DEC-239). **Set it once**: a new key ends every browser's sign-in and every AI app's connection to a group. Keep it in your platform's secret store; it is never logged. The relay refuses to start with sign-in and without it, or with a shorter one. |
 | `TAB_MCP_SIGN_IN_GOOGLE_CLIENT_ID`, `TAB_MCP_SIGN_IN_GOOGLE_CLIENT_SECRET` | none | The relay's client at Google (a web application) and its secret: both or neither. |
 | `TAB_MCP_SIGN_IN_MICROSOFT_CLIENT_ID`, `TAB_MCP_SIGN_IN_MICROSOFT_CLIENT_SECRET` | none | The relay's app registration at Microsoft (multi-tenant, personal and work accounts) and its client secret: both or neither. |
 | `TAB_MCP_SIGN_IN_GITHUB_CLIENT_ID`, `TAB_MCP_SIGN_IN_GITHUB_CLIENT_SECRET` | none | The relay's OAuth App at GitHub and its client secret: both or neither. |
@@ -277,9 +278,9 @@ See the [threat model](threat-model.md) for what this does and does not protect.
 ## Browser sign-in
 
 The tab-mcp browser extension can sign in at the relay with Google, Microsoft or GitHub
-(DEC-231). Every browser signed in with one account is a member of that account's group:
-the members see each other in their panels, and any member can rename or remove any
-other. This is separate from identity binding above, which pairs AI apps with a web
+(DEC-231). Every browser signed in with one verified e-mail address, with any of the
+three, is a member of that address's group (DEC-239): the members see each other in
+their panels, and any member can rename or remove any other. This is separate from identity binding above, which pairs AI apps with a web
 app's signed-in user; both can be set on one relay, and they share the callback.
 
 ```sh
@@ -290,6 +291,7 @@ TAB_MCP_SIGN_IN_MICROSOFT_CLIENT_ID=aae32a2a-bef7-4fdb-9422-9d5df62b78e5
 TAB_MCP_SIGN_IN_MICROSOFT_CLIENT_SECRET=…
 TAB_MCP_SIGN_IN_GITHUB_CLIENT_ID=Ov23litK0ROOKaHzH01W
 TAB_MCP_SIGN_IN_GITHUB_CLIENT_SECRET=…
+TAB_MCP_HASH_KEY=…                             # openssl rand -base64 32, set once
 ```
 
 (The two client ids are the hosted relay's; yours are your own.)
@@ -310,26 +312,49 @@ TAB_MCP_SIGN_IN_GITHUB_CLIENT_SECRET=…
     in. A relay that also uses Google for identity binding can use the same client.
   - Microsoft: an app registration for "accounts in any organizational directory and
     personal Microsoft accounts" (the relay uses the `common` endpoint, so no tenant is
-    configured), with a client secret and the scopes `openid` and `profile`. Work
-    accounts can sign in only where their organisation lets its users consent to the
-    app: by default that needs a verified publisher, otherwise an administrator consents
-    once for the organisation. Client secrets expire (at most 24 months): renew yours
-    in time.
-  - GitHub: an OAuth App without scopes (the relay reads only the public profile's user
-    id).
+    configured), with a client secret and the scopes `openid`, `profile` and `email`.
+    For work and school accounts add the optional ID token claims `email` and
+    `xms_edov` (Token configuration), and set `removeUnverifiedEmailClaim: true` in the
+    application's `authenticationBehaviors` (Microsoft Graph): the relay takes a work
+    account's address only with `xms_edov: true`, and refuses the sign-in without it.
+    Work accounts can sign in only where their organisation lets its users consent to
+    the app: by default that needs a verified publisher, otherwise an administrator
+    consents once for the organisation. Client secrets expire (at most 24 months): renew
+    yours in time.
+  - GitHub: an OAuth App; the relay asks for the scope `user:email` (read-only access to
+    the account's e-mail addresses) and reads the verified ones once. An account with
+    several verified addresses chooses one.
   A provider is offered when both its client id and its secret are set. The secrets are
   never logged.
-- **What the relay keeps.** A hash of the provider and the account's stable id (Google
-  `sub`, Microsoft `tid` and `oid`, GitHub's numeric user id), the browser's label and
-  when it signed in, in the token store (the SQLite store's `bindings` table, schema 7;
-  a store of your own needs the binding methods, see [token store](token-store.md), or the
-  relay refuses to start). Not the e-mail address or the user name: the extension is
-  told them once and keeps them itself. A sign-in lasts 90 days, then the browser signs
-  in again. A group has at most 16 browsers.
+- **Who is in a group** (DEC-239). A verified e-mail address: Google's with
+  `email_verified`, a Microsoft personal account's sign-in name, a Microsoft work
+  account's with `xms_edov`, GitHub's marked verified. Browsers signed in with Google,
+  Microsoft and GitHub under one address are one group. An account without a verified
+  address cannot sign in; its user signs in with another provider or pairs with codes.
+  The address is compared trimmed and lower-cased, nothing else.
+- **What the relay keeps.** The HMAC of the verified address with `TAB_MCP_HASH_KEY`,
+  the provider each browser signed in with, the browser's label and when it signed in,
+  in the token store (the SQLite store's `bindings` table; a store of your own needs the
+  binding methods, see [token store](token-store.md), or the relay refuses to start), and
+  a check value of the key. Not the e-mail address, the account id or the user name:
+  the extension is told the address once and keeps it itself. A copy of the store
+  without the key tells nothing about the addresses; with the key, a guessed address can
+  be checked. A sign-in lasts 90 days, then the browser signs in again. A group has at
+  most 16 browsers.
+- **The hash key.** Set `TAB_MCP_HASH_KEY` once and keep it. A relay that starts with
+  another key than the store was used with notices it (the check value) and ends every
+  browser's sign-in (`rekeyed`) and every group grant; the browsers sign in again, the
+  AI apps connected to a group pair again.
+- **Sign-ins of before.** The upgrade to groups by address (SQLite schema 9) keeps every
+  browser's sign-in and every AI app's connection to a group: they stay in their
+  account's group of before and work as before. The next sign-in with that account (a
+  browser's, or an AI app's on the pairing page) moves the whole group of before, its
+  browsers and its AI apps, into the group of the account's e-mail address. Nothing new
+  is keyed by account.
 - **AI apps connected to the group** (DEC-232). The pairing page of these apps also
   offers "Sign in with …" for the same providers beside the code field: an AI app whose
-  user signs in there is connected to every browser signed in with that account (a group
-  grant), and the relay sends each of its calls to one of them: the tab the AI app
+  user signs in there is connected to every browser signed in with that verified address
+  (a group grant), and the relay sends each of its calls to one of them: the tab the AI app
   names, the pinned tab, or the tab in front of the browser used last
   ([protocol](protocol.md#group-grants)). It needs nothing more to configure. A group
   grant is kept in the token store (the SQLite store's tokens' `group_key`, schema 8; an

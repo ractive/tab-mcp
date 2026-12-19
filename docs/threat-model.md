@@ -36,12 +36,15 @@ See the [protocol](protocol.md) for the details.
 5. **A pairing code while it is valid.** The address is the same for every page of an
    app, so the code alone decides which page an AI app is paired with (A1).
 6. **The token store** (a SQLite file by default): token hashes and grant details, and
-   with browser sign-in the bindings: a hash of each signed-in account, the browsers'
-   labels and when they signed in (A16).
-7. **A browser's sign-in:** its place in its account's group (A16).
-8. **The user's attention:** pairing dialogs and confirmations must not be spammed or
+   with browser sign-in the bindings: a keyed hash of each signed-in e-mail address (for
+   a sign-in of before DEC-239, an unkeyed hash of the account until it is merged or
+   ends), the browsers' labels and when they signed in (A16).
+7. **A browser's sign-in:** its place in its e-mail address's group (A16).
+8. **The hash key** (`TAB_MCP_HASH_KEY`): with it, a copy of the store can be checked
+   against guessed e-mail addresses (A16).
+9. **The user's attention:** pairing dialogs and confirmations must not be spammed or
    confusing.
-9. **The relay's availability** and its operator's bill.
+10. **The relay's availability** and its operator's bill.
 
 ## Who sees what
 
@@ -52,7 +55,7 @@ See the [protocol](protocol.md) for the details.
 | The AI app | the tools it may call and their results | following the user's intent (a model drives it) |
 | The model provider behind the AI app | the same as the AI app | nothing |
 | A WebMCP caller: an agent in the browser, another extension, an `exposedTo` origin (unless the page sets `webmcp: false`, A14) | the tools the page mirrors into WebMCP and their results | nothing |
-| Another browser signed in with the same account (A16, A17) | the group's labels, member ids, sign-in times and who is online, the AI apps connected to the group, and every call of theirs that the relay sends to it, in clear text; nothing of the other browsers' tabs or of calls that go to them | nothing; it can rename or remove the others, revoke the group's AI apps, set the mode and the pin, claim the focus, and answer the calls it gets as it likes |
+| Another browser signed in with the same e-mail address (A16, A17), with any of the providers | the group's labels, member ids, sign-in times and who is online, the AI apps connected to the group, and every call of theirs that the relay sends to it, in clear text; nothing of the other browsers' tabs or of calls that go to them | nothing; it can rename or remove the others, revoke the group's AI apps, set the mode and the pin, claim the focus, and answer the calls it gets as it likes |
 | The network | nothing: TLS everywhere, `wss:` and `https:` only outside development | nothing |
 
 The relay cannot be made blind. The AI app speaks HTTPS to the relay, and the relay must
@@ -928,7 +931,7 @@ like any other, `chrome-extension://<id>` (A11).
     also one that joined while this browser was off (the extension keeps the member ids it
     saw): the user's way to notice an account taken over at the provider, or a stranger who
     got the user's code (A16), and to remove that browser. The extension cannot prevent
-    either: whoever can sign in with the account joins the group.
+    either: whoever gets the e-mail address verified at a provider joins the group.
   - A member of the group is in the middle of the group's calls (A17): it can pin a tab of
     its own, unpin the group's, or claim the focus and so take the calls without `tab`,
     and answer them. The
@@ -1161,19 +1164,29 @@ sits beside the AI apps of A2 and A6 and the WebMCP callers of A14.
 
 A browser extension can sign in at the relay with Google, Microsoft or GitHub
 (`TAB_MCP_SIGN_IN_APPS`, DEC-231). The relay binds the extension's address id to the
-account; every browser bound to one account is a member of that account's group, and the
-members see each other's labels and who is online, and can rename and remove each other
+account's verified e-mail address (DEC-239); every browser bound to one address, with any
+of the three providers, is a member of that address's group, and the members see each
+other's labels and who is online, and can rename and remove each other
 ([protocol](protocol.md#browser-sign-in)). A group's members are what an AI app connected
 to the group reaches (A17).
 
-- **An account taken over reaches the group.** Whoever can sign in to the account at the
-  provider can sign a browser of their own into the group: it is then a member like the
-  owner's. Every member sees it join (its label, online), and any member can remove it;
-  it can also remove the owner's browsers, which may sign in again. It can receive the
-  calls of the AI apps connected to the group and answer them (A17), and see which AI
-  apps they are. The provider's own
-  protection of the account (a second factor, Conditional Access for work accounts) is
-  what stands in front of it.
+- **The group is an address.** Whoever gets an address `E` verified at Google, Microsoft
+  or GitHub joins `E`'s group: an account taken over at any of the three reaches the
+  group, so the weakest provider's protection of an account with that address (a second
+  factor, Conditional Access for work accounts) is what stands in front of it. The new
+  browser is a member like the owner's. Every member sees it join (its label, online),
+  and any member can remove it; it can also remove the owner's browsers, which may sign
+  in again. It can receive the calls of the AI apps connected to the group and answer
+  them (A17), and see which AI apps they are. Verified means that the provider checked
+  the mailbox once, at some time: an address someone lost (a former employer's, a domain
+  that lapsed) may still count as verified at a provider. There is no safeguard beyond
+  "verified only" (owner, 2026-12-18); whoever controls someone's mailbox has won
+  anyway. Accounts without a verified address cannot sign in (`no_verified_email`):
+  Google needs `email_verified`; Microsoft personal accounts give their sign-in name,
+  work accounts count only with `xms_edov` (the tenant verified the address's domain, so
+  a tenant cannot claim an address on a domain it does not own); GitHub gives only the
+  addresses `GET /user/emails` marks verified, and the user picks one when there are
+  several.
 - **Someone else's sign-in link.** The relay's URL from `signin.url` works once, for
   10 minutes, and belongs to the session that asked for it. Someone who gets a user to
   open their link (sent as "sign in to tab-mcp") and to finish the provider's sign-in
@@ -1187,7 +1200,7 @@ to the group reaches (A17).
   address bar; otherwise (the other store's build, no extension, Firefox's
   per-installation ids) the page does not load, and the code stays in its address bar.
   The stranger's session is
-  told nothing, nothing is bound, and the user's display name never leaves the relay.
+  told nothing, nothing is bound, and the user's e-mail address never leaves the relay.
   A code works once, for 2 minutes, and only for the session whose sign-in made it.
   Besides, a link that someone else has already opened is refused, and a sign-in that
   comes back in another browser than the one that opened the link (its cookie missing)
@@ -1195,8 +1208,9 @@ to the group reaches (A17).
   The stranger's way in is then to get the user to send them the address they land on
   (the pattern known as ConsentFix): with the code, the stranger's session (a script
   that claims an extension's origin can be one) completes the sign-in, and the
-  stranger's browser joins the user's group, sees the user's display name and the
-  members, and can rename and remove them. Against it, a link opened from another
+  stranger's browser joins the user's group, sees the user's e-mail address (for a
+  GitHub account with several verified addresses, all of them in `signin.choose`, and
+  it picks the group) and the members, and can rename and remove them. Against it, a link opened from another
   network than the session's (the relay's network key: an IPv4 address, an IPv6 /56)
   first shows a page of the relay that names the browser's label and the app, says
   "Only continue if you started this yourself in the tab-mcp panel of that browser." and
@@ -1213,15 +1227,16 @@ to the group reaches (A17).
   is checked as for identity binding (A12). Microsoft's multi-tenant issuer is checked
   against the token's own `tid` (a GUID), so a token whose issuer names another tenant,
   or the template, is refused. GitHub has no ID token: the code is exchanged with the
-  relay's secret and PKCE, and the access token is used once for `GET /user` and
-  dropped.
+  relay's secret and PKCE, and the access token is used once for `GET /user/emails` and
+  dropped. A choice of address (`signin.pick`) is accepted only from the session the
+  choice was sent to, once, within 2 minutes, and only for an address of its list.
 - **The redirect URL.** The sign-in runs in a normal tab (owner, 2026-11-29: the
   `launchWebAuthFlow` window has no password manager, none of the user's sessions and
   no address bar, so users would type passwords where they cannot see the site). The
   relay sends the tab back only to the sign-in page of the session's own origin,
   exactly `<origin>/signin.html` (`chrome-extension://<id>`, `moz-extension://<id>`).
   The URL carries the completion code (`signin=`) or a reason (`signin_error=`) and
-  nothing else; the display name goes to the session over its WebSocket, after
+  nothing else; the e-mail address goes to the session over its WebSocket, after
   `signin.complete`. The page is reachable from web pages (a web-accessible resource),
   so a page can open it with a code of its own choosing: the extension accepts a code
   only while a sign-in it started is open and only from the tab it opened for it, and a
@@ -1235,18 +1250,37 @@ to the group reaches (A17).
   `tab-mcp-extension-firefox` and offer sign-in to its user, who then puts it in their
   group. The relay cannot tell extensions apart there; the group shows it.
 - **A member is not a caller.** A member learns its group's labels, member ids, sign-in
-  times and who is online; never another member's address id, tabs, grants or display
-  name. Member ids are random. Any member can rename or remove any other: one member can
+  times, providers and who is online; never another member's address id, tabs or grants.
+  The group's e-mail address is the same for every member. Member ids are random. Any member can rename or remove any other: one member can
   annoy the others (rename them, sign them out), which the group sees. No member can do
   more to another than end its sign-in. A rename or removal is checked against the
   sender's own binding in the store first, so a browser that was removed meanwhile can
   no longer act; a browser removed while it connects is told once it is connected.
-- **What the relay keeps.** A hash (SHA-256) of a fixed prefix, the provider and the
-  account's stable id, not keyed with a relay secret (the relay has none). A copy of the
-  store can therefore be checked against a guessed account: GitHub's user ids are public,
-  so whoever has the file can find out which public GitHub accounts signed in (not which
-  browser: the address id is a hash too). Google's and Microsoft's ids are not public.
-  No e-mail address, user name or display name is stored or logged.
+- **What the relay keeps.** The group: an HMAC-SHA256 of the normalised address with
+  the relay's hash key (`TAB_MCP_HASH_KEY`, at least 32 bytes; the relay does not start
+  with sign-in and without it), the provider each browser signed in with, its label and
+  when it signed in. No e-mail address, account id, user name or display name is stored
+  or logged. A copy of the store without the key tells nothing about the addresses; with
+  the key, a guessed address can be checked (not which browser: the address id is a hash
+  too). The key lives in the operator's secrets, as the providers' client secrets.
+- **Sign-ins of before.** Bindings and group grants made before groups were addresses
+  keep working (owner, 2026-12-18), in their account's group, keyed as before by an
+  unkeyed hash of the provider and the account's id: until they end, a copy of the store
+  tells which public GitHub accounts signed in, as before. The next sign-in with that
+  account, a browser's or an AI app's on the pairing page, moves the whole group into
+  the address's group, with its AI apps. Whoever signs in with the account is the person
+  the group of before was already open to, so the move opens nothing new to them; it
+  joins the account's browsers to the browsers of every other account with the same
+  verified address, which is the point of DEC-239. The account's key of before is only
+  looked up, never written. An ID-JAG (auto-connect, A18) names an address, so it can
+  never reach a group of before.
+- **A new key.** The store keeps a check value of the key (an HMAC of a fixed text, not
+  the key). When the relay starts with another key, every binding ends, those of before
+  included: each browser is told `rekeyed` (an older extension: that it is no longer
+  signed in) when it next connects, and every group grant is deleted, so the group's AI
+  apps must pair again. This is the way to end every sign-in at once (owner,
+  2026-12-18). A key that is lost is the same as a new one. A rollback to a relay of
+  schema 8 writes bindings by account again; the store marks them as bindings of before.
 - **Lifetime.** A sign-in lasts 90 days from the sign-in (as a grant, DEC-062), then the
   browser must sign in again; signing out or being removed ends it at once.
 - **Limits.** Sign-in starts per session (5, then one every 30 s) and per network (20,
@@ -1260,20 +1294,22 @@ to the group reaches (A17).
 
 ### A17: AI apps connected to a group
 
-An AI app can pair with a whole group: its user signs in on the pairing page with the
-account the browsers signed in with, and the grant is the group's (DEC-232). The relay
+An AI app can pair with a whole group: its user signs in on the pairing page with an
+account whose verified e-mail address is the group's, with any of the providers, and the
+grant is the group's (DEC-232, DEC-239). The relay
 then sends each of its calls to one member: the one a `tab` argument names, the pinned
 one, or the one whose window had the focus last, and `list_tabs` to every member online
 ([protocol](protocol.md#group-grants)).
 
 - **Pairing by sign-in.** It pairs only an AI app whose user signed in with the same
-  account at the provider (the account's key, as for a browser's sign-in), and only
-  when that group exists. The pairing page's rules hold as for a code: the verified host
+  verified address (the address's HMAC, as for a browser's sign-in; a GitHub account
+  with several picks one on the relay's page, a choice that works once, for 2 minutes),
+  and only when that group exists. The pairing page's rules hold as for a code: the verified host
   of the AI app in the heading, the page's form token and cookie, the callback only in
   the browser that started it, and a sign-in counts as a guess against the network's
   limit (given back when it pairs). Unlike a code, it needs no browser to be open, and
-  no browser is asked: whoever can sign in to the account (A16: a taken-over account)
-  can connect an AI app to the user's browsers. Every member sees the new grant in its
+  no browser is asked: whoever gets the address verified at a provider (A16: a
+  taken-over account) can connect an AI app to the user's browsers. Every member sees the new grant in its
   panel, and any member can revoke it.
 - **A member is a man in the middle of the group's calls, never a caller.** A member's
   extension gets in clear text every call the relay sends it, with its arguments, and
@@ -1395,14 +1431,16 @@ each default.
 
 - With identity binding: a taken-over account at the provider, a leaked assertion key or
   a web app that vouches for the wrong user (A12).
-- With browser sign-in: a taken-over account at Google, Microsoft or GitHub puts a
-  browser of its own into the account's group. Every member sees the new member and can
-  remove it; any member can also rename or remove the others. So does a stranger whose
-  sign-in link a user finishes and who then gets the address the user landed on within
-  2 minutes; the relay's page warns where the link was opened from another network,
-  not from the same one. A copy of the store tells which public GitHub accounts signed
-  in (A16).
-- With group grants: whoever can sign in to the account connects an AI app to every
+- With browser sign-in: a taken-over account at Google, Microsoft or GitHub, or anyone
+  a provider counts as verified for the user's e-mail address (a lost address may still
+  count), puts a browser of its own into the address's group. Every member sees the new
+  member and can remove it; any member can also rename or remove the others. So does a
+  stranger whose sign-in link a user finishes and who then gets the address the user
+  landed on within 2 minutes; the relay's page warns where the link was opened from
+  another network, not from the same one. A copy of the store together with the hash key
+  lets one check guessed e-mail addresses; while sign-ins of before last, a copy alone
+  tells which public GitHub accounts signed in (A16).
+- With group grants: whoever gets the group's address verified at a provider connects an AI app to every
   browser of the group without any browser being asked, and every member receives the
   calls sent to it in clear text and can answer them falsely, steer calls to itself (the
   pin, the focus) or revoke the group's AI apps; the result names the member and every

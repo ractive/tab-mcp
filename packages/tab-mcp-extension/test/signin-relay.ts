@@ -21,6 +21,7 @@ import { issueAccessToken } from "../../tab-mcp/src/test-token.ts";
 import {
 	type FakeProviders,
 	startFakeProviders,
+	TEST_HASH_KEY,
 } from "../../tab-mcp/test/signin-fixture.ts";
 
 export interface SignInRelay {
@@ -59,11 +60,12 @@ export async function startSignInRelay(): Promise<SignInRelay> {
 					github: fakes.clients.github,
 				},
 			},
+			hashKey: TEST_HASH_KEY,
 		},
 		{ signInEndpoints: fakes.endpoints },
 	);
-	const google = { ...fakes.google };
-	const github = { ...fakes.github };
+	const google = structuredClone(fakes.google);
+	const github = structuredClone(fakes.github);
 	return {
 		relay,
 		store,
@@ -77,8 +79,8 @@ export async function startSignInRelay(): Promise<SignInRelay> {
 			fakes.tamper = undefined;
 			fakes.tokenError = undefined;
 			fakes.githubTokenError = undefined;
-			fakes.google = { ...google };
-			fakes.github = { ...github };
+			fakes.google = structuredClone(google);
+			fakes.github = structuredClone(github);
 		},
 		async stop() {
 			await relay.stop();

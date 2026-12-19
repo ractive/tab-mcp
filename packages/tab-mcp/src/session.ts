@@ -32,6 +32,7 @@ import {
 	type Limits,
 	parseTabMessage,
 	type RelayMessage,
+	SIGN_IN_V2_CAPABILITY,
 	type TabMessage,
 } from "./protocol.ts";
 import type { BrowserSignIn, Membership } from "./signin/browser.ts";
@@ -202,10 +203,16 @@ export class TabSession {
 	 */
 	identityUnchecked = false;
 	/**
-	 * The session named `signin.v1` in its `hello` and its app may sign in
-	 * (DEC-231): only then does it get the sign-in and group messages.
+	 * The session named `signin.v1` or `signin.v2` in its `hello` and its
+	 * app may sign in (DEC-231): only then does it get the sign-in and group
+	 * messages.
 	 */
 	signInOffered = false;
+	/**
+	 * Sign-in is offered and the session named `signin.v2` (DEC-239): it may
+	 * be asked to choose an address, and gets what only that form has.
+	 */
+	signInV2 = false;
 	/**
 	 * The relay could not read this browser's sign-in at its `hello` (a store
 	 * failure): `session.signIn.unknown`, so that the extension keeps it.
@@ -356,7 +363,10 @@ export class TabSession {
 			);
 			return;
 		}
-		const parsed = parseTabMessage(data, { signIn: this.signInOffered });
+		const parsed = parseTabMessage(data, {
+			signIn: this.signInOffered,
+			signInV2: this.signInV2,
+		});
 		// Every frame but the answers to pings and requests counts against the
 		// control budget; past it the session ends with 4008 (RS 3).
 		// `focus` has a budget of its own, which drops instead of ending the
@@ -499,6 +509,7 @@ export class TabSession {
 				return;
 			case "signin.start":
 			case "signin.complete":
+			case "signin.pick":
 			case "signin.out":
 			case "member.rename":
 			case "member.remove": {
@@ -510,11 +521,13 @@ export class TabSession {
 						? signIn.start(this, msg.provider, msg.redirectUrl, msg.label)
 						: msg.type === "signin.complete"
 							? signIn.complete(this, msg.code)
-							: msg.type === "signin.out"
-								? signIn.signOut(this)
-								: msg.type === "member.rename"
-									? signIn.rename(this, msg.member, msg.label)
-									: signIn.remove(this, msg.member),
+							: msg.type === "signin.pick"
+								? signIn.pick(this, msg.email)
+								: msg.type === "signin.out"
+									? signIn.signOut(this)
+									: msg.type === "member.rename"
+										? signIn.rename(this, msg.member, msg.label)
+										: signIn.remove(this, msg.member),
 				);
 				return;
 			}
@@ -670,6 +683,8 @@ export class TabSession {
 		// today's answer, byte for byte, and no store read more (DEC-231).
 		const signIn = this.#host.signIn;
 		this.signInOffered = signIn?.offers(app.id, capabilities) === true;
+		this.signInV2 =
+			this.signInOffered && capabilities.includes(SIGN_IN_V2_CAPABILITY);
 		if (signIn !== undefined && this.signInOffered) {
 			await signIn.attach(this);
 			if (this.#state !== "hello") return;
@@ -696,7 +711,13 @@ export class TabSession {
 								? this.signInUnknown
 									? { unknown: true }
 									: {}
-								: { member: this.member.memberId }),
+								: {
+										member: this.member.memberId,
+										// A sign-in of before groups were addresses (DEC-239).
+										...(this.signInV2 && this.member.legacy
+											? { legacy: true }
+											: {}),
+									}),
 						},
 					}
 				: {}),

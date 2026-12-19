@@ -6,6 +6,7 @@
  * members are scripted extensions that answer tunnelled requests the way
  * the tab-mcp browser extension does.
  */
+import { Database } from "bun:sqlite";
 import {
 	afterAll,
 	afterEach,
@@ -14,7 +15,14 @@ import {
 	expect,
 	test,
 } from "bun:test";
-import { groupAddress } from "../src/address.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	addressIdFromSecret,
+	groupAddress,
+	newSecret,
+} from "../src/address.ts";
 import type {
 	GroupMessage,
 	HttpRequestMessage,
@@ -26,9 +34,10 @@ import {
 	type Relay,
 	type RelayTestHooks,
 } from "../src/relay.ts";
-import { accountKey } from "../src/signin/providers.ts";
+import { legacyAccountKey } from "../src/signin/providers.ts";
 import { ANSWERED_BY_META, editResponse } from "../src/signin/route.ts";
 import { MemoryTokenStore } from "../src/store/memory.ts";
+import { SqliteTokenStore } from "../src/store/sqlite.ts";
 import { issueAccessToken } from "../src/test-token.ts";
 import {
 	LogCapture,
@@ -47,7 +56,13 @@ import {
 	TestBrowser,
 	testUrls,
 } from "./oauth-helpers.ts";
-import { type FakeProviders, startFakeProviders } from "./signin-fixture.ts";
+import {
+	defaultAccounts,
+	type FakeProviders,
+	startFakeProviders,
+	TEST_HASH_KEY,
+	testGroupKey,
+} from "./signin-fixture.ts";
 
 const CHROME_ID = "abcdefghijklmnopabcdefghijklmnop";
 const CHROME = `chrome-extension://${CHROME_ID}`;
@@ -77,7 +92,7 @@ afterEach(async () => {
 	for (const t of open.splice(0)) if (t.ws.readyState <= 1) t.close();
 	await current?.relay.stop();
 	current = undefined;
-	fakes.google = { sub: "g-alice", email: "alice@gmail.example" };
+	Object.assign(fakes, defaultAccounts());
 	fakes.deny = undefined;
 	fakes.denyDescription = undefined;
 	fakes.tokenError = undefined;
@@ -139,6 +154,7 @@ function start(
 					github: fakes.clients.github,
 				},
 			},
+			hashKey: TEST_HASH_KEY,
 			maxSessionsPerIp: 40,
 			pageWaitMs: 0,
 			...options,
@@ -781,10 +797,7 @@ describe("the group's pin from the members", () => {
 
 	test("a relay that restarted has no pin: calls go to the tab in front", async () => {
 		const ctx = start();
-		const key = accountKey("google", [
-			fakes.endpoints.googleIssuer ?? "",
-			"g-alice",
-		]);
+		const key = testGroupKey("alice@gmail.example");
 		const a = await member(ctx, "work Chrome");
 		expect(await groupOf(ctx, a)).toBe(key);
 		const g = await a.group();
@@ -1052,7 +1065,11 @@ describe("review 2 of PR 258 and PR 259", () => {
 		await groupToken(ctx, groupA, "g_long");
 		a.tab.send({ type: "group.unpin" });
 		await a.group((g) => g.grants.length === 1);
-		fakes.google = { sub: "g-bob", email: "bob@gmail.example" };
+		fakes.google = {
+			sub: "g-bob",
+			email: "bob@gmail.example",
+			email_verified: true,
+		};
 		const b = await member(ctx, "Firefox");
 		const groupB = await groupOf(ctx, b);
 		expect(groupB).not.toBe(groupA);
@@ -1246,6 +1263,24 @@ describe("pairing an AI app with a group by signing in", () => {
 		return { browser, page, verifier };
 	}
 
+	/** The authorization code of a redirect back to the AI app, for tokens. */
+	async function exchange(
+		ctx: Ctx,
+		location: string | undefined,
+		verifier: string,
+	): Promise<void> {
+		const code = new URL(location ?? "").searchParams.get("code") ?? "";
+		const res = await postForm(`${ctx.relay.url}/token`, {
+			grant_type: "authorization_code",
+			code,
+			redirect_uri: REDIRECT,
+			code_verifier: verifier,
+			client_id: clientId,
+			resource: ctx.address,
+		});
+		expect(res.status).toBe(200);
+	}
+
 	/** Follow the provider back to the relay's callback with the browser's cookies. */
 	async function viaProvider(browser: TestBrowser, location: string) {
 		const atProvider = await fetch(location, { redirect: "manual" });
@@ -1309,12 +1344,59 @@ describe("pairing an AI app with a group by signing in", () => {
 		expect(lastText(again)).toContain("Answered by");
 	});
 
+	test("an AI app's sign-in with an account whose browsers signed in before groups were addresses: their group joins the address's, and the AI app is connected to it (DEC-239)", async () => {
+		const ctx = start();
+		const legacy = legacyAccountKey("google", [
+			fakes.endpoints.googleIssuer ?? "",
+			defaultAccounts().google.sub,
+		]);
+		const a = new Member(ctx, "A", [], {
+			capabilities: ["signin.v1", "signin.v2"],
+		});
+		const now = Date.now();
+		await ctx.store.putBinding(
+			{
+				addressId: a.tab.addressId,
+				group: legacy,
+				memberId: "m_before",
+				provider: "google",
+				app: APP,
+				label: "A",
+				createdAt: now,
+				expiresAt: now + 3_600_000,
+				legacy: true,
+			},
+			16,
+			now,
+		);
+		const session = await a.tab.connect();
+		expect(session.signIn).toMatchObject({ member: "m_before", legacy: true });
+		await a.group((g) => g.legacy === true && g.members.length === 1);
+		const { browser, page, verifier } = await openPage(ctx);
+		const redirect = await browser.submit(page, { action: "account.google" });
+		const back = await viaProvider(browser, redirect.location ?? "");
+		expect(back.status).toBe(303);
+		await exchange(ctx, back.location, verifier);
+		const email = testGroupKey("alice@gmail.example");
+		const moved = await ctx.store.getBinding(a.tab.addressId, Date.now());
+		expect(moved).toMatchObject({ group: email, memberId: "m_before" });
+		expect(moved !== undefined && "legacy" in moved).toBe(false);
+		const g = await a.group(
+			(x) => x.legacy === undefined && x.grants.length === 1,
+		);
+		expect(g.self).toBe("m_before");
+		expect(
+			await ctx.store.listGrants(groupAddress(email), Date.now()),
+		).toHaveLength(1);
+	});
+
 	test("Microsoft's refusal for an administrator's approval says so on the page, never in Microsoft's words (DEC-232)", async () => {
 		const ctx = start({
 			signIn: {
 				apps: [APP],
 				providers: { microsoft: fakes.clients.microsoft },
 			},
+			hashKey: TEST_HASH_KEY,
 		});
 		const text =
 			"This account's organisation requires an administrator to approve tab-mcp relay first.";
@@ -1366,7 +1448,96 @@ describe("pairing an AI app with a group by signing in", () => {
 		const back = await viaProvider(browser, redirect.location ?? "");
 		expect(back.status).toBe(403);
 		expect(back.html).toContain(
-			"No browser is signed in with this Google account. In the tab-mcp browser extension, sign in with the same account, then sign in here again, or type the code.",
+			"No browser is signed in with alice@gmail.example. In the tab-mcp browser extension, sign in with the same e-mail address (with Google, Microsoft or GitHub), then sign in here again, or type the code.",
+		);
+	});
+
+	test("GitHub with the address a browser signed in with at Google pairs with that group (DEC-239)", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: [{ email: "Alice@Gmail.example", primary: true, verified: true }],
+		};
+		const { browser, page, verifier } = await openPage(ctx);
+		const redirect = await browser.submit(page, { action: "account.github" });
+		const back = await viaProvider(browser, redirect.location ?? "");
+		expect(back.status).toBe(303);
+		await exchange(ctx, back.location, verifier);
+		await a.group((g) => g.grants.length === 1);
+	});
+
+	test("GitHub with several verified addresses: the relay's page asks which, then pairs with that address's group (DEC-239)", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: [
+				{ email: "alice@github.example", primary: true, verified: true },
+				{ email: "alice@unverified.example", primary: false, verified: false },
+				{ email: "alice@gmail.example", primary: false, verified: true },
+			],
+		};
+		const { browser, page, verifier } = await openPage(ctx);
+		const redirect = await browser.submit(page, { action: "account.github" });
+		const choice = await viaProvider(browser, redirect.location ?? "");
+		expect(choice.status).toBe(200);
+		expect(choice.html).toContain("Which e-mail address is yours here?");
+		expect(choice.html).toContain(
+			'<input type="radio" name="email" value="alice@github.example" required checked>',
+		);
+		expect(choice.html).toContain('value="alice@gmail.example"');
+		expect(choice.html).not.toContain("alice@unverified.example");
+		expect(choice.html).toContain(
+			'value="account.pick">Use this address</button>',
+		);
+		// No code field and no provider buttons while it asks.
+		expect(choice.html).not.toContain('name="code"');
+		expect(choice.html).not.toContain("Sign in with Google");
+		// An address it did not offer: refused, and the choice is spent.
+		const wrong = await browser.submit(choice, {
+			action: "account.pick",
+			email: "mallory@evil.example",
+		});
+		expect(wrong.status).toBe(400);
+		expect(wrong.html).toContain(
+			"This choice has expired or was already made.",
+		);
+		const late = await browser.submit(choice, {
+			action: "account.pick",
+			email: "alice@gmail.example",
+		});
+		expect(late.status).toBe(400);
+		// Again, and this time the address of the browser's group.
+		const again = await browser.submit(late, { action: "account.github" });
+		const asked = await viaProvider(browser, again.location ?? "");
+		const paired = await browser.submit(asked, {
+			action: "account.pick",
+			email: "alice@gmail.example",
+		});
+		expect(paired.status).toBe(303);
+		await exchange(ctx, paired.location, verifier);
+		await a.group((g) => g.grants.length === 1);
+		expect(ctx.logs.lines.join("\n")).not.toContain("alice@");
+	});
+
+	test("an account without a verified address pairs nothing and says why (DEC-239)", async () => {
+		const ctx = start();
+		fakes.github = {
+			id: 1001,
+			login: "alice",
+			emails: [
+				{ email: "alice@github.example", primary: true, verified: false },
+			],
+		};
+		const { browser, page } = await openPage(ctx);
+		const redirect = await browser.submit(page, { action: "account.github" });
+		const back = await viaProvider(browser, redirect.location ?? "");
+		expect(back.status).toBe(400);
+		expect(back.html).toContain(
+			"This account has no verified e-mail address, so tab-mcp cannot tell who you are. Verify one at GitHub, or sign in with another provider, or type the code.",
 		);
 	});
 
@@ -1390,8 +1561,112 @@ describe("pairing an AI app with a group by signing in", () => {
 				apps: ["other-app"],
 				providers: { google: fakes.clients.google },
 			},
+			hashKey: TEST_HASH_KEY,
 		});
 		const { page } = await openPage(ctx);
 		expect(page.html).not.toContain("Sign in with");
+	});
+});
+
+describe("sign-ins of before groups were addresses keep working (DEC-239, owner 2026-12-18)", () => {
+	const dir = mkdtempSync(join(tmpdir(), "tab-mcp-legacy-"));
+	afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+	test("a schema 8 file opens under 9: its browsers stay signed in and its AI app's grant still reaches them; the account's next sign-in moves them and the grant into the address's group", async () => {
+		const path = join(dir, "v8.db");
+		await new SqliteTokenStore(path).close();
+		// The file as a relay of schema 8 left it.
+		const v8 = new Database(path, { strict: true });
+		v8.run("ALTER TABLE bindings DROP COLUMN legacy");
+		v8.run("DROP TABLE hash_key");
+		v8.run("PRAGMA user_version = 8");
+		const legacy = legacyAccountKey("google", [
+			fakes.endpoints.googleIssuer ?? "",
+			defaultAccounts().google.sub,
+		]);
+		const secrets = { A: newSecret(), B: newSecret() };
+		const until = Date.now() + 3_600_000;
+		for (const [name, id] of [
+			["A", "m_a"],
+			["B", "m_b"],
+		] as const) {
+			v8.query(
+				`INSERT INTO bindings (address_id, group_key, member_id, provider, app, label, created_at, expires_at)
+				VALUES ($address, $group, $member, 'google', $app, $label, 1, $until)`,
+			).run({
+				address: addressIdFromSecret(secrets[name], APP),
+				group: legacy,
+				member: id,
+				app: APP,
+				label: name,
+				until,
+			});
+		}
+		v8.close();
+		const sqlite = new SqliteTokenStore(path);
+		const { token } = await issueAccessToken(
+			sqlite,
+			{
+				addressId: groupAddress(legacy),
+				app: APP,
+				clientId: "https://client.example/cimd.json",
+				clientName: "Test client",
+				group: legacy,
+			},
+			{ ttlMs: 3_600_000 },
+		);
+		const ctx = start({ store: sqlite });
+		const a = new Member(ctx, "A", [], {
+			secret: secrets.A,
+			capabilities: ["signin.v1"],
+		});
+		const b = new Member(ctx, "B", [], {
+			secret: secrets.B,
+			capabilities: ["signin.v1", "signin.v2"],
+		});
+		// A signin.v1 extension sees no difference; a signin.v2 one is told.
+		expect((await a.tab.connect()).signIn).toEqual({
+			providers: expect.any(Array),
+			member: "m_a",
+		});
+		expect((await b.tab.connect()).signIn).toMatchObject({
+			member: "m_b",
+			legacy: true,
+		});
+		const seenByA = await a.group((g) => g.members.every((x) => x.online));
+		expect("legacy" in seenByA).toBe(false);
+		await b.group((g) => g.legacy === true && g.members.every((x) => x.online));
+		// The AI app of before reaches them.
+		const before = await call(ctx, token, "page_info", { tab: "m_b:7" });
+		expect(before.structuredContent?.["browser"]).toBe("B");
+
+		// A third browser signs in with the same Google account.
+		const c = await member(ctx, "C");
+		const email = testGroupKey("alice@gmail.example");
+		for (const m of [a, b]) {
+			const moved = await sqlite.getBinding(m.tab.addressId, Date.now());
+			expect(moved?.group).toBe(email);
+			expect(moved !== undefined && "legacy" in moved).toBe(false);
+		}
+		expect(await sqlite.listBindings(legacy, Date.now())).toEqual([]);
+		const seenByB = await b.group(
+			(g) => g.members.length === 3 && g.grants.length === 1,
+		);
+		expect("legacy" in seenByB).toBe(false);
+		expect(seenByB.self).toBe("m_b");
+		await a.group((g) => g.members.length === 3);
+		await c.group((g) => g.members.length === 3 && g.grants.length === 1);
+		expect(
+			ctx.logs.events("signin.merged").map((e) => [e["members"], e["tokens"]]),
+		).toEqual([[2, 1]]);
+		// The same token: its grant is the address's group's now.
+		const after = await call(ctx, token, "page_info", { tab: "m_a:7" });
+		expect(after.structuredContent?.["browser"]).toBe("A");
+		expect(
+			await sqlite.listGrants(groupAddress(email), Date.now()),
+		).toHaveLength(1);
+		expect(await sqlite.listGrants(groupAddress(legacy), Date.now())).toEqual(
+			[],
+		);
 	});
 });

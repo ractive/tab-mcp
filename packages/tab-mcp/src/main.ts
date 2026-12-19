@@ -76,9 +76,13 @@ Browser sign-in (the tab-mcp browser extension signs in; docs/configuration.md):
   TAB_MCP_SIGN_IN_GOOGLE_CLIENT_SECRET  its secret (both or neither)
   TAB_MCP_SIGN_IN_MICROSOFT_CLIENT_ID   the same at Microsoft (multi-tenant,
   TAB_MCP_SIGN_IN_MICROSOFT_CLIENT_SECRET  personal and work accounts)
-  TAB_MCP_SIGN_IN_GITHUB_CLIENT_ID      the same at GitHub (an OAuth App
-  TAB_MCP_SIGN_IN_GITHUB_CLIENT_SECRET  without scopes)
+  TAB_MCP_SIGN_IN_GITHUB_CLIENT_ID      the same at GitHub (an OAuth App;
+  TAB_MCP_SIGN_IN_GITHUB_CLIENT_SECRET  scope user:email)
                               Each registers <public URL>/authorize/callback.
+  TAB_MCP_HASH_KEY            required with sign-in: at least 32 random bytes,
+                              base64 (openssl rand -base64 32). A group is the
+                              HMAC of a verified e-mail address with it. Set it
+                              once: a new key signs every browser out.
 
 Stops on SIGTERM or SIGINT: tabs get "bye" and close code 4004.
 `;

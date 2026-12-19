@@ -945,6 +945,17 @@ export class AuthorizationServer {
 		const methodKind =
 			account !== undefined ? "account" : (kind as PairingKind);
 		if (result.ok === true && charged) this.#guessesPerIp.refund(guessKey);
+		// The choice of address after a sign-in (DEC-239) pairs: the sign-in's
+		// charge is given back, as the callback gives it back.
+		if (
+			result.ok === true &&
+			account !== undefined &&
+			pending.charged !== undefined
+		) {
+			this.#guessesPerIp.refund(pending.charged);
+			delete pending.charged;
+		}
+		if (result.ok === "choose") return this.#pairingPage(pending, browser.id);
 		if (result.ok === "redirect") {
 			// Given back if the sign-in pairs (the callback): the people of one
 			// office signing in one after another are no guesses.
@@ -1072,6 +1083,14 @@ export class AuthorizationServer {
 					? result.message
 					: "This connection request has expired or was already used.";
 			return this.#errorPage(400, message);
+		}
+		if (result.ok === "choose") {
+			// Several verified addresses (DEC-239): the page asks which one.
+			this.#host.logger.info("oauth.pairing_choose", {
+				app: pending.app,
+				client: pending.client.host,
+			});
+			return this.#pairingPage(pending, browser.id);
 		}
 		if (result.ok === true) {
 			if (pending.charged !== undefined) {
@@ -1206,6 +1225,23 @@ export class AuthorizationServer {
 				? this.#host.accounts
 				: undefined;
 		if (accounts !== undefined) targets.push(...accounts.formTargets());
+		// A sign-in that waits for its choice of address (DEC-239): the page
+		// asks only that, and Cancel.
+		const choice = accounts?.renderChoice(pending.id, browserId, client.name);
+		if (choice !== undefined) {
+			const heading = `Connect ${client.name} from ${client.host}`;
+			const body = `<h1>${escapeHtml(heading)}</h1>
+${errorHtml}
+<form method="post" action="/authorize">
+${hidden}
+${choice}
+<div class="actions">
+<button type="submit" class="primary" name="action" value="${AccountPairing.pickAction}">Use this address</button>
+${cancel}
+</div>
+</form>`;
+			return this.#page(status, heading, body, targets, extra, []);
+		}
 		// The app is named by its id, as in the address the user added: the
 		// relay does not know which page is meant before the pairing step
 		// finds it, and a page's own name for itself could not be checked

@@ -42,6 +42,7 @@ import {
 	TestBrowser,
 } from "./oauth-helpers.ts";
 import { type OidcProvider, startOidcProvider } from "./oidc-fixture.ts";
+import { TEST_HASH_KEY } from "./signin-fixture.ts";
 
 let cimd: CimdServer;
 let clientId: string;
@@ -289,6 +290,7 @@ describe("identity binding: the same person connects without a code", () => {
 				apps: ["tab-mcp-extension"],
 				providers: { github: { clientId: "gh", clientSecret: "gh-secret" } },
 			},
+			hashKey: TEST_HASH_KEY,
 		});
 		const token = await pairedToken(ctx);
 		const res = await mcpPost(ctx.address, add(), { token });
