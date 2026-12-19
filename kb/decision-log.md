@@ -6965,10 +6965,14 @@ check `verify` covers before a merge, so it was the owner's call.
   their scripts and style sheets included), the runner `scripts/test-browser.ts`, and
   every product source a test may build (`packages/*/src`, `examples/*/src`,
   `test/e2e/src`: the extension's build names its entry points as strings, which an
-  import walk alone would miss). It fails on an imported `.md` and on a string ending in
-  `.md` outside a comment. Its limits are those of the launch check (DEC-218): imports by
+  import walk alone would miss), every HTML page, and the folders the harnesses serve by
+  path (the test pages, the other extension, the vendored scripts). It checks that the
+  extension's entry points and a served test page are among what it reached, and fails
+  on an imported `.md` and on a string ending in `.md` outside a comment. Its limits are those of the launch check (DEC-218): imports by
   package name are not followed, and a path built at run time is not seen.
 - **Saves:** a docs-only pull request's checks from about 1 min 40 s (the browser legs
   after [tab-mcp#290](https://github.com/ractive/tab-mcp/pull/290)) to the fast job's
   time. 5 of the last 100 merged pull requests were docs only.
-- `browser-full.yml` is unchanged: its push paths already leave docs out.
+- `browser-full.yml` is unchanged: it runs nightly, on demand, and on pushes to `main`
+  that touch the browser-tested packages, Markdown inside them included (more runs,
+  never fewer).

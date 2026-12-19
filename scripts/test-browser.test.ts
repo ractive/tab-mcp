@@ -241,6 +241,7 @@ interface Workflow {
 			permissions?: Record<string, string>;
 			"timeout-minutes"?: number;
 			steps: {
+				id?: string;
 				run?: string;
 				uses?: string;
 				if?: string;
@@ -272,6 +273,11 @@ test("no browser test reads a Markdown file: CI lets the browser jobs off for kb
 		"scripts/test-browser.ts",
 		...(await scan("{packages,examples}/*/src/**/*")),
 		...(await scan("test/e2e/src/**/*")),
+		// Every page in the repository, and the folders the harnesses serve
+		// by path: the test pages, the other extension, the vendored scripts.
+		...(await scan("**/*.html")),
+		...(await scan("**/test/{pages,other-extension,vendor}/**/*.{ts,js,html}")),
+		...(await scan("test/webmcp-spike/pages/**/*")),
 	].map((f) => join(ROOT, f));
 	const markdown: string[] = [];
 	/**
@@ -310,7 +316,24 @@ test("no browser test reads a Markdown file: CI lets the browser jobs off for kb
 			else todo.push(resolveImport(next, path) ?? local(next, path));
 		}
 	}
-	expect(seen.size).toBeGreaterThan(150);
+	// Some of what the walk must reach, so a reshuffle cannot shrink it unseen:
+	// the extension's entry points (its build names them as strings), a
+	// served test page and the runner.
+	for (const reached of [
+		"packages/tab-mcp-extension/src/background.ts",
+		"packages/tab-mcp-extension/src/content.ts",
+		"packages/tab-mcp-extension/src/sidepanel/index.html",
+		"packages/tab-mcp-extension/src/sidepanel/main.ts",
+		"packages/tab-mcp-extension/src/signin.html",
+		"packages/tab-mcp-extension/test/pages/library.html",
+		"packages/tab-mcp-extension/test/other-extension/panel.html",
+		"test/webmcp-spike/pages/page.html",
+		"scripts/test-browser.ts",
+	])
+		expect({ reached, seen: seen.has(join(ROOT, reached)) }).toEqual({
+			reached,
+			seen: true,
+		});
 	expect(markdown).toEqual([]);
 });
 
@@ -336,6 +359,9 @@ test("CI: fast and browser run on every pull request, unfiltered, and verify (th
 		const steps = ci.jobs[job]?.steps ?? [];
 		expect(steps[0]?.uses).toStartWith("actions/checkout@");
 		expect(steps[1]?.run).toBe("bash scripts/ci-changes.sh");
+		// The id the conditions name: an unknown id reads as "", which would
+		// skip every step and pass the job without a test.
+		expect(steps[1]?.id).toBe("changes");
 		expect(steps.length).toBeGreaterThan(2);
 		for (const step of steps.slice(2))
 			expect({ job, if: step.if }).toEqual({
