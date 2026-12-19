@@ -659,10 +659,10 @@ ChatGPT has an equivalent.
 
 ### PR 2: extension, the address as the user
 
-- [ ] `signin.v2`; "Signed in as <address> with <provider>", the line about the
+- [x] `signin.v2`; "Signed in as <address> with <provider>", the line about the
       address, each member's provider; the GitHub choice in `signin.html`; the
       refusal text
-- [ ] `PRIVACY.md`, README, store texts; panel gallery states
+- [x] `PRIVACY.md`, README, store texts; panel gallery states
 
 ### PR 3: relay, auto-connect
 

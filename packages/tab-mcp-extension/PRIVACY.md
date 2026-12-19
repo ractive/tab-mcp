@@ -118,11 +118,12 @@ pinned tab's id alone in the browser's session storage, as said below):
   most the last 3 per host, for the limit of 3 in 10 minutes); forgotten when the
   setting goes off or the relay changes;
 - while the browser is signed in at the relay (below): the provider (Google, Microsoft
-  or GitHub), the name the panel shows after "Signed in as" (Google's e-mail address,
-  Microsoft's user name, GitHub's login), for Microsoft whether the account is a
-  personal or a work or school one, and the relay's random ids of the browsers of the
-  account's group it has seen (so that a browser that joined while this one was off is
-  announced), and the notice that names browsers that joined, until it is dismissed;
+  or GitHub) and the verified e-mail address the panel shows after "Signed in as" (for
+  a sign-in made before tab-mcp knew users by their address, the account's name it
+  was given then), and
+  the relay's random ids of the browsers of the address's group it has seen (so that a
+  browser that joined while this one was off is announced), and the notice that names
+  browsers that joined, until it is dismissed;
   forgotten at sign-out, at "Disconnect all AI apps", when the relay says the browser is no
   longer signed in (also by a session that names no sign-in of it), and when the relay
   changes. None of it is sent anywhere.
@@ -181,26 +182,35 @@ own address, which sends the tab on to the provider (the extension reads no acco
 the browser). What the user does there is between
 the user and the provider, under the provider's privacy policy, as for any site's
 "Sign in with …"; the extension sees none of it. The relay asks the provider only for
-what identifies the account (Google: `openid email`; Microsoft: `openid profile`;
-GitHub: no scope, its public profile). The relay sends the tab back to a page of the
+the account's verified e-mail address (Google: `openid email`; Microsoft: `openid
+profile email`; GitHub: `user:email`, read-only access to the account's e-mail
+addresses). The user is known by that address: every browser signed in with the same
+verified address, with any of the three, is one group. An account without a verified
+address cannot sign in. The relay sends the tab back to a page of the
 extension's own, which takes the one-time code out of its address at once (out of the
 address bar and the tab's back and forward entry; the browser's own history may still
 list it, but the code works once, only for this extension's connection, is used within
 seconds and expires after two minutes) and hands it to the extension, which sends it back to the relay over its
-connection; only then is the browser signed in, and the tab closes.
+connection; only then is the browser signed in, and the tab closes. A GitHub account
+with several verified addresses: that page lists them, the user chooses the one their
+other browsers use, and the extension sends the one chosen to the relay; only then is
+the browser signed in.
 
 What goes to the relay for it, beyond the connection itself: a name for this browser
-("Chrome on macOS" by default, or what the user renames it to), shown to the account's
-other browsers; the code; the user's renames and removals of the group's browsers, the
+("Chrome on macOS" by default, or what the user renames it to), shown to the group's
+other browsers; the code; for GitHub with several addresses, the address chosen; the
+user's renames and removals of the group's browsers, the
 browser's id of a tab they pin and that they unpin (a number, nothing of its page); and,
 while nothing is pinned only, that a window of this browser gained the focus (no address, no title, no tab), so that AI apps' calls
-go to the browser in use. The relay sends back the name to show and, for Microsoft, the
-kind of account, once, and the group: its browsers' names and whether they are online,
-where calls go, and the AI apps connected to all of them.
+go to the browser in use. The relay sends back the e-mail address to show, once (and,
+for GitHub with several, the list to choose from), and the group: its browsers' names,
+the provider each signed in with and whether they are online, where calls go, and the
+AI apps connected to all of them.
 
-What the relay keeps: a hash of the provider and the account's stable id (never the id
-itself, the e-mail address or the name), the browser's name, when it signed in (a sign-in
-lasts 90 days), and the group's setting of where calls go. The hosted relay's policy says
+What the relay keeps: a keyed hash of the verified e-mail address (never the address
+itself, the account's id or the name), which provider each browser signed in with, the
+browser's name, when it signed in (a sign-in lasts 90 days), and the group's setting of
+where calls go. The hosted relay's policy says
 more: https://ractive.ch/tab-mcp/privacy/. A browser's own tabs never reach another
 browser of the group.
 

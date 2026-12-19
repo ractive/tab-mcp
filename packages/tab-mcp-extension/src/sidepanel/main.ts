@@ -225,7 +225,7 @@ function syncPairing(on: boolean): void {
 
 /**
  * An AI app's Disconnect; `group`: one connected to all the browsers signed
- * in with this account (DEC-233), which it disconnects from all of them.
+ * in with this e-mail address (DEC-233, DEC-239), which it disconnects from all of them.
  */
 function disconnectButton(
 	grant: PanelState["grants"][number],
@@ -1095,6 +1095,11 @@ const account = accountPanel(
 		signIn: $("sign-in"),
 		pending: $("sign-in-pending"),
 		signedIn: $("signed-in"),
+		addressNote: $("address-note"),
+		legacy: $("legacy"),
+		legacyNote: $("legacy-note"),
+		signInAgain: $<HTMLButtonElement>("sign-in-again"),
+		legacyPending: $("legacy-pending"),
 		noticeBox: $("account-notice-box"),
 		notice: $("account-notice"),
 		noticeOk: $("account-notice-ok"),

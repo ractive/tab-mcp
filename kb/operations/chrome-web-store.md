@@ -299,6 +299,12 @@ On failure the log shows AMO's answer.
 > The relay is https://tab-mcp.ractive.ch by default; you can run your own (the relay is
 > open source, MIT) and enter its address in the settings.
 >
+> If you use several browsers, you can sign in in each of them with Google, Microsoft or
+> GitHub, under the same e-mail address: your AI app then connects once and works in all
+> of them, without a code. tab-mcp knows you by that verified e-mail address (a GitHub
+> account with several asks you which one); the relay keeps only a keyed hash of it.
+> Signing in is optional.
+>
 > Chrome's own WebMCP is on only where a site takes part in Chrome's origin trial, or
 > after you turn on chrome://flags/#enable-webmcp-testing. Elsewhere, after "Give access
 > to all sites", the extension gives https pages a WebMCP of its own as they load; while
@@ -371,11 +377,13 @@ sends.
   - **Website content:** the page's WebMCP tools (names, descriptions, schemas), and the
     arguments and results of the calls the AI app makes and the user allows.
   - **Personally identifiable information** and **authentication information**, only
-    after the user signs in at the relay (DEC-233): the account's e-mail address or user
-    name, which the relay passes from the provider once and the extension keeps locally
-    to show "Signed in as …"; the relay keeps only a hash of the provider's stable
-    account id. The sign-in's one-time code goes from the extension's sign-in page back to the
-    relay. (Declared conservatively, the owner's choice in DEC-233: the name is not
+    after the user signs in at the relay (DEC-233, DEC-239): the account's verified e-mail
+    address, which the relay passes from the provider once and the extension keeps
+    locally to show "Signed in as <address> with <provider>"; the relay keeps only a
+    keyed hash of the address. For a GitHub account with several verified addresses, the
+    sign-in page lists them and the address the user chooses goes to the relay. The
+    sign-in's one-time code goes from the extension's sign-in page back to the
+    relay. (Declared conservatively, the owner's choice in DEC-233: the address is not
     stored by the developer, the code is single-use.)
 - Not collected: health, financial, personal communications, location, user activity
   (clicks, keystrokes).
@@ -384,8 +392,8 @@ sends.
   relay last listed them (grant id, name, verified host), the tools allowed per site,
   where AI apps work (the tab in front, or a pinned tab and its id),
   with "Fill in the code for me" on its relay and the hosts chosen for "Always allow",
-  and, signed in, the provider, the account's name to show, for Microsoft its kind, and
-  the relay's ids of the group's browsers (PRIVACY.md has the full list). Signed in, the
+  and, signed in, the provider, the e-mail address to show, and the relay's ids of the
+  group's browsers (PRIVACY.md has the full list). Signed in, the
   relay also gets the browser's name ("Chrome on macOS" or the user's), the id of a tab
   the user pins for the group and that they unpin, and, while nothing is pinned, that a
   window of the browser gained the focus (nothing of the page). Transmitted only to the

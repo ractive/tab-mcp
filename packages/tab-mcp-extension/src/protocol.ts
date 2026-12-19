@@ -471,6 +471,24 @@ export interface SignInReturn {
 	search: string;
 }
 
+/** The address the user chose on the sign-in page (DEC-239). */
+export interface SignInPick {
+	type: "signin-pick";
+	email: string;
+}
+
+/** What the sign-in page sends the worker. */
+export type SignInPageMessage = SignInReturn | SignInPick;
+
+function isSignInPageMessage(message: unknown): message is SignInPageMessage {
+	if (typeof message !== "object" || message === null) return false;
+	const m = message as { type?: unknown; search?: unknown; email?: unknown };
+	return (
+		(m.type === "signin-return" && typeof m.search === "string") ||
+		(m.type === "signin-pick" && typeof m.email === "string")
+	);
+}
+
 /**
  * The sign-in page's message, from the extension's own `signin.html` in the
  * top frame of a tab (`origin`: the extension's pages' origin, as for
@@ -487,10 +505,7 @@ export function signInPageTab(
 	if (
 		sender.id !== extensionId ||
 		sender.frameId !== 0 ||
-		typeof message !== "object" ||
-		message === null ||
-		(message as { type?: unknown }).type !== "signin-return" ||
-		typeof (message as { search?: unknown }).search !== "string"
+		!isSignInPageMessage(message)
 	)
 		return undefined;
 	const tab = sender.tab as { id?: unknown } | undefined;

@@ -57,29 +57,38 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   tab than the one AI apps work in it names no `page_<name>` tool (those are the other
   tab's) and reads that tab alone, not the offered tools again. A navigation of a tab
   named by `tab` that costs the extension its access says so.
-- **Sign-in at the relay, and your browsers as one group** (DEC-233, with relay 0.14:
-  DEC-231, DEC-232). Where the relay offers it, a box "Sign in for all your browsers",
+- **Sign-in at the relay, and your browsers as one group** (DEC-233, DEC-239; with the
+  relay's DEC-231, DEC-232 and DEC-239: a relay that names `signin.v2`, not relay
+  0.14). Where the relay offers it, a box "Sign in for all your browsers",
   with Google / Microsoft / GitHub (only the providers the relay offers), comes before
   "Connect your AI app" and its code; signed in, a card "Your browsers" right under "AI
-  access" lists the account's browsers, "Connect your AI app" shows which provider to
-  choose in place of the code (the code behind a link "Connect an AI app to only this
+  access" lists the browsers of your e-mail address, "Connect your AI app" says to sign
+  in with that address in place of the code (the code behind a link "Connect an AI app to only this
   browser"), and "Disconnect all AI apps" reads "Disconnect all AI apps and sign out".
   The sign-in runs in a normal tab, opened in front at the relay's own address, where
   the browser's password manager and the user's sessions at the provider work; the relay
   is the only one that talks to the provider. It ends on the extension's own page,
   which hands the one-time code to the extension, says "Signed in. You can close this
   tab." and closes, back to the tab the sign-in started from; closing the tab before
-  that cancels the sign-in. Every
-  browser signed in with the same account is one group: an AI app that signs in with
-  that account on the sign-in page connects once for all of them, instead of with a
-  code in each. Signed in, the card shows "Signed in as …" (for Microsoft with
-  "(personal account)" or "(work or school account)"), the browsers of the group (online
-  or not, "this browser"), each with Rename and, but this one, Remove (a second click
+  that cancels the sign-in. You are your e-mail address: every
+  browser signed in with the same verified e-mail address, with Google, Microsoft or
+  GitHub, is one group, and an AI app that signs in with that address on the sign-in
+  page connects once for all of them, instead of with a code in each. A GitHub account
+  with several verified addresses: the sign-in page asks "Which e-mail address is yours
+  here?" and you choose the one your other browsers use ("Use this address"). An
+  account without a verified address cannot sign in, and the page says why ("This
+  account has no verified e-mail address, …"). Signed in, the card shows "Signed in as
+  <address> with <provider>", that the address connects your browsers, the browsers of
+  the group (online or not, "this browser", the provider each signed in with), each
+  with Rename and, but this one, Remove (a second click
   does it), and Sign out; the AI apps connected to all of them are listed with this
   browser's in "AI access", marked "all your browsers", with Disconnect. A browser
   that joins is announced with a notice (kept until OK) and a notification (a click opens
   the panel). A browser removed or expired while it was off forgets its sign-in at its
-  next connect and says so; "Disconnect all AI apps" ends the sign-in too. A Microsoft work account
+  next connect and says so, as does one the relay signed out with all others ("The
+  tab-mcp server signed out all browsers. …"). A sign-in of before groups were e-mail
+  addresses stays signed in, with "Sign in again with <provider>" to join the group
+  of its e-mail address; "Disconnect all AI apps" ends the sign-in too. A Microsoft work account
   whose company has to approve the app first says so ("Your organisation's administrator
   has to approve the app “tab-mcp relay” first"). A new member's name is "<browser> on <system>"
   ("Chrome on macOS"). The sign-in buttons wait 750 ms after they came or moved, as the

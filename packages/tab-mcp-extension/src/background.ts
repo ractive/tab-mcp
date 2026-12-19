@@ -25,7 +25,7 @@ import {
 	isHandshakeAsk,
 	isPanelSender,
 	PANEL_PORT,
-	type SignInReturn,
+	type SignInPageMessage,
 	signInPageTab,
 } from "./protocol.ts";
 import { ALL_SITES, injectInto, isSitePage, SITE_MATCHES } from "./tabs.ts";
@@ -225,9 +225,13 @@ chrome.runtime.onMessage.addListener(
 			chrome.runtime.getURL("/").replace(/\/$/, ""),
 		);
 		if (signInTab !== undefined) {
-			const { search } = message as SignInReturn;
+			const page = message as SignInPageMessage;
 			void ready()
-				.then((connection) => connection.signInPage(signInTab, search))
+				.then((connection) =>
+					page.type === "signin-return"
+						? connection.signInPage(signInTab, page.search)
+						: connection.signInPicked(signInTab, page.email),
+				)
 				.then(sendResponse, () => sendResponse(undefined));
 			return true; // answers asynchronously
 		}

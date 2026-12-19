@@ -1115,7 +1115,7 @@ export class Connection {
 	 */
 	notificationClicked(id: string): void {
 		if (id.startsWith(JOINED_PREFIX)) {
-			// "A browser signed in with your account": the panel, where it can be
+			// "A browser signed in with your e-mail address": the panel, where it can be
 			// removed, in the window used last (review of PR 259). No await
 			// before it: the gesture would be gone.
 			void notificationApi()
@@ -1664,6 +1664,11 @@ export class Connection {
 	 */
 	signInPage(tabId: number, search: string): Promise<SignInPageAnswer> {
 		return this.#signIn.pageReturned(tabId, search);
+	}
+
+	/** The address the user chose on the sign-in page in tab `tabId` (DEC-239). */
+	signInPicked(tabId: number, email: string): Promise<SignInPageAnswer> {
+		return this.#signIn.pagePicked(tabId, email);
 	}
 
 	/** A tab closed: what was kept for its pairing page, and for its WebMCP, goes. */

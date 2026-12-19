@@ -1,11 +1,13 @@
 /**
  * This browser signed in at the relay, and its group (iteration 53,
- * DEC-231 to DEC-233): every browser signed in with the same account at
- * Google, Microsoft or GitHub is a member of one group, and an AI app
- * connected to the group reaches all of them. The relay's side is
- * `docs/protocol.md`, "Browser sign-in" and "Group grants"; it speaks of it
- * only to a session whose `hello` named `signin.v1`, and a relay that does
- * not offer it (an older or a self-hosted one) gets nothing new from here.
+ * DEC-231 to DEC-233; iteration 55, DEC-239): every browser signed in with
+ * the same verified e-mail address, at Google, Microsoft or GitHub, is a
+ * member of one group, and an AI app connected to the group reaches all of
+ * them. The relay's side is `docs/protocol.md`, "Browser sign-in" and
+ * "Group grants"; it speaks of it only to a session whose `hello` named
+ * `signin.v2` (a relay that knows only `signin.v1`, whose groups were
+ * accounts, offers this extension no sign-in), and a relay that does not
+ * offer it (an older or a self-hosted one) gets nothing new from here.
  *
  * The sign-in runs in a normal tab at the relay's own URL (not
  * `identity.launchWebAuthFlow`, whose window has no password manager, none
@@ -15,12 +17,15 @@
  * completion code (`?signin=`) or why not (`?signin_error=`); the page hands
  * it to the worker, which takes it only from the tab it opened while that
  * sign-in is under way, and sends the code back over the WebSocket of the
- * session that started it. Only then is the browser bound.
+ * session that started it. Only then is the browser bound. A GitHub account
+ * with several verified addresses: the relay asks first which one
+ * (`signin.choose`), the page shows the choice, and the worker sends the
+ * one the user took (`signin.pick`); then the relay binds.
  *
  * What the extension keeps (in the worker's IndexedDB, `kv.ts`): the
- * provider, the name to show ("Signed in as …") and, for Microsoft, whether
- * the account is personal or a work or school one, which the relay sends
- * once and keeps nowhere; and the ids of the group's members it has seen,
+ * provider and the e-mail address to show ("Signed in as <address> with
+ * <provider>"), which the relay sends once and keeps nowhere (it keeps
+ * only a keyed hash of it); and the ids of the group's members it has seen,
  * so that a browser that joins while this one was off is announced too.
  * None of it is sent anywhere. While signed in, the group's pin (the
  * relay's record) is where calls go (`TargetStore`), not the browser's own
@@ -31,8 +36,13 @@ import type { GrantView } from "../protocol.ts";
 import type { Kv } from "./kv.ts";
 import type { TargetSetting, TargetStore } from "./targets.ts";
 
-/** What `hello.capabilities` names for this module's messages. */
-export const SIGN_IN_CAPABILITY = "signin.v1";
+/**
+ * What `hello.capabilities` names for this module's messages: the form in
+ * which a group is a verified e-mail address (DEC-239). Not `signin.v1`
+ * beside it: a relay that knows only that one keys groups by account, which
+ * this extension's words would describe wrongly.
+ */
+export const SIGN_IN_CAPABILITY = "signin.v2";
 
 /** A provider the relay offers, in the order to show them. */
 export interface Provider {
@@ -40,16 +50,18 @@ export interface Provider {
 	name: string;
 }
 
-/** A Microsoft account: personal, or work or school. */
-export type AccountKind = "personal" | "work";
-
 /** What the extension keeps of its sign-in. */
 export interface Account {
 	provider: string;
 	providerName: string;
-	/** What "Signed in as …" shows: Google's address, Microsoft's user name, GitHub's login. */
+	/**
+	 * What "Signed in as …" shows: the verified e-mail address the group is
+	 * keyed by (`address`), or, for a sign-in of before (an extension that
+	 * named only `signin.v1`), the account's name the relay sent then.
+	 */
 	displayName: string;
-	kind?: AccountKind;
+	/** `displayName` is the verified e-mail address (a `signin.v2` sign-in). */
+	address?: true;
 }
 
 /** A member of the group, as the relay lists it. */
@@ -57,6 +69,8 @@ export interface GroupMember {
 	id: string;
 	label: string;
 	online: boolean;
+	/** The provider the member signed in with (its id): members may have used different ones. */
+	provider?: string;
 }
 
 /** The group's state, from the relay's `group` message. */
@@ -71,6 +85,8 @@ export interface GroupRecord {
 	focus?: string;
 	/** The AI apps connected to the whole group. */
 	grants: GrantView[];
+	/** An account's group of before groups were e-mail addresses (DEC-239). */
+	legacy?: true;
 }
 
 /** What the panel shows of it. */
@@ -80,11 +96,23 @@ export interface SignInView {
 	/** Connected: sign-in, sign-out and the group's controls work. */
 	connected: boolean;
 	account?: Omit<Account, "provider">;
-	/** The group's members, while connected and signed in. */
-	members?: (GroupMember & { self: boolean })[];
+	/** The group's members, while connected and signed in, with their provider's name. */
+	members?: (GroupMember & { self: boolean; providerName?: string })[];
+	/**
+	 * Signed in: the names of the providers the relay offers, any of which
+	 * signs another browser into the group with the same address.
+	 */
+	ways?: string[];
 	maxMembers?: number;
 	/** The AI apps connected to every browser of the group. */
 	grants?: GrantView[];
+	/**
+	 * Signed in before groups were e-mail addresses (DEC-239): the browser
+	 * is in its account's group of before until it signs in again, with
+	 * `provider` (the account's, its id), which moves that group into the
+	 * address's.
+	 */
+	legacy?: { provider: string };
 	/** A sign-in with this provider (its name) is under way. */
 	pending?: string;
 	problem?: string;
@@ -109,10 +137,24 @@ export interface SignInTabs {
 	close(tab: SignInTab): void;
 }
 
-/** What the sign-in page shows. */
+/**
+ * The relay asks which of the account's verified addresses is the user's
+ * (`signin.choose`, GitHub with several): the page shows them.
+ */
+export interface SignInChoice {
+	/** The provider's name: "GitHub". */
+	provider: string;
+	/** The addresses, the provider's primary first. */
+	emails: string[];
+	/** Until when the relay takes the answer (ms since the epoch). */
+	expiresAt: number;
+}
+
+/** What the sign-in page shows: done, why not, or a choice of addresses. */
 export interface SignInPageAnswer {
 	ok: boolean;
 	text: string;
+	choose?: SignInChoice;
 }
 
 /** What the sign-in page says when no sign-in of this tab is under way. */
@@ -142,6 +184,17 @@ export const ANSWER_WAIT_MS = 30_000;
  */
 const isCode = (v: string | null): v is string =>
 	v !== null && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+
+/** The choice of an address was not made in time. */
+export const CHOICE_EXPIRED =
+	"The time to choose an e-mail address ran out. Sign in again.";
+
+/** The longest e-mail address the relay sends or takes (`MAX_EMAIL`). */
+const MAX_EMAIL = 254;
+/** Most addresses in one choice (the relay's `MAX_CHOICES`). */
+const MAX_CHOICES = 100;
+/** How long a choice stays open here: the relay's own 2 minutes (`CHOICE_TTL_MS`). */
+const CHOICE_MAX_MS = 120_000;
 
 /** A sign-in whose tab was closed before the relay sent it back. */
 export const TAB_CLOSED =
@@ -198,6 +251,18 @@ const NOTICE = "signInNotice";
 export const NO_LONGER_SIGNED_IN =
 	"This browser was signed out: one of your other browsers removed it, or 90 days passed. Sign in again to use it with your other browsers.";
 
+/**
+ * `signin.ended` `rekeyed`: the relay ended every sign-in (its hash key
+ * changed, DEC-239).
+ */
+export const REKEYED =
+	"The tab-mcp server signed out all browsers. Sign in again to use this one with your other browsers.";
+
+/** A sign-in refused because the provider vouched for no e-mail address. */
+export function noVerifiedEmailText(provider: string): string {
+	return `This account has no verified e-mail address, so tab-mcp cannot tell who you are. Verify one at ${provider}, or sign in with another provider.`;
+}
+
 const NAMES: Readonly<Record<string, string>> = {
 	google: "Google",
 	microsoft: "Microsoft",
@@ -218,7 +283,9 @@ const text = (v: string, max: number) =>
 /** `session.signIn`, checked: the providers and this browser's member id. */
 export function parseSessionSignIn(
 	v: unknown,
-): { providers: Provider[]; member?: string; unknown?: true } | undefined {
+):
+	| { providers: Provider[]; member?: string; unknown?: true; legacy?: true }
+	| undefined {
 	if (!isObject(v) || !Array.isArray(v["providers"])) return undefined;
 	const providers = v["providers"]
 		.filter(
@@ -227,7 +294,10 @@ export function parseSessionSignIn(
 		)
 		.slice(0, 8)
 		.map((p) => ({ id: p.id, name: text(p.name, 32) || p.id }));
-	if (isId(v["member"])) return { providers, member: v["member"] };
+	if (isId(v["member"]))
+		return v["legacy"] === true
+			? { providers, member: v["member"], legacy: true }
+			: { providers, member: v["member"] };
 	// The relay could not read this browser's sign-in (a store failure).
 	return v["unknown"] === true ? { providers, unknown: true } : { providers };
 }
@@ -258,11 +328,16 @@ export function parseGroup(m: Json): GroupRecord | undefined {
 				typeof x["online"] === "boolean",
 		)
 		.slice(0, 64)
-		.map((x) => ({
-			id: x.id,
-			label: text(x.label, 64) || "Browser",
-			online: x.online,
-		}));
+		.map((x) => {
+			const member: GroupMember = {
+				id: x.id,
+				label: text(x.label, 64) || "Browser",
+				online: x.online,
+			};
+			const provider = (x as Json)["provider"];
+			if (isId(provider)) member.provider = provider;
+			return member;
+		});
 	const record: GroupRecord = {
 		self,
 		members: listed,
@@ -282,6 +357,7 @@ export function parseGroup(m: Json): GroupRecord | undefined {
 	)
 		record.pin = { member: pin["member"], tab: pin["tab"] };
 	if (record.pin === undefined && isId(focus)) record.focus = focus;
+	if (m["legacy"] === true) record.legacy = true;
 	return record;
 }
 
@@ -299,9 +375,26 @@ function parseAccount(v: unknown): Account | undefined {
 		providerName: v["providerName"],
 		displayName: v["displayName"],
 	};
-	if (v["kind"] === "personal" || v["kind"] === "work")
-		account.kind = v["kind"];
+	if (v["address"] === true) account.address = true;
 	return account;
+}
+
+/** `signin.choose`'s addresses, checked: strings of 1-254 characters, at most 100, each once. */
+export function parseChoice(emails: unknown): string[] {
+	if (!Array.isArray(emails)) return [];
+	const listed: string[] = [];
+	for (const e of emails) {
+		if (listed.length === MAX_CHOICES) break;
+		if (
+			str(e) &&
+			e.length > 0 &&
+			e.length <= MAX_EMAIL &&
+			!/[\p{Cc}\p{Cf}\s]/u.test(e) &&
+			!listed.includes(e)
+		)
+			listed.push(e);
+	}
+	return listed;
 }
 
 /** Why a sign-in failed (`signin.failed`), in the panel's words. */
@@ -320,7 +413,7 @@ export function failedText(reason: string, provider: string): string {
 		case "code_refused":
 			return "The sign-in took too long or was already used. Sign in again.";
 		case "group_full":
-			return "Your account has reached its limit of signed-in browsers. Remove one first, in the tab-mcp panel of another of your browsers.";
+			return "Your e-mail address has reached its limit of signed-in browsers. Remove one first, in the tab-mcp panel of another of your browsers.";
 		case "store_unavailable":
 			return "The sign-in could not be saved. Try again in a moment.";
 		default:
@@ -354,6 +447,8 @@ export function redirectErrorText(
 			return "The connection was restarted during the sign-in. Sign in again.";
 		case "cancelled":
 			return "The sign-in was cancelled.";
+		case "no_verified_email":
+			return noVerifiedEmailText(provider.name);
 		default:
 			return "The sign-in did not finish. Try again.";
 	}
@@ -367,7 +462,7 @@ function refusedText(code: string, about: string): string | undefined {
 	switch (about) {
 		case "member.rename":
 		case "member.remove":
-			return "That browser is no longer signed in with your account.";
+			return "That browser is no longer signed in with your e-mail address.";
 		case "group.grant.revoke":
 			// Gone already: the next `group` lists the grants as they are.
 			return undefined;
@@ -406,6 +501,8 @@ export class SignIn {
 	#providers: Provider[] | undefined;
 	/** This session's member id: signed in. */
 	#member: string | undefined;
+	/** This session's sign-in is one of before groups were e-mail addresses (DEC-239). */
+	#legacy = false;
 	#group: GroupRecord | undefined;
 	#connected = false;
 	#pending: Provider | undefined;
@@ -420,7 +517,8 @@ export class SignIn {
 	/**
 	 * The tab of the sign-in under way (of flow `flow`): `returned` once the
 	 * relay sent it back to the extension's page, `answer` the page waiting
-	 * for the relay's `signin.done` or `signin.failed`.
+	 * for the relay's `signin.done`, `signin.failed` or `signin.choose`;
+	 * `choice` the addresses the page offers, until the user took one.
 	 */
 	#tab:
 		| {
@@ -428,8 +526,12 @@ export class SignIn {
 				tab: SignInTab;
 				returned: boolean;
 				answer?: (answer: SignInPageAnswer) => void;
-				/** Ends the wait for the relay's answer (`ANSWER_WAIT_MS`). */
+				/**
+				 * Ends the wait for the relay's answer (`ANSWER_WAIT_MS`), or the
+				 * choice at its `expiresAt`.
+				 */
 				timer?: ReturnType<typeof setTimeout>;
+				choice?: string[];
 		  }
 		| undefined;
 	/**
@@ -438,22 +540,25 @@ export class SignIn {
 	 */
 	#lostTab: number | undefined;
 	readonly #answerWaitMs: number;
+	readonly #choiceMs: number;
 	/** The window of the panel the sign-in started from: its tab opens there. */
 	#window: number | undefined;
 	/** Messages to the relay, one after the other: the account's writes keep their order. */
 	#queue: Promise<unknown> = Promise.resolve();
 
 	/** `stored`: what `SignIn.stored()` read at the worker's start. */
-	/** `answerWaitMs`: `ANSWER_WAIT_MS` but in tests. */
+	/** `answerWaitMs`, `choiceMs`: `ANSWER_WAIT_MS` and the relay's 2 minutes but in tests. */
 	constructor(
 		kv: Kv,
 		host: SignInHost,
 		stored: StoredSignIn = {},
 		answerWaitMs = ANSWER_WAIT_MS,
+		choiceMs = CHOICE_MAX_MS,
 	) {
 		this.#kv = kv;
 		this.#host = host;
 		this.#answerWaitMs = answerWaitMs;
+		this.#choiceMs = choiceMs;
 		this.#account = stored.account;
 		this.#known = stored.known;
 		this.#notice = stored.notice;
@@ -507,6 +612,9 @@ export class SignIn {
 			case "signin.url":
 				this.#url(m);
 				return;
+			case "signin.choose":
+				this.#choose(m);
+				return;
 			case "signin.done":
 				this.#run(() => this.#done(m));
 				return;
@@ -551,7 +659,11 @@ export class SignIn {
 		this.#pending = undefined;
 		this.#flow++;
 		this.#answer({ ok: false, text: CONNECTION_LOST });
-		if (this.#tab !== undefined && !this.#tab.returned)
+		// Its page, if it still comes or still offers a choice of addresses.
+		if (
+			this.#tab !== undefined &&
+			(!this.#tab.returned || this.#tab.choice !== undefined)
+		)
 			this.#lostTab = this.#tab.tab.id;
 		this.#tab = undefined;
 		this.#groupWait?.resolve();
@@ -579,6 +691,7 @@ export class SignIn {
 		this.#problem = undefined;
 		this.#providers = signIn?.providers;
 		this.#member = signIn?.member;
+		this.#legacy = signIn?.legacy === true;
 		this.#group = undefined;
 		if (this.#member !== undefined) {
 			let resolve = () => {};
@@ -615,10 +728,17 @@ export class SignIn {
 	 */
 	async start(provider: string, windowId?: number): Promise<void> {
 		const offered = this.#providers?.find((p) => p.id === provider);
-		if (offered === undefined || this.#member !== undefined) return;
+		// Signed in, only a sign-in of before signs in again (DEC-239).
+		if (offered === undefined || (this.#member !== undefined && !this.#legacy))
+			return;
 		this.#problem = undefined;
-		this.#notice = undefined;
-		void this.#kv.remove(NOTICE).catch(() => {});
+		// Signed out, a sign-in ends the notice of how the last one ended; a
+		// sign-in of before signing in again keeps one that names browsers
+		// that joined, until OK (review of PR 280).
+		if (this.#member === undefined) {
+			this.#notice = undefined;
+			void this.#kv.remove(NOTICE).catch(() => {});
+		}
 		// One under way is replaced: its tab closes (the relay ends its
 		// link at the new start).
 		const old = this.#tab;
@@ -736,6 +856,86 @@ export class SignIn {
 	}
 
 	/**
+	 * `signin.choose`: the account has several verified addresses (GitHub),
+	 * and the relay binds once the user chose one. Shown by the page that
+	 * waits for the relay's answer to its code, and only by it; the choice
+	 * ends at the relay's `expiresAt` (at most 2 minutes).
+	 */
+	#choose(m: Readonly<Json>): void {
+		const current = this.#tab;
+		const provider = this.#pending;
+		if (
+			current === undefined ||
+			current.answer === undefined ||
+			current.choice !== undefined ||
+			provider === undefined ||
+			m["provider"] !== provider.id
+		)
+			return;
+		const emails = parseChoice(m["emails"]);
+		if (emails.length === 0) {
+			this.#fail("The sign-in did not finish. Try again.");
+			return;
+		}
+		// The relay's own 2 minutes from now, on this browser's clock: its
+		// `expiresAt` is the relay's clock, which this one may be ahead of (a
+		// pick it finds late, it refuses: `code_refused`).
+		const now = Date.now();
+		const expiresAt = now + this.#choiceMs;
+		this.#answer({
+			ok: true,
+			text: "",
+			choose: { provider: provider.name, emails, expiresAt },
+		});
+		current.choice = emails;
+		const flow = this.#flow;
+		current.timer = setTimeout(
+			() => {
+				if (flow === this.#flow && this.#tab === current)
+					this.#fail(CHOICE_EXPIRED);
+			},
+			Math.max(0, expiresAt - now),
+		);
+	}
+
+	/**
+	 * The sign-in page's choice of an address, from tab `tabId`: taken only
+	 * from the tab of the sign-in under way, once, and only one of the
+	 * addresses it was offered. Resolves with what the page shows once the
+	 * relay answered.
+	 */
+	pagePicked(tabId: number, email: string): Promise<SignInPageAnswer> {
+		if (tabId === this.#lostTab) {
+			this.#lostTab = undefined;
+			return Promise.resolve({ ok: false, text: CONNECTION_LOST });
+		}
+		const current = this.#tab;
+		if (
+			current === undefined ||
+			current.flow !== this.#flow ||
+			current.tab.id !== tabId ||
+			current.choice === undefined ||
+			!current.choice.includes(email)
+		)
+			return Promise.resolve({ ok: false, text: NO_SIGN_IN_HERE });
+		delete current.choice;
+		clearTimeout(current.timer);
+		const answered = new Promise<SignInPageAnswer>((resolve) => {
+			current.answer = resolve;
+		});
+		if (!this.#host.send({ type: "signin.pick", email })) {
+			this.#fail(CONNECTION_LOST);
+			return answered;
+		}
+		const flow = this.#flow;
+		current.timer = setTimeout(() => {
+			if (flow === this.#flow && this.#tab === current)
+				this.#fail(NO_ANSWER_TEXT);
+		}, this.#answerWaitMs);
+		return answered;
+	}
+
+	/**
 	 * A tab closed: the sign-in's own, before the relay answered, ends it
 	 * (a `signin.done` that still comes signs in).
 	 */
@@ -783,16 +983,14 @@ export class SignIn {
 		const was = this.active;
 		const account: Account = {
 			provider,
-			providerName:
-				this.#providers?.find((p) => p.id === provider)?.name ??
-				NAMES[provider] ??
-				provider,
+			providerName: this.#nameOf(provider),
 			displayName: text(displayName, 256),
+			address: true,
 		};
-		if (m["kind"] === "personal" || m["kind"] === "work")
-			account.kind = m["kind"];
 		this.#account = account;
 		this.#member = member;
+		// Signed in by address now; the group that follows says so too.
+		this.#legacy = false;
 		this.#pending = undefined;
 		this.#problem = undefined;
 		// The tab it ran in closes, and the user is back where it started.
@@ -817,13 +1015,16 @@ export class SignIn {
 	async #ended(reason: string): Promise<void> {
 		const was = this.active;
 		this.#member = undefined;
+		this.#legacy = false;
 		await this.#forget();
 		this.#notice =
 			reason === "removed"
 				? "One of your other browsers removed this one. It is no longer signed in."
 				: reason === "expired"
 					? "This browser was signed out after 90 days. Sign in again to use it with your other browsers."
-					: undefined;
+					: reason === "rekeyed"
+						? REKEYED
+						: undefined;
 		if (this.active !== was) this.#host.targetsChanged();
 		this.#host.changed();
 	}
@@ -932,6 +1133,8 @@ export class SignIn {
 		if (record.self !== this.#member) return;
 		const before = this.#group;
 		this.#group = record;
+		// A group without `legacy`: moved into the address's group (DEC-239).
+		this.#legacy = record.legacy === true;
 		this.#groupWait?.resolve();
 		this.#groupWait = undefined;
 		const where = (g: GroupRecord | undefined) =>
@@ -984,13 +1187,13 @@ export class SignIn {
 	async #announce(labels: string[]): Promise<void> {
 		const names = labels.map(quoted).join(", ");
 		const one = labels.length === 1;
-		this.#notice = `${names} signed in with your account and ${one ? "is now one of" : "are now among"} your browsers. If this was not you, remove ${one ? "it" : "them"} below.`;
+		this.#notice = `${names} signed in with your e-mail address and ${one ? "is now one of" : "are now among"} your browsers. If this was not you, remove ${one ? "it" : "them"} below.`;
 		await this.#kv.set({ [NOTICE]: this.#notice });
 		this.#host.notify(
 			`${JOINED_PREFIX}${crypto.randomUUID()}`,
 			one
-				? "A browser signed in with your account"
-				: "Browsers signed in with your account",
+				? "A browser signed in with your e-mail address"
+				: "Browsers signed in with your e-mail address",
 			`${names} ${one ? "is now one of" : "are now among"} your browsers. If this was not you, remove ${one ? "it" : "them"} in the tab-mcp panel.`,
 		);
 	}
@@ -1081,6 +1284,13 @@ export class SignIn {
 				connected && this.#member === undefined ? (this.#providers ?? []) : [],
 			connected,
 		};
+		if (
+			connected &&
+			this.#member !== undefined &&
+			this.#legacy &&
+			account !== undefined
+		)
+			view.legacy = { provider: account.provider };
 		// Kept but not signed in at this session: not shown.
 		if (account !== undefined && this.active) {
 			const { provider: _, ...shown } = account;
@@ -1090,14 +1300,27 @@ export class SignIn {
 			view.members = group.members.map((x) => ({
 				...x,
 				self: x.id === group.self,
+				...(x.provider === undefined
+					? {}
+					: { providerName: this.#nameOf(x.provider) }),
 			}));
 			view.maxMembers = group.maxMembers;
 			view.grants = group.grants;
+			view.ways = (this.#providers ?? []).map((p) => p.name);
 		}
 		if (this.#pending !== undefined) view.pending = this.#pending.name;
 		if (this.#problem !== undefined) view.problem = this.#problem;
 		if (this.#notice !== undefined) view.notice = this.#notice;
 		return view;
+	}
+
+	/** A provider's name: as the relay offers it, else the known one, else its id. */
+	#nameOf(provider: string): string {
+		return (
+			this.#providers?.find((p) => p.id === provider)?.name ??
+			NAMES[provider] ??
+			provider
+		);
 	}
 
 	/** The label of member `id` of the group, if it is in it. */

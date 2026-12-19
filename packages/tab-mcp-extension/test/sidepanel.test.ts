@@ -1616,7 +1616,7 @@ describe("where AI apps work (DEC-230)", () => {
 				account: {
 					providerName: "Microsoft",
 					displayName: "ada@example.ch",
-					kind: "work",
+					address: true,
 				},
 				grants: [{ grantId: "g2", name: "ChatGPT", host: "chatgpt.com" }],
 			},
@@ -2121,13 +2121,28 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			account: {
 				providerName: "Microsoft",
 				displayName: "ada@example.ch",
-				kind: "work",
+				address: true,
 			},
 			members: [
-				{ id: SELF, label: "Chrome on macOS", online: true, self: true },
-				{ id: OTHER, label: "work Chrome", online: false, self: false },
+				{
+					id: SELF,
+					label: "Chrome on macOS",
+					online: true,
+					self: true,
+					provider: "microsoft",
+					providerName: "Microsoft",
+				},
+				{
+					id: OTHER,
+					label: "work Chrome",
+					online: false,
+					self: false,
+					provider: "github",
+					providerName: "GitHub",
+				},
 			],
 			maxMembers: 16,
+			ways: ["Google", "Microsoft", "GitHub"],
 			grants: [{ grantId: "g_group", name: "Claude", host: "claude.ai" }],
 			...more,
 		});
@@ -2169,7 +2184,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Sign in for all your browsers",
 		);
 		expect(panel.$("#sign-in-intro")?.textContent).toBe(
-			"Optional. Sign in with the same account in each browser you use. Your AI app then connects once and works in all of them, without a code.",
+			"Optional. Sign in with the same e-mail address in each browser you use. Your AI app then connects once and works in all of them, without a code.",
 		);
 		expect(panel.$("#code-intro")?.textContent).toBe(
 			"Your AI app then opens a sign-in page. Type this code there:",
@@ -2274,35 +2289,53 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#sign-out")?.hidden).toBe(true);
 	});
 
-	test("signed in: the name with the provider and, for Microsoft, the kind; the browsers with this one marked", async () => {
+	test("signed in: the address with the provider, that the address connects the browsers; the browsers with this one marked and their provider", async () => {
 		const panel = await openPanel();
 		panel.show(signedIn());
 		expect(panel.$("#signed-in")?.textContent).toBe(
-			"Signed in as ada@example.ch with Microsoft (work or school account)",
+			"Signed in as ada@example.ch with Microsoft",
 		);
+		expect(panel.$("#address-note")?.hidden).toBe(false);
+		expect(panel.$("#address-note")?.textContent).toBe(
+			"Your e-mail address connects your browsers. Sign in with the same address in your other browsers, with Google, Microsoft or GitHub.",
+		);
+		// A relay that offers fewer providers: those.
 		panel.show(
 			signedIn({
 				account: {
-					providerName: "Microsoft",
-					displayName: "ada@outlook.com",
-					kind: "personal",
+					providerName: "GitHub",
+					displayName: "ada@example.ch",
+					address: true,
 				},
+				ways: ["Google", "GitHub"],
 			}),
 		);
 		expect(panel.$("#signed-in")?.textContent).toBe(
-			"Signed in as ada@outlook.com with Microsoft (personal account)",
+			"Signed in as ada@example.ch with GitHub",
 		);
-		panel.show(
-			signedIn({ account: { providerName: "GitHub", displayName: "ada" } }),
+		expect(panel.$("#address-note")?.textContent).toBe(
+			"Your e-mail address connects your browsers. Sign in with the same address in your other browsers, with Google or GitHub.",
 		);
-		expect(panel.$("#signed-in")?.textContent).toBe(
-			"Signed in as ada with GitHub",
+		expect(panel.$("#members-note")?.textContent).toBe(
+			"The browsers signed in with this e-mail address (at most 16). Rename one to tell them apart.",
 		);
 		expect(panel.$("#sign-in")?.hidden).toBe(true);
 		expect(texts(panel, "#members .app")).toEqual([
-			"Chrome on macOS this browser · online",
-			"work Chrome not online",
+			"Chrome on macOS this browser · online · with Microsoft",
+			"work Chrome not online · with GitHub",
 		]);
+		// A member without a provider (the relay did not say): no "with".
+		panel.show(
+			signedIn({
+				members: [
+					{ id: SELF, label: "Chrome on macOS", online: true, self: true },
+				],
+			}),
+		);
+		expect(texts(panel, "#members .app")).toEqual([
+			"Chrome on macOS this browser · online",
+		]);
+		panel.show(signedIn());
 		// This browser has no Remove: its own is Sign out.
 		expect(texts(panel, `#members li[data-member="${SELF}"] button`)).toEqual([
 			"Rename",
@@ -2328,6 +2361,116 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(disabled(panel.$("#sign-out"))).toBeNull();
 		panel.$<HTMLButtonElement>("#sign-out")?.click();
 		expect(panel.take()).toEqual([{ type: "sign-out" }]);
+	});
+
+	test("a sign-in of before groups were e-mail addresses: the name it had, why to sign in again and its button; once moved, the provider alone (DEC-239)", async () => {
+		const panel = await openPanel();
+		const before = {
+			account: { providerName: "GitHub", displayName: "ada" },
+			legacy: { provider: "github" },
+		};
+		panel.show(signedIn(before));
+		expect(panel.$("#signed-in")?.textContent).toBe(
+			"Signed in as ada with GitHub",
+		);
+		expect(panel.$("#address-note")?.hidden).toBe(true);
+		expect(panel.$("#legacy")?.hidden).toBe(false);
+		expect(panel.$("#legacy-note")?.textContent).toBe(
+			"This browser signed in before tab-mcp knew you by your e-mail address. Sign in again to join the group of your e-mail address: all your browsers signed in with that address, with Google, Microsoft or GitHub, then work together.",
+		);
+		const again = () => panel.$<HTMLButtonElement>("#sign-in-again");
+		expect(again()?.hidden).toBe(false);
+		expect(again()?.textContent).toBe("Sign in again with GitHub");
+		expect(panel.$("#pairing-group")?.textContent).toBe(
+			"On the sign-in page your AI app opens, choose GitHub and sign in as ada.",
+		);
+		// It signs in: it waits a moment after it came (ES 5).
+		panel.take();
+		expect(disabled(again())).toBe("true");
+		again()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(again())).toBeNull();
+		again()?.click();
+		expect(panel.take()).toEqual([{ type: "sign-in", provider: "github" }]);
+		// Under way: said there, no button.
+		panel.show(signedIn({ ...before, pending: "GitHub" }));
+		expect(again()?.hidden).toBe(true);
+		expect(panel.$("#legacy-pending")?.textContent).toBe(
+			"Signing in with GitHub… Finish it in the tab that opened.",
+		);
+		// Moved into the address's group by another browser's sign-in: the
+		// address was never sent here, so only the provider.
+		panel.show(
+			signedIn({ account: { providerName: "GitHub", displayName: "ada" } }),
+		);
+		expect(panel.$("#legacy")?.hidden).toBe(true);
+		expect(panel.$("#signed-in")?.textContent).toBe("Signed in with GitHub");
+		expect(panel.$("#address-note")?.hidden).toBe(false);
+		expect(panel.$("#pairing-group")?.textContent).toBe(
+			"On the sign-in page your AI app opens, choose Google, Microsoft or GitHub and sign in with your e-mail address.",
+		);
+	});
+
+	test("Sign in again waits after the panel moved, also through a redraw of the card (ES 5, review of PR 280)", async () => {
+		const panel = await openPanel();
+		const legacy = (): PanelState => ({
+			...stateWith([tool("search")]),
+			signIn: {
+				providers: [],
+				connected: true,
+				account: { providerName: "GitHub", displayName: "ada" },
+				legacy: { provider: "github" },
+				members: [
+					{ id: SELF, label: "Chrome on macOS", online: true, self: true },
+					{ id: OTHER, label: "work Chrome", online: true, self: false },
+				],
+				maxMembers: 16,
+				grants: [],
+			},
+		});
+		const again = () => panel.$<HTMLButtonElement>("#sign-in-again");
+		panel.show(legacy());
+		expect(disabled(again())).toBe("true");
+		panel.later(WAIT_MS);
+		expect(disabled(again())).toBeNull();
+		// A tool's Details opens: the rows moved, the panel's controls wait.
+		panel.$<HTMLButtonElement>('button.info[data-details="search"]')?.click();
+		expect(disabled(again())).toBe("true");
+		// Remove armed: the card is drawn again, and Sign in again still waits.
+		panel.$<HTMLButtonElement>(`button[data-remove="${OTHER}"]`)?.click();
+		expect(disabled(again())).toBe("true");
+		panel.take();
+		again()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(again())).toBeNull();
+		// Gone while its sign-in runs, then back: it waits again.
+		panel.show({
+			...legacy(),
+			signIn: {
+				...(legacy().signIn as NonNullable<PanelState["signIn"]>),
+				pending: "GitHub",
+			},
+		});
+		panel.later(WAIT_MS);
+		panel.show(legacy());
+		expect(disabled(again())).toBe("true");
+	});
+
+	test("a sign-in of before while AI access is off: the name it kept, as when connected (review of PR 280)", async () => {
+		const panel = await openPanel();
+		panel.show(
+			withSignIn({
+				providers: [],
+				connected: false,
+				account: { providerName: "GitHub", displayName: "ada" },
+			}),
+		);
+		expect(panel.$("#signed-in")?.textContent).toBe(
+			"Signed in as ada with GitHub",
+		);
+		expect(panel.$("#legacy")?.hidden).toBe(true);
 	});
 
 	test("Rename: a field in the row, Save sends the new name; Cancel sends nothing", async () => {
@@ -2403,7 +2546,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		panel.show(
 			signedIn({
 				notice:
-					"“Firefox on Linux” signed in with your account and is now one of your browsers. If this was not you, remove it below.",
+					"“Firefox on Linux” signed in with your e-mail address and is now one of your browsers. If this was not you, remove it below.",
 			}),
 		);
 		expect(panel.$("#account-notice-box")?.hidden).toBe(false);
@@ -2415,7 +2558,11 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			withSignIn({
 				providers: [],
 				connected: false,
-				account: { providerName: "Google", displayName: "ada@example.com" },
+				account: {
+					providerName: "Google",
+					displayName: "ada@example.com",
+					address: true,
+				},
 			}),
 		);
 		expect(panel.$("#signed-in")?.textContent).toBe(
@@ -2495,7 +2642,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		});
 		expect(panel.$("#pairing-account")?.hidden).toBe(false);
 		expect(panel.$("#pairing-group")?.textContent).toBe(
-			"On the sign-in page your AI app opens, choose Microsoft and sign in as ada@example.ch (work or school account).",
+			"On the sign-in page your AI app opens, choose Google, Microsoft or GitHub and sign in as ada@example.ch.",
 		);
 		// Signed in: no sign-in box.
 		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
@@ -2643,7 +2790,11 @@ describe("your browsers: a rename while states come (review 2, DEC-233)", () => 
 		signIn: {
 			providers: [],
 			connected: true,
-			account: { providerName: "Google", displayName: "ada@example.com" },
+			account: {
+				providerName: "Google",
+				displayName: "ada@example.com",
+				address: true,
+			},
 			members: [
 				{ id: SELF, label: "Chrome on macOS", online: true, self: true },
 				{ id: OTHER, label: "work Chrome", online, self: false },

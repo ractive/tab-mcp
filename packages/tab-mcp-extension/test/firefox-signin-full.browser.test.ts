@@ -3,7 +3,9 @@
  * only (browser-full.yml; locally `bun run test:browser firefox`): the
  * provider's refusal on the sign-in page and in the panel, the sign-in tab
  * closed before the provider answered, two Firefoxes signed in with one
- * account listing each other, renaming one and removing the other. The
+ * e-mail address listing each other (one at Google, one at GitHub after
+ * choosing that address on the extension's page, DEC-239), renaming one and
+ * removing the other. The
  * smoke part is
  * firefox-signin-smoke.browser.test.ts.
  *
@@ -42,9 +44,11 @@ import {
 	groupClient,
 	listTabs,
 	PAGE_ANSWER,
+	PICK,
 	SELF_ID,
 	type SignInRelay,
 	startSignInRelay,
+	twoAddresses,
 } from "./signin-relay.ts";
 
 setDefaultTimeout(30_000);
@@ -144,30 +148,58 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 		}
 	});
 
-	test("two Firefoxes signed in with the same account list each other", async () => {
+	test("two Firefoxes signed in with the same address, one at Google, one at GitHub after choosing it, list each other", async () => {
 		await step("the first signs in", async () => {
 			await clickSignIn(side, "google");
-			await untilView(side, relay, (v) => v.members.length === 1);
+			const shown = await untilView(side, relay, (v) => v.members.length === 1);
+			expect(shown.signedIn).toBe(SIGNED_IN);
 		});
 		const other = await openSide(binary as string, built.outdir, relay);
 		second = other;
-		await step("the second signs in with the same account", async () => {
-			await clickSignIn(other, "google");
-			const shown = await untilView(
-				other,
-				relay,
-				(v) => v.members.length === 2,
+		twoAddresses(relay, "alice@gmail.example");
+		try {
+			await step(
+				"the second signs in with GitHub: its page asks which address",
+				async () => {
+					await clickSignIn(other, "github");
+					const page = await signInPage(other);
+					expect(await page.waitFor(PAGE_ANSWER)).toEqual({
+						choose: ["alice@github.example", "alice@gmail.example"],
+					});
+					expect(await page.eval<boolean>(PICK("alice@gmail.example"))).toBe(
+						true,
+					);
+				},
 			);
-			expect(shown.signedIn).toBe(SIGNED_IN);
-			expect(
-				shown.members.filter((m) => m.includes("this browser")),
-			).toHaveLength(1);
-		});
+			await step(
+				"signed in as that address, in the first's group",
+				async () => {
+					const shown = await untilView(
+						other,
+						relay,
+						(v) => v.members.length === 2,
+					);
+					expect(shown.signedIn).toBe(
+						"Signed in as alice@gmail.example with GitHub",
+					);
+					expect(
+						shown.members.filter((m) => m.includes("this browser")),
+					).toEqual([
+						expect.stringMatching(/this browser · online · with GitHub$/),
+					]);
+				},
+			);
+		} finally {
+			relay.reset();
+		}
 		await step("the first lists it and announces it", async () => {
 			const shown = await untilView(side, relay, (v) => v.notice !== null);
 			expect(shown.members).toHaveLength(2);
+			expect(
+				shown.members.filter((m) => m.endsWith("with GitHub")),
+			).toHaveLength(1);
 			expect(shown.notice).toContain(
-				"signed in with your account and is now one of your browsers",
+				"signed in with your e-mail address and is now one of your browsers",
 			);
 		});
 	}, 90_000);
@@ -208,13 +240,13 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 					document.querySelector('#members li[data-member="${self}"] button[type="submit"]').click();
 				})()`);
 				const shown = await untilView(side, relay, (v) =>
-					v.members.includes(`${NEW_NAME} this browser · online`),
+					v.members.includes(`${NEW_NAME} this browser · online · with Google`),
 				);
 				expect(shown.members).toHaveLength(2);
 			});
 			await step("the second lists the first by its new name", async () => {
 				const shown = await untilView(other, relay, (v) =>
-					v.members.includes(`${NEW_NAME} online`),
+					v.members.includes(`${NEW_NAME} online · with Google`),
 				);
 				expect(shown.members).toHaveLength(2);
 			});
@@ -260,7 +292,9 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 					relay,
 					(v) => v.members.length === 1,
 				);
-				expect(shown.members).toEqual([`${NEW_NAME} this browser · online`]);
+				expect(shown.members).toEqual([
+					`${NEW_NAME} this browser · online · with Google`,
+				]);
 			});
 			await step("the AI app no longer reaches the second", async () => {
 				const listed = await listTabs(app);
