@@ -324,6 +324,10 @@ measurement as above.
 
 - [ ] 1. `verify` with `bun test --parallel`; ten local and five CI runs green, also
   randomized; deadlines for the idle-timeout probes of `request-path.test.ts`
+  - Open (2026-12-19): `bun test --parallel --randomize` fails 2 to 3 tests that
+    change from run to run (seen: the Firefox recorder and test-hooks build tests,
+    the GitHub sign-in PKCE test); the same seed fails them without `--parallel`, so
+    the order dependence is in the tests. Not fixed in PR 1; `verify` does not randomize.
 - [ ] 2. CI's browser job split into Chrome A, Chrome B and Firefox; `verify` over all
   test jobs; `test:browser` selects a browser's files
 - [x] 3. `test:browser --changed` with its mapping and tests; the one-time proofs on

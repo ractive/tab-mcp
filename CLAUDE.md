@@ -46,8 +46,8 @@ browser tab. Bun workspaces: `packages/tab-mcp` (relay, `@ractive-ch/tab-mcp`),
 `extension-v0.1.0`), `examples/react-todo` (the React example, `bun run
 example:react`), `test/e2e` (end-to-end test with its test page).
 
-- Commands: `bun run verify` (Biome CI, type check, tests; no browser, about a
-  minute and a half) before every commit, docs included (tests read them). A
+- Commands: `bun run verify` (Biome CI, type check, tests; no browser, about 15
+  seconds) before every commit, docs included (tests read them). A
   change to `kb/` alone needs nothing.
 - `bun run test:browser [filter…]` (the `*.browser.test.ts` files, Chrome and
   Firefox; a filter matches the file's name) before a commit that changes code
