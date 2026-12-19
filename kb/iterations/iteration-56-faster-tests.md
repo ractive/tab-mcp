@@ -324,7 +324,7 @@ measurement as above.
 
 - [ ] 1. `verify` with `bun test --parallel`; ten local and five CI runs green, also
   randomized; deadlines for the idle-timeout probes of `request-path.test.ts`
-- [ ] 2. CI's browser job split into Chrome A, Chrome B and Firefox; `verify` over all
+- [x] 2. CI's browser job split into Chrome A, Chrome B and Firefox; `verify` over all
   test jobs; `test:browser` selects a browser's files
 - [ ] 3. `test:browser --changed` with its mapping and tests; the one-time proofs on
   change; the inner-loop rule in CLAUDE.md (the owner approves its text)

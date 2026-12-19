@@ -1,11 +1,13 @@
 /**
  * `bun run test:browser [--no-chrome] [--no-firefox] [--no-full] [--system-firefox]
- * [--no-wait] [filter…]`: the browser
+ * [--no-wait] [--skip=part…] [filter…]`: the browser
  * tests, the files named `*.browser.test.ts`, which plain `bun test` loads and
  * skips (test/browser-gate.ts). A filter narrows the run to the files whose
  * name contains it: `bun run test:browser extension` runs
  * `extension.browser.test.ts`, `bun run test:browser fill` the extension's two
- * fill files. One `bun test` process, `TAB_MCP_BROWSER=1`.
+ * fill files. `--skip=part` leaves out the files whose name contains it:
+ * CI splits the run into jobs with it (ci.yml). One `bun test` process,
+ * `TAB_MCP_BROWSER=1`.
  *
  * It does not pass without having tested. Before the run it finds the
  * browsers the chosen files need, with the harnesses' own lookup, and prints
@@ -37,10 +39,15 @@ import { INSTALL } from "../test/browsers.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 
-/** The browser test files under `root`, relative to it and sorted; with filters, those whose name contains one. */
+/**
+ * The browser test files under `root`, relative to it and sorted; with
+ * filters, those whose name contains one; without those whose name contains
+ * one of `skips`.
+ */
 export async function browserTestFiles(
 	root: string,
 	filters: readonly string[] = [],
+	skips: readonly string[] = [],
 ): Promise<string[]> {
 	const files: string[] = [];
 	for await (const file of new Bun.Glob("**/*.browser.test.{ts,tsx}").scan({
@@ -50,6 +57,7 @@ export async function browserTestFiles(
 		if (file.split("/").includes("node_modules")) continue;
 		const name = basename(file);
 		if (filters.length > 0 && !filters.some((f) => name.includes(f))) continue;
+		if (skips.some((s) => name.includes(s))) continue;
 		files.push(file);
 	}
 	return files.sort();
@@ -73,6 +81,9 @@ export const FLAGS = [
 	"--sweep",
 	"--dry-run",
 ];
+
+/** `--skip=part`: leaves out the files whose name contains `part`. */
+export const SKIP = /^--skip=(.+)$/;
 
 export type Need = "chrome" | "chrome-for-testing" | "firefox";
 
@@ -139,10 +150,12 @@ export function passedPerFile(junit: string): Map<string, number> {
 async function main(): Promise<number> {
 	const args = process.argv.slice(2);
 	// Before anything, `--sweep` too: a typo never runs or sweeps quietly.
-	const unknown = args.filter((a) => a.startsWith("--") && !FLAGS.includes(a));
+	const unknown = args.filter(
+		(a) => a.startsWith("--") && !FLAGS.includes(a) && !SKIP.test(a),
+	);
 	if (unknown.length > 0) {
 		console.error(
-			`unknown ${unknown.join(" ")}: test:browser takes ${FLAGS.join(" ")}`,
+			`unknown ${unknown.join(" ")}: test:browser takes ${FLAGS.join(" ")} --skip=part`,
 		);
 		return 1;
 	}
@@ -170,11 +183,20 @@ async function main(): Promise<number> {
 	if (args.includes("--system-firefox"))
 		process.env["TAB_MCP_SYSTEM_FIREFOX"] = "1";
 	const filters = args.filter((a) => !a.startsWith("--"));
-	const chosen = await browserTestFiles(ROOT, filters);
+	const skips = args.flatMap((a) => SKIP.exec(a)?.[1] ?? []);
+	const matching = await browserTestFiles(ROOT, filters);
+	const chosen = await browserTestFiles(ROOT, filters, skips);
 	if (chosen.length === 0) {
-		console.error(`no browser test file matches ${filters.join(" ")}`);
+		console.error(
+			`no browser test file matches ${filters.join(" ")}${skips.length > 0 ? ` but ${skips.join(" ")}` : ""}`,
+		);
 		return 1;
 	}
+	const skipped = matching.filter((f) => !chosen.includes(f));
+	if (skipped.length > 0)
+		console.error(
+			`\nNOT TESTED (--skip=${skips.join(" --skip=")} left out on request):\n${skipped.map((f) => `  ${f}`).join("\n")}\n`,
+		);
 
 	const fileNeeds = new Map<string, Need[]>();
 	for (const file of chosen)

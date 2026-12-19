@@ -29,9 +29,11 @@ import { dirname, extname, join, resolve } from "node:path";
 import { TIMED_OUT } from "./browser-full-issue.ts";
 import {
 	browserTestFiles,
+	FLAGS,
 	fullOnly,
 	needs,
 	passedPerFile,
+	SKIP,
 } from "./test-browser.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -230,6 +232,11 @@ interface Workflow {
 		{
 			needs?: string[];
 			if?: string;
+			name?: string;
+			strategy?: {
+				"fail-fast"?: boolean;
+				matrix: { include: Record<string, string | boolean>[] };
+			};
 			permissions?: Record<string, string>;
 			"timeout-minutes"?: number;
 			steps: { run?: string; shell?: string; env?: Record<string, string> }[];
@@ -248,8 +255,13 @@ const runs = (wf: Workflow, job: string): string[] =>
 test("CI: fast and browser run on every pull request, unfiltered, and verify (the required check) needs both", async () => {
 	const ci = await workflow("ci.yml");
 	expect(runs(ci, "fast")).toContain("bun run verify");
-	// Every browser file but the full run's (iteration 50, task 7).
-	expect(runs(ci, "browser")).toContain("bun run test:browser --no-full");
+	// The browser files in the legs of a matrix (iteration 56).
+	expect(runs(ci, "browser")).toContain(
+		"bun run test:browser ${{ matrix.args }}",
+	);
+	const browser = ci.jobs["browser"];
+	expect(browser?.name).toBe("browser (${{ matrix.name }})");
+	expect(browser?.strategy?.["fail-fast"]).toBe(false);
 	for (const job of ["fast", "browser"])
 		expect(runs(ci, job)[0]).toBe("bash scripts/ci-changes.sh");
 	const verify = ci.jobs["verify"];
@@ -267,6 +279,62 @@ test("CI: fast and browser run on every pull request, unfiltered, and verify (th
 		expect(trigger?.["paths"]).toBeUndefined();
 		expect(trigger?.["paths-ignore"]).toBeUndefined();
 	}
+});
+
+test("CI's browser legs run every file --no-full runs, each once, with only the browsers it needs", async () => {
+	const ci = await workflow("ci.yml");
+	const legs = ci.jobs["browser"]?.strategy?.matrix.include ?? [];
+	expect(legs.length).toBe(3);
+	const all = (await browserTestFiles(ROOT)).filter((f) => !fullOnly(f));
+	const ran: string[] = [];
+	for (const leg of legs) {
+		const args = String(leg["args"]).split(" ");
+		// What test:browser chooses from these arguments (its main()).
+		expect(args).toContain("--no-full");
+		for (const a of args.filter((a) => a.startsWith("--")))
+			expect(FLAGS.includes(a) || SKIP.test(a)).toBe(true);
+		const filters = args.filter((a) => !a.startsWith("--"));
+		const skips = args.flatMap((a) => SKIP.exec(a)?.[1] ?? []);
+		const without = new Set<string>();
+		if (args.includes("--no-chrome")) {
+			without.add("chrome");
+			without.add("chrome-for-testing");
+		}
+		if (args.includes("--no-firefox")) without.add("firefox");
+		const files: string[] = [];
+		const browsers = new Set<string>();
+		for (const file of await browserTestFiles(ROOT, filters, skips)) {
+			if (fullOnly(file)) continue;
+			const need = needs(await Bun.file(join(ROOT, file)).text());
+			if (need.some((n) => without.has(n))) continue;
+			files.push(file);
+			for (const n of need)
+				browsers.add(n === "firefox" ? "firefox" : "chrome");
+		}
+		expect(files.length).toBeGreaterThan(0);
+		// The leg installs exactly the browsers its files need.
+		expect({
+			leg: leg["name"],
+			chrome: leg["chrome"] === true,
+			firefox: leg["firefox"] === true,
+		}).toEqual({
+			leg: leg["name"],
+			chrome: browsers.has("chrome"),
+			firefox: browsers.has("firefox"),
+		});
+		ran.push(...files);
+	}
+	expect(ran.sort()).toEqual(all);
+	// The extension's Chrome file has a leg to itself: the longest file.
+	const first = legs.find((l) => l["name"] === "chrome-extension");
+	expect(
+		await browserTestFiles(
+			ROOT,
+			String(first?.["args"])
+				.split(" ")
+				.filter((a) => !a.startsWith("--")),
+		),
+	).toEqual(["packages/tab-mcp-extension/test/extension.browser.test.ts"]);
 });
 
 test("a release runs the browser tests too", async () => {
@@ -408,6 +476,49 @@ test("test:browser --no-full leaves out the full run's files and says so; an unk
 	expect(sweepTypo.code).toBe(1);
 	expect(sweepTypo.err).toContain("unknown --dry-rn: test:browser takes");
 	expect(sweepTypo.err).not.toContain("sweep:");
+});
+
+test("--skip leaves out the files whose name contains it and says so", async () => {
+	expect(await browserTestFiles(ROOT, ["fill"], ["firefox"])).toEqual([
+		"packages/tab-mcp-extension/test/fill.browser.test.ts",
+	]);
+	expect(
+		(await browserTestFiles(ROOT, [], ["extension.browser"])).includes(
+			"packages/tab-mcp-extension/test/extension.browser.test.ts",
+		),
+	).toBe(false);
+	const done = Bun.spawnSync(
+		[
+			process.execPath,
+			join(ROOT, "scripts/test-browser.ts"),
+			"--no-full",
+			"--skip=fill",
+			"fill",
+		],
+		{ cwd: ROOT, env: { ...process.env }, stdout: "pipe", stderr: "pipe" },
+	);
+	expect(done.exitCode).toBe(1);
+	expect(done.stderr.toString()).toContain(
+		"no browser test file matches fill but fill",
+	);
+	// Said before anything runs (here nothing is left to run).
+	const said = Bun.spawnSync(
+		[
+			process.execPath,
+			join(ROOT, "scripts/test-browser.ts"),
+			"--no-full",
+			"--no-chrome",
+			"--skip=firefox-fill-smoke",
+			"fill",
+		],
+		{ cwd: ROOT, env: { ...process.env }, stdout: "pipe", stderr: "pipe" },
+	);
+	expect(said.exitCode).toBe(1);
+	const err = said.stderr.toString();
+	expect(err).toContain(
+		"NOT TESTED (--skip=firefox-fill-smoke left out on request):\n  packages/tab-mcp-extension/test/firefox-fill-smoke.browser.test.ts\n",
+	);
+	expect(err).toContain("no browser test file left to run");
 });
 
 test("a filter narrows test:browser to the files whose name contains it", async () => {
