@@ -1,5 +1,6 @@
 /** The setup instructions per AI app (`setup.ts`, the `./setup` entry), as the connect dialog shows them. */
 import { describe, expect, test } from "bun:test";
+import { ciOnly } from "../../../test/ci-only.ts";
 import { commandAddress, commandName } from "../src/command.ts";
 import {
 	SETUP_GUIDE,
@@ -125,7 +126,7 @@ describe("the commands in the help (dialog design, review of PR 34)", () => {
 	// for a cold start: PowerShell took more than Bun's 5 s on CI (run
 	// 44989682575).
 	for (const { name, argv, print } of shells)
-		test.skipIf(!installed(argv))(
+		(name === "PowerShell" ? ciOnly : test).skipIf(!installed(argv))(
 			`${name} passes the address in a command on as it is`,
 			() => {
 				const words = addresses.map((a) => commandAddress(a) ?? "");
