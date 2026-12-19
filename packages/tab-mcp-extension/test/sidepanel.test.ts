@@ -2271,6 +2271,67 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		);
 	});
 
+	test("Sign in again waits after the panel moved, also through a redraw of the card (ES 5, review of PR 280)", async () => {
+		const panel = await openPanel();
+		const legacy = (): PanelState => ({
+			...stateWith([tool("search")]),
+			signIn: {
+				providers: [],
+				connected: true,
+				account: { providerName: "GitHub", displayName: "ada" },
+				legacy: { provider: "github" },
+				members: [
+					{ id: SELF, label: "Chrome on macOS", online: true, self: true },
+					{ id: OTHER, label: "work Chrome", online: true, self: false },
+				],
+				maxMembers: 16,
+				grants: [],
+			},
+		});
+		const again = () => panel.$<HTMLButtonElement>("#sign-in-again");
+		panel.show(legacy());
+		expect(disabled(again())).toBe("true");
+		panel.later(WAIT_MS);
+		expect(disabled(again())).toBeNull();
+		// A tool's Details opens: the rows moved, the panel's controls wait.
+		panel.$<HTMLButtonElement>('button.info[data-details="search"]')?.click();
+		expect(disabled(again())).toBe("true");
+		// Remove armed: the card is drawn again, and Sign in again still waits.
+		panel.$<HTMLButtonElement>(`button[data-remove="${OTHER}"]`)?.click();
+		expect(disabled(again())).toBe("true");
+		panel.take();
+		again()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(again())).toBeNull();
+		// Gone while its sign-in runs, then back: it waits again.
+		panel.show({
+			...legacy(),
+			signIn: {
+				...(legacy().signIn as NonNullable<PanelState["signIn"]>),
+				pending: "GitHub",
+			},
+		});
+		panel.later(WAIT_MS);
+		panel.show(legacy());
+		expect(disabled(again())).toBe("true");
+	});
+
+	test("a sign-in of before while AI access is off: the name it kept, as when connected (review of PR 280)", async () => {
+		const panel = await openPanel();
+		panel.show(
+			withSignIn({
+				providers: [],
+				connected: false,
+				account: { providerName: "GitHub", displayName: "ada" },
+			}),
+		);
+		expect(panel.$("#signed-in")?.textContent).toBe(
+			"Signed in as ada with GitHub",
+		);
+		expect(panel.$("#legacy")?.hidden).toBe(true);
+	});
+
 	test("Rename: a field in the row, Save sends the new name; Cancel sends nothing", async () => {
 		const panel = await openPanel();
 		panel.show(signedIn());

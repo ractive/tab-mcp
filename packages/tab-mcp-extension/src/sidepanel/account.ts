@@ -29,13 +29,14 @@ import { isUnavailable, setAvailable } from "./question.ts";
 /**
  * "Signed in as <address> with <provider>" (DEC-239). A sign-in of before
  * (an older extension's) shows the account's name it kept while its group
- * is the account's; once moved into the address's group, whose address it
- * was never told, only the provider.
+ * is the account's, and while not connected (the relay says which only
+ * then); once the relay says it moved into the address's group, whose
+ * address it was never told, only the provider.
  */
 export function signedInText(view: SignInView): string {
 	const account = view.account;
 	if (account === undefined) return "Signed in.";
-	if (account.address !== true && view.legacy === undefined)
+	if (account.address !== true && view.connected && view.legacy === undefined)
 		return `Signed in with ${account.providerName}`;
 	return `Signed in as ${account.displayName} with ${account.providerName}`;
 }
@@ -380,8 +381,10 @@ export function accountPanel(
 		el.legacy.hidden = !legacy;
 		setText(el.legacyNote, legacy ? legacyText(v) : "");
 		const again = legacy && v.pending === undefined;
+		// Shown anew, it waits; after that `arm` alone decides, with the
+		// panel's own wait after a move (ES 5, review of PR 280).
+		if (again && el.signInAgain.hidden) setAvailable(el.signInAgain, false);
 		el.signInAgain.hidden = !again;
-		setAvailable(el.signInAgain, Date.now() >= until);
 		setText(
 			el.signInAgain,
 			again ? `Sign in again with ${v.account?.providerName ?? ""}` : "",
