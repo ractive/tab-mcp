@@ -2,7 +2,7 @@
 
 What tab-mcp protects, from whom, how, and what it cannot protect against. It describes
 relay `@ractive-ch/tab-mcp` 0.15.0, browser library `@ractive-ch/tab-mcp-client` 0.25.0
-and the tab-mcp browser extension 0.4.0 (in the Chrome Web Store, in
+and the tab-mcp browser extension 0.5.0 (in the Chrome Web Store, in
 Microsoft Edge Add-ons and on addons.mozilla.org, A13).
 To report a vulnerability,
 see [SECURITY.md](../SECURITY.md).
