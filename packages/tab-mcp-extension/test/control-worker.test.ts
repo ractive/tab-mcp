@@ -393,6 +393,118 @@ describe("the gate, in order", () => {
 		await control.snapshot({});
 	});
 
+	test("changes: one batch id for every run of the call (a question, an address move); the outcome has them; a new page gives its outline", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push(
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [] }],
+				ask: {
+					index: 1,
+					verb: "click",
+					target: "button “Place order”",
+					reasons: ["it submits a form"],
+					token: "t1",
+				},
+			},
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [] }],
+				moved: `${SITE}/cart/2`,
+			},
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart/2`,
+				steps: [],
+				changes: "+ status: Ordered",
+			},
+		);
+		const outcome = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "type", ref: "e2", text: "2" },
+					{ op: "click", ref: "e3" },
+				],
+				changes: true,
+			},
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(3);
+		const ids = f.runs.map((r) => r.request.changes?.batch);
+		expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+		expect(new Set(ids).size).toBe(1);
+		expect(f.runs.map((r) => r.request.changes?.first)).toEqual([
+			true,
+			false,
+			false,
+		]);
+		expect(f.runs[2]?.request.steps).toEqual([]);
+		expect(f.runs[2]?.request.snapshot).toBeUndefined();
+		expect(outcome.changes).toBe("+ status: Ordered");
+		expect(outcome.snapshot).toBeUndefined();
+		// Another call is another batch.
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [] }],
+			tooManyChanges: true,
+			snapshot: snapshotOf("p1aaaa", `${SITE}/cart`),
+		});
+		tabs.set(1, { id: 1, url: `${SITE}/cart`, title: "Cart" });
+		const many = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
+			new AbortController().signal,
+		);
+		expect(f.runs.at(-1)?.request.changes?.batch).not.toBe(ids[0]);
+		expect(f.runs.at(-1)?.request.changes?.first).toBe(true);
+		expect(many.tooManyChanges).toBe(true);
+		expect(many.snapshot?.url).toBe(`${SITE}/cart`);
+		// A navigation: the new page's outline.
+		f.deps.waitForLoad = async () => {
+			tabs.set(1, { id: 1, url: `${SITE}/done`, title: "Done" });
+		};
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [], left: true }],
+		});
+		const away = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
+			new AbortController().signal,
+		);
+		expect(away.changes).toBeUndefined();
+		expect(away.snapshot?.url).toBe(`${SITE}/done`);
+		tabs.set(1, { id: 1, url: `${SITE}/cart`, title: "Cart" });
+		// A failed step: the error, and what the steps before it changed.
+		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [] }],
+			error: { index: 1, message: "No element e9 in this page." },
+			changes: "~ paragraph: 2 items",
+		});
+		const failed = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e9" },
+				],
+				changes: true,
+			},
+			new AbortController().signal,
+		);
+		expect(failed.error).toBe("No element e9 in this page.");
+		expect(failed.changes).toBe("~ paragraph: 2 items");
+	});
+
 	test("Don't allow ends the run there; nothing more is sent", async () => {
 		const f = fake();
 		f.answer = false;

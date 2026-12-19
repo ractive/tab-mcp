@@ -1208,9 +1208,27 @@ any of it to an AI app. Nothing visible in any of them.
 
 **PR 2b: the diff**
 
-- [ ] The outline kept as a tree, and the changes between two of them by reference
+- [x] The outline kept as a tree, and the changes between two of them by reference
       (added, removed, changed, under their parents, at most 4,000 characters); the
-      full outline only for a new document.
+      full outline only for a new document. A request's `changes` names its batch
+      and whether this is its first run: the page's lines are read before the
+      batch's first step (at the checked address) and kept while a question or an
+      address move splits it into runs, so the changes after Allow count from the
+      first step; a later run whose batch the page no longer has answers with the
+      outline. Lines with a reference are aligned by it, the others by their text
+      and, for a line with lines below it (`listitem`, `row`), the first named line
+      in them (the longest common run per parent; in a list over 1,000 lines, the
+      lines there once); in a gap, a removed line and an added one of the same role
+      are one changed line. `+` lines come with what is in them, `-` lines are one
+      line, `~` lines show the new text; a nameless line among others of its kind
+      says which one it is (`row — cell "Order 3"`). Over 4,000 characters, a walk
+      that ran out of time or failed: the outline, with `tooManyChanges`. A failed
+      step still answers with the changes before it. The second walk is not skipped
+      when no mutation was seen: a typed value, a ticked box and a shadow root's
+      change show none to the document. Found on the way: a reference whose
+      element was renamed or removed now reads as a changed page, not as an unknown
+      reference; a click whose handler changes the page at once no longer gets "did
+      not react".
 
 **PR 2c: the waits and two rules of a batch**
 
@@ -1233,6 +1251,14 @@ Releasable as "read-only browser control".
 - [ ] `browser_snapshot` (with `find`, `only` and `max`), `browser_screenshot`, announced while
       a site is on; the outline's first lines with the page key and the page's own
       tools.
+- [ ] The whole text result at most 50,000 characters, not only the outline: Claude
+      Code saves a text result over 50,000 characters to a file (another turn), so
+      the header, the notes and anything else in the result come out of the
+      outline's 50,000 (or the header goes inside its budget). A test checks the whole
+      result's length on a page that reaches the limit. 50,000 characters are about
+      12,000 to 14,000 tokens: under `MAX_MCP_OUTPUT_TOKENS` (25,000), over Claude
+      Code's 10,000-token warning; find out what that warning does, and if the user
+      sees it on every long page, say so in the PR.
 - [ ] `anthropic/alwaysLoad` on `browser_snapshot` (decision 8), once the client
       library passes a tool's `_meta` through: a client release of its own before this
       PR (the release skill, a release candidate first).

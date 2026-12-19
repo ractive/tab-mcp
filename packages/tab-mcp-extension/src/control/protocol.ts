@@ -34,6 +34,9 @@ export const MAX_OUTLINE = 50_000;
 /** A smaller max is raised to this: the notes alone need room. */
 export const MIN_OUTLINE = 1_000;
 
+/** The changes after an action: at most this many characters, else the outline. */
+export const MAX_CHANGES = 4_000;
+
 /** What a snapshot shows. */
 export interface SnapshotOptions {
 	/** Only this element and what is in it. */
@@ -93,6 +96,14 @@ export interface RunRequest {
 	 * tab): a ref from an earlier page of the tab never names an element here.
 	 */
 	refsFrom?: number;
+	/**
+	 * Answer with what changed in the page since the first run of this
+	 * batch (an id the worker makes per call; a question or an address move
+	 * splits a batch into runs, and `first` says which is the first) instead
+	 * of the outline: `changes`. Over `MAX_CHANGES`, the page too long to
+	 * compare, or a later run whose batch the page no longer has: the outline.
+	 */
+	changes?: { batch: string; first: boolean };
 }
 
 /** What one step did. */
@@ -151,6 +162,10 @@ export interface RunResult {
 	moved?: string;
 	/** The highest ref number given out in this document so far. */
 	lastRef?: number;
+	/** With `changes` in the request: what changed ("Nothing changed." when nothing did). */
+	changes?: string;
+	/** With `changes` in the request: too many to list (or not known), so `snapshot` instead. */
+	tooManyChanges?: boolean;
 }
 
 /** The control script's answer when it is not in the page yet. */
