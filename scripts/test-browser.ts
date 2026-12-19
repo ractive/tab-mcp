@@ -147,6 +147,44 @@ export function passedPerFile(junit: string): Map<string, number> {
 	return passed;
 }
 
+/**
+ * The files a run with `args` tests, under `root`: those the filters match
+ * (`matching`), without the skipped ones (`chosen`), without those that need
+ * a browser left out or are the full run's with `--no-full` (`files`).
+ * CI's browser legs are checked against it (scripts/test-browser.test.ts).
+ */
+export async function select(root: string, args: readonly string[]) {
+	const filters = args.filter((a) => !a.startsWith("--"));
+	const skips = args.flatMap((a) => SKIP.exec(a)?.[1] ?? []);
+	const without = new Set<Need>();
+	if (args.includes("--no-chrome")) {
+		without.add("chrome");
+		without.add("chrome-for-testing");
+	}
+	if (args.includes("--no-firefox")) without.add("firefox");
+	const noFull = args.includes("--no-full");
+	const matching = await browserTestFiles(root, filters);
+	const chosen = await browserTestFiles(root, filters, skips);
+	const fileNeeds = new Map<string, Need[]>();
+	for (const file of chosen)
+		fileNeeds.set(file, needs(await Bun.file(join(root, file)).text()));
+	const files = chosen.filter(
+		(f) =>
+			!(fileNeeds.get(f) ?? []).some((n) => without.has(n)) &&
+			!(noFull && fullOnly(f)),
+	);
+	return {
+		filters,
+		skips,
+		without,
+		noFull,
+		matching,
+		chosen,
+		fileNeeds,
+		files,
+	};
+}
+
 async function main(): Promise<number> {
 	const args = process.argv.slice(2);
 	// Before anything, `--sweep` too: a typo never runs or sweeps quietly.
@@ -173,19 +211,19 @@ async function main(): Promise<number> {
 		);
 		return plan.kept ? 1 : 0;
 	}
-	const without = new Set<Need>();
-	if (args.includes("--no-chrome")) {
-		without.add("chrome");
-		without.add("chrome-for-testing");
-	}
-	if (args.includes("--no-firefox")) without.add("firefox");
 	// The installed Firefox, asked for: the lookup and the run see it (test/browsers.ts).
 	if (args.includes("--system-firefox"))
 		process.env["TAB_MCP_SYSTEM_FIREFOX"] = "1";
-	const filters = args.filter((a) => !a.startsWith("--"));
-	const skips = args.flatMap((a) => SKIP.exec(a)?.[1] ?? []);
-	const matching = await browserTestFiles(ROOT, filters);
-	const chosen = await browserTestFiles(ROOT, filters, skips);
+	const {
+		filters,
+		skips,
+		without,
+		noFull,
+		matching,
+		chosen,
+		fileNeeds,
+		files,
+	} = await select(ROOT, args);
 	if (chosen.length === 0) {
 		console.error(
 			`no browser test file matches ${filters.join(" ")}${skips.length > 0 ? ` but ${skips.join(" ")}` : ""}`,
@@ -197,16 +235,6 @@ async function main(): Promise<number> {
 		console.error(
 			`\nNOT TESTED (--skip=${skips.join(" --skip=")} left out on request):\n${skipped.map((f) => `  ${f}`).join("\n")}\n`,
 		);
-
-	const fileNeeds = new Map<string, Need[]>();
-	for (const file of chosen)
-		fileNeeds.set(file, needs(await Bun.file(join(ROOT, file)).text()));
-	const noFull = args.includes("--no-full");
-	const files = chosen.filter(
-		(f) =>
-			!(fileNeeds.get(f) ?? []).some((n) => without.has(n)) &&
-			!(noFull && fullOnly(f)),
-	);
 	const left = chosen.filter((f) => !files.includes(f));
 	const reasons = [
 		...without,
@@ -252,7 +280,7 @@ async function main(): Promise<number> {
 	try {
 		await holdBrowserLock({
 			wait: !args.includes("--no-wait"),
-			filter: filters.join(" "),
+			filter: [...filters, ...skips.map((s) => `--skip=${s}`)].join(" "),
 			signals: false,
 		});
 	} catch (error) {

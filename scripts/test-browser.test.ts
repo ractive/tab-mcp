@@ -34,6 +34,7 @@ import {
 	needs,
 	passedPerFile,
 	SKIP,
+	select,
 } from "./test-browser.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -289,29 +290,19 @@ test("CI's browser legs run every file --no-full runs, each once, with only the 
 	const ran: string[] = [];
 	for (const leg of legs) {
 		const args = String(leg["args"]).split(" ");
-		// What test:browser chooses from these arguments (its main()).
 		expect(args).toContain("--no-full");
 		for (const a of args.filter((a) => a.startsWith("--")))
 			expect(FLAGS.includes(a) || SKIP.test(a)).toBe(true);
-		const filters = args.filter((a) => !a.startsWith("--"));
-		const skips = args.flatMap((a) => SKIP.exec(a)?.[1] ?? []);
-		const without = new Set<string>();
-		if (args.includes("--no-chrome")) {
-			without.add("chrome");
-			without.add("chrome-for-testing");
-		}
-		if (args.includes("--no-firefox")) without.add("firefox");
-		const files: string[] = [];
-		const browsers = new Set<string>();
-		for (const file of await browserTestFiles(ROOT, filters, skips)) {
-			if (fullOnly(file)) continue;
-			const need = needs(await Bun.file(join(ROOT, file)).text());
-			if (need.some((n) => without.has(n))) continue;
-			files.push(file);
-			for (const n of need)
-				browsers.add(n === "firefox" ? "firefox" : "chrome");
-		}
+		// What test:browser runs with these arguments.
+		const { files, fileNeeds } = await select(ROOT, args);
 		expect(files.length).toBeGreaterThan(0);
+		const browsers = new Set(
+			files.flatMap((f) =>
+				(fileNeeds.get(f) ?? []).map((n) =>
+					n === "firefox" ? "firefox" : "chrome",
+				),
+			),
+		);
 		// The leg installs exactly the browsers its files need.
 		expect({
 			leg: leg["name"],

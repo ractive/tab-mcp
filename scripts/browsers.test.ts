@@ -221,8 +221,8 @@ test("the pins are CI's and the releases', and the install commands name them", 
 		});
 		// Every job that runs the browser tests installs the pinned test
 		// Firefox first, under the same condition, and names no other. In
-		// ci.yml's matrix only the legs that run Firefox files install it
-		// (scripts/test-browser.test.ts checks which do).
+		// ci.yml's browser matrix only the legs that run Firefox files install
+		// it (scripts/test-browser.test.ts checks which do); nowhere else.
 		const { jobs } = Bun.YAML.parse(text) as {
 			jobs: Record<
 				string,
@@ -245,7 +245,9 @@ test("the pins are CI's and the releases', and the install commands name them", 
 					installs: install !== undefined,
 					same:
 						install?.if === step.if ||
-						install?.if === `${step.if} && matrix.firefox`,
+						(name === "ci.yml" &&
+							job === "browser" &&
+							install?.if === `${step.if} && matrix.firefox`),
 				}).toEqual({
 					name,
 					job,
