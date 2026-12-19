@@ -352,7 +352,9 @@ measurement as above.
 
 All in main: pull requests 287 (`--parallel`), 289 (unit items), 290 (CI's browser job in
 three legs), 291 (`test:browser --changed`), 292 (docs-only without browser jobs), 294
-(Chrome and Firefox at once locally, DEC-242) and 296 (the browser files' waits).
+(Chrome and Firefox at once locally, DEC-242), 296 (the browser files' waits) and 300 (its
+review's follow-ups; the two handshake unit tests that failed once under load now wait for
+their events instead of a fixed time).
 
 | | Before | After |
 |---|---|---|
@@ -370,10 +372,6 @@ Open:
 
 - `bun test --parallel --randomize` fails 2 to 3 tests that vary per seed (order
   dependence in the tests, task 1's note).
-- Two handshake unit tests wait a fixed 30 ms (raised from 5 ms and `sleep(0)` in pull
-  request 287 after failing once under load): `packages/tab-mcp-client/test/handshake.test.ts`
-  ("a page that mirrors … says hello") and `packages/tab-mcp-extension/test/handshake.test.ts`
-  ("the extension's state reaches TabMcp.extension; …"). They should wait for their event.
 - The DEC-223 hang (`extension.browser.test.ts`, "the library's tools come after the click")
   did not come back in 218 runs; its cause is unknown, and its wait now reports which step
   failed and what the panel and the worker saw.
