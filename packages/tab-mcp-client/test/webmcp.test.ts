@@ -5,6 +5,7 @@
  * what Chrome lists and hands an agent, its duplicates, frames, exposedTo).
  */
 import {
+	afterAll,
 	afterEach,
 	beforeEach,
 	describe,
@@ -88,6 +89,8 @@ const saved = {
 	document: g["document"],
 };
 const warn = spyOn(console, "warn").mockImplementation(() => {});
+// One process runs every test file: the next file's console.warn is its own.
+afterAll(() => warn.mockRestore());
 const tabs: TabMcp[] = [];
 
 /** A page whose document has the native object (read by each new `TabMcp`). */
