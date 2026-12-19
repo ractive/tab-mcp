@@ -240,7 +240,14 @@ interface Workflow {
 			};
 			permissions?: Record<string, string>;
 			"timeout-minutes"?: number;
-			steps: { run?: string; shell?: string; env?: Record<string, string> }[];
+			steps: {
+				id?: string;
+				run?: string;
+				uses?: string;
+				if?: string;
+				shell?: string;
+				env?: Record<string, string>;
+			}[];
 		}
 	>;
 }
@@ -252,6 +259,83 @@ const workflow = async (name: string): Promise<Workflow> =>
 
 const runs = (wf: Workflow, job: string): string[] =>
 	(wf.jobs[job]?.steps ?? []).flatMap((s) => (s.run ? [s.run.trim()] : []));
+
+test("no browser test reads a Markdown file: CI lets the browser jobs off for kb/ and *.md alone", async () => {
+	// What every browser file reaches through its relative imports, harnesses
+	// and the pages they serve included (scripts/ci-changes.sh); the runner
+	// the browser jobs start; and every product source a test may build
+	// (the extension's build names its entry points as strings, not imports).
+	// Limits as for the launch check above: imports by package name are not
+	// followed, and a read of a path built at run time is not seen.
+	const seen = new Set<string>();
+	const todo = [
+		...(await browserTestFiles(ROOT)),
+		"scripts/test-browser.ts",
+		...(await scan("{packages,examples}/*/src/**/*")),
+		...(await scan("test/e2e/src/**/*")),
+		// Every page in the repository, and the folders the harnesses serve
+		// by path: the test pages, the other extension, the vendored scripts.
+		...(await scan("**/*.html")),
+		...(await scan("**/test/{pages,other-extension,vendor}/**/*.{ts,js,html}")),
+		...(await scan("test/webmcp-spike/pages/**/*")),
+	].map((f) => join(ROOT, f));
+	const markdown: string[] = [];
+	/**
+	 * A Markdown file named in `source` as a path, a string or attribute that
+	 * ends in `.md` (not a mention in a help text), outside a comment.
+	 */
+	const named = (file: string, source: string) => {
+		for (const line of source.split("\n"))
+			if (/\.md["'`]/i.test(line) && !/^\s*(\*|\/\/|\/\*|<!--)/.test(line))
+				markdown.push(`${file}: ${line.trim()}`);
+	};
+	const local = (from: string, path: string) =>
+		resolve(dirname(from), path.replace(/[?#].*$/, ""));
+	for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
+		if (seen.has(next)) continue;
+		seen.add(next);
+		const ext = extname(next);
+		if (ext === ".html") {
+			// A page Bun bundles: its scripts and style sheets.
+			const page = await Bun.file(next).text();
+			named(next, page);
+			for (const m of page.matchAll(/\b(?:src|href)="(\.[^"]+)"/g))
+				todo.push(local(next, m[1] as string));
+			continue;
+		}
+		if (ext === ".css" || ext === ".svg")
+			named(next, await Bun.file(next).text());
+		if (!CODE.includes(ext)) continue;
+		const source = await Bun.file(next).text();
+		named(next, source);
+		for (const { path } of transpiler(next).scanImports(
+			source.replace(/^#!.*/, ""),
+		)) {
+			if (!path.startsWith(".")) continue;
+			if (/\.md([?#]|$)/i.test(path)) markdown.push(`${next}: ${path}`);
+			else todo.push(resolveImport(next, path) ?? local(next, path));
+		}
+	}
+	// Some of what the walk must reach, so a reshuffle cannot shrink it unseen:
+	// the extension's entry points (its build names them as strings), a
+	// served test page and the runner.
+	for (const reached of [
+		"packages/tab-mcp-extension/src/background.ts",
+		"packages/tab-mcp-extension/src/content.ts",
+		"packages/tab-mcp-extension/src/sidepanel/index.html",
+		"packages/tab-mcp-extension/src/sidepanel/main.ts",
+		"packages/tab-mcp-extension/src/signin.html",
+		"packages/tab-mcp-extension/test/pages/library.html",
+		"packages/tab-mcp-extension/test/other-extension/panel.html",
+		"test/webmcp-spike/pages/page.html",
+		"scripts/test-browser.ts",
+	])
+		expect({ reached, seen: seen.has(join(ROOT, reached)) }).toEqual({
+			reached,
+			seen: true,
+		});
+	expect(markdown).toEqual([]);
+});
 
 test("CI: fast and browser run on every pull request, unfiltered, and verify (the required check) needs both", async () => {
 	const ci = await workflow("ci.yml");
@@ -265,6 +349,28 @@ test("CI: fast and browser run on every pull request, unfiltered, and verify (th
 	expect(browser?.strategy?.["fail-fast"]).toBe(false);
 	for (const job of ["fast", "browser"])
 		expect(runs(ci, job)[0]).toBe("bash scripts/ci-changes.sh");
+	// After the checkout and the check of the changes, every step of a test
+	// job goes by its output (scripts/ci-changes.sh): code for the fast job,
+	// browser (kb/ and Markdown files let them off) for the browser legs.
+	for (const [job, output] of [
+		["fast", "code"],
+		["browser", "browser"],
+	] as const) {
+		const steps = ci.jobs[job]?.steps ?? [];
+		expect(steps[0]?.uses).toStartWith("actions/checkout@");
+		expect(steps[1]?.run).toBe("bash scripts/ci-changes.sh");
+		// The id the conditions name: an unknown id reads as "", which would
+		// skip every step and pass the job without a test.
+		expect(steps[1]?.id).toBe("changes");
+		expect(steps.length).toBeGreaterThan(2);
+		for (const step of steps.slice(2))
+			expect({ job, if: step.if }).toEqual({
+				job,
+				if: expect.stringMatching(
+					new RegExp(`^steps\\.changes\\.outputs\\.${output} == 'true'( &&|$)`),
+				),
+			});
+	}
 	const verify = ci.jobs["verify"];
 	expect(verify?.needs).toEqual(["fast", "browser"]);
 	expect(verify?.if).toBe("always()");
