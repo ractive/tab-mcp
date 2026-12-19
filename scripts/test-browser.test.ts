@@ -239,7 +239,13 @@ interface Workflow {
 			};
 			permissions?: Record<string, string>;
 			"timeout-minutes"?: number;
-			steps: { run?: string; shell?: string; env?: Record<string, string> }[];
+			steps: {
+				run?: string;
+				uses?: string;
+				if?: string;
+				shell?: string;
+				env?: Record<string, string>;
+			}[];
 		}
 	>;
 }
@@ -251,6 +257,49 @@ const workflow = async (name: string): Promise<Workflow> =>
 
 const runs = (wf: Workflow, job: string): string[] =>
 	(wf.jobs[job]?.steps ?? []).flatMap((s) => (s.run ? [s.run.trim()] : []));
+
+test("no browser test reads a Markdown file: CI lets the browser jobs off for kb/ and *.md alone", async () => {
+	// What every browser file reaches through its relative imports, harnesses
+	// and the pages and packages they serve included (scripts/ci-changes.sh).
+	// Limits as for the launch check above: imports by package name are not
+	// followed, and a read of a path built at run time is not seen.
+	const seen = new Set<string>();
+	const todo = (await browserTestFiles(ROOT)).map((f) => join(ROOT, f));
+	const markdown: string[] = [];
+	/** A Markdown file named in `source`, outside a comment. */
+	const named = (file: string, source: string) => {
+		for (const line of source.split("\n"))
+			if (/\.md\b/i.test(line) && !/^\s*(\*|\/\/|\/\*|<!--)/.test(line))
+				markdown.push(`${file}: ${line.trim()}`);
+	};
+	const local = (from: string, path: string) =>
+		resolve(dirname(from), path.replace(/[?#].*$/, ""));
+	for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
+		if (seen.has(next)) continue;
+		seen.add(next);
+		const ext = extname(next);
+		if (ext === ".html") {
+			// A page Bun bundles: its scripts and style sheets.
+			const page = await Bun.file(next).text();
+			named(next, page);
+			for (const m of page.matchAll(/\b(?:src|href)="(\.[^"]+)"/g))
+				todo.push(local(next, m[1] as string));
+			continue;
+		}
+		if (ext === ".css" || ext === ".svg")
+			named(next, await Bun.file(next).text());
+		if (!CODE.includes(ext)) continue;
+		const source = await Bun.file(next).text();
+		named(next, source);
+		for (const { path } of transpiler(next).scanImports(source)) {
+			if (!path.startsWith(".")) continue;
+			if (/\.md([?#]|$)/i.test(path)) markdown.push(`${next}: ${path}`);
+			else todo.push(resolveImport(next, path) ?? local(next, path));
+		}
+	}
+	expect(seen.size).toBeGreaterThan(50);
+	expect(markdown).toEqual([]);
+});
 
 test("CI: fast and browser run on every pull request, unfiltered, and verify (the required check) needs both", async () => {
 	const ci = await workflow("ci.yml");
@@ -264,6 +313,25 @@ test("CI: fast and browser run on every pull request, unfiltered, and verify (th
 	expect(browser?.strategy?.["fail-fast"]).toBe(false);
 	for (const job of ["fast", "browser"])
 		expect(runs(ci, job)[0]).toBe("bash scripts/ci-changes.sh");
+	// After the checkout and the check of the changes, every step of a test
+	// job goes by its output (scripts/ci-changes.sh): code for the fast job,
+	// browser (kb/ and Markdown files let them off) for the browser legs.
+	for (const [job, output] of [
+		["fast", "code"],
+		["browser", "browser"],
+	] as const) {
+		const steps = ci.jobs[job]?.steps ?? [];
+		expect(steps[0]?.uses).toStartWith("actions/checkout@");
+		expect(steps[1]?.run).toBe("bash scripts/ci-changes.sh");
+		expect(steps.length).toBeGreaterThan(2);
+		for (const step of steps.slice(2))
+			expect({ job, if: step.if }).toEqual({
+				job,
+				if: expect.stringMatching(
+					new RegExp(`^steps\\.changes\\.outputs\\.${output} == 'true'( &&|$)`),
+				),
+			});
+	}
 	const verify = ci.jobs["verify"];
 	expect(verify?.needs).toEqual(["fast", "browser"]);
 	expect(verify?.if).toBe("always()");
