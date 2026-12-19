@@ -226,7 +226,7 @@ async function main(): Promise<number> {
 	} = await select(ROOT, args);
 	if (chosen.length === 0) {
 		console.error(
-			`no browser test file matches ${filters.join(" ")}${skips.length > 0 ? ` but ${skips.join(" ")}` : ""}`,
+			`no browser test file ${filters.length > 0 ? `matches ${filters.join(" ")}` : "is left"}${skips.length > 0 ? `${filters.length > 0 ? "," : ""} with --skip=${skips.join(" --skip=")}` : ""}`,
 		);
 		return 1;
 	}

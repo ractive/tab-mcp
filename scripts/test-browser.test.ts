@@ -490,7 +490,19 @@ test("--skip leaves out the files whose name contains it and says so", async () 
 	);
 	expect(done.exitCode).toBe(1);
 	expect(done.stderr.toString()).toContain(
-		"no browser test file matches fill but fill",
+		"no browser test file matches fill, with --skip=fill\n",
+	);
+	const none = Bun.spawnSync(
+		[
+			process.execPath,
+			join(ROOT, "scripts/test-browser.ts"),
+			"--skip=.browser",
+		],
+		{ cwd: ROOT, env: { ...process.env }, stdout: "pipe", stderr: "pipe" },
+	);
+	expect(none.exitCode).toBe(1);
+	expect(none.stderr.toString()).toContain(
+		"no browser test file is left with --skip=.browser\n",
 	);
 	// Said before anything runs (here nothing is left to run).
 	const said = Bun.spawnSync(
