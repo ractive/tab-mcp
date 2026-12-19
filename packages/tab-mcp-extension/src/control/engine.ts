@@ -17,14 +17,17 @@ import {
 	Refs,
 	roleOf,
 } from "./outline.ts";
-import type {
-	AskAnswer,
-	AskMode,
-	RunRequest,
-	RunResult,
-	Snapshot,
-	Step,
-	StepResult,
+import {
+	type AskAnswer,
+	type AskMode,
+	DEFAULT_OUTLINE,
+	MAX_OUTLINE,
+	type RunRequest,
+	type RunResult,
+	type Snapshot,
+	type SnapshotOptions,
+	type Step,
+	type StepResult,
 } from "./protocol.ts";
 import {
 	activated,
@@ -211,20 +214,32 @@ export class Engine {
 		return this.refs.key;
 	}
 
-	/** The outline of the page, or of `ref`'s element. */
-	snapshot(ref?: string): Snapshot & Pick<Outline, "interactive" | "elements"> {
+	/** The outline of the page, or of `ref`'s element; `max`, `find`, `only` as the request asks. */
+	snapshot(
+		options: SnapshotOptions = {},
+	): Snapshot & Pick<Outline, "interactive" | "elements" | "nodes"> {
 		const document = this.#document;
 		let root: Element = document.body ?? document.documentElement;
-		if (ref !== undefined) root = this.#resolve(ref).element;
-		const result = outline(root, this.refs, this.#options);
+		if (options.ref !== undefined) root = this.#resolve(options.ref).element;
+		const max = options.max ?? this.#options.maxChars ?? DEFAULT_OUTLINE;
+		const result = outline(root, this.refs, {
+			...this.#options,
+			maxChars: Math.min(Math.max(Math.floor(max), 1), MAX_OUTLINE),
+			...(options.find === undefined ? {} : { find: options.find }),
+			...(options.only === undefined ? {} : { only: options.only }),
+		});
 		return {
 			key: this.key,
 			url: document.location.href,
 			title: document.title,
 			outline: result.outline,
 			cut: result.cut,
+			folded: result.folded,
+			stopped: result.stopped,
+			...(result.matches === undefined ? {} : { matches: result.matches }),
 			interactive: result.interactive,
 			elements: result.elements,
+			nodes: result.nodes,
 		};
 	}
 
@@ -235,6 +250,19 @@ export class Engine {
 		const result: RunResult = { key: this.key, url: location.href, steps: [] };
 		if (request.key !== undefined && request.key !== this.key)
 			return { ...result, error: { index: 0, message: PAGE_CHANGED } };
+		// A reference is valid only with its page key: without one, none is looked up.
+		const usesRefs =
+			request.snapshot?.ref !== undefined ||
+			request.steps.some((step) => "ref" in step && step.ref !== undefined);
+		if (usesRefs && request.key === undefined)
+			return {
+				...result,
+				error: {
+					index: 0,
+					message:
+						"A ref needs its page key: give page from the snapshot's first line.",
+				},
+			};
 		if (location.origin !== request.origin)
 			return {
 				...result,
@@ -333,8 +361,9 @@ export class Engine {
 				const {
 					interactive: _,
 					elements: __,
+					nodes: ___,
 					...snapshot
-				} = this.snapshot(request.snapshot.ref);
+				} = this.snapshot(request.snapshot);
 				result.snapshot = snapshot;
 			} catch (error) {
 				result.error = {
@@ -349,10 +378,6 @@ export class Engine {
 	#resolve(ref: string): { element: Element; role: string; name: string } {
 		const resolved = this.refs.resolve(ref);
 		if ("problem" in resolved) {
-			if (resolved.problem === "other-page")
-				throw new StepError(
-					"This element is from a page of another tab or browser. Call browser_snapshot there, or use_tab first.",
-				);
 			if (resolved.problem === "unknown")
 				throw new StepError(
 					`No element ${ref} in this page. Use a ref from the last browser_snapshot.`,

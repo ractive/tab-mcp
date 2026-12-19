@@ -14,8 +14,31 @@ export const CONTROL_SCRIPT = "control.js";
 /** The global the content script installs in its isolated world. */
 export const CONTROL_GLOBAL = "__tabMcpControl";
 
-/** A reference from a snapshot: `<page key>.e<n>`. */
-export const REF_PATTERN = /^([a-z0-9]{6})\.e([0-9]{1,6})$/;
+/**
+ * A page key: one per document, made by the content script when it
+ * starts. A snapshot names it once; a call that uses references carries
+ * it once, and a document with another key refuses.
+ */
+export const PAGE_KEY_PATTERN = /^[a-z0-9]{6}$/;
+
+/** A reference from a snapshot: `e<n>`, valid with its page key. */
+export const REF_PATTERN = /^e([0-9]{1,6})$/;
+
+/** The outline's size: this many characters by default, `MAX_OUTLINE` at most. */
+export const DEFAULT_OUTLINE = 30_000;
+export const MAX_OUTLINE = 50_000;
+
+/** What a snapshot shows. */
+export interface SnapshotOptions {
+	/** Only this element and what is in it. */
+	ref?: string;
+	/** At most this many characters (`DEFAULT_OUTLINE`, up to `MAX_OUTLINE`). */
+	max?: number;
+	/** Only the lines with this word or phrase, with their parents. */
+	find?: string;
+	/** Only controls and headings, with their parents. */
+	only?: "controls";
+}
 
 /** One thing to do in the page. */
 export type Step =
@@ -42,7 +65,7 @@ export type Step =
 export type AskMode = "risky" | "every";
 
 export interface RunRequest {
-	/** The page key the worker expects; another document refuses. */
+	/** The page key the worker expects; another document refuses. Needed for any reference. */
 	key?: string;
 	/** The origin the worker checked; another origin refuses. */
 	origin: string;
@@ -55,8 +78,8 @@ export interface RunRequest {
 	 * `ask` answer. The step runs if the page is as it was when asked.
 	 */
 	allowed?: { index: number; token: string };
-	/** A snapshot at the end (of `ref` alone if given); none if absent. */
-	snapshot?: { ref?: string };
+	/** A snapshot at the end; none if absent. */
+	snapshot?: SnapshotOptions;
 	/** Wait for the page to settle after each step (default true). */
 	settle?: boolean;
 }
@@ -94,8 +117,14 @@ export interface Snapshot {
 	title: string;
 	/** The outline, one element per line. */
 	outline: string;
-	/** Elements left out by the size cap. */
+	/** Lines left out by the size cap. */
 	cut: number;
+	/** Long lists and tables shortened (each says how to see the rest). */
+	folded: number;
+	/** The walk ran out of time: the end of the page is missing. */
+	stopped: boolean;
+	/** With `find`: the matching lines (all, also those not shown). */
+	matches?: number;
 }
 
 export interface RunResult {

@@ -20,6 +20,7 @@ import {
 	type ControlQuestion,
 	KEY_CLASH,
 	localTab,
+	NEEDS_PAGE,
 	OTHER_MEMBER,
 	OTHER_PAGE,
 	PAGE_CHANGED,
@@ -202,6 +203,8 @@ describe("the gate, in order", () => {
 		title: "",
 		outline: "",
 		cut: 0,
+		folded: 0,
+		stopped: false,
 	});
 
 	interface Fake {
@@ -278,29 +281,33 @@ describe("the gate, in order", () => {
 		expect(snapshot.key).toBe("p1aaaa");
 		f.front = 2; // the user switched tabs
 		const signal = new AbortController().signal;
-		await control.act({ steps: [{ op: "click", ref: "p1aaaa.e1" }] }, signal);
+		await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			signal,
+		);
 		expect(f.runs.at(-1)?.target).toEqual({ tabId: 1, documentId: "doc1" });
 		expect(f.runs.at(-1)?.request.key).toBe("p1aaaa");
 		await expect(
 			control.act(
-				{ tab: "2", steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+				{ tab: "2", page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 				signal,
 			),
-		).rejects.toThrow("The ref is from another tab than the one tab names.");
-		await expect(
-			control.act({ steps: [{ op: "click", ref: "zz9999.e1" }] }, signal),
-		).rejects.toThrow(OTHER_PAGE);
+		).rejects.toThrow("The page is in another tab than the one tab names.");
 		await expect(
 			control.act(
-				{
-					steps: [
-						{ op: "click", ref: "p1aaaa.e1" },
-						{ op: "click", ref: "p2aaaa.e1" },
-					],
-				},
+				{ page: "zz9999", steps: [{ op: "click", ref: "e1" }] },
 				signal,
 			),
-		).rejects.toThrow("The refs are from different pages.");
+		).rejects.toThrow(OTHER_PAGE);
+		await expect(
+			control.act({ steps: [{ op: "click", ref: "e1" }] }, signal),
+		).rejects.toThrow(NEEDS_PAGE);
+		await expect(
+			control.act(
+				{ page: "p1aaaa", steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+				signal,
+			),
+		).rejects.toThrow("Not a ref from browser_snapshot");
 	});
 
 	test("steps 2-4: policy off, a blocked site, a site that is off, access taken away", async () => {
@@ -353,11 +360,14 @@ describe("the gate, in order", () => {
 		});
 		const signal = new AbortController().signal;
 		const steps = [
-			{ op: "type", ref: "p1aaaa.e2", text: "2" },
-			{ op: "click", ref: "p1aaaa.e3" },
+			{ op: "type", ref: "e2", text: "2" },
+			{ op: "click", ref: "e3" },
 			{ op: "scroll", direction: "down" },
 		] as const;
-		const acting = control.act({ steps: [...steps], snapshot: true }, signal);
+		const acting = control.act(
+			{ page: "p1aaaa", steps: [...steps], snapshot: true },
+			signal,
+		);
 		await Bun.sleep(1);
 		expect(f.questions).toHaveLength(1);
 		expect(f.questions[0]).toMatchObject({
@@ -367,7 +377,10 @@ describe("the gate, in order", () => {
 		});
 		await expect(control.snapshot({})).rejects.toThrow(BEING_ASKED);
 		await expect(
-			control.act({ steps: [{ op: "click", ref: "p1aaaa.e1" }] }, signal),
+			control.act(
+				{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+				signal,
+			),
 		).rejects.toThrow(BEING_ASKED);
 		release(true);
 		const outcome = await acting;
@@ -399,7 +412,7 @@ describe("the gate, in order", () => {
 			},
 		});
 		const outcome = await control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 			new AbortController().signal,
 		);
 		expect(outcome.declined).toEqual({
@@ -424,7 +437,7 @@ describe("the gate, in order", () => {
 			steps: [{ notes: [], left: true }],
 		});
 		const outcome = await control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e1" }], snapshot: true },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], snapshot: true },
 			new AbortController().signal,
 		);
 		expect(loaded).toBe(1);
@@ -440,7 +453,7 @@ describe("the gate, in order", () => {
 			steps: [{ notes: [], left: true }],
 		});
 		const away = await control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e1" }], snapshot: true },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], snapshot: true },
 			new AbortController().signal,
 		);
 		expect(away.stoppedThere).toContain(
@@ -462,11 +475,11 @@ describe("the gate, in order", () => {
 			moved: `${SITE}/cart/2`,
 		});
 		const steps: Step[] = [
-			{ op: "click", ref: "p1aaaa.e1" },
-			{ op: "click", ref: "p1aaaa.e2" },
+			{ op: "click", ref: "e1" },
+			{ op: "click", ref: "e2" },
 		];
 		const outcome = await control.act(
-			{ steps, snapshot: true },
+			{ page: "p1aaaa", steps, snapshot: true },
 			new AbortController().signal,
 		);
 		expect(f.runs).toHaveLength(2);
@@ -498,9 +511,10 @@ describe("the gate, in order", () => {
 		});
 		const outcome = await control.act(
 			{
+				page: "p5aaaa",
 				steps: [
-					{ op: "click", ref: "p5aaaa.e1" },
-					{ op: "click", ref: "p5aaaa.e2" },
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e2" },
 				],
 				snapshot: true,
 			},
@@ -543,12 +557,12 @@ describe("the gate, in order", () => {
 		});
 		const signal = new AbortController().signal;
 		const first = control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 			signal,
 		);
 		// Started before the first call's run has answered with its question.
 		const second = control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e2" }] },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e2" }] },
 			signal,
 		);
 		await Bun.sleep(5);
@@ -558,9 +572,9 @@ describe("the gate, in order", () => {
 		await first;
 		await second;
 		expect(f.runs.map((run) => run.request.steps[0])).toEqual([
-			{ op: "click", ref: "p1aaaa.e1" },
-			{ op: "click", ref: "p1aaaa.e1" },
-			{ op: "click", ref: "p1aaaa.e2" },
+			{ op: "click", ref: "e1" },
+			{ op: "click", ref: "e1" },
+			{ op: "click", ref: "e2" },
 		]);
 	});
 
@@ -573,7 +587,7 @@ describe("the gate, in order", () => {
 		};
 		await expect(
 			control.act(
-				{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+				{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 				new AbortController().signal,
 			),
 		).rejects.toThrow(PAGE_CHANGED);
@@ -594,9 +608,34 @@ describe("the gate, in order", () => {
 		f.front = 1;
 		f.runs.length = 0;
 		await control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 			new AbortController().signal,
 		);
 		expect(f.runs[0]?.target.tabId).toBe(1);
+	});
+
+	test("a snapshot's options go to the page with the page key; a ref needs its page", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		await control.snapshot({
+			page: "p1aaaa",
+			ref: "e3",
+			find: "size",
+			max: 40_000,
+			only: "controls",
+		});
+		const request = f.runs.at(-1)?.request;
+		expect(request?.key).toBe("p1aaaa");
+		expect(request?.snapshot).toEqual({
+			ref: "e3",
+			find: "size",
+			max: 40_000,
+			only: "controls",
+		});
+		await expect(control.snapshot({ ref: "e3" })).rejects.toThrow(NEEDS_PAGE);
+		await expect(control.snapshot({ page: "P1", ref: "e3" })).rejects.toThrow(
+			"Not a page key from browser_snapshot",
+		);
 	});
 });

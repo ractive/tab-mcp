@@ -9,7 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { Engine } from "../src/control/engine.ts";
 import { secretKind } from "../src/control/fields.ts";
-import { outline, Refs } from "../src/control/outline.ts";
+import { type OutlineOptions, outline, Refs } from "../src/control/outline.ts";
 import type { RunRequest, Step } from "../src/control/protocol.ts";
 import {
 	checkoutPage,
@@ -168,24 +168,24 @@ describe("the outline", () => {
 		expect(text).toBe(
 			[
 				"- banner:",
-				'  - link "Home" [ref=k3f9x2.e1]',
+				'  - link "Home" [e1]',
 				"- main:",
 				'  - heading "Your cart" [level=1]',
 				"  - paragraph: Two items, ready.",
 				"  - text: Quantity",
-				'  - spinbutton "Quantity" [ref=k3f9x2.e2]: "2"',
+				'  - spinbutton "Quantity" [e2]: "2"',
 				"  - text: Password",
-				'  - textbox "Password" [ref=k3f9x2.e3]: (hidden)',
-				'  - textbox (label) "Card" [ref=k3f9x2.e4]: (hidden)',
-				'  - combobox (label) "Delivery" [ref=k3f9x2.e5]:',
+				'  - textbox "Password" [e3]: (hidden)',
+				'  - textbox (label) "Card" [e4]: (hidden)',
+				'  - combobox (label) "Delivery" [e5]:',
 				'    - option "Standard"',
 				'    - option "Express" [selected]',
-				'  - button "Place order" [ref=k3f9x2.e6]',
-				'  - button (label) "Close" [ref=k3f9x2.e7]: x',
+				'  - button "Place order" [e6]',
+				'  - button (label) "Close" [e7]: x',
 				"  - text: but this shows",
-				'  - checkbox (label) "Gift" [checked] [ref=k3f9x2.e8]',
+				'  - checkbox (label) "Gift" [checked] [e8]',
 				"  - frame of https://js.stripe.com: cannot be read",
-				'  - clickable "Delete this" [ref=k3f9x2.e9]',
+				'  - clickable "Delete this" [e9]',
 			].join("\n"),
 		);
 		expect(text).not.toContain("hunter2");
@@ -201,10 +201,10 @@ describe("the outline", () => {
 		expect(outline(document.body, refs, { layout: false }).outline).toBe(first);
 		$(document, "#b").textContent = "Delete";
 		const second = outline(document.body, refs, { layout: false }).outline;
-		expect(second).toContain('button "Save" [ref=abcdef.e1]');
-		expect(second).toContain('button "Delete" [ref=abcdef.e3]');
+		expect(second).toContain('button "Save" [e1]');
+		expect(second).toContain('button "Delete" [e3]');
 		expect(refs.resolve("abcdef.e2")).toEqual({ problem: "unknown" });
-		expect(refs.resolve("zzzzzz.e1")).toEqual({ problem: "other-page" });
+		expect(refs.resolve("abcdef.e1")).toEqual({ problem: "unknown" });
 	});
 
 	test("open shadow roots are walked, closed ones not", () => {
@@ -233,7 +233,7 @@ describe("the outline", () => {
 		expect(result.outline.length).toBeLessThan(1_100);
 		expect(result.cut).toBeGreaterThan(150);
 		expect(result.outline).toEndWith(
-			`(cut: ${result.cut} more elements; call browser_snapshot with ref for a part)`,
+			`(cut: ${result.cut} more lines; call browser_snapshot with ref or find for a part)`,
 		);
 	});
 });
@@ -528,7 +528,7 @@ describe("runs of steps", () => {
 	});
 	const refOf = (text: string, name: string) => {
 		const line = text.split("\n").find((l) => l.includes(`"${name}"`));
-		const ref = /\[ref=([a-z0-9]{6}\.e\d+)\]/.exec(line ?? "")?.[1];
+		const ref = /\[(e\d+)\]/.exec(line ?? "")?.[1];
 		if (!ref) throw new Error(`no ref for ${name} in\n${text}`);
 		return ref;
 	};
@@ -849,5 +849,147 @@ describe("the outline's names", () => {
 		});
 		expect(text).toContain('- link "word0');
 		expect(text).not.toContain("(label)");
+	});
+});
+
+describe("the snapshot's size (PR 2a)", () => {
+	const walk = (document: Document, more: Partial<OutlineOptions> = {}) =>
+		outline(document.body, new Refs("abcdef"), {
+			layout: false,
+			budgetMs: 60_000,
+			...more,
+		});
+
+	test("a long list keeps its first 30 items and says how to see the rest; the list's ref shows them all", () => {
+		const items = Array.from({ length: 100 }, (_, i) => `<li>Item ${i}</li>`);
+		const document = page(`<ul>${items.join("")}</ul>`);
+		const engine = new Engine(document, { layout: false, budgetMs: 60_000 });
+		const shot = engine.snapshot();
+		expect(shot.folded).toBe(1);
+		expect(shot.outline).toContain("listitem: Item 29");
+		expect(shot.outline).not.toContain("Item 30");
+		const more =
+			/… 70 more list items; call browser_snapshot with ref=(e\d+)/.exec(
+				shot.outline,
+			);
+		expect(more).not.toBeNull();
+		expect(shot.outline).toContain(`- list [${more?.[1]}]:`);
+		const whole = engine.snapshot({ ref: more?.[1] as string });
+		expect(whole.folded).toBe(0);
+		expect(whole.outline).toContain("listitem: Item 99");
+	});
+
+	test("a long table folds its rows; 40 paragraphs of an article are no list and stay", () => {
+		const rows = Array.from(
+			{ length: 50 },
+			(_, i) => `<tr><td>Row ${i}</td></tr>`,
+		);
+		const table = walk(page(`<table>${rows.join("")}</table>`));
+		expect(table.outline).toContain("… 20 more rows; call browser_snapshot");
+		const paragraphs = Array.from({ length: 40 }, (_, i) => `<p>Text ${i}</p>`);
+		const article = walk(page(`<main>${paragraphs.join("")}</main>`));
+		expect(article.folded).toBe(0);
+		expect(article.outline).toContain("Text 39");
+	});
+
+	test("a name that only repeats the content below is left out", () => {
+		const { outline: text } = walk(
+			page(`<a href="/p"><img alt="Shoe" src="s.png"> Shoe 12 CHF</a>`),
+		);
+		expect(text.split("\n")[0]).toBe("- link [e1]:");
+		expect(text).toContain('img (label) "Shoe"');
+		expect(text).toContain("text: Shoe 12 CHF");
+	});
+
+	test("find: the matching lines with the lines they are in, whole words; none, and over 50", () => {
+		const document = page(`
+			<main><h2>Delivery</h2><ul><li>Fast delivery tomorrow</li><li>Pick-up</li></ul></main>
+			<footer><a href="/d">Delivery terms</a></footer>`);
+		const found = walk(document, { find: "delivery" });
+		expect(found.matches).toBe(3);
+		expect(found.outline.split("\n")).toEqual([
+			"- main:",
+			'  - heading "Delivery" [level=2]',
+			"  - list:",
+			"    - listitem: Fast delivery tomorrow",
+			"- contentinfo:",
+			'  - link "Delivery terms" [e1]',
+		]);
+		expect(walk(document, { find: "deliv" }).outline).toBe(
+			"No line has “deliv”.",
+		);
+		const many = page(
+			Array.from({ length: 60 }, (_, i) => `<p>match ${i}</p>`).join(""),
+		);
+		const capped = walk(many, { find: "match" });
+		expect(capped.matches).toBe(60);
+		expect(capped.outline).toContain("paragraph: match 49");
+		expect(capped.outline).not.toContain("match 50");
+		expect(capped.outline).toEndWith(
+			"(10 more lines have “match”; use a longer phrase, or ref for a part)",
+		);
+	});
+
+	test("only controls: controls and headings with the lines they are in, no text", () => {
+		const { outline: text } = walk(
+			page(`<h1>Shop</h1><p>Long text about shoes.</p>
+				<nav><ul><li><a href="/a">A</a></li><li>Just text</li></ul></nav>
+				<select aria-label="Size"><option>S</option></select>`),
+			{ only: "controls" },
+		);
+		expect(text.split("\n")).toEqual([
+			'- heading "Shop" [level=1]',
+			"- navigation:",
+			"  - list:",
+			"    - listitem:",
+			'      - link "A" [e1]',
+			'- combobox (label) "Size" [e2]:',
+			'  - option "S" [selected]',
+		]);
+	});
+
+	test("30,000 characters by default, max up to 50,000 and not more", () => {
+		const buttons = Array.from(
+			{ length: 2_000 },
+			(_, i) =>
+				`<button>A button with a fairly long name, number ${i}</button>`,
+		);
+		const engine = new Engine(page(buttons.join("")), {
+			layout: false,
+			budgetMs: 60_000,
+		});
+		const note = (shot: { outline: string }) =>
+			shot.outline.slice(shot.outline.lastIndexOf("\n") + 1).length + 1;
+		const plain = engine.snapshot();
+		expect(plain.outline.length - note(plain)).toBeLessThanOrEqual(30_000);
+		expect(plain.outline.length - note(plain)).toBeGreaterThan(29_000);
+		const most = engine.snapshot({ max: 1_000_000 });
+		expect(most.outline.length - note(most)).toBeLessThanOrEqual(50_000);
+		expect(most.outline.length - note(most)).toBeGreaterThan(49_000);
+	});
+
+	test("the walk stops at its time budget and says so", () => {
+		const result = walk(page(`<button>One</button><button>Two</button>`), {
+			budgetMs: -1,
+		});
+		expect(result.stopped).toBe(true);
+		expect(result.outline).toContain(
+			"(the page took over -1 ms to read, so the rest of it is missing; call browser_snapshot with ref for a part)",
+		);
+	});
+
+	test("a reference without its page key is not looked up", async () => {
+		const document = page(`<button>Save</button>`);
+		const engine = new Engine(document, { layout: false });
+		engine.snapshot();
+		const result = await engine.run({
+			origin: new URL(PAGE).origin,
+			href: PAGE,
+			ask: "risky",
+			steps: [{ op: "click", ref: "e1" }],
+		});
+		expect(result.error?.message).toBe(
+			"A ref needs its page key: give page from the snapshot's first line.",
+		);
 	});
 });
