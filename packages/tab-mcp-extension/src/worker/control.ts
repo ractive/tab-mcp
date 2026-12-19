@@ -156,6 +156,12 @@ export class BrowserControl {
 	readonly #asking = new Set<number>();
 	/** Per tab, the end of the calls queued there. */
 	readonly #queues = new Map<number, Promise<unknown>>();
+	/**
+	 * Per tab, the next ref number a new document starts at: a ref from an
+	 * earlier page of the tab, given with the new page's key, names nothing.
+	 * Starts again at 1 when the worker restarts.
+	 */
+	readonly #nextRef = new Map<number, number>();
 
 	constructor(deps: ControlDeps) {
 		this.#deps = deps;
@@ -270,7 +276,13 @@ export class BrowserControl {
 		page: PageTarget | undefined,
 		request: RunRequest,
 	): Promise<{ result: RunResult; page: PageTarget }> {
-		const ran = await this.#deps.run(page ?? { tabId: tab.id }, request);
+		const ran = await this.#deps.run(page ?? { tabId: tab.id }, {
+			...request,
+			refsFrom: this.#nextRef.get(tab.id) ?? 1,
+		});
+		const last = ran.result.lastRef;
+		if (last !== undefined && last + 1 > (this.#nextRef.get(tab.id) ?? 1))
+			this.#nextRef.set(tab.id, last + 1);
 		const target = pageOf(tab.id, ran.documentId ?? page?.documentId);
 		this.#remember(ran.result.key, target);
 		return { result: ran.result, page: target };

@@ -638,4 +638,24 @@ describe("the gate, in order", () => {
 			"Not a page key from browser_snapshot",
 		);
 	});
+
+	test("each tab's next document numbers its refs after the last one's", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		f.answers.push({
+			key: "p1aaaa",
+			url: SITE,
+			steps: [],
+			snapshot: snapshotOf("p1aaaa", SITE),
+			lastRef: 40,
+		});
+		await control.snapshot({});
+		expect(f.runs[0]?.request.refsFrom).toBe(1);
+		await control.snapshot({});
+		expect(f.runs[1]?.request.refsFrom).toBe(41);
+		// Another tab counts on its own.
+		f.front = 2;
+		await control.snapshot({});
+		expect(f.runs[2]?.request.refsFrom).toBe(1);
+	});
 });

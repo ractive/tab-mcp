@@ -261,43 +261,50 @@ logged-in account's settings (GitHub's are a blocked site anyway) and web mail.
 ## PR 2a: the snapshot's size on the same pages
 
 Measured 2026-12-20 with the engine of PR 2a, the same way: Chrome for Testing 156, the
-main world, 3 s after load. The changes, as the performance plan
-([tab-mcp#307](https://github.com/ractive/tab-mcp/pull/307), `kb/research/browser-performance-2026-12.md`) proposed them:
-references `[e12]` with the page key once per snapshot (they were `[ref=k3f9x2.e12]`); a
-list, table or group with more than 30 children of one role folded to its first 30 with
-a line naming the reference that shows the rest; a name left out where it only
-repeats the content below; 30,000 characters by default, 50,000 at most. "Whole" is
-the page with no limit at all (and folded); "PR 2" is the same page with PR 2's engine
-(its 100,000 limit).
+main world, 3 s after load, on this one machine (the times are for it, not a promise).
+The changes, as the [performance plan](/research/browser-performance-2026-12.md) decided
+them: references `[e12]` with the page key once per call (they were `[ref=k3f9x2.e12]`);
+where the page does not fit, a list, table or group with more than 30 children of one
+role folded to its first 30, with a line naming the reference that shows the rest; a
+name left out where it only repeats the content below; `find` and `only`. "Whole" is
+the page with no limit (so nothing folded); "PR 2" is the same page with PR 2's engine
+(its 100,000 limit). `find` counts the lines whose page words have the word (names,
+values, text; not roles or references).
 
-| Page | Snapshot | Default (30,000) | `max` 50,000 | Whole | PR 2 | Only controls | `find` |
+| Page | Snapshot | 30,000 | 50,000 (the default now) | Whole | PR 2 | Only controls (30,000) | `find` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| srf.ch/news | 54 ms | 30,047, cut 31 lines | 30,803 | 30,803 | 45,399 | 29,233 | "Schweiz": 8 lines, 1,085 characters, 27 ms |
-| nzz.ch | 52 ms | 30,041, cut 568 | 50,056, cut 86 | 52,076 | 59,668 | 30,039, cut 385 | "Schweiz": 11, 1,784, 31 ms |
-| theguardian.com/international | 60 ms | 30,043, cut 683 | 50,000, cut 347 | 66,063 | 74,071 | 30,040, cut 386 | "Ukraine": 8, 1,108, 32 ms |
-| amazon.de | 28 ms | 24,508 | 24,508 | 24,508 | 26,546 | 18,825 | "Konto": 3, 236, 18 ms |
-| github.com/microsoft/playwright | 47 ms | 30,055, cut 29 | 30,779 | 30,779 | 36,605 | 30,054, cut 24 | "Issues": 3, 613, 21 ms |
-| en.wikipedia.org/wiki/Switzerland | 177 ms | 30,014, cut 3,880, 2 folded | 50,049, cut 3,469 | 207,272 | 100,032 (cut) | 30,070, cut 1,913 | "population": 50 shown, 8,613, 146 ms |
-| news.ycombinator.com | 31 ms | 7,107, 1 folded | 7,107 | 7,107 | 28,677 | 6,815 | "comments": 25, 2,259, 16 ms |
+| srf.ch/news | 45 ms | 29,990, cut 34 lines | 30,812 | 30,812 | 45,399 | 29,939, cut 252 | "Schweiz": 15 lines, 1,757 characters, 33 ms |
+| nzz.ch | 52 ms | 29,938, cut 580 | 49,994, cut 104 | 52,422 | 59,668 | 29,982, cut 441 | "Schweiz": 15, 2,180, 30 ms |
+| theguardian.com/international | 52 ms | 29,905, cut 650 | 49,975, cut 291 | 62,654 | 74,071 | 29,889, cut 420 | "Ukraine": 13, 1,516, 35 ms |
+| amazon.de | 36 ms | 19,881 | 19,881 | 19,881 | 26,546 | 17,794 | "Konto": 3, 236, 12 ms |
+| github.com/microsoft/playwright | 49 ms | 29,957, cut 41 | 31,044 | 31,044 | 36,605 | 29,990, cut 140 | "Issues": 4, 656, 24 ms |
+| en.wikipedia.org/wiki/Switzerland | 176 ms | 29,991, cut 3,881, 2 folded | 49,897, cut 3,470, 2 folded | 300,447 | 100,032 (cut) | 29,982, cut 2,003 | "population": 52 (50 shown), 8,384, 124 ms |
+| news.ycombinator.com | 30 ms | 18,310 | 18,310 | 18,310 | 28,677 | 20,645 | "comments": 82 (50 shown), 3,698, 17 ms |
 
-- **Smaller, but most pages still meet the default limit.** The whole page is 8-32 %
-  smaller than PR 2's outline on five pages, and a quarter of it on Hacker News, whose
-  table rows and cells had names that repeated their whole content. Four pages of
-  seven are still cut at 30,000 characters (srf.ch and GitHub only just); `max` 50,000
-  shows all of three of them.
-- **Folding does less than the plan expected on Wikipedia.** Its article is 207,000
-  characters as a whole, and only two lists are long enough to fold: the bulk is
-  paragraphs and the navigation boxes' link tables, whose rows are few and long. For
-  such pages `find` and `ref` are the way in; `find` answers in under 150 ms.
-- **"Only controls" barely helps on news pages.** Their links are the content: srf.ch
-  29,233 against 30,803. It helps on a shop (amazon.de 18,825 against 24,508).
-- **Time.** The default snapshot takes 28-177 ms, Wikipedia's the longest, under the
-  250 ms the walk may take.
+- **The default is 50,000.** Five of the seven pages are still cut at 30,000
+  characters, so by the plan's rule (a cut page costs the AI app a turn) the default
+  goes to 50,000, which is also the most. At 50,000, srf.ch and GitHub fit whole; nzz.ch
+  (104 lines), the Guardian (291) and Wikipedia stay cut. `max` asks for less, down to
+  1,000.
+- **Smaller by leaving out names.** The whole page is 12-36 % smaller than PR 2's
+  outline: Hacker News the most (its table rows and cells had names that repeated their
+  whole content), nzz.ch the least.
+- **Folding happens on one page.** Only Wikipedia is over the limit with lists long
+  enough to fold, and only two of them; the bulk of its 300,000 characters is paragraphs
+  and the navigation boxes' link tables, whose rows are few and long. The other cut
+  pages have no list of over 30 items of one role. For such pages `find` and `ref` are
+  the way in; `find` answers in under 130 ms.
+- **"Only controls" barely helps on news pages.** Their links are the content. It helps
+  on a shop (amazon.de 17,794 against 19,881), and on Hacker News it is longer than the
+  plain outline, because with `only` (and `find`) every name is shown: the lines below
+  that a name repeats are not.
+- **Time.** The snapshot takes 30-176 ms, Wikipedia's the longest, under the 250 ms the
+  walk may take; a second snapshot of the same page is quicker (17-141 ms).
 
 # Citations
 
 - [Iteration 57: browser control](/iterations/iteration-57-browser-control.md)
-- [Browser performance plan (tab-mcp#307)](https://github.com/ractive/tab-mcp/pull/307)
+- [Browser performance plan](/research/browser-performance-2026-12.md)
 - [Chrome: `tabs.captureVisibleTab`](https://developer.chrome.com/docs/extensions/reference/api/tabs#method-captureVisibleTab)
 - [MDN: `tabs.captureVisibleTab`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/captureVisibleTab)
 - [MDN: `tabs.captureTab`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/captureTab)

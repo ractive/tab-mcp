@@ -24,15 +24,21 @@ export const PAGE_KEY_PATTERN = /^[a-z0-9]{6}$/;
 /** A reference from a snapshot: `e<n>`, valid with its page key. */
 export const REF_PATTERN = /^e([0-9]{1,6})$/;
 
-/** The outline's size: this many characters by default, `MAX_OUTLINE` at most. */
-export const DEFAULT_OUTLINE = 30_000;
+/**
+ * The outline's size: this many characters by default and at most. The
+ * plan's 30,000 cut five of PR 0's seven pages (iteration 57, PR 2a), and
+ * a cut page costs the AI app a turn; `max` asks for less.
+ */
+export const DEFAULT_OUTLINE = 50_000;
 export const MAX_OUTLINE = 50_000;
+/** A smaller max is raised to this: the notes alone need room. */
+export const MIN_OUTLINE = 1_000;
 
 /** What a snapshot shows. */
 export interface SnapshotOptions {
 	/** Only this element and what is in it. */
 	ref?: string;
-	/** At most this many characters (`DEFAULT_OUTLINE`, up to `MAX_OUTLINE`). */
+	/** At most this many characters (`MIN_OUTLINE` to `MAX_OUTLINE`; the default `DEFAULT_OUTLINE`). */
 	max?: number;
 	/** Only the lines with this word or phrase, with their parents. */
 	find?: string;
@@ -82,6 +88,11 @@ export interface RunRequest {
 	snapshot?: SnapshotOptions;
 	/** Wait for the page to settle after each step (default true). */
 	settle?: boolean;
+	/**
+	 * The first number of new refs in a new document (the worker counts per
+	 * tab): a ref from an earlier page of the tab never names an element here.
+	 */
+	refsFrom?: number;
 }
 
 /** What one step did. */
@@ -138,6 +149,8 @@ export interface RunResult {
 	snapshot?: Snapshot;
 	/** No snapshot: the address changed during the steps (the worker checks the new one). */
 	moved?: string;
+	/** The highest ref number given out in this document so far. */
+	lastRef?: number;
 }
 
 /** The control script's answer when it is not in the page yet. */

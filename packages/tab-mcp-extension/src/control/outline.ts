@@ -7,9 +7,9 @@
  * reference `e<n>` (valid with the document's page key), kept across
  * snapshots while its role and name stay the same.
  *
- * Sized for an AI app's turn (iteration 57, PR 2a): 30,000 characters by
- * default and 50,000 at most; a long list or table folded to its first
- * 30 items; a name left out where it only repeats the content below;
+ * Sized for an AI app's turn (iteration 57, PR 2a): 50,000 characters by
+ * default and at most; where the page is longer, a long list or table
+ * folded to its first 30 items; a name left out where it only repeats the content below;
  * `find` for the lines with a word, `only: "controls"` for the controls
  * and headings; the walk stops after 250 ms. The tree is kept as well as
  * the text, for the difference after an action (PR 2b).
@@ -26,6 +26,8 @@ export const FOLD_AT = 30;
 export const MAX_MATCHES = 50;
 /** The walk stops after this long, so no page makes a call hang. */
 export const WALK_BUDGET_MS = 250;
+/** The visible text the `(label)` check reads, at most (a big container's is long). */
+const VISIBLE_TEXT_MAX = 4_000;
 /** Names and values are cut here. */
 const MAX_NAME = 200;
 /** A text line is cut here. */
@@ -92,7 +94,11 @@ const SKIP = new Set([
 ]);
 
 const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
-/** Words without the spaces between them: a name joins inline text with none ("Hacker Newsnew"). */
+/**
+ * Words without the spaces between them, for equality only: a name joins
+ * inline elements' text with none ("Hacker Newsnew"). Never for "contains",
+ * which would match letters across words.
+ */
 const squash = (text: string) => normalize(text).replace(/\s+/g, "");
 const cut = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -105,16 +111,23 @@ export function newPageKey(): string {
 	return [...bytes].map((b) => alphabet[b % alphabet.length]).join("");
 }
 
+/**
+ * What a reference is for: `act`, a control a step may act on; `view`, a
+ * folded list or table, only for a snapshot of the rest.
+ */
+export type RefKind = "act" | "view";
+
 interface RefEntry {
 	ref: string;
 	role: string;
 	name: string;
+	kind: RefKind;
 	element: WeakRef<Element>;
 }
 
 /** What a reference resolves to. */
 export type Resolved =
-	| { element: Element; role: string; name: string }
+	| { element: Element; role: string; name: string; kind: RefKind }
 	| { problem: "unknown" | "gone" };
 
 /**
@@ -131,13 +144,38 @@ export class Refs {
 		this.key = key;
 	}
 
+	/**
+	 * Number the references from `first` on, if none was given out yet: the
+	 * worker passes the number after its tab's last document's, so a
+	 * reference of an earlier page in the tab never names an element here,
+	 * even with this page's key.
+	 */
+	startAt(first: number): void {
+		if (this.#counter === 0 && Number.isSafeInteger(first) && first > 1)
+			this.#counter = first <= 900_000 ? first - 1 : 0;
+	}
+
+	/** The last reference's number (0: none yet). */
+	get last(): number {
+		return this.#counter;
+	}
+
 	/** The reference of `element` with this role and name: the same as before, or a new one. */
-	refFor(element: Element, role: string, name: string): string {
+	refFor(
+		element: Element,
+		role: string,
+		name: string,
+		kind: RefKind = "act",
+	): string {
 		const known = this.#byElement.get(element);
-		if (known && known.role === role && known.name === name) return known.ref;
+		if (known && known.role === role && known.name === name) {
+			// A control that was also a folded list's stays a control.
+			if (kind === "act") known.kind = "act";
+			return known.ref;
+		}
 		if (known) this.#byRef.delete(known.ref);
 		const ref = `e${++this.#counter}`;
-		const entry = { ref, role, name, element: new WeakRef(element) };
+		const entry = { ref, role, name, kind, element: new WeakRef(element) };
 		this.#byElement.set(element, entry);
 		this.#byRef.set(ref, entry);
 		return ref;
@@ -150,7 +188,7 @@ export class Refs {
 		if (!entry) return { problem: "unknown" };
 		const element = entry.element.deref();
 		if (!element?.isConnected) return { problem: "gone" };
-		return { element, role: entry.role, name: entry.name };
+		return { element, role: entry.role, name: entry.name, kind: entry.kind };
 	}
 
 	/** Forget references whose elements are gone. */
@@ -174,12 +212,15 @@ export interface OutlineOptions {
 	find?: string;
 	/** Only controls and headings, with their parents. */
 	only?: "controls";
+	/** Leave out names that only repeat the content below (the plain outline). */
+	distill: boolean;
 }
 
 const DEFAULTS: OutlineOptions = {
 	layout: true,
 	maxChars: DEFAULT_OUTLINE,
 	budgetMs: WALK_BUDGET_MS,
+	distill: true,
 };
 
 /** An element's line in the tree, with what the diff and folding need. */
@@ -188,6 +229,8 @@ export interface OutlineLine {
 	children: OutlineNode[];
 	role?: string;
 	name?: string;
+	/** A field's value as shown (never a hidden one). */
+	value?: string;
 	ref?: string;
 	element?: Element;
 }
@@ -379,29 +422,36 @@ function childrenOf(element: Element): ChildNode[] {
 }
 
 /** The text in `element` as shown: slotted content counts, a shadow root's own text too. */
-function flatText(element: Element): string {
-	if (
-		!element.shadowRoot &&
-		element.localName !== "slot" &&
-		!element.querySelector("slot")
-	)
-		return element.textContent ?? "";
-	let text = "";
-	for (const child of childrenOf(element))
-		text +=
-			child.nodeType === 1
-				? ` ${flatText(child as Element)} `
-				: child.nodeType === 3
-					? (child.textContent ?? "")
-					: "";
-	return text;
+function flatText(element: Element, max = VISIBLE_TEXT_MAX): string {
+	const parts: string[] = [];
+	let size = 0;
+	const walk = (node: Element) => {
+		for (const child of childrenOf(node)) {
+			if (size > max) return;
+			if (child.nodeType === 3) {
+				const piece = child.textContent ?? "";
+				parts.push(piece);
+				size += piece.length;
+			} else if (
+				child.nodeType === 1 &&
+				!SKIP.has((child as Element).localName)
+			) {
+				// Elements are words apart: "<a>News</a><a>new</a>" is "News new".
+				parts.push(" ");
+				walk(child as Element);
+				parts.push(" ");
+			}
+		}
+	};
+	walk(element);
+	return parts.join("");
 }
 
 /** The text a user sees in `element`, for the `(label)` mark. */
 function visibleWords(element: Element): string {
 	const parts = [flatText(element)];
 	const labels = (element as HTMLInputElement).labels;
-	if (labels) for (const label of labels) parts.push(label.textContent ?? "");
+	if (labels) for (const label of labels) parts.push(flatText(label));
 	const placeholder = element.getAttribute("placeholder");
 	if (placeholder) parts.push(placeholder);
 	if (element.localName === "input")
@@ -568,7 +618,10 @@ class Walker {
 			let line = role;
 			if (name && showName) {
 				// The whole name: a cut one ends in part of a word.
-				const label = !squash(visibleWords(element)).includes(squash(full));
+				const visible = visibleWords(element);
+				const label =
+					!visible.includes(normalize(full)) &&
+					squash(visible) !== squash(full);
 				line += `${label ? " (label)" : ""} ${quote(name)}`;
 			}
 			for (const mark of states) line += ` [${mark}]`;
@@ -578,28 +631,37 @@ class Walker {
 		if (element.localName === "select") {
 			const options = [...(element as HTMLSelectElement).options]
 				.slice(0, MAX_OPTIONS)
-				.map(
-					(o): OutlineNode => ({
-						line: `option ${quote(cut(collapse(o.label || o.text), MAX_NAME))}${o.selected ? " [selected]" : ""}`,
+				.map((o): OutlineNode => {
+					const label = cut(collapse(o.label || o.text), MAX_NAME);
+					return {
+						line: `option ${quote(label)}${o.selected ? " [selected]" : ""}`,
+						name: label,
 						children: [],
-					}),
-				);
+					};
+				});
 			return { ...own, line: lineOf(true), children: options };
 		}
 		if (value !== undefined)
 			return {
 				...own,
+				...(value === "(hidden)" ? {} : { value }),
 				line: `${lineOf(true)}: ${value === "(hidden)" ? value : quote(value)}`,
 				children: [],
 			};
 		if (LEAF.has(role)) return { ...own, line: lineOf(true), children: [] };
 		const children = this.children(element, true);
-		const content = squash(shownText(children));
+		const shown = shownText(children);
+		const same = squash(full) === squash(shown);
 		// Children that are only the name's text add nothing.
-		if (children.every((c) => !("line" in c)) && squash(full).includes(content))
+		if (
+			children.every((c) => !("line" in c)) &&
+			(normalize(full).includes(normalize(shown)) || same)
+		)
 			return { ...own, line: lineOf(true), children: [] };
-		// A name that only repeats the content below adds nothing (distilling).
-		const repeats = name !== "" && content !== "" && squash(full) === content;
+		// A name that only repeats the content below adds nothing (distilling),
+		// in the plain outline: `find` and `only` read the names.
+		const repeats =
+			this.#options.distill && name !== "" && squash(shown) !== "" && same;
 		return { ...own, line: lineOf(!repeats), children };
 	}
 
@@ -613,7 +675,9 @@ class Walker {
 		const name = collapse(frame.title || frame.name || "");
 		if (document?.body) {
 			const children = this.children(document.body, true);
-			return [{ line: `frame${name ? ` ${quote(name)}` : ""}`, children }];
+			return [
+				{ line: `frame${name ? ` ${quote(name)}` : ""}`, name, children },
+			];
 		}
 		let origin = "";
 		try {
@@ -636,7 +700,7 @@ class Walker {
 				"",
 		);
 		return name
-			? [{ line: `img ${quote(cut(name, MAX_NAME))}`, children: [] }]
+			? [{ line: `img ${quote(cut(name, MAX_NAME))}`, name, children: [] }]
 			: [];
 	}
 }
@@ -676,10 +740,17 @@ interface Serializing {
 	root?: OutlineNode;
 }
 
+/** The lines and, beside each, the page's own words on it (for `find`). */
+interface Lines {
+	lines: string[];
+	/** A line's name, value and text: not its role, marks or reference. */
+	words: string[];
+}
+
 /**
  * `node`'s children, with each role that has over `FOLD_AT` of them cut
  * to the first `FOLD_AT` and a line that says how many more and which
- * reference shows them (the container gets one if it had none).
+ * reference shows them (the container gets a view-only one if it had none).
  */
 function foldedChildren(node: OutlineLine, ctx: Serializing): OutlineNode[] {
 	const { role, element } = node;
@@ -701,7 +772,7 @@ function foldedChildren(node: OutlineLine, ctx: Serializing): OutlineNode[] {
 		return count <= FOLD_AT;
 	});
 	if (node.ref === undefined) {
-		node.ref = ctx.refs.refFor(element, role, node.name ?? "");
+		node.ref = ctx.refs.refFor(element, role, node.name ?? "", "view");
 		node.line += ` [${node.ref}]`;
 	}
 	for (const folded of over) {
@@ -719,13 +790,17 @@ function foldedChildren(node: OutlineLine, ctx: Serializing): OutlineNode[] {
 function serialize(
 	nodes: OutlineNode[],
 	indent: string,
-	out: string[],
+	out: Lines,
 	ctx: Serializing,
 ): void {
 	let text = "";
+	const push = (line: string, words: string) => {
+		out.lines.push(line);
+		out.words.push(words);
+	};
 	const flush = () => {
 		const line = collapse(text);
-		if (line) out.push(`${indent}- text: ${cut(line, MAX_TEXT)}`);
+		if (line) push(`${indent}- text: ${cut(line, MAX_TEXT)}`, line);
 		text = "";
 	};
 	for (const node of nodes) {
@@ -740,12 +815,13 @@ function serialize(
 		const inline = onlyText
 			? collapse(children.map((c) => ("text" in c ? c.text : " ")).join(""))
 			: "";
+		const words = `${node.name ?? ""} ${node.value ?? ""} ${inline}`;
 		if (children.length === 0 || (onlyText && inline === ""))
-			out.push(`${indent}- ${node.line}`);
+			push(`${indent}- ${node.line}`, words);
 		else if (onlyText)
-			out.push(`${indent}- ${node.line}: ${cut(inline, MAX_TEXT)}`);
+			push(`${indent}- ${node.line}: ${cut(inline, MAX_TEXT)}`, words);
 		else {
-			out.push(`${indent}- ${node.line}:`);
+			push(`${indent}- ${node.line}:`, words);
 			serialize(children, `${indent}  `, out, ctx);
 		}
 	}
@@ -769,9 +845,13 @@ function controlsOnly(nodes: OutlineNode[]): OutlineNode[] {
 	return out;
 }
 
-/** The lines that have `query` (whole words, case and accents ignored), each with the lines it is in. */
+/**
+ * The lines whose page words have `query` (whole words, case and accents
+ * ignored; the outline's own words, roles and references, do not count),
+ * each with the lines it is in.
+ */
 function findLines(
-	lines: string[],
+	{ lines, words }: Lines,
 	query: string,
 ): { lines: string[]; matches: number } {
 	const wanted = normalize(query);
@@ -779,7 +859,8 @@ function findLines(
 	const keep = new Set<number>();
 	let matches = 0;
 	for (const [index, line] of lines.entries()) {
-		if (!normalize(line).includes(wanted)) continue;
+		if (wanted.trim() === "" || !normalize(words[index] ?? "").includes(wanted))
+			continue;
 		matches++;
 		if (matches > MAX_MATCHES) continue;
 		keep.add(index);
@@ -795,6 +876,30 @@ function findLines(
 	return {
 		lines: [...keep].sort((a, b) => a - b).map((i) => lines[i] as string),
 		matches,
+	};
+}
+
+/** The lines that fit in `max` characters with the notes after them (the notes count). */
+function fit(
+	lines: string[],
+	max: number,
+	notesFor: (left: number) => string[],
+): { text: string; left: number } {
+	const all = [...lines, ...notesFor(0)].join("\n");
+	if (all.length <= max) return { text: all, left: 0 };
+	// Room for the notes as they will read (the count has at most as many digits).
+	const room = max - notesFor(lines.length).join("\n").length - 1;
+	let size = 0;
+	let kept = 0;
+	for (const line of lines) {
+		if (size + line.length + 1 > room) break;
+		size += line.length + 1;
+		kept++;
+	}
+	const left = lines.length - kept;
+	return {
+		text: [...lines.slice(0, kept), ...notesFor(left)].join("\n"),
+		left,
 	};
 }
 
@@ -820,54 +925,67 @@ export function outline(
 	refs: Refs,
 	options: Partial<OutlineOptions> = {},
 ): Outline {
-	const all = { ...DEFAULTS, ...options };
+	const find = options.find?.trim() ?? "";
+	const all: OutlineOptions = {
+		...DEFAULTS,
+		// `find` and `only` read every name.
+		distill: find === "" && options.only === undefined,
+		...options,
+	};
+	// A search's answer is small: it may look longer before it stops.
+	const budget = find === "" ? all.budgetMs : all.budgetMs * 4;
 	refs.prune();
-	const walker = new Walker(refs, all);
+	const walker = new Walker(refs, { ...all, budgetMs: budget });
 	const whole =
 		root === root.ownerDocument.body ||
 		root === root.ownerDocument.documentElement;
 	let nodes = whole ? walker.children(root, true) : walker.element(root);
 	if (all.only === "controls") nodes = controlsOnly(nodes);
-	const find = all.find?.trim() ?? "";
 	const ctx: Serializing = {
 		refs,
-		// A search looks through everything; its matches are few.
-		fold: find === "",
+		fold: false,
 		folded: 0,
 		...(whole ? {} : { root: nodes[0] }),
 	};
-	let lines: string[] = [];
-	serialize(nodes, "", lines, ctx);
+	let written: Lines = { lines: [], words: [] };
+	serialize(nodes, "", written, ctx);
+	const length = (lines: string[]) =>
+		lines.reduce((sum, line) => sum + line.length + 1, 0);
+	// Folding only where the page does not fit as it is; a search looks through everything.
+	if (find === "" && length(written.lines) > all.maxChars) {
+		ctx.fold = true;
+		written = { lines: [], words: [] };
+		serialize(nodes, "", written, ctx);
+	}
+	let lines = written.lines;
 	let matches: number | undefined;
 	if (find !== "") {
-		const found = findLines(lines, find);
+		const found = findLines(written, find);
 		lines = found.lines;
 		matches = found.matches;
 	}
-	let size = 0;
-	let kept = 0;
-	for (const line of lines) {
-		if (size + line.length + 1 > all.maxChars) break;
-		size += line.length + 1;
-		kept++;
-	}
-	const left = lines.length - kept;
-	const notes: string[] = [];
-	if (matches === 0) notes.push(`No line has “${find}”.`);
-	if (matches !== undefined && matches > MAX_MATCHES)
-		notes.push(
-			`(${matches - MAX_MATCHES} more lines have “${find}”; use a longer phrase, or ref for a part)`,
-		);
-	if (left > 0)
-		notes.push(
-			`(cut: ${left} more lines; call browser_snapshot with ref or find for a part)`,
-		);
-	if (walker.stopped)
-		notes.push(
-			`(the page took over ${all.budgetMs} ms to read, so the rest of it is missing; call browser_snapshot with ref for a part)`,
-		);
+	const notesFor = (left: number) => {
+		const notes: string[] = [];
+		if (matches === 0) notes.push(`No line has “${find}”.`);
+		if (matches !== undefined && matches > MAX_MATCHES)
+			notes.push(
+				`(${matches - MAX_MATCHES} more lines have “${find}”; use a longer phrase, or ref for a part)`,
+			);
+		if (left > 0)
+			notes.push(
+				`(cut: ${left} more lines; call browser_snapshot with ref or find for a part)`,
+			);
+		if (walker.stopped)
+			notes.push(
+				find === ""
+					? `(the page took over ${budget} ms to read, so the rest of it is missing; call browser_snapshot with find or ref for a part)`
+					: `(the page took over ${budget} ms to read, so its end was not searched)`,
+			);
+		return notes;
+	};
+	const { text, left } = fit(lines, all.maxChars, notesFor);
 	return {
-		outline: [...lines.slice(0, kept), ...notes].join("\n"),
+		outline: text,
 		cut: left,
 		folded: ctx.folded,
 		stopped: walker.stopped,

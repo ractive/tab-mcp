@@ -5,7 +5,7 @@
  * style only, no hit test; the browser tests cover those).
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import { Engine } from "../src/control/engine.ts";
 import { secretKind } from "../src/control/fields.ts";
@@ -864,7 +864,9 @@ describe("the snapshot's size (PR 2a)", () => {
 		const items = Array.from({ length: 100 }, (_, i) => `<li>Item ${i}</li>`);
 		const document = page(`<ul>${items.join("")}</ul>`);
 		const engine = new Engine(document, { layout: false, budgetMs: 60_000 });
-		const shot = engine.snapshot();
+		// It fits: nothing is folded.
+		expect(engine.snapshot().folded).toBe(0);
+		const shot = engine.snapshot({ max: 1_500 });
 		expect(shot.folded).toBe(1);
 		expect(shot.outline).toContain("listitem: Item 29");
 		expect(shot.outline).not.toContain("Item 30");
@@ -884,12 +886,17 @@ describe("the snapshot's size (PR 2a)", () => {
 			{ length: 50 },
 			(_, i) => `<tr><td>Row ${i}</td></tr>`,
 		);
-		const table = walk(page(`<table>${rows.join("")}</table>`));
+		const table = walk(page(`<table>${rows.join("")}</table>`), {
+			maxChars: 1_200,
+		});
 		expect(table.outline).toContain("… 20 more rows; call browser_snapshot");
 		const paragraphs = Array.from({ length: 40 }, (_, i) => `<p>Text ${i}</p>`);
-		const article = walk(page(`<main>${paragraphs.join("")}</main>`));
+		const article = walk(page(`<main>${paragraphs.join("")}</main>`), {
+			maxChars: 600,
+		});
 		expect(article.folded).toBe(0);
-		expect(article.outline).toContain("Text 39");
+		expect(article.cut).toBeGreaterThan(0);
+		expect(article.outline).toContain("Text 0");
 	});
 
 	test("a name that only repeats the content below is left out", () => {
@@ -948,7 +955,7 @@ describe("the snapshot's size (PR 2a)", () => {
 		]);
 	});
 
-	test("30,000 characters by default, max up to 50,000 and not more", () => {
+	test("50,000 characters by default and at most; max asks for less, down to 1,000", () => {
 		const buttons = Array.from(
 			{ length: 2_000 },
 			(_, i) =>
@@ -958,14 +965,33 @@ describe("the snapshot's size (PR 2a)", () => {
 			layout: false,
 			budgetMs: 60_000,
 		});
-		const note = (shot: { outline: string }) =>
-			shot.outline.slice(shot.outline.lastIndexOf("\n") + 1).length + 1;
 		const plain = engine.snapshot();
-		expect(plain.outline.length - note(plain)).toBeLessThanOrEqual(30_000);
-		expect(plain.outline.length - note(plain)).toBeGreaterThan(29_000);
+		expect(plain.outline.length).toBeLessThanOrEqual(50_000);
+		expect(plain.outline.length).toBeGreaterThan(49_000);
+		expect(plain.outline).toEndWith(
+			"; call browser_snapshot with ref or find for a part)",
+		);
+		const less = engine.snapshot({ max: 30_000 });
+		expect(less.outline.length).toBeLessThanOrEqual(30_000);
+		expect(less.outline.length).toBeGreaterThan(29_000);
 		const most = engine.snapshot({ max: 1_000_000 });
-		expect(most.outline.length - note(most)).toBeLessThanOrEqual(50_000);
-		expect(most.outline.length - note(most)).toBeGreaterThan(49_000);
+		expect(most.outline.length).toBeLessThanOrEqual(50_000);
+		expect(most.outline.length).toBeGreaterThan(49_000);
+		// A max that is no positive number is the default; a small one is 1,000.
+		for (const max of [
+			Number.NaN,
+			0,
+			-5,
+			Number.POSITIVE_INFINITY,
+			"9" as never,
+		]) {
+			const shot = engine.snapshot({ max });
+			expect(shot.outline.length).toBeLessThanOrEqual(50_000);
+			expect(shot.outline.length).toBeGreaterThan(49_000);
+		}
+		const small = engine.snapshot({ max: 10 });
+		expect(small.outline.length).toBeLessThanOrEqual(1_000);
+		expect(small.outline.length).toBeGreaterThan(800);
 	});
 
 	test("the walk stops at its time budget and says so", () => {
@@ -974,22 +1000,143 @@ describe("the snapshot's size (PR 2a)", () => {
 		});
 		expect(result.stopped).toBe(true);
 		expect(result.outline).toContain(
-			"(the page took over -1 ms to read, so the rest of it is missing; call browser_snapshot with ref for a part)",
+			"(the page took over -1 ms to read, so the rest of it is missing; call browser_snapshot with find or ref for a part)",
 		);
 	});
 
-	test("a reference without its page key is not looked up", async () => {
+	test("a walk that runs out of time halfway keeps what it read", () => {
+		const buttons = Array.from(
+			{ length: 300 },
+			(_, i) => `<button>Button ${i}</button>`,
+		);
+		const document = page(buttons.join(""));
+		let now = 0;
+		const clock = spyOn(performance, "now").mockImplementation(() => now++);
+		try {
+			const result = walk(document, { budgetMs: 3 });
+			expect(result.stopped).toBe(true);
+			expect(result.outline).toContain('- button "Button 0" [e1]');
+			expect(result.outline).not.toContain('"Button 299"');
+			expect(result.outline).toEndWith(
+				"(the page took over 3 ms to read, so the rest of it is missing; call browser_snapshot with find or ref for a part)",
+			);
+			now = 0;
+			const searched = walk(document, { budgetMs: 1, find: "button" });
+			expect(searched.stopped).toBe(true);
+			expect(searched.outline).toEndWith(
+				"(the page took over 4 ms to read, so its end was not searched)",
+			);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	test("with find or only, a name that repeats the content stays", () => {
+		const document = page(
+			`<a href="/p"><img alt="Shoe" src="s.png"> Shoe 12 CHF</a>`,
+		);
+		expect(walk(document, { only: "controls" }).outline).toContain(
+			'- link (label) "Shoe Shoe 12 CHF" [e1]:',
+		);
+		expect(walk(document, { find: "chf" }).outline).toContain(
+			'- link (label) "Shoe Shoe 12 CHF" [e1]:',
+		);
+	});
+
+	test("(label) compares whole words: a name inside another word is no shown text", () => {
+		const { outline: text } = walk(
+			page(`<button aria-label="pay now">Repay nowhere</button>
+				<button aria-label="Cancel subscription">Cancels</button>`),
+		);
+		expect(text).toContain('- button (label) "pay now" [e1]');
+		expect(text).toContain('- button (label) "Cancel subscription" [e2]');
+		expect(text).toContain("Cancels");
+	});
+
+	test("a reference without its page key is not looked up: steps, a key's target, scroll, the snapshot's ref", async () => {
 		const document = page(`<button>Save</button>`);
 		const engine = new Engine(document, { layout: false });
 		engine.snapshot();
-		const result = await engine.run({
+		const bare = {
 			origin: new URL(PAGE).origin,
 			href: PAGE,
 			ask: "risky",
+		} as const;
+		for (const more of [
+			{ steps: [{ op: "click", ref: "e1" }] },
+			{ steps: [{ op: "key", key: "Enter", ref: "e1" }] },
+			{ steps: [{ op: "scroll", ref: "e1" }] },
+			{ steps: [], snapshot: { ref: "e1" } },
+		] as const) {
+			const result = await engine.run({
+				...bare,
+				...more,
+				steps: [...more.steps],
+			});
+			expect(result.error?.message).toBe(
+				"A ref needs its page key: give page from the snapshot's first line.",
+			);
+		}
+	});
+
+	test("a new page of the tab numbers its refs after the last page's: an old ref names nothing", async () => {
+		const run = (engine: Engine, more: Partial<RunRequest>) =>
+			engine.run({
+				key: engine.key,
+				origin: new URL(PAGE).origin,
+				href: PAGE,
+				ask: "risky",
+				steps: [],
+				...more,
+			});
+		const first = new Engine(
+			page(`<button>Save</button><button>Undo</button>`),
+			{
+				layout: false,
+			},
+		);
+		const before = await run(first, { refsFrom: 1, snapshot: {} });
+		expect(before.snapshot?.outline).toContain('"Undo" [e2]');
+		expect(before.lastRef).toBe(2);
+		const second = new Engine(
+			page(`<button>Delete</button><button>Keep</button>`),
+			{
+				layout: false,
+			},
+		);
+		const after = await run(second, { refsFrom: 3, snapshot: {} });
+		expect(after.snapshot?.outline).toContain('"Delete" [e3]');
+		expect(after.lastRef).toBe(4);
+		const stale = await run(second, {
+			refsFrom: 5,
 			steps: [{ op: "click", ref: "e1" }],
 		});
+		expect(stale.error?.message).toBe(
+			"No element e1 in this page. Use a ref from the last browser_snapshot.",
+		);
+		// Numbers already given out stay: a later refsFrom changes nothing.
+		expect(
+			(await run(second, { refsFrom: 9, snapshot: {} })).snapshot?.outline,
+		).toContain('"Delete" [e3]');
+	});
+
+	test("a folded list's ref is for a snapshot, not for a step", async () => {
+		const items = Array.from({ length: 100 }, (_, i) => `<li>Item ${i}</li>`);
+		const engine = new Engine(page(`<ul>${items.join("")}</ul>`), {
+			layout: false,
+			budgetMs: 60_000,
+		});
+		const shot = engine.snapshot({ max: 1_500 });
+		const ref = /ref=(e\d+)/.exec(shot.outline)?.[1] as string;
+		const result = await engine.run({
+			key: engine.key,
+			origin: new URL(PAGE).origin,
+			href: PAGE,
+			ask: "risky",
+			steps: [{ op: "click", ref }],
+		});
 		expect(result.error?.message).toBe(
-			"A ref needs its page key: give page from the snapshot's first line.",
+			`${ref} is a folded list, for browser_snapshot's ref; act on an element in it.`,
 		);
 	});
 });

@@ -157,7 +157,7 @@ describe.skipIf(chrome === undefined)(
 
 		test("find, only the controls, and one element by its ref with the page key", async () => {
 			const found = (await snapshot({ find: "frame" })).snapshot;
-			expect(found.matches).toBe(3);
+			expect(found.matches).toBe(2);
 			expect(found.outline).toContain('frame "Same frame"');
 			expect(found.outline).toContain('  - button "Button in a frame"');
 			expect(found.outline).not.toContain("Add one");

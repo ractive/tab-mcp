@@ -14,6 +14,7 @@ import {
 	type Outline,
 	type OutlineOptions,
 	outline,
+	type RefKind,
 	Refs,
 	roleOf,
 } from "./outline.ts";
@@ -22,6 +23,7 @@ import {
 	type AskMode,
 	DEFAULT_OUTLINE,
 	MAX_OUTLINE,
+	MIN_OUTLINE,
 	type RunRequest,
 	type RunResult,
 	type Snapshot,
@@ -220,11 +222,17 @@ export class Engine {
 	): Snapshot & Pick<Outline, "interactive" | "elements" | "nodes"> {
 		const document = this.#document;
 		let root: Element = document.body ?? document.documentElement;
-		if (options.ref !== undefined) root = this.#resolve(options.ref).element;
-		const max = options.max ?? this.#options.maxChars ?? DEFAULT_OUTLINE;
+		if (options.ref !== undefined)
+			root = this.#resolve(options.ref, "view").element;
+		// A max that is not a positive number is no max: the default.
+		const asked = options.max;
+		const max =
+			typeof asked === "number" && Number.isFinite(asked) && asked > 0
+				? Math.min(Math.max(Math.floor(asked), MIN_OUTLINE), MAX_OUTLINE)
+				: (this.#options.maxChars ?? DEFAULT_OUTLINE);
 		const result = outline(root, this.refs, {
 			...this.#options,
-			maxChars: Math.min(Math.max(Math.floor(max), 1), MAX_OUTLINE),
+			maxChars: max,
 			...(options.find === undefined ? {} : { find: options.find }),
 			...(options.only === undefined ? {} : { only: options.only }),
 		});
@@ -245,6 +253,13 @@ export class Engine {
 
 	/** Run a request's steps; the answer says how far it got. */
 	async run(request: RunRequest): Promise<RunResult> {
+		if (request.refsFrom !== undefined) this.refs.startAt(request.refsFrom);
+		const result = await this.#run(request);
+		result.lastRef = this.refs.last;
+		return result;
+	}
+
+	async #run(request: RunRequest): Promise<RunResult> {
 		const document = this.#document;
 		const location = document.location;
 		const result: RunResult = { key: this.key, url: location.href, steps: [] };
@@ -375,7 +390,10 @@ export class Engine {
 		return result;
 	}
 
-	#resolve(ref: string): { element: Element; role: string; name: string } {
+	#resolve(
+		ref: string,
+		use: RefKind = "act",
+	): { element: Element; role: string; name: string } {
 		const resolved = this.refs.resolve(ref);
 		if ("problem" in resolved) {
 			if (resolved.problem === "unknown")
@@ -384,6 +402,11 @@ export class Engine {
 				);
 			throw new StepError(PAGE_CHANGED);
 		}
+		// A folded list's ref is for reading the rest, not for acting on.
+		if (use === "act" && resolved.kind === "view")
+			throw new StepError(
+				`${ref} is a folded list, for browser_snapshot's ref; act on an element in it.`,
+			);
 		// The element must still be what the snapshot showed.
 		const view = resolved.element.ownerDocument.defaultView;
 		const role = roleOf(
