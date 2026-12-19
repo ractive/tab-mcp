@@ -8,7 +8,8 @@
  * fill files. Two `bun test` processes at once, `TAB_MCP_BROWSER=1`: the
  * Firefox files in one, the Chrome files in the other (DEC-242), so at most
  * one browser of each kind runs; each one's output is printed as a block
- * when it ends. `--serial` runs them in one process, one file after another.
+ * when it ends. `--serial` runs them in one process, one file after another,
+ * and so does CI (`CI` set).
  *
  * `--changed` picks the files the changes reach: the paths changed since the
  * merge base with origin/main, the working tree and untracked files included,
@@ -44,13 +45,14 @@
 import {
 	closeSync,
 	existsSync,
-	mkdtempSync,
 	openSync,
 	realpathSync,
 	rmSync,
+	writeSync,
 } from "node:fs";
-import { constants, tmpdir } from "node:os";
+import { constants } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { browserTempDir } from "../test/browser-dirs.ts";
 import { holdBrowserLock } from "../test/browser-lock.ts";
 import { sweep } from "../test/browser-sweep.ts";
 import { INSTALL } from "../test/browsers.ts";
@@ -457,6 +459,10 @@ export function runGroups(
 	];
 }
 
+/** On CI (`CI` set), one process: DEC-242 was measured and approved for the owner's machine. */
+export const onCi = (env: Record<string, string | undefined>): boolean =>
+	(env["CI"] ?? "") !== "";
+
 /** Passed tests per file of a JUnit report from `bun test`. */
 export function passedPerFile(junit: string): Map<string, number> {
 	const passed = new Map<string, number>();
@@ -612,18 +618,24 @@ async function main(): Promise<number> {
 	}
 	sweep();
 
+	const ci = onCi(process.env);
 	const groups = runGroups(
 		files,
 		(f) => fileNeeds.get(f) ?? [],
-		args.includes("--serial"),
+		args.includes("--serial") || ci,
 	);
 	const count = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
 	console.log(
 		groups.length === 1
-			? `browser tests: ${count(files.length)}`
+			? `browser tests: ${count(files.length)}${ci ? " (CI: one after the other)" : ""}`
 			: `browser tests: ${groups.map((g) => `${g.label} ${count(g.files.length)}`).join(", ")}, at once (--serial: one after the other); each one's output when it ends`,
 	);
-	const dir = mkdtempSync(join(tmpdir(), "tab-mcp-test-browser-"));
+	// In the run folder: the sweep removes it should this process be killed.
+	const dir = browserTempDir("test-browser-");
+	if (groups.length > 1)
+		console.log(
+			`  as it comes: ${groups.map((g, i) => `${g.label} ${join(dir, `output-${i}.txt`)}`).join(", ")}`,
+		);
 	try {
 		const ended = await Promise.all(
 			groups.map(async (group, i) => {
@@ -652,7 +664,9 @@ async function main(): Promise<number> {
 				if (fd !== undefined) {
 					closeSync(fd);
 					const seconds = Math.round((performance.now() - started) / 1000);
-					process.stdout.write(
+					// Written whole before exit: a pipe would lose what is buffered.
+					writeSync(
+						1,
 						`\n── ${group.label}: ${count(group.files.length)}, ${code === 0 ? "passed" : "FAILED"} in ${seconds} s ──\n${await Bun.file(log).text()}── end of ${group.label} ──\n`,
 					);
 				}

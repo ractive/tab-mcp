@@ -442,7 +442,7 @@ bunx @puppeteer/browsers@3.3.1 install chrome@156.0.8078.80 --path ~/.cache/pupp
 bunx @puppeteer/browsers@3.3.1 install firefox@stable_160.0.1 --path ~/.cache/puppeteer
 bun run verify     # Biome, type check, tests, MCP conformance suite; no browser
 bun run test:browser [filter]  # the browser tests (*.browser.test.ts), Chrome and Firefox
-                               # files at once (--serial: one after the other);
+                               # files at once (--serial, and CI: one after the other);
                                # one run per machine, a second waits (--no-wait: fails);
                                # --no-firefox / --no-chrome leave files out, --system-firefox
                                # takes the installed Firefox; no notification on the desktop

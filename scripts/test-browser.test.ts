@@ -35,6 +35,7 @@ import {
 	HIDDEN,
 	importGraph,
 	needs,
+	onCi,
 	PROOFS,
 	passedPerFile,
 	repoFiles,
@@ -697,4 +698,10 @@ test("test:browser runs the Chrome and the Firefox files in two processes at onc
 	expect(runGroups(chromeOnly, needsOf, false)).toEqual([
 		{ label: "browser tests", files: chromeOnly },
 	]);
+});
+
+test("on CI test:browser runs one process: the parallel run is for the owner's machine (DEC-242)", () => {
+	expect(onCi({ CI: "true" })).toBe(true);
+	expect(onCi({})).toBe(false);
+	expect(onCi({ CI: "" })).toBe(false);
 });

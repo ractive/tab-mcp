@@ -6959,7 +6959,9 @@ run, at most one browser of each kind at a time instead of one browser.
 
 - **What:** `bun run test:browser` starts two `bun test` processes at once, one with the
   files that need only Firefox, one with the rest (Chrome), and prints each one's output
-  as a block when it ends (stdout and stderr in one file each, in order). It fails if
+  as a block when it ends (stdout and stderr in one file each, in order, in the run's
+  folder, so the sweep removes them after a killed run; the paths are printed at the
+  start for watching). It fails if
   either fails; the "no test passed" check reads both JUnit reports. A run with files of
   one kind only is one process, as before. `--serial` is the switch back: one process,
   one file after another, output as it comes.
@@ -6969,7 +6971,10 @@ run, at most one browser of each kind at a time instead of one browser.
   not free it. The sweep runs before and after, when both have ended; each process has
   its own run folder (`runs/<pid>-<start>/`), and builds go to temporary folders, so
   nothing is shared between the two. Only the pinned test browsers; no notification on
-  the desktop. CI is unchanged (its jobs run one browser each).
+  the desktop.
+- **Not on CI:** with `CI` set (GitHub Actions sets it) the run is one process, one file
+  after another, as before: the owner's yes and the measurements are for the owner's
+  machine, not for a shared 4-core runner behind the required check.
 - **Measured** on the owner's M1 Pro (10 cores, 32 GB), `test:browser extension fill
   firefox` (13 files), with other agents working on the machine; sampled every 2 s from
   after the lock to the end (`uptime`, `top`, `memory_pressure`, `ps` of the test
