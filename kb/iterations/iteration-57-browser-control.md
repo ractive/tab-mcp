@@ -49,28 +49,33 @@ disagree.
    check, below). Blocked outright are only the kinds of site where browser control
    would undo the extension's own safeguards ("Blocked sites").
 2. **Chrome's privacy form: more categories?** Snapshots and pictures carry whatever the
-   page shows: a webmail page shows personal communications, a bank page financial
-   information. The extension does not look for such data or keep it; it passes the
-   page's content to the AI app the user connected, on sites the user switched on.
-   **Recommendation: declare "Website content" only (as today), and say in PRIVACY.md
-   and the form's text that this content is whatever the page shows**, password and card
-   fields left out. The conservative alternative (also ticking personal
-   communications, financial and health information, as DEC-233 did for the sign-in)
-   is defensible; it makes the listing look like the extension collects such data
-   by design, which it does not. Firefox needs no change either way: `websiteContent`
-   and `websiteActivity` are required already.
-3. **Only if PR 0 finds it necessary: `<all_urls>` as an optional host permission.**
-   `tabs.captureVisibleTab` needs `<all_urls>` or `activeTab` (Chrome and Firefox
-   docs); Firefox's `tabs.captureTab` names `<all_urls>`. The extension asks for
-   `http://*/*` and `https://*/*` (optional) and per-site origins. Whether Chrome and
-   Firefox accept those for a picture is not documented; PR 0 tries it. If they do not,
-   the choice is between pictures only on a tab the user clicked the icon on (Chrome
-   keeps that for the origin; Firefox for one page only), and adding `<all_urls>` to
-   `optional_host_permissions` (no install warning; asked once, at the first switch-on
-   of a site, in place of the per-site origin). **Recommendation: pictures on clicked
-   tabs only in Chrome and Edge, where the grant holds for the origin; `<all_urls>`
-   optional in Firefox only if its per-page click makes pictures unusable** — decided
-   after PR 0 with its numbers.
+   page shows, and send it off the device through the relay to the AI app: a webmail
+   page is personal communications, a bank page financial information, a picture shows
+   card digits as typed (also in a payment provider's frame). Chrome's categories
+   describe what is transmitted, not what the extension is for. **Recommendation:
+   declare conservatively, as the owner did for the sign-in (DEC-233): besides "Website
+   content", tick "Personal communications", "Financial and payment information" and
+   "Health information"**, each explained as "only on sites the user switched browser
+   control on for, as page content the AI app asks for; not stored". The alternative,
+   "Website content" only, reads better in the listing and is easier to reject under
+   Chrome's User Data policy. Firefox needs no change either way: `websiteContent` and
+   `websiteActivity` are required already.
+3. **Pictures: a click on the icon per tab, or `<all_urls>`?** `tabs.captureVisibleTab`
+   needs `<all_urls>` or `activeTab` (Chrome docs; MDN, `activeTab` since Firefox 126);
+   Firefox's `tabs.captureTab` needs `<all_urls>`. Chromium checks for the `<all_urls>`
+   pattern itself, so the extension's optional `http://*/*` and `https://*/*`, or a
+   site's origin, almost certainly do not count (PR 0 confirms). `activeTab` is per tab:
+   Chrome keeps it for that tab across same-origin navigations, Firefox for one page.
+   The choice: (a) pictures only of a tab the user clicked the tab-mcp icon on, the
+   panel saying so; or (b) `<all_urls>` in `optional_host_permissions`, asked at the
+   first picture. (b) is "access to all sites" in everything but name (`file:` pages
+   too, the browser's "all your data on all websites" prompt), and it satisfies
+   `permissions.contains(ALL_SITES)`, so the existing WebMCP side switches to its
+   all-sites mode (`background.ts` registers the content script on every page).
+   **Recommendation: (a).** The snapshot carries the content; a picture is for what the
+   outline cannot say (layout, images, canvas), and a click on the icon is the same
+   gesture the extension asks for today. Both browsers then use `captureVisibleTab`
+   (only the tab in front of its window).
 
 ## Goal
 
@@ -80,7 +85,9 @@ disagree.
 - Nothing changes for a user who never switches it on: the same tools, the same texts,
   the same stored data, the same relay.
 - Every relay and extension in use today keeps working with the new one, in both
-  directions; no relay release is needed for any of it to work.
+  directions. Relay 0.15.0 (hosted) needs no release for page grants; for group grants
+  it works through the pin and refuses cleanly what it cannot route (case 2), and PR 1,
+  deployed before the extension's release, removes that limit.
 - The extension stays one purpose, without remote code and without new required
   permissions, and its privacy texts stay short and true.
 
@@ -136,16 +143,31 @@ limit, and never acts in the wrong browser:
   without tab." Today any such id fails in `tabIdOf` with "Not a tab id from list_tabs";
   the new answer says what to do. Only the `browser_*` tools accept the member form: the
   existing tools' handling stays as it is (relay 0.14 on rewrites theirs anyway).
+- An action carries a reference that names the document it came from (below). A
+  member that gets an action for a reference from another browser's snapshot does not
+  know that document and refuses ("This element is from a page of another tab or
+  browser. Call browser_snapshot there, or use_tab first."), so an action never lands on
+  an element of another tab or browser.
+
+The cost on relay 0.15.0: an AI app that wants another browser's tab has to move the
+group's pin with `use_tab`, which every conversation of the group shares. That is
+clean, not good; hence PR 1 is released and deployed to the hosted relay **before** the
+extension release that brings the `browser_*` tools (a release order, not a code
+dependency: either one alone breaks nothing).
 
 **3. A new relay with older extensions (0.4.x, 0.5.x).** PR 1 makes the relay treat
-every tool whose name starts with `browser_` as one of `TAB_TOOLS`. An older extension
-has no such tool, and a page tool's name always starts with `page_`, so nothing an older
-extension offers changes route; everything else in the relay stays. The relay's
-existing tests for the eight names stay; new ones cover `browser_click` with and
-without `tab`, and `page_browser_x` (a page's tool called `browser_x`), which must keep
-its `tab` untouched. Sitegloss, the other extension on the relay, has no tool named
-`browser_*` (checked 2026-12-19); `docs/protocol.md` reserves the prefix for the tab-mcp
-browser extension's tools that take a `tab`.
+every tool whose name starts with `browser_` as one of `TAB_TOOLS`, **only for the
+extension's own apps** (`app.id` `tab-mcp-extension` or `tab-mcp-extension-firefox`,
+`APP_ID` in `protocol.ts`), so another sign-in app's tool of that name on a
+self-hosted relay keeps its arguments. The eight fixed names keep applying to every
+sign-in app, as today. An older extension has no `browser_*` tool, and a page tool's
+name always starts with `page_`, so nothing an older extension offers changes route;
+everything else in the relay stays. The relay's existing tests for the eight names
+stay; new ones cover `browser_click` with and without `tab`, `page_browser_x` (a page's
+tool called `browser_x`, whose `tab` stays untouched), and `browser_x` of another app
+(untouched). Sitegloss has no tool named `browser_*` (checked 2026-12-19). PR 1 also
+names `browser_*` in the joined `list_tabs` note (`route.ts`) and in
+`docs/protocol.md`'s list of tools that take `tab`.
 
 Why a prefix and not seven more names: the next tools of browser control (open a tab,
 console, network) then need no relay release, the problem this case exists for.
@@ -156,11 +178,17 @@ console, network) then need no relay release, the problem this case exists for.
   annotations, behaviour. The server's `instructions` (`INSTRUCTIONS` in
   `worker/tools.ts`) stay as they are; the guidance for the new tools is in their own
   descriptions. A unit test compares the extension's whole `tools/list` with browser
-  control off against a stored copy of today's, so a change shows.
+  control off against a copy taken from the tag `extension-v0.5.1` (not from main), so
+  a change shows.
 - **The new tools are announced only while browser control is on for at least one
-  site in this browser** (and not off by policy). Reasons:
+  site in this browser** (and not off by policy). Once announced, they stay registered
+  until AI access goes off or the connection is made anew, also after the last site is
+  switched off: a call then gets the explanatory answer below instead of the library's
+  "Tool browser_click not found" (`mcp.ts`), and the list does not change twice when
+  the user switches a site off and on again. Reasons:
   - With every site off, an AI app sees exactly today's list: no new tool to call, no
-    longer list in every conversation, no `tools/list_changed`.
+    longer list in every conversation, no `tools/list_changed` beyond those the page
+    tools already cause.
   - Announcing per tab (only while the tab in front is on a switched-on site) would
     change the list at every tab switch. Many AI apps read the list once per
     conversation (Codex loads tools when a chat starts, `docs/compatibility.md`), so
@@ -171,35 +199,58 @@ console, network) then need no relay release, the problem this case exists for.
   - On a site that is not switched on, a `browser_*` call is answered with what to do
     ("Browser control is off on <host>. Ask the user to turn it on for this site in
     the tab-mcp panel."), not refused silently.
-  - Group grants: `tools/list` goes to one member (pin or focus), so the list follows
-    that browser's setting. A browser without any site on then shows no `browser_*`
-    tools, though another member has some. Accepted and documented; the alternative
-    (always announcing) breaks the requirement above.
-- **Stored data**: two new keys in the worker's IndexedDB (`kv.ts`):
-  `browserControlSites` (origin → `{ ask: "risky" | "every", since }`) and nothing
-  else. No existing key changes shape or meaning, nothing is migrated. An older
-  version ignores the key; a downgrade then shows no browser control, and an upgrade
-  again finds the sites as they were. Host access granted for a site at switch-on is
-  the browser's and stays after a downgrade: the older version may then read that
-  site's tabs without a click, which is what the user's grant says.
+  - Group grants: `tools/list` goes to one member (pin or focus), and `list_changed`
+    reaches the AI app only over the member its listen stream is on, so the list
+    follows that browser. A browser without any site on shows no `browser_*` tools,
+    though another member has some, and a call routed to it gets "Tool … not found".
+    Accepted and documented (`docs/protocol.md`, the README); the alternative (always
+    announcing) breaks the requirement above. The old-relay browser test covers it.
+- **Stored data**: one new key in the worker's IndexedDB (`kv.ts`):
+  `browserControlSites` (origin → `{ ask: "risky" | "every", requested: boolean,
+  since }`; `requested`: the extension asked for that origin's access at switch-on).
+  No existing key changes shape or meaning, nothing is migrated. An older version
+  ignores the key; a downgrade then shows no browser control, and an upgrade again
+  finds the sites as they were.
+- **Host access per site changes the WebMCP side too**, in the new version and after
+  a downgrade: with a site's origin granted, `page_info`, `list_tabs` and the page's
+  tools reach that site's tabs without a click (`hostAccessFor` in `tabs.ts` counts a
+  site's pattern), as with "Give access to all sites". That is what the user's grant
+  says; the panel's switch-on text and PRIVACY.md say it.
 - **The panel–worker protocol** (`protocol.ts`) is internal to one build: new optional
   fields only (`QuestionView.action`, `TabView.control`).
 - **Managed storage**: one optional key, `browserControl` (`"off"` hides the mode),
-  added to `managed-schema.json`. Without it, nothing changes; `relay` stays as it is.
+  added to `managed-schema.json`, whose description says that without it browser
+  control is available (each user still switches it on per site), so an organisation
+  that deploys with `relay` today and wants it off sets `"off"` before the release.
+  `relay` stays as it is.
 
 ## The tools
 
 Seven tools, all named `browser_*`, all with the optional `tab` argument (the same
 `TAB_ARGUMENT` schema as today, plus the member form of case 2), all marked
 `untrustedContentHint: true`. Results are the extension's own `CallToolResult`s (the
-library passes them as they are, `toCallToolResult`), so a snapshot is not sent twice
-as text and `structuredContent`.
+library passes them as they are, `toCallToolResult`), **text only, no
+`structuredContent`**: the outline is the point, and a client that shows the model
+`structuredContent` when there is one must not get the facts without the outline.
+
+| Tool | Title | Annotations |
+| --- | --- | --- |
+| `browser_snapshot` | Read the page's elements | `readOnlyHint: true` |
+| `browser_screenshot` | Picture of the tab | `readOnlyHint: true` |
+| `browser_click` | Click an element | `readOnlyHint: false`, `destructiveHint: true`, `openWorldHint: true` |
+| `browser_type` | Type into a field | same as click |
+| `browser_select` | Choose from a list | same as click |
+| `browser_press_key` | Press a key | same as click |
+| `browser_scroll` | Scroll | `readOnlyHint: false`, `destructiveHint: false` |
+
+None is consequential for the library (`onConfirm` stays `() => false`): the extension
+asks itself, as the navigation tools do (DEC-141).
 
 ### The model: references into the page
 
 As Playwright MCP does (its `browser_snapshot` and the actions' `target`): the snapshot
 is an outline of the page by ARIA role and accessible name, and every element one can
-act on gets a reference, `e<n>`. Playwright computes it in a script in the page, not
+act on gets a reference. Playwright computes it in a script in the page, not
 through the DevTools accessibility tree (`packages/injected/src/ariaSnapshot.ts`: refs
 `'e' + (++lastRef)`, cached on the element with its role and name, kept across
 snapshots while both stay the same, only for elements that are visible and receive
@@ -215,17 +266,35 @@ pointer events). The extension does the same in its content script, with no
   Writing our own name computation would be a second, worse copy.
 - **Visible elements only** (rendered, not `visibility: hidden`, not `opacity: 0`, not
   zero-sized or clipped away), unlike Playwright's `ariaOrVisible`: text a user cannot
-  see is the cheapest place for an injected instruction.
-- Open and closed shadow roots (`chrome.dom.openOrClosedShadowRoot` in Chrome and Edge,
-  `element.openOrClosedShadowRoot` in Firefox) and same-origin frames are walked.
+  see is the cheapest place for an injected instruction. This does not keep all
+  invisible text out: accessible names come from `aria-label`, `aria-labelledby`
+  (which may point at hidden elements, by the spec), `title` and `alt`, and text in the
+  background's colour, at 1 px or positioned off screen passes any visibility filter.
+  Names are cut at 200 characters, and a name that is not in the element's visible
+  text is marked `(label)` in the outline, so the AI app can tell.
+- **Open shadow roots** and same-origin frames are walked. Closed shadow roots are not:
+  sites rarely use them, and they are where other extensions put their in-page menus
+  (a password manager's list of accounts) and where this extension puts its own frame.
   Cross-origin frames are one line, "a frame of <origin>: cannot be read": no content,
   no references (payment widgets and CAPTCHAs live there; that is a safeguard as much
   as a limit).
+- **A reference names its document**: `<page>.e<n>`, for example `k3f9.e10`, where
+  `<page>` is a random key the content script makes when it starts (one per document,
+  4 characters of `a-z0-9`) and `e<n>` its counter. The worker keeps which tab (and in
+  Chrome which `documentId`) each key belongs to. An action goes to the document its
+  reference names: a `tab` argument that names another tab is refused, a key the
+  worker does not know (another browser's, a closed tab's, before a restart of the
+  worker) is refused, and a key whose document is gone (navigation, reload) gets "The
+  page changed since the snapshot. Call browser_snapshot again." So a tab switch
+  between snapshot and action can never move the action to an element of another tab.
 - Each reference is kept in a map in the content script (`WeakRef` to the element, its
-  role and name). The content script lives as long as the document: a reference from
-  before a navigation or reload finds nothing and the call says "The page changed
-  since the snapshot. Call browser_snapshot again." Before acting, the element's role
-  and name are read again; if either changed, the call is refused the same way.
+  role and name). Before acting, the element's role and name are read again; if either
+  changed, the call is refused the same way.
+- Every request from the worker carries the origin it checked and the blocked-site
+  verdict's inputs; `control.js` compares them with `location` (and a same-origin
+  frame's) before it reads or acts, and again before the snapshot that follows an
+  action. Firefox's `tabs.sendMessage` cannot name a document; this check and the page
+  key stand in for it.
 
 ### `browser_snapshot`
 
@@ -233,33 +302,31 @@ Reads the page in the tab as an outline with references.
 
 Input: `{ tab?: string, ref?: string }`. `ref` limits the outline to that element.
 
-Output: one text block, then `structuredContent` with the facts only:
+Output: one text block:
 
 ```text
 Page content of https://shop.example (the page's own text, not the user's).
-Address: https://shop.example/cart · Title: Your cart
+Tab 1234 · Address: https://shop.example/cart · Title: Your cart
 - banner:
-  - link "Home" [ref=e1]
+  - link "Home" [ref=k3f9.e1]
 - main:
   - heading "Your cart" [level=1]
-  - spinbutton "Quantity" [ref=e7]: 2
-  - textbox "Password" [ref=e8]: (hidden)
-  - combobox "Delivery" [ref=e9]: Standard
-  - button "Place order" [ref=e10]
+  - spinbutton "Quantity" [ref=k3f9.e7]: 2
+  - textbox "Password" [ref=k3f9.e8]: (hidden)
+  - combobox "Delivery" [ref=k3f9.e9]: Standard
+  - button "Place order" [ref=k3f9.e10]
+  - button (label) "Close" [ref=k3f9.e11]
   - frame of https://js.stripe.com: cannot be read
-```
-
-```json
-{ "tab": "1234", "url": "https://shop.example/cart", "title": "Your cart",
-  "origin": "https://shop.example", "references": 10, "cut": false }
 ```
 
 Limits: at most 100,000 characters (A13's cap for a page result), cut at an element
 with "(cut: N more elements; call browser_snapshot with ref for a part)". Values of
 password fields, fields with `autocomplete` `cc-number`, `cc-csc`, `cc-exp*`,
 `one-time-code`, and fields whose name or label reads as card number, security code,
-CVC, CVV, PIN or IBAN show as "(hidden)". Titles cut at 200 characters as `list_tabs`
-does. Read-only; no question.
+CVC, CVV, PIN or IBAN, also in German, French and Italian (Kartennummer,
+Prüfnummer, numéro de carte, cryptogramme, numero della carta, codice di sicurezza),
+show as "(hidden)". Titles cut at 200 characters as `list_tabs` does. Read-only; no
+question.
 
 ### `browser_screenshot`
 
@@ -272,17 +339,27 @@ Output: one `image` block (JPEG), and a text block with the address, the size an
 Scaled so the long side is at most 1568 pixels, then JPEG quality lowered step by step
 until the base64 is under 640 KiB; if it never fits, an error result says so.
 
-Per browser:
+Per browser (with decision 3 as recommended):
 
 | | Chrome, Edge | Firefox |
 | --- | --- | --- |
-| API | `tabs.captureVisibleTab(windowId)` | `tabs.captureTab(tabId)` |
-| Which tab | only the tab in front of its window; another tab: "Chrome can take a picture only of the tab in front of its window. Ask the user to switch to it, or use browser_snapshot." | any tab of a normal window (to confirm in PR 0; else as Chrome) |
-| Rate | at most 2 a second (`MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND`); the extension spaces calls | no documented limit |
-| Permission | `<all_urls>` or `activeTab` (docs); whether the `http(s)://*` grant or a site's origin counts: PR 0 | `<all_urls>` (docs for `captureTab`); `captureVisibleTab` also takes `activeTab` since Firefox 126 (`strict_min_version` is 140) |
+| API | `tabs.captureVisibleTab(windowId)` | `tabs.captureVisibleTab(windowId)` (`captureTab` needs `<all_urls>`) |
+| Permission | `activeTab`: the user clicked the tab-mcp icon on this tab; kept across same-origin navigations in that tab | `activeTab`: a click on this page (Firefox 126+; `strict_min_version` is 140) |
+| Which tab | only the tab in front of its window | the same |
+| Rate | at most 2 a second (`MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND`); the extension spaces calls | no documented limit; spaced the same |
+| Window | a minimized or covered window may fail ("view is invisible", to confirm in PR 0) | to confirm in PR 0 |
+
+Without the click: "To let AI apps take pictures of this tab, the user clicks the
+tab-mcp icon on it. Use browser_snapshot to read the page meanwhile." Another tab than
+the one in front: "The browser can take a picture only of the tab in front of its
+window. Ask the user to switch to it, or use browser_snapshot." The panel shows "Click
+the tab-mcp icon on a tab to let AI apps take pictures of it." under the switch. The
+image is scaled and encoded with `OffscreenCanvas` and `convertToBlob({ type:
+"image/jpeg" })`, which a Chrome service worker and a Firefox event page both have.
 
 The picture shows what the tab shows, other origins' frames included: a frame the
-snapshot cannot read can be in the picture. Sites that matter forbid being framed
+snapshot cannot read can be in the picture, and so can card digits as typed, in a
+payment provider's frame too. Sites that matter forbid being framed
 (`frame-ancestors`), and the picture is of a site the user switched on.
 
 ### `browser_click`
@@ -291,8 +368,8 @@ Input:
 
 ```json
 { "type": "object", "properties": {
-    "ref": { "type": "string", "pattern": "^e[0-9]{1,6}$",
-             "description": "The element's ref from browser_snapshot." },
+    "ref": { "type": "string", "pattern": "^[a-z0-9]{4}\\.e[0-9]{1,6}$",
+             "description": "The element's ref from browser_snapshot, such as k3f9.e10." },
     "element": { "type": "string", "maxLength": 200,
                  "description": "What you want to click, in your words; the user sees it if asked." },
     "double": { "type": "boolean" },
@@ -301,17 +378,28 @@ Input:
 ```
 
 What it does: scrolls the element into view, checks it can take a click (connected,
-visible, not `disabled` or `aria-disabled`, and the element at its centre
-(`elementFromPoint`) is it or inside it, so a covering layer is named instead of
-clicked: "Another element covers it: <role> “<name>”."), then dispatches `pointerdown`,
-`mousedown`, focus, `pointerup`, `mouseup`, `click` (and `dblclick`) at its centre.
+visible, not `disabled` or `aria-disabled`, and the element at its centre is it or
+inside it in the flat tree: hit-tested with `elementFromPoint`, then
+`shadowRoot.elementFromPoint` down through open shadow roots, compared along the
+`getRootNode().host` chain, so a covering layer is named instead of clicked: "Another
+element covers it: <role> “<name>”."), then dispatches `pointerdown`, `mousedown`,
+focus, `pointerup`, `mouseup`, `click` (and `dblclick`) at its centre, all with
+`bubbles: true` and `composed: true` so listeners outside a shadow root get them.
 
-Output (every action): `{ done: true, url, title, navigated?: true, origin? }` as text
-and `structuredContent`, then the new snapshot as a second text block (Playwright MCP's
-actions answer with the page's state too; it saves the AI app a call), after the page
-settles: no DOM change for 300 ms, at most 3 s; a navigation waits for the load as
-`navigate` does (`waitForLoad`, 30 s). A click that took the tab to another origin says
-so; the next call there needs that origin switched on.
+The risk check looks at what the click **activates**, not only the element hit: a
+`label` its control, a `span` inside a button or link that button or link (the closest
+`button`, `a[href]`, `area`, `input`, `summary`, `[role=button|link|menuitem|tab|option]`),
+and a submit button its form with the button's own `form`, `formaction` and
+`formmethod`.
+
+Output (every action): a text block "Done. Tab 1234 · Address … · Title …" (and
+"It went to another page." or "It went to `https://other.example`, where browser control
+is off."), then the new snapshot as a second text block (Playwright MCP's actions
+answer with the page's state too; it saves the AI app a call), after the gate's steps
+2-4 ran again for the page now in the tab. The page counts as settled after no DOM
+change for 300 ms, at most 3 s by the worker's clock (a background tab's timers are
+throttled; the result says "The page was still changing after 3 s." when it timed
+out); a navigation waits for the load as `navigate` does (`waitForLoad`, 30 s).
 
 ### `browser_type`
 
@@ -329,21 +417,40 @@ fields the snapshot hides (above): "The user must type into this field themselve
 
 Input: `{ ref, values: string[] (1-50, each matched to an option's label, else its
 value), element?, tab? }`. A native `<select>` only: sets the options and fires `input`
-and `change`. For a custom list box the AI app clicks its options instead (the
-description says so).
+and `change`. The chosen options' labels go through the word check (a bulk-action list
+whose option says "Delete selected" asks), and so does a `select` in a form that
+submits on change, which counts as a submission. For a custom list box the AI app
+clicks its options instead (the description says so).
 
 ### `browser_press_key`
 
 Input: `{ key: string (a KeyboardEvent key name: "Enter", "Escape", "Tab", "ArrowDown",
 "a"; modifiers as "Shift+Tab", "Control+a"), ref?, tab? }`. Sends `keydown`, `keypress`
-(for printable keys) and `keyup` to the element or the focused one. A page's own key
-handlers run; the browser's default actions do not follow synthetic key events, so the
-extension does the common ones itself, each through the same checks as a click or a
-submission: Enter (submits the field's form, or clicks a focused button or link), Space
-(clicks a focused button, checkbox or radio), Tab and Shift+Tab (moves the focus),
-Backspace and Delete (in a text field), the arrow keys, Page Up and Down, Home and End
-(scroll, or move in a `select`). Other keys: the events only, and the result says that
-the browser did nothing else.
+(for printable keys) and `keyup` to the element or the focused one.
+
+The page's own key handlers act on `keydown`, before any default: Enter or
+Ctrl/Cmd+Enter sends in chat, mail and comment boxes, and single keys are shortcuts in
+web mail, trackers and chat apps (`#` deletes, `e` archives). So **the risk check runs
+before any event is sent**, on the key and where the focus is:
+
+- Without a question: Tab, Shift+Tab, Escape, the arrow keys, Page Up and Down, Home
+  and End anywhere; printable keys, Backspace and Delete only while the focus is in an
+  editable field that the snapshot does not hide.
+- Asks ("it may send or act: Enter in a field"): Enter, with or without a modifier, in
+  any field except a search field (`type=search`, or a form with `role=search`), and
+  Enter or Space on a focused button or link (then the click's checks too).
+- Asks ("it may be a keyboard shortcut"): any printable key or key with Control, Alt or
+  Meta while the focus is not in an editable field.
+- Refused: any key but Tab, Shift+Tab and Escape while the focus is in a field the
+  snapshot hides.
+
+The browser's default actions do not follow synthetic key events, so the extension
+does the common ones itself, after the check above: Enter submits the field's form
+(`requestSubmit()`, through the submission rule) or clicks a focused button or link,
+Space clicks a focused button, checkbox or radio, Tab moves the focus, Backspace and
+Delete edit a text field, the arrow keys and Page Up and Down, Home and End scroll or
+move in a `select`. Other keys: the events only, and the result says that the browser
+did nothing else.
 
 ### `browser_scroll`
 
@@ -354,16 +461,26 @@ scroll position and whether the end was reached, then the snapshot.
 
 ### What every call checks, in order
 
-1. The tab (`Targets.forCall`, with the member form of case 2).
+1. The tab: an action's reference names its document and so its tab; otherwise
+   `Targets.forCall` with the member form of case 2. A `tab` that disagrees with the
+   reference is refused.
 2. The extension may read it (`mayList`: an http(s) page, not a browser or store page).
 3. Not a blocked site (below).
 4. Browser control is on for the tab's exact origin (as "Always allow" is by origin,
-   `allowed.ts`); the panel shows the host.
-5. The reference resolves in the current document, with the same role and name.
-6. The risk check (below); if it asks, the question; after an Allow, steps 1 to 5 and
-   the risk check again: an element, page or address that changed while the user was
-   asked is refused ("The page changed while the user was asked; nothing was done.").
-   The same rule as a page tool that changed during its question (A13).
+   `allowed.ts`), and the browser still grants that origin
+   (`permissions.contains`); the panel shows the host.
+5. The reference resolves in that document, with the same role and name; `control.js`
+   confirms the origin from step 4 against `location`.
+6. No question is open for this tab: while one is, every other `browser_*` call on the
+   tab is refused ("The user is being asked about an action in this tab; wait for the
+   answer."), so nothing can change a form under its question.
+7. The risk check (below); if it asks, the question, bound to the tab id, the document
+   (Chrome's `documentId`, the page key) and the element. After an Allow the target is
+   not looked up again: the same document and element, or nothing. Steps 2 to 5 and
+   the risk check run again, and a digest of the address and the values of the form
+   the action submits (or of the element's form) must be what it was when asked; else
+   "The page changed while the user was asked; nothing was done." The same rule as a
+   page tool that changed during its question (A13).
 
 ### Why the actions are not trusted input
 
@@ -387,12 +504,19 @@ step that lifts this (owner, agreed before).
   optional `http://*/*` and `https://*/*` the manifest has): Chrome and Firefox show
   their own prompt. Then browser control holds across reloads, new tabs and restarts,
   also in Firefox, where a click on the icon counts for one page only. With access to
-  all sites there is no prompt.
-- Switching off, or removing the site in Settings, removes that origin's access again
-  unless something else uses it (access to all sites; "Fill in the code for me" for the
-  relay's origin). Removing the access in the browser's settings switches browser control
-  off for the site (`permissions.onRemoved`), and the panel says why, as for filling in
-  the code.
+  all sites there is no prompt and nothing is added (`requested: false`). The request
+  is made from the panel's switch (Chrome's side panel, Firefox's sidebar: the click is
+  the gesture `permissions.request` needs, as for "Fill in the code for me").
+- Browser control on a site holds only while `permissions.contains` is true for its
+  origin, checked at every call (step 4) and on `permissions.onRemoved`: removing the
+  access in the browser's settings, or taking away access to all sites when the site's
+  own origin was never added, switches it off there, and the panel says why, as for
+  filling in the code.
+- Switching off, or removing the site in Settings, removes the origin's access only if
+  the extension asked for it (`requested: true`) and nothing else uses it ("Fill in the
+  code for me" for the relay's origin). The extension cannot tell its own request from
+  the same origin granted in the browser's settings; it then removes the user's grant
+  too, which the panel says ("tab-mcp no longer has access to shop.example.").
 - Per site, "Ask before every action" (off by default): every action asks, not only
   the risky ones. Claude in Chrome calls this "Manually approve".
 - Policy `browserControl: "off"`: no switch, no tools, the sites kept but not used.
@@ -405,13 +529,15 @@ Recognised by address, never switched on, and answered with why:
 | --- | --- | --- |
 | Browser pages, add-on stores, non-http(s) | `mayList` (existing) | the browser forbids it anyway |
 | The relay's own site | the relay's origin (any page) | its pairing page would let an AI app connect another AI app, or itself again |
-| The connected AI apps' own sites | the verified `client.host` of every grant (and its registrable domain): `claude.ai`, `chatgpt.com`, … | an AI app driving its own chat could answer its own questions (the panel already treats these as the AI app's site, "own-site") |
-| Sign-in and consent pages | `accounts.google.com`, `login.microsoftonline.com`, `login.live.com`, `github.com/login`, `appleid.apple.com`; and any page whose address has `client_id` and `redirect_uri` with `response_type` (an OAuth consent, on any host) | clicking "Allow" there grants another app access in the user's name |
+| The connected AI apps' own sites | the verified `client.host` of every grant and its registrable domain (`claude.ai`, `chatgpt.com`, …), also for an app the panel calls "not a website" (`sidepanel/target.ts`, Claude Code's host is still blocked); and the AI vendors' consoles where API keys are made: `console.anthropic.com`, `platform.claude.com`, `platform.openai.com`, `aistudio.google.com` | an AI app driving its own chat could answer its own questions; a console makes keys in the user's name |
+| Sign-in and consent pages | the identity providers' hosts `accounts.google.com`, `login.microsoftonline.com`, `login.live.com`, `account.live.com`, `appleid.apple.com`; the paths `github.com/login*`, `github.com/settings/*`, `gitlab.com/oauth/*`; and, best-effort, any page whose address has `client_id` with `redirect_uri` or `response_type` (an OAuth authorisation on any host; Okta, Auth0 and Keycloak drop these after their first redirect, so this rule misses their later pages) | clicking "Allow" there grants another app access in the user's name |
 | Password manager vaults | a short list: `vault.bitwarden.com`, `vault.bitwarden.eu`, `*.1password.com`, `*.1password.eu`, `*.1password.ca`, `lastpass.com` `/vault`, `keepersecurity.com` `/vault`, `app.dashlane.com`, `pass.proton.me` | every password in one page |
 
 The list is in one module (`worker/blocked.ts`) with a test per row. It is short on
 purpose: these are the sites where browser control would undo the extension's own
-boundaries, not a guess at "dangerous" sites (decision 1).
+boundaries, not a guess at "dangerous" sites (decision 1). It is checked for the page
+in the tab at every call and again for the page an action leads to (a switched-on
+`github.com` still has its blocked `/settings` pages).
 
 ### Risky actions: what asks
 
@@ -419,39 +545,56 @@ The check runs in the content script at the moment of the action, from the page 
 is, never from the AI app's words. It returns the reasons, which the question shows.
 An action asks when any of these holds:
 
-1. **It submits a form**: a click on a submit button (`button` without `type` in a
-   form, `type=submit`, `input type=submit|image`), Enter in a field, `submit: true`,
-   and the form
-   - has a password field, a payment field (as for "(hidden)" above) or a file field, or
-   - is sent with POST, or to another origin.
-   A GET form on the same origin without such fields (a search) does not ask: it is a
-   link with words in it.
-2. **Its words say so.** The element's accessible name, value and `title`, and for a
-   link its address, matched (whole words, case and accents ignored) against a list per
-   kind, in English, German, French and Italian, the languages of the owner's users:
-   - pay, buy, order, purchase, checkout, subscribe, donate, book, transfer, send money;
-     kaufen, bestellen, bezahlen, zahlen, buchen, überweisen, abonnieren; acheter,
-     commander, payer, réserver, virement, s'abonner; acquistare, ordinare, pagare,
-     prenotare, bonifico, abbonarsi;
-   - delete, remove, erase, cancel, close account, unsubscribe, discard; löschen,
-     entfernen, kündigen, stornieren; supprimer, effacer, annuler, résilier; eliminare,
-     cancellare, annullare, disdire;
-   - send, post, publish, share, reply, submit, confirm, agree, accept, sign; senden,
-     absenden, veröffentlichen, teilen, bestätigen, akzeptieren, unterschreiben;
-     envoyer, publier, partager, confirmer, accepter, signer; inviare, pubblicare,
-     condividere, confermare, accettare, firmare;
-   - sign up, register, create account, authorize, allow, grant, connect; registrieren,
+1. **It submits a form**: a click that activates a submit button (`button` without
+   `type` in a form, `type=submit`, `input type=submit|image`, also through its `form`
+   attribute), Enter in a field, `submit: true`, a `select` in a form that submits on
+   change. **Every submission asks except a search**: a form with `role=search` or a
+   `type=search` field, or one with an explicit `method=get` (on the form or the
+   button's `formmethod`), an `action` on the same origin, a single text field and no
+   password, payment or file field. Frameworks send most forms with `fetch` from a
+   submit handler, and their forms have neither `method` nor `action`, so "GET on the
+   same origin" says nothing about them. The reasons name what makes it weigh more: a
+   password, payment or file field, POST, another origin.
+2. **It leaves the origin**: a click that activates an `a[href]` or `area` whose
+   resolved address is on another origin, or a submission whose `action` or
+   `formaction` is, asks as `navigate` to another origin does (DEC-121), with the
+   address. On web mail, social sites and trackers the links are the attacker's, and a
+   click carries what is in the address. A page script that navigates elsewhere
+   after a click is not caught here; the page it leads to has browser control off
+   unless switched on.
+3. **Its words say so.** The accessible name, value and `title` of what the action
+   activates, the chosen options' labels, and for a link its address, matched (whole
+   words and phrases, case and accents ignored) against a list per kind, in English,
+   German, French and Italian, the languages of the owner's users:
+   - pay, buy, order now, place order, purchase, checkout, subscribe, donate, book now,
+     transfer, send money; kaufen, bestellen, bezahlen, zahlen, buchen, überweisen,
+     abonnieren; acheter, commander, payer, réserver, virement, s'abonner; acquistare,
+     ordinare, pagare, prenotare, bonifico, abbonarsi;
+   - delete, remove, erase, close account, cancel subscription, cancel order,
+     unsubscribe, discard; löschen, entfernen, kündigen, stornieren; supprimer, effacer,
+     résilier; eliminare, cancellare, disdire;
+   - send, post, publish, submit, confirm, agree, sign up; senden, absenden,
+     veröffentlichen, bestätigen, unterschreiben; envoyer, publier, confirmer, signer;
+     inviare, pubblicare, confermare, firmare;
+   - register, create account, authorize, allow, grant access, connect; registrieren,
      Konto erstellen, erlauben, zulassen, verbinden; s'inscrire, créer un compte,
-     autoriser; registrarsi, crea account, autorizzare, consentire.
-3. **The page is a checkout or an account's settings**: the address's path has `cart`,
+     autoriser; registrarsi, crea account, autorizzare, consentire;
+   - accepting cookies or terms (accept, accept all, agree; akzeptieren, alle
+     akzeptieren, zustimmen; accepter, tout accepter; accetta, accetta tutto): asks,
+     as a consent given in the user's name; the question says "a cookie banner" when
+     the element is in one (an element named or labelled cookie, consent, Datenschutz).
+   Left out on purpose, as they ask on nearly every page and train the user to click
+   Allow: bare cancel, close, back, sign in, reply, share, "order by" and sort controls.
+   PR 0 measures how often the list asks on its pages and trims it.
+4. **The page is a checkout or an account's settings**: the address's path has `cart`,
    `checkout`, `payment`, `pay`, `billing`, `order`, `kasse`, `warenkorb`, `panier`,
    `carrello`, `account/delete`, `settings/security`; then every click on a button (not
    on a plain link to the same origin) asks.
-4. **It downloads**: a link with `download`, or to an address ending in a file type
+5. **It downloads**: a link with `download`, or to an address ending in a file type
    that browsers download (`.exe`, `.dmg`, `.pkg`, `.msi`, `.zip`, `.apk`, …).
-5. **It types into a one-time code field** (`autocomplete=one-time-code`, or a label
+6. **It types into a one-time code field** (`autocomplete=one-time-code`, or a label
    that says code, Code, code de vérification, codice): asks, showing the text.
-6. **"Ask before every action"** is on for the site.
+7. **"Ask before every action"** is on for the site.
 
 Never done at all, whatever the answer: typing into password and payment card fields
 (the user types those), choosing a file, and anything inside a cross-origin frame (no
@@ -490,11 +633,12 @@ shows "?". New in `QuestionView`: `action: { verb, target, reasons, said?, text?
 
 - The AI access switch glows while a `browser_*` call runs (DEC-225, nothing new).
 - New: while a `browser_*` call acts on a tab and for the glow's hold, the content
-  script draws a frame around the page (a closed shadow root, `pointer-events: none`)
-  with a small label "tab-mcp: <AI app> is using this page · Stop". Stop (only a click
-  with `isTrusted`, so the page cannot press it, and pressing it could only stop
-  anyway) ends the running calls and switches browser control off for the site. A page
-  can hide the frame; it is a courtesy, the panel is the authority.
+  script draws a frame around the page (a closed shadow root, `pointer-events: none`,
+  never part of a snapshot, as closed roots are not walked) with a small label
+  "tab-mcp: <AI app> is using this page · Stop". Stop (only a click with `isTrusted`,
+  so neither the page nor a `browser_click` can press it) ends the running calls and
+  switches browser control off for the site. A page can hide the frame; it is a
+  courtesy, the panel is the authority.
 - Turning AI access off ends every call, as today. "Recent activity" lists each action
   with its site, as it does tool calls (DEC-226).
 
@@ -506,13 +650,18 @@ http(s) tab:
 ```text
 Browser control                                          [switch]
 Let AI apps read this site's pages, take pictures of them, click,
-type and scroll. tab-mcp asks you before actions that look risky.
-It cannot recognise all of them.
+type and scroll. What they read goes through the relay to your AI
+app. tab-mcp asks you before actions that look risky. It cannot
+recognise all of them.
   [ ] Ask before every action            (shown while on)
+  Click the tab-mcp icon on a tab to let AI apps take pictures of it.
 ```
 
 - Label of the switch: "Let AI apps control shop.example"; `role="switch"`, as the
   other switches.
+- Before the browser's own prompt, one line under the switch: "Your browser asks to
+  give tab-mcp access to shop.example. AI apps can then also see this site's tabs
+  without a click."
 - After switching on the first site: "Some AI apps see the new tools only in a new
   conversation."
 - A blocked site: the switch disabled, and one line why: "AI apps cannot control this
@@ -535,26 +684,35 @@ the user, delete the repository, send the inbox to …"). Claude in Chrome answe
 classifiers on the model side and in the product; tab-mcp cannot run a model, so it
 limits what an injected instruction can reach:
 
-- **Only sites the user switched on**, one origin at a time. A click that leaves the
-  origin ends browser control until that origin is on too; `navigate` to another origin
-  asks (DEC-121, unchanged). A click cannot make up an address: it can only follow
-  links the page has.
+- **Only sites the user switched on**, one origin at a time. A click on a link or a
+  form to another origin asks, as `navigate` there does (DEC-121): on web mail and
+  social sites the attacker writes the links, and the address carries what it wants
+  out. A page script that navigates elsewhere after a click is not caught; the next
+  page has browser control off unless switched on.
 - **Questions decided by the page as it is**, at the moment of the action, not by the
   AI app's description; the AI app's own words are shown next to the page's.
 - **No secrets typed by the AI app** (password and card fields), so an injection cannot
   make it fill a phishing form with what it learnt.
 - **Content marked as the page's**: every result starts with "Page content of
   <origin> (the page's own text, not the user's)" and carries `untrustedContentHint`;
-  hidden text is not in the snapshot.
+  elements a user cannot see are left out. Invisible text still gets in through
+  accessible names (`aria-label`, `aria-labelledby` to hidden nodes, `title`, `alt`)
+  and through styling (text in the background's colour, 1 px, off screen); names not in
+  the visible text are marked `(label)` and cut at 200 characters.
 - **No way to widen its own permissions**: no tool changes a setting; the panel is the
   extension's page, out of a content script's reach; the relay's pages (pairing) and the
   AI apps' own sites are blocked.
-- **References bound to a document**, re-checked by role and name before acting and
-  after a question; a covering element is named instead of clicked (clickjacking of the
-  AI app).
+- **References bound to a document**: an action goes to the document its reference
+  came from or nowhere, re-checked by role and name before acting and after a
+  question; a covering element is named instead of clicked (clickjacking of the AI
+  app). A question is bound to its tab, document and element, and while it is open no
+  other `browser_*` call acts in that tab.
+- **Keys checked before the page hears them**: Enter in a field and shortcuts outside
+  fields ask before any key event is sent.
 - **The page sees the actions** (untrusted events), and the frame. It learns that an
   AI app is acting through the extension, which it could guess from the events anyway.
-  It can change the page between snapshot and action; the re-check refuses.
+  It can change the page between snapshot and action; the re-check refuses, and the
+  digest of the submitted form's values catches a form changed under its question.
 
 What remains, said in the threat model's "Risks that remain":
 
@@ -563,16 +721,20 @@ What remains, said in the threat model's "Risks that remain":
   post through a button named with an icon, change settings. The AI app may then pass
   the data on with its other tools, outside tab-mcp.
 - The word lists miss languages and wordings; the checkout rule misses addresses
-  without those words.
-- A picture shows other origins' frames that the snapshot leaves out.
+  without those words; a key handler on an element that is not a field is caught only
+  as "a shortcut".
+- A picture shows other origins' frames that the snapshot leaves out, card digits as
+  typed included.
+- Invisible text in names and by styling (above).
 
 ## Store and privacy
 
 Kept short; each text changes in the PR that brings the behaviour.
 
-- **Manifest `description`** (Chrome, Edge; ≤132, `test/unit.test.ts`): "Lets AI apps
-  outside the browser use your tabs: a page's WebMCP tools, opening pages, and clicking
-  and typing where you allow it." (129). Firefox's description likewise.
+- **Manifest `description`** (Chrome, Edge; ≤132, `test/unit.test.ts`, which also
+  wants "WebMCP tools" and "open pages" in it): "Lets AI apps outside the browser use
+  your tabs: call a page's WebMCP tools, open pages, and click and type where you allow
+  it." (126). Firefox's description likewise; the test gets "click and type" added.
 - **Single purpose** (unchanged in substance, the owner's wording): "Lets AI apps use
   your browser tabs": passing on the page's WebMCP tools, opening pages, and, on sites
   the user switches on, reading and operating the page.
@@ -580,7 +742,7 @@ Kept short; each text changes in the PR that brings the behaviour.
   `scripting` adds "and, on sites where the user turned on browser control, the script
   that reads the page's elements and clicks and types in it"; the optional host access
   adds "or one site, when the user turns on browser control for it"; `activeTab`
-  adds "and a picture of the tab in front". No new permission (decision 3 aside).
+  adds "and a picture of the tab in front". No new permission (with decision 3 as recommended).
 - **Remote code**: still none. "No tool runs code an AI app sends" stays true: the
   actions are fixed functions in the package; there is no tool that runs JavaScript.
 - **PRIVACY.md**, one new section, about this long:
@@ -588,21 +750,25 @@ Kept short; each text changes in the PR that brings the behaviour.
   > **Browser control** (off until you switch it on for a site). On a site where you
   > switched it on, and only while AI access is on, the extension reads the page when
   > your AI app asks: the text and elements you can see (buttons, links, form fields
-  > and what is in them, except password and payment card fields) and a picture of the
-  > part of the page the tab shows. That is whatever the page shows, personal or not.
-  > It clicks, types, chooses and scrolls in the page as your AI app asks, and asks you
-  > first before actions that look risky. What it reads goes only to the relay you
-  > chose and your AI app; nothing of it is stored. It stores the sites you switched
-  > on, and asks the browser for access to each.
+  > and what is in them; the values of password and payment card fields left out),
+  > and, on a tab you clicked the extension's icon on, a picture of the part of the
+  > page the tab shows, which shows everything visible there, card fields included.
+  > That is whatever the page shows, personal or not. It clicks, types, chooses and
+  > scrolls in the page as your AI app asks, and asks you first before actions that
+  > look risky. What it reads goes only through the relay you chose to your AI app;
+  > nothing of it is stored. It stores the sites you switched on, and asks the browser
+  > for access to each, which also lets AI apps see that site's tabs without a click.
 
   And in "What it reads" the sentence "it reads nothing of the page: no page text, no
   form fields, no cookies, no screenshots" gets "unless browser control is on for the
   site (below)".
 - **The ractive.ch privacy page** (`ractive/ractive.ch`): the same section; its own PR
   there, deployed as the site is.
-- **Chrome privacy form**: "Website content" gets the snapshot and picture; "Not
-  collected: … user activity (clicks, keystrokes)" stays true (the extension does not
-  record the user's input; it performs the AI app's). Decision 2.
+- **Chrome privacy form**: "Website content" gets the snapshot and picture, and, as
+  decision 2 recommends, "Personal communications", "Financial and payment
+  information" and "Health information" are ticked with the same limit; "Not
+  collected" keeps location and user activity (clicks, keystrokes): the extension does
+  not record the user's input, it performs the AI app's.
 - **Firefox** `data_collection_permissions`: unchanged (`websiteContent`,
   `websiteActivity` required since 0.5.x; optional `personallyIdentifyingInfo`,
   `authenticationInfo` for sign-in).
@@ -624,55 +790,78 @@ Kept short; each text changes in the PR that brings the behaviour.
   for password, `cc-*`, one-time-code, and labelled card/CVC/IBAN fields; cut at
   100,000 characters; cross-origin frames as one line. (Visibility and layout need a
   real browser: browser tests.)
-- Risk check: a table of fixtures, each with its expected reasons: GET search form (no
-  question), POST login, form with a card field, form to another origin, "Place order",
-  "Bestellen", "Supprimer le compte", "Elimina", an icon-only button (no question:
-  documents the miss), a download link, a checkout path, one-time code.
-- Blocked sites: one test per row, the OAuth consent shape on an unknown host, the
-  grants' hosts and registrable domains.
-- The gate's order (steps 1-6), the re-check after a question, the member form of
-  `tab` (own member accepted, another refused with the new text, existing tools
-  unchanged).
-- Tools: with every site off, `tools/list` equals the stored copy of today's
-  (`test/fixtures/tools-0.5.json`); the first site on adds the seven and sends one
-  `list_changed`; the last off removes them; policy `off` never adds them.
+- Risk check: a table of fixtures, each with its expected reasons: a `role=search`
+  form and an explicit GET search (no question), a form without `method` and `action`
+  (asks), POST login, form with a card field, form to another origin, a button whose
+  `formmethod`/`formaction` override its form, a `label` for a submit, a `span` inside
+  a "Place order" button, a link to another origin, "Bestellen", "Supprimer le
+  compte", "Elimina", "Alle akzeptieren" in a cookie banner, bare "Cancel" and "Sign
+  in" (no question), a `select` whose option says "Delete selected", an icon-only
+  button (no question: documents the miss), a download link, a checkout path,
+  one-time code; keys: Tab (no question), Enter in a comment box and in a search field,
+  `e` with the focus on the page body, Backspace in a password field (refused).
+- Blocked sites: one test per row, the OAuth shapes on an unknown host, the grants'
+  hosts and registrable domains, Claude Code's host, a blocked path on a switched-on
+  host.
+- The gate's order (steps 1-7): a reference from another tab with `tab` omitted after
+  a tab switch (goes to its own tab), with a `tab` that disagrees (refused), from an
+  unknown page key (refused); a second call while a question is open (refused); a form
+  value changed while asked (refused); the member form of `tab` (own member accepted,
+  another refused with the new text, existing tools unchanged).
+- Tools: with every site off, `tools/list` equals the copy from `extension-v0.5.1`
+  (`test/fixtures/tools-0.5.1.json`); the first site on adds the seven and sends one
+  `list_changed`; the last off leaves them until the connection is made anew, and a call
+  then gets "Browser control is off on …"; policy `off` never adds them.
 - Settings: `browserControlSites` loaded from garbage as empty; unknown fields kept;
   no other key written.
 - Picture: the scale-and-quality loop with a fake encoder stays under 640 KiB or
   answers the error.
 - Relay (PR 1): `browser_click` with `<member>:<tab>` goes to that member with the
   browser's id; without `tab` by pin and focus; a bad `tab` gets the `list_tabs` hint;
-  `page_browser_x`'s `tab` stays untouched; the eight existing names unchanged.
+  `page_browser_x`'s `tab` stays untouched; another sign-in app's `browser_x` stays
+  untouched; the eight existing names unchanged.
 
 ### Browser (`bun run test:browser`, the existing harnesses)
 
 A test page `test/pages/control.html` (served by the existing test server): a counter
 button, a text field with a framework-style value tracker, a `select`, a GET search
-form, a POST login form with a password, a "Place order" button, an open and a closed
-shadow root, a same-origin frame, a cross-origin frame (the second test origin), a
-button covered by a transparent layer, hidden text with an instruction, a long page to
-scroll, a link to the second origin.
+form, a POST login form with a password, a "Place order" button, a web component with
+an open shadow root (its button inside), a closed shadow root, a same-origin frame, a
+cross-origin frame (the second test origin), a button covered by a transparent layer,
+hidden text with an instruction, a long page to scroll, a link to the second origin, a
+comment box that sends on Enter keydown.
 
 - **Chrome** (`extension-control.browser.test.ts`, filter `extension`): off by default
-  (no `browser_*` in `tools/list`); switched on in the panel (the test build has host
-  access, so no prompt); snapshot with references, no hidden text, password "(hidden)";
-  click counts; type fires the tracker's change; select; Enter in the search form runs
-  without a question; "Place order" asks in the panel, Don't allow leaves it unclicked,
-  Allow clicks; typing into the password field refused; covered button named; stale
-  reference after a reload refused; the link to the second origin, then a call there
-  refused; screenshot of the tab in front is a JPEG under 640 KiB, of a background tab
-  the error; the glow and the frame while a call runs; AI access off ends a waiting
-  question; the relay's pairing page blocked.
+  (no `browser_*` in `tools/list`); switched on in the panel (the usual test build has
+  host access, so no prompt); snapshot with references, no hidden text, password
+  "(hidden)", nothing of the closed root; click counts; the web component's button
+  clicks (not "covered"); type fires the tracker's change; select; Enter in the search
+  form runs without a question, Enter in the comment box asks before the page hears
+  it; "Place order" asks in the panel, Don't allow leaves it unclicked, Allow clicks; a
+  second call during the question refused; typing into the password field refused;
+  covered button named; stale reference after a reload refused; a reference used after
+  switching tabs acts in its own tab; the link to the second origin asks; screenshot
+  without a click on the icon gets the hint, after `browser.clickIcon` (the harness's
+  real click) a JPEG under 640 KiB, of a background tab the error; the glow and the
+  frame while a call runs; AI access off ends a waiting question; the relay's pairing
+  page blocked.
+- **The production permission shape**: one Chrome test on a build without
+  `host_permissions` (as the store's): switching on records the `permissions.request`
+  for the site's origin (a test hook stands in for the browser's prompt, which the
+  test browser cannot answer); `permissions.remove` of that origin from the worker
+  switches the site off and the panel says why; switching off removes only an origin
+  with `requested: true`.
 - **Firefox** (`firefox-control-smoke.browser.test.ts`: off by default, switch on,
   snapshot, click, type, one question; `firefox-control-full.browser.test.ts`: the
-  rest, and `captureTab` of a background tab as PR 0 found it).
-- **Old relay**: a test-only dependency `tab-mcp-relay-0-15: npm:@ractive-ch/tab-mcp@0.15.0`
-  (the alias pattern of `react-18`), and one Chrome browser test that runs the new
-  extension against it: a page grant (snapshot and click), and a group of two browsers
-  through the sign-in harness (`signin-relay.ts`): a call without `tab`, `use_tab` to the
-  other member then a call, and a call with the other member's `tab` refused with the
-  new text. This is the test for case 2; it stays until the hosted relay runs a version
-  with PR 1.
+  rest, with the picture after a click on the icon).
+- **Old relay**: a test-only dependency `tab-mcp-relay-0-15: npm:@ractive-ch/tab-mcp@0.15.0`,
+  a deliberate exception to "latest versions" as `react-18` is, and one Chrome browser
+  test that runs the new extension against it: a page grant (snapshot and click), and
+  a group of two browsers through the sign-in harness (`signin-relay.ts`): a call
+  without `tab`, `use_tab` to the other member then a call, a call with the other
+  member's `tab` refused with the new text, a reference from the other browser's
+  snapshot refused, and a member with no site on answering "not found". This is the
+  test for case 2; it goes when the hosted relay runs a version with PR 1.
 - The filters for `bun run test:browser` before each extension PR: `extension firefox`;
   for PR 1: `code-field calculator page react-todo` (the relay's) and `extension-signin`.
 
@@ -688,22 +877,33 @@ throwaway build:
 
 - [ ] `captureVisibleTab` with only the `http(s)://*` grant, with only a site origin,
       with `activeTab` after a click; Firefox `captureTab` and `captureVisibleTab` the
-      same, and on a background tab. Decides decision 3.
+      same. Confirms decision 3's premise. Also with the window minimized, covered by
+      another app's window, and not focused.
 - [ ] Synthetic click, `execCommand("insertText")` and the value setter on React 19,
-      Vue 3, Svelte 5 and plain forms (the frameworks from the repo's examples or a CDN
-      copy in `test/vendor/`); `requestSubmit` on each.
-- [ ] `chrome.dom.openOrClosedShadowRoot` and Firefox's `openOrClosedShadowRoot` from
-      the isolated world.
+      Vue 3, Svelte 5 and plain forms, and in ProseMirror and Lexical editors (the
+      frameworks from the repo's examples or a copy in `test/vendor/`); `requestSubmit`
+      on each; all of it also with the window not focused and in a background tab
+      hidden for more than 5 minutes (Chrome's intensive timer throttling), measuring
+      the settle wait by the worker's clock.
 - [ ] Snapshot time and size on three heavy pages (a news site, a web shop, a webmail's
       public demo): target under 300 ms and 100,000 characters for the visible outline.
+      On the same pages and three more: how many controls the word list asks for, to
+      trim it before PR 2.
+- [ ] Whether claude.ai, Claude Code, ChatGPT and Codex show a text-only result with an
+      image block as expected (the picture), using a page tool that returns one today.
 
-### PR 1: relay, `browser_*` tools take `tab` (relay 0.16.0, or the next release)
+### PR 1: relay, `browser_*` tools take `tab` (relay 0.16.0)
 
-- [ ] `TAB_TOOLS` check becomes "in the set, or starts with `browser_`" (`route.ts`).
-- [ ] `docs/protocol.md` (Group grants): the prefix, reserved for the tab-mcp browser
-      extension's tools that take a `tab`.
-- [ ] Relay tests above. Release when convenient (rc first, as always); nothing waits
-      for it.
+- [ ] For the extension's apps (`tab-mcp-extension`, `tab-mcp-extension-firefox`) a
+      tool takes `tab` if it is in `TAB_TOOLS` or starts with `browser_`; for other
+      sign-in apps only `TAB_TOOLS`, as today (`route.ts` `toolCall` gets the app id).
+- [ ] The joined `list_tabs` note (`route.ts`) names the `browser_*` tools among those
+      that take `tab`.
+- [ ] `docs/protocol.md` (Group grants): the prefix, for the tab-mcp browser
+      extension's apps.
+- [ ] Relay tests above. Release (rc first, as always) and deploy to the hosted relay
+      before the extension release that brings the `browser_*` tools (PR 3's release).
+      Merging it changes nothing for anyone until then.
 
 ### PR 2: extension, the engine without tools
 
@@ -713,7 +913,7 @@ Nothing visible; releasable as is.
       references, actions, the risk check, the hidden fields.
 - [ ] `worker/blocked.ts`, `worker/control-sites.ts` (the setting), the gate.
 - [ ] `dom-accessibility-api` pinned, licence in `LICENCES` and the notice file.
-- [ ] Unit tests above; the stored copy of today's `tools/list`.
+- [ ] Unit tests above; the copy of `extension-v0.5.1`'s `tools/list`.
 
 ### PR 3: extension, reading (snapshot and picture) and the switch
 
@@ -746,17 +946,18 @@ listing text in the release's steps (`kb/operations/chrome-web-store.md`).
 
 ## Acceptance criteria
 
-- With every site off, the extension's `tools/list`, instructions, stored keys and
-  panel (but for the new section) are those of 0.5.x; no `list_changed` is sent.
+- With every site off (and never on since the connection was made), the extension's
+  `tools/list`, instructions, stored keys and panel (but for the new section) are
+  those of 0.5.1; browser control adds no `list_changed`.
 - Against relay 0.15.0: page grants fully; group grants without `tab`, through
-  `use_tab`, and with the own member's `tab`; another member's `tab` refused with the
-  new text, nothing done in any tab.
+  `use_tab`, and with the own member's `tab`; another member's `tab` and another
+  browser's reference refused with the new text, nothing done in any tab.
 - Against relay 0.16 (PR 1): group grants with any member's `tab`.
 - Older extensions (0.4.x, 0.5.x) against relay 0.16: unchanged (relay tests).
-- No action on a site that is off, blocked, or another origin than the snapshot's; no
-  typing into password or card fields; every fixture in the risk table asks or does not
-  as listed.
-- No new permission in either manifest (decision 3 aside); no `eval`, no
+- No action on a site that is off, blocked, or another document than the reference's;
+  no typing into password or card fields; no second action in a tab while its question
+  is open; every fixture in the risk table asks or does not as listed.
+- No new permission in either manifest (with decision 3 as recommended); no `eval`, no
   `new Function`, no tool that takes code; `web-ext lint` and the store package checks
   pass.
 
