@@ -328,7 +328,7 @@ measurement as above.
     change from run to run (seen: the Firefox recorder and test-hooks build tests,
     the GitHub sign-in PKCE test); the same seed fails them without `--parallel`, so
     the order dependence is in the tests. Not fixed in PR 1; `verify` does not randomize.
-- [ ] 2. CI's browser job split into Chrome A, Chrome B and Firefox; `verify` over all
+- [x] 2. CI's browser job split into Chrome A, Chrome B and Firefox; `verify` over all
   test jobs; `test:browser` selects a browser's files
 - [x] 3. `test:browser --changed` with its mapping and tests; the one-time proofs on
   change; the inner-loop rule in CLAUDE.md (the owner approves its text)

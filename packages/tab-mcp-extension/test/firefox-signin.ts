@@ -13,6 +13,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { build, FIREFOX_ID } from "../scripts/build.ts";
+import { SIGN_IN_DATA } from "../src/browser.ts";
 import { Firefox, Tab } from "./firefox.ts";
 import { findPanel, serve, setRelay, UUID } from "./firefox-e2e.ts";
 import {
@@ -51,10 +52,16 @@ export async function buildFirefox(): Promise<{
 	};
 }
 
+/**
+ * A Firefox with the test build, its panel connected to `relay`. The
+ * sign-in's data is allowed before (`allowSignInData`), unless `ask`: then
+ * the first sign-in asks for it.
+ */
 export async function openSide(
 	binary: string,
 	outdir: string,
 	relay: SignInRelay,
+	options: { ask?: boolean } = {},
 ): Promise<Side> {
 	const server = serve();
 	let firefox: Firefox | undefined;
@@ -71,6 +78,7 @@ export async function openSide(
 			},
 		});
 		expect(await firefox.installExtension(outdir)).toBe(FIREFOX_ID);
+		if (options.ask !== true) await allowSignInData(firefox);
 		const panel = await findPanel(firefox);
 		const site = `http://localhost:${server.port}`;
 		const tab = await firefox.newTab(`${site}/plain.html`, "window");
@@ -110,11 +118,61 @@ export async function untilView(
 	}
 }
 
-/** "Sign in with <provider>", once its wait is over. */
+/**
+ * "Sign in with <provider>", once its wait is over: a real click, as the
+ * panel asks for the sign-in's data in it (`permissions.request` needs the
+ * user's gesture, also when the data was allowed before).
+ */
 export async function clickSignIn(side: Side, provider: string): Promise<void> {
 	await side.panel.waitFor(READY(signInButton(provider)));
-	await side.panel.eval(
-		`document.querySelector(${JSON.stringify(signInButton(provider))}).click()`,
+	await side.panel.click(signInButton(provider));
+}
+
+/**
+ * Firefox's doorhanger of an extension's `permissions.request`, read and
+ * answered through its notification: the doorhanger itself shows only in
+ * the window in front, which in headless Firefox need not be the panel's.
+ */
+const PROMPT = `PopupNotifications.getNotification("addon-webext-permissions")`;
+
+/** What Firefox's permission doorhanger says, in any window, or `null`. */
+export async function permissionPrompt(side: Side): Promise<string | null> {
+	const texts = await side.firefox.evalChrome<string | null>(
+		`(() => { const n = ${PROMPT}; return n ? [n.message, n.mainAction.label, ...n.secondaryActions.map((a) => a.label), JSON.stringify(n.options.customElementOptions?.strings ?? {})].join(" ") : null; })()`,
+	);
+	return texts.find((t) => t !== null) ?? null;
+}
+
+/** Wait for Firefox's permission doorhanger; what it says. */
+export async function untilPermissionPrompt(side: Side): Promise<string> {
+	const end = Date.now() + 10_000;
+	for (;;) {
+		const text = await permissionPrompt(side);
+		if (text !== null) return text;
+		if (Date.now() > end) throw new Error("Firefox asked for no permission");
+		await Bun.sleep(100);
+	}
+}
+
+/** Answer Firefox's permission doorhanger: Allow or Deny. */
+export async function answerPermissionPrompt(
+	side: Side,
+	allow: boolean,
+): Promise<void> {
+	const answered = await side.firefox.evalChrome<boolean>(
+		`(() => { const n = ${PROMPT}; if (!n) return false; (${allow ? "n.mainAction" : "n.secondaryActions[0]"}).callback(); PopupNotifications.remove(n); return true; })()`,
+	);
+	if (!answered.includes(true)) throw new Error("no permission doorhanger");
+}
+
+/**
+ * The sign-in's data allowed before (`SIGN_IN_DATA`, as the panel asks for
+ * it): granted from Firefox's own code, for the tests that are about the
+ * sign-in itself.
+ */
+export async function allowSignInData(firefox: Firefox): Promise<void> {
+	await firefox.evalChrome(
+		`(async () => { const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs"); const { WebExtensionPolicy: P } = globalThis; const extension = P.getByID(${JSON.stringify(FIREFOX_ID)}).extension; await ExtensionPermissions.add(${JSON.stringify(FIREFOX_ID)}, { permissions: [], origins: [], data_collection: ${JSON.stringify([...SIGN_IN_DATA])} }, extension); })()`,
 	);
 }
 

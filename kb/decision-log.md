@@ -6950,6 +6950,36 @@ and has verified it itself.
 - **Not planned:** issuer trust by browser policy (iteration 54), the connection-model
   change the owner proposed separately.
 
+## DEC-240: a pull request that changes only kb/ and Markdown files runs no browser job (owner)
+
+2026-12-19, [iteration 56](/iterations/iteration-56-faster-tests.md), measure A2.
+**Accepted**: the owner said yes to A2 on 2026-12-19. It changes what the required
+check `verify` covers before a merge, so it was the owner's call.
+
+- **What:** `scripts/ci-changes.sh` writes a second output, `browser`. It is `false`
+  when every file a pull request changes is under `kb/` or ends in `.md`, and the three
+  browser legs of `ci.yml` skip their steps on it, so they report success and `verify`
+  passes without a browser run. `code` (the fast job's) stays as it was: only a change
+  to `kb/` alone skips it, since unit tests read the docs. A push to `main` runs
+  everything, and so does a rename from a code file to `.md` (no rename detection: the
+  old path counts).
+- **Why it is safe:** no browser test reads a Markdown file. `scripts/test-browser.test.ts`
+  walks, through their relative imports, every browser file (harnesses, served pages and
+  their scripts and style sheets included), the runner `scripts/test-browser.ts`, and
+  every product source a test may build (`packages/*/src`, `examples/*/src`,
+  `test/e2e/src`: the extension's build names its entry points as strings, which an
+  import walk alone would miss), every HTML page, and the folders the harnesses serve by
+  path (the test pages, the other extension, the vendored scripts). It checks that the
+  extension's entry points and a served test page are among what it reached, and fails
+  on an imported `.md` and on a string ending in `.md` outside a comment. Its limits are those of the launch check (DEC-218): imports by
+  package name are not followed, and a path built at run time is not seen.
+- **Saves:** a docs-only pull request's checks from about 1 min 40 s (the browser legs
+  after [tab-mcp#290](https://github.com/ractive/tab-mcp/pull/290)) to the fast job's
+  time. 5 of the last 100 merged pull requests were docs only.
+- `browser-full.yml` is unchanged: it runs nightly, on demand, and on pushes to `main`
+  that touch the browser-tested packages, Markdown inside them included (more runs,
+  never fewer).
+
 ## DEC-242: Chrome and Firefox files at once within one browser run
 
 2026-12-19, [iteration 56](/iterations/iteration-56-faster-tests.md), its fifth pull

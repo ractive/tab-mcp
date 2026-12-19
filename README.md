@@ -444,10 +444,11 @@ bun run verify     # Biome, type check, tests, MCP conformance suite; no browser
 bun run test:browser [filter]  # the browser tests (*.browser.test.ts), Chrome and Firefox
                                # files at once (--serial, and CI: one after the other);
                                # one run per machine, a second waits (--no-wait: fails);
-                               # --no-firefox / --no-chrome leave files out, --system-firefox
-                               # takes the installed Firefox; no notification on the desktop
-bun run test:browser --no-full  # what a pull request runs: all but the *-full.browser.test.ts
-                                # files (the rest of Firefox), which
+                               # --no-firefox / --no-chrome / --skip=part leave files out,
+                               # --system-firefox takes the installed Firefox; no notification
+                               # on the desktop
+bun run test:browser --no-full  # what a pull request runs (in three CI jobs): all but the
+                                # *-full.browser.test.ts files (the rest of Firefox), which
                                 # browser-full.yml runs nightly and on changes to main
 bun run test:browser --changed  # only the files the changes since origin/main reach
                                 # (the working tree included); prints which and why

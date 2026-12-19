@@ -193,6 +193,10 @@ On failure the log shows AMO's answer.
   and the workflows' `addon-id`). It was created by hand with 0.2.0 (the API adds versions,
   it does not create add-ons). Firefox's extension origin is `moz-extension://<a UUID per
   installation>`, so the hosted relay admits `moz-extension://*` (DEC-189).
+- **Data collection** (the manifest's `data_collection_permissions`): required
+  `websiteContent` and `websiteActivity` (the page's tools, calls and addresses go to the
+  AI app); optional `personallyIdentifyingInfo` and `authenticationInfo`, which the panel
+  asks for when the user starts a sign-in (none asked without one).
 - **Source archive:** AMO's reviewers need the source of minified code and the steps to
   build it. `tab-mcp-<version>-source.zip` is `git archive` of the built commit plus a
   file `SOURCE_DATE_EPOCH` with its commit time, which the zip's entries carry (the archive

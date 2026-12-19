@@ -1385,6 +1385,9 @@ export class Connection {
 			case "sign-in":
 				await this.#signIn.start(command.provider, panel.windowId);
 				return;
+			case "sign-in-declined":
+				this.#signIn.declined();
+				return;
 			case "sign-out":
 				this.#signIn.signOut();
 				return;
