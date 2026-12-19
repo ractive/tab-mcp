@@ -10,7 +10,7 @@
 import { FIREFOX, PRODUCT } from "./browser.ts";
 import type { ContentEvent } from "./messages.ts";
 import type { NoAccessReason } from "./tabs.ts";
-import type { SignInView } from "./worker/signin.ts";
+import { MAX_ISSUER, type SignInView } from "./worker/signin.ts";
 
 export type { SignInView } from "./worker/signin.ts";
 
@@ -105,6 +105,18 @@ export type PanelCommand =
 	/** OK under the sign-in's notice. */
 	| { type: "dismiss-sign-in-notice" }
 	/**
+	 * Settings > Auto-connect (iteration 55): allow auto-connect from an
+	 * organisation's issuer ("Allow" after "Add organisation", or an
+	 * operator's issuer's "Allow"), for all the group's browsers.
+	 */
+	| { type: "trust-add"; issuer: string }
+	/**
+	 * "Remove" there, or "Stop auto-connect" in the AI apps' list: the trust
+	 * and its AI apps end. `grantId`: the AI app's grant ("Stop
+	 * auto-connect"), revoked instead when the trust is not listed.
+	 */
+	| { type: "trust-remove"; issuer: string; grantId?: string }
+	/**
 	 * "Pin this tab" or "Pin this tab instead": pin tab `tabId`, the tab the
 	 * panel shows or the tab in front (DEC-230).
 	 */
@@ -159,6 +171,12 @@ export interface GrantView {
 	name: string;
 	/** The host of its client id: the verified part. */
 	host: string;
+	/**
+	 * Connected to the group through auto-connect (iteration 55): the
+	 * organisation's issuer the group trusts, and its name. Its id can
+	 * change (the AI app's own revocation), its trust does not.
+	 */
+	autoConnect?: { issuer: string; name: string };
 }
 
 /** A question waiting for the user (a tool that asks first). */
@@ -674,6 +692,25 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 			return isString(m["grantId"])
 				? { type: "revoke-group-grant", grantId: m["grantId"] }
 				: undefined;
+		case "trust-add":
+			return isString(m["issuer"]) &&
+				m["issuer"] !== "" &&
+				m["issuer"].length <= MAX_ISSUER
+				? { type: m["type"], issuer: m["issuer"] }
+				: undefined;
+		case "trust-remove": {
+			if (
+				!isString(m["issuer"]) ||
+				m["issuer"] === "" ||
+				m["issuer"].length > MAX_ISSUER
+			)
+				return undefined;
+			if (m["grantId"] === undefined)
+				return { type: "trust-remove", issuer: m["issuer"] };
+			return isString(m["grantId"])
+				? { type: "trust-remove", issuer: m["issuer"], grantId: m["grantId"] }
+				: undefined;
+		}
 		case "unpin":
 			return { type: "unpin" };
 		case "show-pinned":

@@ -303,7 +303,10 @@ On failure the log shows AMO's answer.
 > GitHub, under the same e-mail address: your AI app then connects once and works in all
 > of them, without a code. tab-mcp knows you by that verified e-mail address (a GitHub
 > account with several asks you which one); the relay keeps only a keyed hash of it.
-> Signing in is optional.
+> Signing in is optional. Signed in, you can also allow your organisation's Claude or
+> ChatGPT to reach your browsers without pairing (Settings > Auto-connect), with the
+> Issuer URL your organisation's admin gives you; you see each organisation allowed and
+> can remove it at any time.
 >
 > Chrome's own WebMCP is on only where a site takes part in Chrome's origin trial, or
 > after you turn on chrome://flags/#enable-webmcp-testing. Elsewhere, after "Give access
@@ -392,11 +395,13 @@ sends.
   relay last listed them (grant id, name, verified host), the tools allowed per site,
   where AI apps work (the tab in front, or a pinned tab and its id),
   with "Fill in the code for me" on its relay and the hosts chosen for "Always allow",
-  and, signed in, the provider, the e-mail address to show, and the relay's ids of the
-  group's browsers (PRIVACY.md has the full list). Signed in, the
+  and, signed in, the provider, the e-mail address to show, the relay's ids of the
+  group's browsers, and with auto-connect the Issuer URLs of the organisations the group
+  allows (PRIVACY.md has the full list). Signed in, the
   relay also gets the browser's name ("Chrome on macOS" or the user's), the id of a tab
-  the user pins for the group and that they unpin, and, while nothing is pinned, that a
-  window of the browser gained the focus (nothing of the page). Transmitted only to the
+  the user pins for the group and that they unpin, while nothing is pinned that a
+  window of the browser gained the focus (nothing of the page), and the Issuer URL of an
+  organisation the user allows or removes for auto-connect (iteration 55). Transmitted only to the
   relay the user chose (by default tab-mcp.ractive.ch, run by the developer) and the AI
   app the user connected, only while AI access is on; and, inside the browser, to a page
   that uses the tab-mcp client library, only while AI access is on: the extension's

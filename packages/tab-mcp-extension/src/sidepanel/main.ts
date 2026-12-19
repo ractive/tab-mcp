@@ -27,6 +27,7 @@ import {
 import { relayProblem } from "../relay.ts";
 import { ALL_SITES } from "../tabs.ts";
 import { accountPanel } from "./account.ts";
+import { autoConnectPanel } from "./auto-connect.ts";
 import { CallsView, summaryText } from "./calls.ts";
 import {
 	allowAllLabel,
@@ -226,6 +227,10 @@ function syncPairing(on: boolean): void {
 /**
  * An AI app's Disconnect; `group`: one connected to all the browsers signed
  * in with this e-mail address (DEC-233, DEC-239), which it disconnects from all of them.
+ * One connected through auto-connect (iteration 55) has "Stop auto-connect"
+ * instead: it would connect again at once, so its organisation's trust
+ * goes, and with it every AI app connected through it. Keyed by the trust
+ * and the app, not the grant's id, which the AI app's own revocation changes.
  */
 function disconnectButton(
 	grant: PanelState["grants"][number],
@@ -235,17 +240,36 @@ function disconnectButton(
 	button.type = "button";
 	// An outlined button: plain grey text read as a state ("disconnected").
 	button.className = "small";
-	const key = group ? `group:${grant.grantId}` : grant.grantId;
-	const armed = disconnectArmed.has(key);
-	button.textContent = armed
-		? group
-			? "Disconnect from all? Click again"
-			: "Disconnect? Click again"
-		: "Disconnect";
+	const auto = group ? grant.autoConnect : undefined;
+	const key =
+		auto !== undefined
+			? `auto:${auto.issuer} ${grant.host}`
+			: group
+				? `group:${grant.grantId}`
+				: grant.grantId;
+	// Its removal on its way: says so, and takes no second one.
+	const stopping =
+		auto !== undefined &&
+		(state?.signIn?.stopping?.includes(auto.issuer) ?? false);
+	if (stopping) disconnectArmed.delete(key);
+	const armed = !stopping && disconnectArmed.has(key);
+	button.textContent = stopping
+		? "Stopping…"
+		: armed
+			? auto !== undefined
+				? "Stop auto-connect? Click again"
+				: group
+					? "Disconnect from all? Click again"
+					: "Disconnect? Click again"
+			: auto !== undefined
+				? "Stop auto-connect"
+				: "Disconnect";
 	// Armed, it is another button to the eye too (DEC-160).
 	button.toggleAttribute("data-armed", armed);
 	button.dataset["grant"] = key;
+	if (stopping) button.setAttribute("aria-disabled", "true");
 	button.addEventListener("click", () => {
+		if (stopping) return;
 		const armed = disconnectArmed.get(key);
 		if (armed === undefined) {
 			// Asks first: the app has to be added and paired again after.
@@ -262,9 +286,15 @@ function disconnectButton(
 			clearTimeout(armed.timer);
 			disconnectArmed.delete(key);
 			send(
-				group
-					? { type: "revoke-group-grant", grantId: grant.grantId }
-					: { type: "revoke", grantId: grant.grantId },
+				auto !== undefined
+					? {
+							type: "trust-remove",
+							issuer: auto.issuer,
+							grantId: grant.grantId,
+						}
+					: group
+						? { type: "revoke-group-grant", grantId: grant.grantId }
+						: { type: "revoke", grantId: grant.grantId },
 			);
 		}
 		if (state) showConnection(state);
@@ -346,6 +376,9 @@ function showConnection(s: PanelState): void {
 			app.append(dot, name);
 			const where = [
 				grant.name ? grant.host : "",
+				group && grant.autoConnect !== undefined
+					? `auto-connect from ${grant.autoConnect.name}`
+					: "",
 				group ? "all your browsers" : "",
 			]
 				.filter((t) => t !== "")
@@ -634,6 +667,7 @@ function arm(): void {
 	setAvailable($("pin"), pinPossible && now >= Math.max(movedUntil, pinUntil));
 	setAvailable($("pin-instead"), now >= Math.max(movedUntil, insteadUntil));
 	account.arm(now, movedUntil);
+	autoConnect.arm(now, movedUntil);
 	// The quiet after the dialog, or the tools' after a switch, for the
 	// end-to-end tests: no look.
 	document.body.toggleAttribute(
@@ -654,6 +688,7 @@ setInterval(() => {
 				pinUntil,
 				insteadUntil,
 				account.until(),
+				autoConnect.until(),
 			) +
 				200
 	)
@@ -1118,6 +1153,34 @@ const account = accountPanel(
 	},
 );
 
+/** Settings > Auto-connect (iteration 55). */
+const autoConnect = autoConnectPanel(
+	{
+		box: $("auto-connect"),
+		what: $("auto-connect-what"),
+		who: $("auto-connect-who"),
+		again: $("auto-connect-again"),
+		signIn: $<HTMLButtonElement>("auto-connect-sign-in"),
+		signingIn: $("auto-connect-signing-in"),
+		trusts: $("trusts"),
+		trustsNote: $("trusts-note"),
+		operator: $("operator-issuers"),
+		form: $<HTMLFormElement>("trust-form"),
+		field: $<HTMLInputElement>("trust-issuer"),
+		hint: $("trust-hint"),
+		confirm: $("trust-confirm"),
+		confirmText: $("trust-confirm-text"),
+		confirmUrl: $("trust-confirm-url"),
+		confirmNote: $("trust-confirm-note"),
+		allow: $<HTMLButtonElement>("trust-allow"),
+		cancel: $("trust-cancel"),
+		pending: $("trust-pending"),
+		problem: $("trust-problem"),
+	},
+	(command) => send(command),
+	{ quiet, waitMs: ALLOW_DELAY_MS, resized: () => checkPositions() },
+);
+
 /** The "Fill in the code for me" switch under "Connect your AI app" (DEC-203, DEC-210). */
 const fill = fillPanel(
 	{
@@ -1195,6 +1258,7 @@ function show(s: PanelState): void {
 		showFillNotice(s);
 		fill.show(s);
 		account.show(s);
+		autoConnect.show(s);
 		showQuestions(s.questions, s.expired);
 		showTab(s);
 		showTarget(s);
