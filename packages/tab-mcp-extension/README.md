@@ -649,8 +649,10 @@ origins"). The extension's ids:
 Where each browser reads it (deliver the registry value, the configuration profile or the
 `policies.json` with Intune or your device management; the extension reads what the
 browser shows in `chrome://policy`, `edge://policy` or `about:policies`). These forms
-follow the browsers' documentation (cited in iteration 54 in the knowledge base); they
-have not yet been tested with a real policy, so check the first rollout on one machine:
+follow the browsers' documentation (cited in iteration 54 in the knowledge base). The
+extension's tests give Chrome and Firefox a real policy, but through Chrome's policy test
+page and a test Firefox's `policies.json`, not through these places, so check the first
+rollout on one machine:
 
 - **Chrome on Windows**: the string value `relay` (`REG_SZ`) under
   `HKLM\Software\Policies\Google\Chrome\3rdparty\extensions\jjhddplkjikmbpcobcnfebnglgjomfgh\policy`

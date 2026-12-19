@@ -65,10 +65,30 @@ else (no sign-in switch). Decision: DEC-238.
   everything, taken away, unchanged and unreadable), `sidepanel.test.ts` (the three
   panel states), `build.test.ts` (schema in manifests and builds), the storage guard in
   `unit.test.ts`.
-- [x] No browser test: Chrome for Testing reads policy only from the platform's policy
-  locations (registry, configuration profiles, `/etc/opt/chrome/policies` on Linux), and
-  Firefox's `policies.json` lives in a `distribution` folder next to its binary; both
-  would change the pinned test browsers' installations.
+- [x] Browser tests with a real policy (2026-12-18, the owner asked), without a change
+  to the pinned test browsers' installations or the machine's policy places
+  (`test/managed-policy.ts`):
+  - Chrome for Testing: its policy test page, `chrome://policy/test`, which takes an
+    extension's policy (a namespace per extension id) and applies it at once through
+    Chrome's policy service (schema, `storage.managed`, `storage.onChanged` "managed").
+    `defaults write` to Chrome for Testing's own domains (`com.google.chrome.for.testing`,
+    `….extensions.<id>`) does nothing on macOS: `chrome://policy` showed neither a
+    Chrome policy (`ShowHomeButton`) nor the extension's. `extension-managed` (a valid
+    policy, every pull request); `extension-managed-full` (none, valid, not valid, taken
+    away, in one running Chrome).
+  - The owner's budget: a few seconds on pull requests, the rest in the full run.
+    Measured locally (macOS, three runs each, build and launch included):
+    `extension-managed` 1.7 to 1.8 s, `firefox-managed-smoke` 2.4 to 2.6 s,
+    `extension-managed-full` 5.0 s, `firefox-managed-full` 10.6 to 16.1 s.
+  - Firefox: a `policies.json` named by the pref `browser.policies.alternatePath`, which
+    Firefox 160 takes only in automation (`Cu.isInAutomation`: the pref
+    `security.turn_off_all_security_so_that_viruses_can_take_over_this_computer` and
+    `MOZ_DISABLE_NONLOCAL_CONNECTIONS=1`; neither alone did); the temporary add-on gets
+    the `3rdparty` policy. `firefox-managed-smoke` (valid, every pull request);
+    `firefox-managed-full` (none, valid, not valid, none again: four starts of one
+    profile, the add-on's storage kept over its removal at each end,
+    `extensions.webextensions.keepStorageOnUninstall`).
+  - Not tested: the platform's delivery (registry, configuration profiles, Intune).
 - [x] Docs: the extension README's "For administrators: the relay address by policy",
   `docs/self-hosting.md` (the extension's origins and the policy), `CHANGELOG.md`,
   `PRIVACY.md`.
