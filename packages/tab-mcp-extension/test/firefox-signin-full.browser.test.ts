@@ -25,7 +25,7 @@ import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
 import { LIST_TABS_HINT } from "../../tab-mcp/src/signin/route.ts";
 import { testGroupKey } from "../../tab-mcp/test/signin-fixture.ts";
-import { CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
+import { TEST_CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
 import { TAB_CLOSED } from "../src/worker/signin.ts";
 import { findFirefox, Tab } from "./firefox.ts";
 import { useFirefox } from "./firefox-e2e.ts";
@@ -114,7 +114,9 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 				signedIn: null,
 				buttons: ["google", "github"],
 			});
-			await Bun.sleep(1_000);
+			// Still open a while later (a sign-in that ends closes its tab as the
+			// worker takes the answer, which the panel shows by now).
+			await Bun.sleep(300);
 			expect((await otherTabs(side)).map((t) => t.url)).toEqual([
 				`${ORIGIN}/signin.html`,
 			]);
@@ -262,7 +264,7 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 				`#trusts button[data-trust="${issuers.acme}"]`,
 			);
 			await other.panel.eval(`document.querySelector(${remove}).click()`);
-			await Bun.sleep(CONFIRM_DELAY_MS + 100);
+			await Bun.sleep(TEST_CONFIRM_DELAY_MS + 50);
 			await other.panel.eval(`document.querySelector(${remove}).click()`);
 			await untilAuto(other, (v) => v.trusts.length === 0);
 			await untilAuto(side, (v) => v.trusts.length === 0);
@@ -340,7 +342,7 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 					"Removing a browser signs it out: AI apps connected to all your browsers can no longer reach it. If it signs in again, you are told here.",
 				]);
 				// The second click confirms only after the panel's delay.
-				await Bun.sleep(CONFIRM_DELAY_MS + 100);
+				await Bun.sleep(TEST_CONFIRM_DELAY_MS + 50);
 				await side.panel.eval(`document.querySelector(${remove}).click()`);
 			});
 			await step("the second is signed out and says why", async () => {

@@ -8,9 +8,7 @@
  */
 
 import type { PanelState } from "../protocol.ts";
-
-/** `true` only in the test build (`scripts/build.ts --test`, a `define`). */
-declare const TAB_MCP_TEST: boolean | undefined;
+import { TEST_BUILD } from "../test-build.ts";
 
 /** How long the glow stays after the last call ended. */
 export const GLOW_AFTER_MS = 5000;
@@ -19,10 +17,7 @@ export const GLOW_AFTER_MS = 5000;
 export const TEST_GLOW_AFTER_MS = 1500;
 
 /** The hold of this build. */
-export const glowAfterMs =
-	typeof TAB_MCP_TEST !== "undefined" && TAB_MCP_TEST
-		? TEST_GLOW_AFTER_MS
-		: GLOW_AFTER_MS;
+export const glowAfterMs = TEST_BUILD ? TEST_GLOW_AFTER_MS : GLOW_AFTER_MS;
 
 /** What the glow follows: the connection's status, and whether a call runs. */
 export type GlowInput = Pick<PanelState, "status" | "calling">;

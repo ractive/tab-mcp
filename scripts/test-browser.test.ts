@@ -36,9 +36,11 @@ import {
 	HIDDEN,
 	importGraph,
 	needs,
+	onCi,
 	PROOFS,
 	passedPerFile,
 	repoFiles,
+	runGroups,
 	SKIP,
 	select,
 } from "./test-browser.ts";
@@ -890,4 +892,36 @@ test("--changed reads the changes since the merge base with origin/main, the wor
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("test:browser runs the Chrome and the Firefox files in two processes at once; --serial or one kind alone in one", async () => {
+	const all = await browserTestFiles(ROOT);
+	const fileNeeds = new Map<string, ReturnType<typeof needs>>();
+	for (const file of all)
+		fileNeeds.set(file, needs(await Bun.file(join(ROOT, file)).text()));
+	const needsOf = (f: string) => fileNeeds.get(f) ?? [];
+	const [chrome, firefox, ...more] = runGroups(all, needsOf, false);
+	expect(more).toEqual([]);
+	expect(chrome?.label).toBe("Chrome");
+	expect(firefox?.label).toBe("Firefox");
+	// Every file in one of them, at most one browser of each kind at a time.
+	expect([...(chrome?.files ?? []), ...(firefox?.files ?? [])].sort()).toEqual(
+		all,
+	);
+	for (const f of firefox?.files ?? []) expect(needsOf(f)).toEqual(["firefox"]);
+	for (const f of chrome?.files ?? [])
+		expect(needsOf(f)).not.toContain("firefox");
+	expect(runGroups(all, needsOf, true)).toEqual([
+		{ label: "browser tests", files: all },
+	]);
+	const chromeOnly = all.filter((f) => !needsOf(f).includes("firefox"));
+	expect(runGroups(chromeOnly, needsOf, false)).toEqual([
+		{ label: "browser tests", files: chromeOnly },
+	]);
+});
+
+test("on CI test:browser runs one process: the parallel run is for the owner's machine (DEC-242)", () => {
+	expect(onCi({ CI: "true" })).toBe(true);
+	expect(onCi({})).toBe(false);
+	expect(onCi({ CI: "" })).toBe(false);
 });

@@ -40,7 +40,7 @@ import {
 } from "../src/sidepanel/calls.ts";
 
 const SITE = "https://shop.example";
-/** The panel's waits (main.ts `ALLOW_DELAY_MS`), and a bit. */
+/** The panel's waits (card.ts `ALLOW_DELAY_MS`, the shipped value). */
 const WAIT_MS = 750;
 
 const GLOBALS = [

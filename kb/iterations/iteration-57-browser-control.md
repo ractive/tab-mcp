@@ -1,7 +1,7 @@
 ---
 type: iteration
 title: "Iteration 57: browser control"
-status: proposed
+status: planned
 description: >-
   A second, clearly marked mode of the tab-mcp browser extension beside the WebMCP
   bridge: on sites the user switches it on for, a connected AI app reads the page as a
@@ -11,7 +11,7 @@ description: >-
   blocked, no JavaScript from the AI app, no `debugger`, no new permission. Backwards
   compatible: the tools appear only once a site is switched on; the relay as deployed
   (0.15.0) passes them on unchanged, and for a group with a `tab` of another browser the
-  extension refuses cleanly until a relay that routes `browser_*` is out. Plan only.
+  extension refuses cleanly until a relay that routes `browser_*` is out. Decisions taken 2026-12-19.
 timestamp: 2026-12-19T18:00:00+01:00
 tags: [iteration, extension, relay, security, privacy, store]
 ---
@@ -29,10 +29,14 @@ Today the extension offers a page's WebMCP tools (`page_<name>`, `webmcp_tools`,
 ([iteration 52](iteration-52-pictures-through-extension.md)). A page without WebMCP
 tools gives the AI app nothing to work with but its address and title.
 
-## Owner decisions needed
+## Decisions (2026-12-19)
 
-Three. Everything else in this plan is decided below with its reason; say so where you
-disagree.
+The three questions below were put to the owner, who asked the team lead to bring the
+iteration to an end on their own; the team lead took the three recommendations as
+decided on 2026-12-19. The owner can still overrule any of them. Decided: **no list**
+of financial or health sites (1), **the Chrome privacy form declared conservatively**
+as with DEC-233 (2), **pictures with `activeTab` only**, no `<all_urls>` (3).
+Everything else in this plan is decided below with its reason.
 
 1. **Financial and health sites: blocked by a bundled list, or not?** Claude in Chrome
    blocks adult and pirated-content sites and asks before financial ones
@@ -42,7 +46,7 @@ disagree.
    list of banks would be incomplete from day one (every cantonal bank, every
    neobank, every broker), so it gives exactly the false calm this plan avoids, and it
    would have to be kept up to date in a store release each time.
-   **Recommendation: no list.** Instead, everywhere: no typing into password or payment
+   **Decided: no list.** Instead, everywhere: no typing into password or payment
    card fields, a question before every action that looks like paying, transferring,
    buying or deleting, and a warning line in the panel when the user switches on a site
    whose address or page looks like a bank or a checkout (the same words as the risk
@@ -52,7 +56,7 @@ disagree.
    page shows, and send it off the device through the relay to the AI app: a webmail
    page is personal communications, a bank page financial information, a picture shows
    card digits as typed (also in a payment provider's frame). Chrome's categories
-   describe what is transmitted, not what the extension is for. **Recommendation:
+   describe what is transmitted, not what the extension is for. **Decided:
    declare conservatively, as the owner did for the sign-in (DEC-233): besides "Website
    content", tick "Personal communications", "Financial and payment information" and
    "Health information"**, each explained as "only on sites the user switched browser
@@ -72,7 +76,7 @@ disagree.
    too, the browser's "all your data on all websites" prompt), and it satisfies
    `permissions.contains(ALL_SITES)`, so the existing WebMCP side switches to its
    all-sites mode (`background.ts` registers the content script on every page).
-   **Recommendation: (a).** The snapshot carries the content; a picture is for what the
+   **Decided: (a).** The snapshot carries the content; a picture is for what the
    outline cannot say (layout, images, canvas), and a click on the icon is the same
    gesture the extension asks for today. Both browsers then use `captureVisibleTab`
    (only the tab in front of its window).
@@ -339,7 +343,7 @@ Output: one `image` block (JPEG), and a text block with the address, the size an
 Scaled so the long side is at most 1568 pixels, then JPEG quality lowered step by step
 until the base64 is under 640 KiB; if it never fits, an error result says so.
 
-Per browser (with decision 3 as recommended):
+Per browser (decision 3):
 
 | | Chrome, Edge | Firefox |
 | --- | --- | --- |
@@ -742,7 +746,7 @@ Kept short; each text changes in the PR that brings the behaviour.
   `scripting` adds "and, on sites where the user turned on browser control, the script
   that reads the page's elements and clicks and types in it"; the optional host access
   adds "or one site, when the user turns on browser control for it"; `activeTab`
-  adds "and a picture of the tab in front". No new permission (with decision 3 as recommended).
+  adds "and a picture of the tab in front". No new permission (decision 3).
 - **Remote code**: still none. "No tool runs code an AI app sends" stays true: the
   actions are fixed functions in the package; there is no tool that runs JavaScript.
 - **PRIVACY.md**, one new section, about this long:
@@ -765,7 +769,7 @@ Kept short; each text changes in the PR that brings the behaviour.
 - **The ractive.ch privacy page** (`ractive/ractive.ch`): the same section; its own PR
   there, deployed as the site is.
 - **Chrome privacy form**: "Website content" gets the snapshot and picture, and, as
-  decision 2 recommends, "Personal communications", "Financial and payment
+  decision 2 decided, "Personal communications", "Financial and payment
   information" and "Health information" are ticked with the same limit; "Not
   collected" keeps location and user activity (clicks, keystrokes): the extension does
   not record the user's input, it performs the AI app's.
@@ -957,7 +961,7 @@ listing text in the release's steps (`kb/operations/chrome-web-store.md`).
 - No action on a site that is off, blocked, or another document than the reference's;
   no typing into password or card fields; no second action in a tab while its question
   is open; every fixture in the risk table asks or does not as listed.
-- No new permission in either manifest (with decision 3 as recommended); no `eval`, no
+- No new permission in either manifest (decision 3); no `eval`, no
   `new Function`, no tool that takes code; `web-ext lint` and the store package checks
   pass.
 

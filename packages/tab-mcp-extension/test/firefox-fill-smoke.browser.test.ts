@@ -18,6 +18,7 @@ import {
 	test,
 } from "bun:test";
 import { browserTests } from "../../../test/browser-gate.ts";
+import { PAIRING_SCRIPT_ID } from "../src/fill.ts";
 import { type Firefox, findFirefox, type Tab } from "./firefox.ts";
 import {
 	type FillStack,
@@ -58,14 +59,19 @@ describe.skipIf(!firefoxOk)(
 			await panel.waitFor(
 				`${fillSwitch}.checked && ${fillSwitch}.getAttribute("aria-checked") === "true"`,
 			);
-			// It stays on: the permission was given and the worker took it.
-			await Bun.sleep(500);
+			// It stays on: the permission was given and the worker took it
+			// (its script is registered).
+			await panel.waitFor(
+				`browser.scripting.getRegisteredContentScripts({ ids: [${JSON.stringify(PAIRING_SCRIPT_ID)}] }).then((s) => s.length === 1)`,
+			);
 			expect(await panel.eval(`${fillSwitch}.checked`)).toBe(true);
 		});
 
 		test("a look-alike on another origin gets no question; the relay's page, Allow fills in the code and pairs", async () => {
 			const fake = await firefox.newTab(oauth.lookAlike, "window");
-			await Bun.sleep(1_500);
+			// The script ran by the page's load (`document_idle`); a question
+			// would follow it in a few messages.
+			await Bun.sleep(500);
 			expect(await panel.eval(questionCount(0))).toBe(true);
 			await fake.close();
 

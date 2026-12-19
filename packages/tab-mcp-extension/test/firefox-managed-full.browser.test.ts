@@ -140,7 +140,8 @@ describe.skipIf(!firefoxOk)(
 			expect(await connect()).toStartWith(org.url);
 			// The address is not the user's to change while the policy sets it.
 			await panel().eval(SEND({ type: "set-relay", relay: user.url }));
-			await Bun.sleep(1000);
+			// Run by now (`SEND`); a moment for what it would have started.
+			await Bun.sleep(200);
 			expect(await view()).toMatchObject({ relay: org.url, readOnly: true });
 			expect(await panel().eval(STORED("relay"))).toBe(user.url);
 		});
@@ -163,7 +164,8 @@ describe.skipIf(!firefoxOk)(
 				blocked: ["ai-switch", "connect", "disconnect-all"],
 			});
 			await panel().eval(SEND({ type: "connect" }));
-			await Bun.sleep(1500);
+			// Run by now (`SEND`); a moment for what it would have started.
+			await Bun.sleep(200);
 			expect(await view()).toMatchObject({
 				on: false,
 				address: "",

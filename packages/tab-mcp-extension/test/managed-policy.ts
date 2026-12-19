@@ -87,14 +87,34 @@ export const STORED = (key: string) => `new Promise((resolve, reject) => {
 /**
  * `command` sent to the worker from an extension page on a port of its own,
  * as a panel sends it: past the panel's own refusal of a click on a control
- * that takes none, so the test sees the worker's.
+ * that takes none, so the test sees the worker's. Resolves once the worker
+ * has run it: the worker runs a panel's commands one after the other, so
+ * the answer to a "calls" sent after it comes only then (iteration 56: no
+ * fixed wait for a refusal).
  */
-export const SEND = (command: PanelCommand) => `(() => {
+export const SEND = (
+	command: PanelCommand,
+) => `new Promise((resolve, reject) => {
 	const port = chrome.runtime.connect({ name: ${JSON.stringify(PANEL_PORT)} });
+	// The worker went (a restart) or never answered: fail here, saying so,
+	// not at the test's timeout.
+	const timer = setTimeout(() => {
+		port.disconnect();
+		reject(new Error(${JSON.stringify(`the worker did not run ${command.type} in 5 s`)}));
+	}, 5000);
+	port.onDisconnect.addListener(() => {
+		clearTimeout(timer);
+		reject(new Error("the worker's port closed before it ran the command"));
+	});
+	port.onMessage.addListener((message) => {
+		if (message?.type !== "calls") return;
+		clearTimeout(timer);
+		port.disconnect();
+		resolve(true);
+	});
 	port.postMessage(${JSON.stringify(command)});
-	setTimeout(() => port.disconnect(), 2000);
-	return true;
-})()`;
+	port.postMessage({ type: "calls", open: true });
+})`;
 
 /**
  * Set the extension `id`'s policy in Chrome to `values` (none: `{}`), as

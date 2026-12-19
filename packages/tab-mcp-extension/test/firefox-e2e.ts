@@ -156,31 +156,115 @@ export async function mcpClient(
 	return client;
 }
 
+type Prefs = Record<string, string | number | boolean>;
+
+/** Launch the test Firefox, with the add-on's UUID set (`UUID`). */
+const launch = (prefs: Prefs) =>
+	Firefox.launch(binary as string, {
+		prefs: {
+			"extensions.webextensions.uuids": JSON.stringify({
+				[FIREFOX_ID]: UUID,
+			}),
+			...prefs,
+		},
+	});
+
+/**
+ * One Firefox for a whole file (iteration 56): a launch costs 2 to 3 s, four
+ * of them were most of firefox-smoke's hooks. Each `start(page, {}, shared)`
+ * installs the test build anew in it, and its `stop` uninstalls the add-on
+ * (Firefox clears the add-on's storage then) and closes every tab the block
+ * opened, as Chrome's tests reinstall the extension per test
+ * (`Browser.reinstall`). The UUID outlives an uninstall
+ * (`keepUuidOnUninstall`), so the panel's address stays `PANEL`. The file
+ * closes it in its last `afterAll`.
+ */
+export class SharedFirefox {
+	#firefox: Promise<Firefox> | undefined;
+
+	/** The Firefox, launched at the first call. */
+	get(): Promise<Firefox> {
+		this.#firefox ??= launch({
+			"extensions.webextensions.keepUuidOnUninstall": true,
+		}).catch((error: unknown) => {
+			// The next block tries again.
+			this.#firefox = undefined;
+			throw error;
+		});
+		return this.#firefox;
+	}
+
+	async close(): Promise<void> {
+		const firefox = await this.#firefox?.catch(() => undefined);
+		this.#firefox = undefined;
+		await firefox?.close();
+	}
+}
+
+/**
+ * What a block left in a shared Firefox taken away: the add-on uninstalled
+ * and the tabs that were not there before it (`before`) closed, so that the
+ * next block's `findPanel`, `clickIcon` and `tabs.query` see only its own.
+ */
+async function leave(firefox: Firefox, before: Set<string>): Promise<void> {
+	await firefox
+		.send("webExtension.uninstall", { extension: FIREFOX_ID })
+		.catch(() => {
+			// Not installed: a start that failed before, or a test uninstalled it.
+		});
+	const end = Date.now() + 5_000;
+	for (;;) {
+		const left = (await firefox.tabs()).filter((t) => !before.has(t.context));
+		if (left.length === 0) return;
+		if (Date.now() > end)
+			throw new Error(
+				`tabs stayed open after the block: ${left.map((t) => t.url).join(", ")}`,
+			);
+		for (const { context } of left)
+			await firefox.send("browsingContext.close", { context }).catch(() => {
+				// Closed meanwhile (the add-on's panel, as it was uninstalled).
+			});
+		await Bun.sleep(50);
+	}
+}
+
+/**
+ * The test build installed in a Firefox, its panel connected to a relay of
+ * this process, the page `page` open and an AI app connected. Its own
+ * Firefox with `prefs`, or `shared`'s.
+ */
 export async function start(
 	page: string,
-	prefs: Record<string, string | number | boolean> = {},
+	prefs: Prefs = {},
+	shared?: SharedFirefox,
 ): Promise<Stack> {
 	const dir = browserTempDir("firefox-build-");
 	const relay = startTestRelay();
 	const server = serve();
 	let firefox: Firefox | undefined;
+	let before: Set<string> | undefined;
 	const stop = async () => {
-		await firefox?.close();
-		await relay.stop();
-		server.stop(true);
-		rmSync(dir, { recursive: true, force: true });
+		try {
+			if (shared === undefined) await firefox?.close();
+			else if (firefox !== undefined && before !== undefined)
+				await leave(firefox, before);
+		} finally {
+			// Also when tabs stayed open in a shared Firefox (`leave` throws).
+			await relay.stop();
+			server.stop(true);
+			rmSync(dir, { recursive: true, force: true });
+		}
 	};
 	try {
 		const outdir = join(dir, "dist");
 		await build({ outdir, firefox: true, test: true, minify: false });
-		firefox = await Firefox.launch(binary as string, {
-			prefs: {
-				"extensions.webextensions.uuids": JSON.stringify({
-					[FIREFOX_ID]: UUID,
-				}),
-				...prefs,
-			},
-		});
+		if (shared === undefined) firefox = await launch(prefs);
+		else {
+			if (Object.keys(prefs).length > 0)
+				throw new Error("a shared Firefox takes no prefs of a block");
+			firefox = await shared.get();
+		}
+		before = new Set((await firefox.tabs()).map((t) => t.context));
 		expect(await firefox.installExtension(outdir)).toBe(FIREFOX_ID);
 		const panel = await findPanel(firefox);
 		const site = `http://localhost:${server.port}`;

@@ -143,6 +143,15 @@ function handshake(
 	return { h, host };
 }
 
+/** Resolves once `ok()` holds; fails with `what` after 2 s (a loaded machine). */
+async function until(ok: () => boolean, what: string): Promise<void> {
+	const end = Date.now() + 2_000;
+	while (!ok()) {
+		if (Date.now() > end) throw new Error(`${what}: not after 2 s`);
+		await Bun.sleep(1);
+	}
+}
+
 /**
  * A page that marked itself and was greeted with the state: the content
  * script reads what it says from now on. `told` is emptied.
@@ -996,7 +1005,10 @@ describe("both sides together: the client library in the page", () => {
 	test("the extension's state reaches TabMcp.extension; a vouched call is not asked again", async () => {
 		const { h } = handshake();
 		const { mcp, native, asked, calls } = await libraryPage();
-		await Bun.sleep(30);
+		await until(
+			() => h.library?.version !== undefined && mcp.extension !== undefined,
+			"the library's hello and the extension's state",
+		);
 		expect(h.library).toEqual({ version: expect.any(String), apps: [] });
 		expect(mcp.extension).toEqual({
 			name: "tab-mcp browser extension",
