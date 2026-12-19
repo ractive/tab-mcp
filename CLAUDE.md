@@ -51,10 +51,10 @@ example:react`), `test/e2e` (end-to-end test with its test page).
   change to `kb/` alone needs nothing.
 - `bun run test:browser [filter…]` (the `*.browser.test.ts` files, Chrome and
   Firefox; a filter matches the file's name) before a commit that changes code
-  a browser test runs, with the filters for the part touched: the extension
-  (`extension fill firefox`), the client library's browser code (`page webmcp
-  serve`), the relay's pages, server and protocol (`code-field calculator page
-  react-todo`), the test pages and harnesses (the files that use them). It
+  a browser test runs: while iterating `--changed --no-full` (the files whose
+  imports reach the changes since origin/main; it prints which and why), and
+  `--changed` once
+  before opening the pull request. It
   starts only the pinned test browsers, never the owner's own Chrome or
   Firefox: Chrome for Testing and a test Firefox in `~/.cache/puppeteer`,
   installed once with the two `bunx @puppeteer/browsers` lines in the README's
@@ -67,7 +67,9 @@ example:react`), `test/e2e` (end-to-end test with its test page).
   Every Firefox browser file is `*-smoke` (on every pull request) or `*-full`
   (a test checks); `test:browser firefox` runs both. One browser run per machine: a second
   run (also `TAB_MCP_BROWSER=1 bun test <file>`) says whose run holds the lock
-  and waits for it; `--no-wait` fails instead. Each run first stops the test
+  and waits for it; `--no-wait` fails instead. Within a run its Chrome and its
+  Firefox files run at once, each one's output printed when it ends
+  (`--serial`, and CI: one after the other). Each run first stops the test
   browsers of killed runs and removes their folders (`bun run test:browser
   --sweep --dry-run` shows what). CI runs both on every pull request (the
   browser job with `--no-full`); its required check `verify` needs both.

@@ -29,10 +29,18 @@ import { dirname, extname, join, resolve } from "node:path";
 import { TIMED_OUT } from "./browser-full-issue.ts";
 import {
 	browserTestFiles,
+	changedPaths,
+	chooseChanged,
 	FLAGS,
 	fullOnly,
+	HIDDEN,
+	importGraph,
 	needs,
+	onCi,
+	PROOFS,
 	passedPerFile,
+	repoFiles,
+	runGroups,
 	SKIP,
 	select,
 } from "./test-browser.ts";
@@ -698,4 +706,222 @@ test("test:browser fails before any run when a browser is missing", () => {
 		"Firefox 140 or newer is needed, none was found",
 	);
 	expect(run.stdout.toString()).not.toContain("browser tests:");
+});
+
+const ALL_FILES = await browserTestFiles(ROOT);
+const GRAPH = await importGraph(ROOT, ALL_FILES, repoFiles(ROOT));
+
+test("--changed's hand rules name real paths; each browser file reaches itself and the gate", () => {
+	const files = repoFiles(ROOT);
+	const some = (glob: string) => files.some((f) => new Bun.Glob(glob).match(f));
+	for (const { from, also } of HIDDEN)
+		for (const glob of [from, ...also])
+			expect({ glob, real: some(glob) }).toEqual({ glob, real: true });
+	for (const [proof, own] of Object.entries(PROOFS)) {
+		expect(ALL_FILES).toContain(proof);
+		for (const glob of own)
+			expect({ glob, real: some(glob) }).toEqual({ glob, real: true });
+	}
+	for (const file of ALL_FILES) {
+		expect(GRAPH.get(file)?.has(file)).toBe(true);
+		expect({
+			file,
+			gate: GRAPH.get(file)?.has("test/browser-gate.ts"),
+		}).toEqual({ file, gate: true });
+	}
+});
+
+test("--changed picks the browser files whose imports reach a change, and says why", () => {
+	const pick = (...paths: string[]) => [
+		...chooseChanged(paths, GRAPH).chosen.keys(),
+	];
+	const X = "packages/tab-mcp-extension/test";
+	const EXTENSION = ALL_FILES.filter(
+		(f) =>
+			f.startsWith(`${X}/`) &&
+			!f.endsWith("/harness.browser.test.ts") &&
+			!f.endsWith("/notifications.browser.test.ts"),
+	);
+	const proofs = Object.keys(PROOFS);
+	// Knowledge, docs, unit tests, workflows: nothing.
+	const none = chooseChanged(
+		[
+			"kb/iterations/x.md",
+			"README.md",
+			"docs/protocol.md",
+			"packages/tab-mcp/test/relay.test.ts",
+			".github/workflows/ci.yml",
+		],
+		GRAPH,
+	);
+	expect(none.chosen.size).toBe(0);
+	expect([...none.reasons.keys()]).toEqual(["no browser test runs it"]);
+	// Code no browser file imports: nothing, and it says so.
+	expect(
+		chooseChanged(["packages/tab-mcp/src/main.ts"], GRAPH).reasons,
+	).toEqual(
+		new Map([["no browser file imports it", ["packages/tab-mcp/src/main.ts"]]]),
+	);
+	// Neither code nor named: every file but the proofs.
+	const unknown = chooseChanged(["somewhere/new.css"], GRAPH);
+	expect([...unknown.chosen.keys()].sort()).toEqual(
+		ALL_FILES.filter((f) => !proofs.includes(f)),
+	);
+	// Through imports (the review of PR 291): the calculator's Chrome comes
+	// from cdp.ts by way of stack.ts; the relay's test helpers start the
+	// extension files' relay; the managed files load both harnesses.
+	expect(pick("packages/tab-mcp-client/test/cdp.ts")).toContain(
+		"test/e2e/test/calculator.browser.test.ts",
+	);
+	const testing = pick("packages/tab-mcp/src/testing.ts");
+	expect(testing).toContain(`${X}/extension.browser.test.ts`);
+	expect(testing).toContain(`${X}/firefox-smoke.browser.test.ts`);
+	expect(pick(`${X}/firefox-e2e.ts`)).toContain(
+		`${X}/extension-managed.browser.test.ts`,
+	);
+	// The extension's build bundles its source, which imports the client.
+	expect(
+		pick("packages/tab-mcp-extension/src/worker/bridge.ts").sort(),
+	).toEqual(EXTENSION);
+	expect(pick("packages/tab-mcp-client/src/connection.ts")).toEqual(
+		expect.arrayContaining([
+			`${X}/extension.browser.test.ts`,
+			"packages/tab-mcp-client/test/page.browser.test.ts",
+			"examples/react-todo/test/react-todo.browser.test.ts",
+		]),
+	);
+	// Test pages by URL, an HTML import's folder, the generated code field.
+	expect(pick(`${X}/pages/plain.html`).sort()).toEqual(EXTENSION);
+	expect(pick("examples/react-todo/src/style.css")).toEqual([
+		"examples/react-todo/test/react-todo.browser.test.ts",
+	]);
+	expect(pick("packages/tab-mcp/src/oauth/code-field-page.ts")).toContain(
+		"packages/tab-mcp/test/code-field.browser.test.ts",
+	);
+	// The proofs by their own code only, never by imports alone.
+	expect(pick(`${X}/browser.ts`)).toContain(`${X}/harness.browser.test.ts`);
+	expect(pick("test/browser-dirs.ts")).toContain(
+		"scripts/sweep.browser.test.ts",
+	);
+	expect(pick("test/webmcp-spike/pages/page.html")).toContain(
+		"test/webmcp-spike/webmcp-canary-smoke.browser.test.ts",
+	);
+	expect(pick("test/step.ts").filter((f) => proofs.includes(f))).toEqual([]);
+	expect(pick("test/browsers.ts").sort()).toEqual(ALL_FILES);
+	expect(pick("scripts/test-browser.ts").sort()).toEqual(
+		ALL_FILES.filter((f) => !proofs.includes(f)),
+	);
+	// A browser file reaches itself; one removed reaches nothing.
+	expect(chooseChanged([`${X}/fill.browser.test.ts`], GRAPH).chosen).toEqual(
+		new Map([
+			[
+				`${X}/fill.browser.test.ts`,
+				new Map([["changed itself", [`${X}/fill.browser.test.ts`]]]),
+			],
+		]),
+	);
+	expect(chooseChanged([`${X}/gone.browser.test.ts`], GRAPH).reasons).toEqual(
+		new Map([["a browser file removed", [`${X}/gone.browser.test.ts`]]]),
+	);
+});
+
+test("--changed with a filter that matches no file fails, as without it", () => {
+	const run = Bun.spawnSync(
+		[
+			process.execPath,
+			join(ROOT, "scripts/test-browser.ts"),
+			"--changed",
+			"extenion",
+		],
+		{ cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+	);
+	expect(run.exitCode).toBe(1);
+	expect(run.stderr.toString()).toContain(
+		"no browser test file matches extenion",
+	);
+});
+
+test("--changed reads the changes since the merge base with origin/main, the working tree and untracked files included", () => {
+	const dir = mkdtempSync(join(tmpdir(), "tab-mcp-changed-"));
+	const git = (...args: string[]) => {
+		const run = Bun.spawnSync(
+			[
+				"git",
+				"-c",
+				"user.email=test@example.com",
+				"-c",
+				"user.name=test",
+				"-c",
+				"commit.gpgsign=false",
+				...args,
+			],
+			{ cwd: dir, stderr: "pipe" },
+		);
+		if (!run.success) throw new Error(run.stderr.toString());
+	};
+	const write = (name: string, text: string) =>
+		Bun.write(join(dir, name), text);
+	try {
+		git("init", "-q", "-b", "main");
+		write("a.ts", "a");
+		write("b.ts", "b");
+		git("add", ".");
+		git("commit", "-q", "-m", "base");
+		git("switch", "-q", "-c", "work");
+		// main moves on after the branch: not this branch's change.
+		git("switch", "-q", "main");
+		write("z.ts", "z");
+		git("add", ".");
+		git("commit", "-q", "-m", "later on main");
+		git("update-ref", "refs/remotes/origin/main", "main");
+		git("switch", "-q", "work");
+		write("a.ts", "a2");
+		git("commit", "-q", "-am", "committed");
+		git("mv", "b.ts", "c.ts");
+		write("d.ts", "untracked");
+		// Unquoted, though git would quote it without -z.
+		write("ü.ts", "untracked");
+		expect(changedPaths(dir).paths).toEqual([
+			"a.ts",
+			"b.ts",
+			"c.ts",
+			"d.ts",
+			"ü.ts",
+		]);
+		expect(repoFiles(dir)).toEqual(["a.ts", "c.ts", "d.ts", "ü.ts"]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("test:browser runs the Chrome and the Firefox files in two processes at once; --serial or one kind alone in one", async () => {
+	const all = await browserTestFiles(ROOT);
+	const fileNeeds = new Map<string, ReturnType<typeof needs>>();
+	for (const file of all)
+		fileNeeds.set(file, needs(await Bun.file(join(ROOT, file)).text()));
+	const needsOf = (f: string) => fileNeeds.get(f) ?? [];
+	const [chrome, firefox, ...more] = runGroups(all, needsOf, false);
+	expect(more).toEqual([]);
+	expect(chrome?.label).toBe("Chrome");
+	expect(firefox?.label).toBe("Firefox");
+	// Every file in one of them, at most one browser of each kind at a time.
+	expect([...(chrome?.files ?? []), ...(firefox?.files ?? [])].sort()).toEqual(
+		all,
+	);
+	for (const f of firefox?.files ?? []) expect(needsOf(f)).toEqual(["firefox"]);
+	for (const f of chrome?.files ?? [])
+		expect(needsOf(f)).not.toContain("firefox");
+	expect(runGroups(all, needsOf, true)).toEqual([
+		{ label: "browser tests", files: all },
+	]);
+	const chromeOnly = all.filter((f) => !needsOf(f).includes("firefox"));
+	expect(runGroups(chromeOnly, needsOf, false)).toEqual([
+		{ label: "browser tests", files: chromeOnly },
+	]);
+});
+
+test("on CI test:browser runs one process: the parallel run is for the owner's machine (DEC-242)", () => {
+	expect(onCi({ CI: "true" })).toBe(true);
+	expect(onCi({})).toBe(false);
+	expect(onCi({ CI: "" })).toBe(false);
 });
