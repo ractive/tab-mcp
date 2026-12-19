@@ -3125,6 +3125,43 @@ describe.skipIf(chrome === undefined)(
 /** The page has the extension's WebMCP, and the library has joined the handshake. */
 const libraryMirrors = `"modelContext" in document && document.documentElement.hasAttribute("data-tab-mcp-handshake")`;
 
+/** The extension's content script is in `page`, put there by a click (`injectInto`). */
+async function byClick(page: Page): Promise<void> {
+	const world = await page.isolatedWorld("tab-mcp browser extension");
+	const end = Date.now() + 10_000;
+	while (
+		!(await page.eval<boolean>(
+			"globalThis.tabMcpContentScript === true && globalThis.tabMcpByClick === true",
+			world,
+		))
+	) {
+		if (Date.now() > end) throw new Error("not there after 10 s");
+		await Bun.sleep(50);
+	}
+}
+
+/**
+ * For a wait that failed in the DEC-223 tests: the panel's tab card, the
+ * tabs and the tab in front as the worker sees them, and what the worker
+ * and the panel logged.
+ */
+async function whatTheySaw(stack: Stack, page: Page): Promise<string> {
+	const panel = await within(
+		stack.panel.eval<string>(
+			`JSON.stringify(["tab-title", "tab-host", "tab-access", "tab-badges", "no-webmcp", "late-webmcp", "no-tools", "own-site"].map((id) => { const e = document.getElementById(id); return id + ": " + (e.hidden ? "(hidden) " : "") + e.textContent.trim().slice(0, 80); }).concat(["state: " + document.getElementById("state").dataset.state]))`,
+		),
+	).catch((error: unknown) => `(no answer: ${error})`);
+	const tabs = await within(
+		stack.worker.eval<string>(
+			`Promise.all([chrome.tabs.query({}), chrome.windows.getLastFocused()]).then(([t, w]) => JSON.stringify({ tabs: t.map((x) => [x.id, x.windowId, x.active, x.url, x.status]), lastFocused: w.id }))`,
+		),
+	).catch((error: unknown) => `(no answer: ${error})`);
+	const url = await within(page.eval<string>("location.href")).catch(
+		(error: unknown) => `(no answer: ${error})`,
+	);
+	return `the page ${url}; the panel shows ${panel}; the worker sees ${tabs}; it said: ${stack.worker.console.slice(-8).join(" | ") || "nothing"}; the panel said: ${stack.panel.console.slice(-8).join(" | ") || "nothing"}`;
+}
+
 /** AI access off or on, as the panel's switch does it; on: once connected. */
 async function aiAccess(stack: Stack, on: boolean): Promise<void> {
 	await stack.panel.eval(`(async () => {
@@ -3303,10 +3340,23 @@ describe.skipIf(chrome === undefined)(
 						return true;
 					})()`);
 					await stack.browser.clickIcon(other);
-					await stack.panel.waitFor(
-						`!document.getElementById("no-webmcp").hidden`,
-						15_000,
-					);
+					// The click's own event first: its content script in the page,
+					// told it came by a click. Then the panel's read of the page,
+					// which the click asks for once the script is in. (This wait
+					// hung to the test's timeout in three CI runs, 2026-11-25 to
+					// 2026-12-15, and not in 218 runs made to find why: a failure
+					// says which of the two did not come, and what the panel and
+					// the worker saw.)
+					await byClick(other).catch(async (error: unknown) => {
+						throw new Error(
+							`the click put no content script in: ${error}; ${await whatTheySaw(stack, other)}`,
+						);
+					});
+					await stack.panel
+						.waitFor(`!document.getElementById("no-webmcp").hidden`, 10_000)
+						.catch(async (error: unknown) => {
+							throw new Error(`${error}; ${await whatTheySaw(stack, other)}`);
+						});
 					expect(
 						await stack.panel.eval(
 							`document.getElementById("no-webmcp").textContent`,
