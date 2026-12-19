@@ -45,7 +45,7 @@ required = ["title", "status", "description"]
 
 [schema.types.iteration.properties.status]
 type = "enum"
-values = ["planned", "in-progress", "completed"]
+values = ["proposed", "planned", "in-progress", "completed"]
 
 [schema.types.decision-log]
 required = ["title"]
