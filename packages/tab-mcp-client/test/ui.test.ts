@@ -416,7 +416,7 @@ describe("confirmDialog safety (review of PR #2)", () => {
 
 	test("Allow is disabled for a moment after the dialog opens; a click then does nothing", async () => {
 		const started = Date.now();
-		const answer = confirmDialog(question(), doc, { allowDelayMs: 600 });
+		const answer = confirmDialog(question(), doc, { allowDelayMs: 100 });
 		const dialog = doc.querySelector(
 			"dialog.tab-mcp-confirm",
 		) as HTMLDialogElement;
@@ -425,7 +425,7 @@ describe("confirmDialog safety (review of PR #2)", () => {
 		allow.click();
 		expect(dialog.open).toBe(true);
 		await enabled(allow);
-		expect(Date.now() - started).toBeGreaterThanOrEqual(590);
+		expect(Date.now() - started).toBeGreaterThanOrEqual(90);
 		allow.click();
 		expect(await answer).toBe("allow");
 	});

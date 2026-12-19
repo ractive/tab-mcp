@@ -996,7 +996,7 @@ describe("both sides together: the client library in the page", () => {
 	test("the extension's state reaches TabMcp.extension; a vouched call is not asked again", async () => {
 		const { h } = handshake();
 		const { mcp, native, asked, calls } = await libraryPage();
-		await Bun.sleep(0);
+		await Bun.sleep(30);
 		expect(h.library).toEqual({ version: expect.any(String), apps: [] });
 		expect(mcp.extension).toEqual({
 			name: "tab-mcp browser extension",

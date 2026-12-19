@@ -219,47 +219,86 @@ describe("2: Bun's idle timeout comes back after an authenticated request", () =
 		probe.end();
 		return { received: probe.received(), ms };
 	}
+	/**
+	 * A probe ends in `ms` with a reason, whatever it waits on (connect, a
+	 * post that never answers, the relay): on a loaded machine one of them
+	 * once hung for 235 s.
+	 */
+	const within = <T>(ms: number, label: string, work: Promise<T>) => {
+		let timer: Timer | undefined;
+		const deadline = new Promise<never>((_, reject) => {
+			timer = setTimeout(
+				() => reject(new Error(`probe "${label}" took more than ${ms} ms`)),
+				ms,
+			);
+		});
+		return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+	};
 	let seen: Record<"pageNotOpen" | "forwarded" | "refused", Seen>;
 
 	beforeAll(async () => {
 		const [pageNotOpen, forwarded, refused] = await Promise.all([
-			(async () => {
-				const r = own({ httpIdleTimeoutS: 1, pageWaitMs: 200 });
-				const secret = newSecret();
-				const address = new URL(r.relay.addressFor(APP));
-				const token = await tokenFor(r.store, addressIdFromSecret(secret, APP));
-				return closedWhenIdle(r, address.pathname, rpc(1, "tools/list"), token);
-			})(),
-			(async () => {
-				const r = own({ httpIdleTimeoutS: 1 });
-				const { address, token } = await connected(r, undefined);
-				return closedWhenIdle(
-					r,
-					new URL(address).pathname,
-					rpc(1, "tools/list"),
-					token,
-				);
-			})(),
-			(async () => {
-				const r = own({ httpIdleTimeoutS: 1, maxConcurrentRequests: 1 });
-				const { address, token } = await connected(r, () => {}); // never answers
-				void mcpPost(address, rpc(1, "tools/list"), { token }).catch(
-					() => undefined,
-				);
-				await Bun.sleep(50);
-				return closedWhenIdle(
-					r,
-					new URL(address).pathname,
-					rpc(2, "tools/list"),
-					token,
-				);
-			})(),
+			within(
+				10_000,
+				"page not open",
+				(async () => {
+					const r = own({ httpIdleTimeoutS: 1, pageWaitMs: 200 });
+					const secret = newSecret();
+					const address = new URL(r.relay.addressFor(APP));
+					const token = await tokenFor(
+						r.store,
+						addressIdFromSecret(secret, APP),
+					);
+					return closedWhenIdle(
+						r,
+						address.pathname,
+						rpc(1, "tools/list"),
+						token,
+					);
+				})(),
+			),
+			within(
+				10_000,
+				"forwarded",
+				(async () => {
+					const r = own({ httpIdleTimeoutS: 1 });
+					const { address, token } = await connected(r, undefined);
+					return closedWhenIdle(
+						r,
+						new URL(address).pathname,
+						rpc(1, "tools/list"),
+						token,
+					);
+				})(),
+			),
+			within(
+				10_000,
+				"refused",
+				(async () => {
+					const r = own({ httpIdleTimeoutS: 1, maxConcurrentRequests: 1 });
+					const { address, token } = await connected(r, () => {}); // never answers
+					void mcpPost(address, rpc(1, "tools/list"), { token }).catch(
+						() => undefined,
+					);
+					await Bun.sleep(50);
+					return closedWhenIdle(
+						r,
+						new URL(address).pathname,
+						rpc(2, "tools/list"),
+						token,
+					);
+				})(),
+			),
 		]);
 		seen = { pageNotOpen, forwarded, refused };
 	}, 12_000);
 
 	afterAll(async () => {
-		await Promise.all(relays.splice(0).map((r) => r.stop()));
+		await within(
+			5_000,
+			"stopping the relays",
+			Promise.all(relays.splice(0).map((r) => r.stop())),
+		);
 	});
 
 	test("after a page-not-open answer the keep-alive socket is closed when idle", () => {

@@ -119,8 +119,8 @@ pinned tab's id alone in the browser's session storage, as said below):
   setting goes off or the relay changes;
 - while the browser is signed in at the relay (below): the provider (Google, Microsoft
   or GitHub) and the verified e-mail address the panel shows after "Signed in as" (for
-  a sign-in made before tab-mcp knew users by their address, the account's name it
-  was given then), and
+  a sign-in made before groups were e-mail addresses, which only an installation from
+  that time still has, the account's name it was given then), and
   the relay's random ids of the browsers of the address's group it has seen, and, where
   the relay offers auto-connect, the Issuer URLs of the organisations the group allows
   and of those through which an AI app connected already (so that a browser that
@@ -199,6 +199,13 @@ connection; only then is the browser signed in, and the tab closes. A GitHub acc
 with several verified addresses: that page lists them, the user chooses the one their
 other browsers use, and the extension sends the one chosen to the relay; only then is
 the browser signed in.
+
+The relay sets one cookie for the sign-in (`tab-mcp-signin-…`, HttpOnly, SameSite=Lax, at
+most 10 minutes), so that only the tab that opened the sign-in link can finish it; it
+holds a random value and nothing of the user. The extension's sign-in page,
+`signin.html`, is its only web-accessible resource, offered to https pages (and
+localhost) so that the relay's redirect can reach it: a page can therefore tell that the
+extension is installed, and learns nothing else from it.
 
 What goes to the relay for it, beyond the connection itself: a name for this browser
 ("Chrome on macOS" by default, or what the user renames it to), shown to the group's

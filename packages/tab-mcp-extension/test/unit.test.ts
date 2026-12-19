@@ -3,7 +3,7 @@
  * reading a page, the tool and the refusals.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import {
@@ -1094,6 +1094,8 @@ describe("Firefox: a sign-in asks for the data it sends first", () => {
 });
 
 describe("Chrome's page-world polyfill: the content script's port", () => {
+	afterEach(() => jest.useRealTimers());
+
 	test("a hello that comes late (a page busy after its load) still counts", async () => {
 		const win = {
 			postMessage: (
@@ -1107,10 +1109,14 @@ describe("Chrome's page-world polyfill: the content script's port", () => {
 					if (request.type === "list")
 						port.postMessage({ type: "tools", id: request.id, tools: [] });
 				};
-				setTimeout(() => port.postMessage({ type: "hello" }), 1_500);
+				setTimeout(() => port.postMessage({ type: "hello" }), 60_000);
 			},
 		} as unknown as Window;
-		const context = await connectPolyfill(win);
+		// A minute on a fake clock: the code has no time limit on the hello.
+		jest.useFakeTimers();
+		const connecting = connectPolyfill(win);
+		jest.advanceTimersByTime(60_000);
+		const context = await connecting;
 		expect(await context.getTools()).toEqual([]);
 	});
 });
