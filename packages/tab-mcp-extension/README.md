@@ -533,8 +533,9 @@ itself once, for "Signed in as <address> with <provider>".
   account from any browser, moves the account's group into the address's; the first
   `group` without `legacy` says so and the line goes. Moved by another browser, this
   one was never told the address: the panel then says "Signed in with <provider>".
-- **The group**: every browser signed in with the same e-mail address, up to 16, each with a dot
-  (online), its name, "this browser" for this one, the provider it signed in with
+- **The group**: every browser signed in with the same e-mail address, up to 16, this one
+  first with a "This browser" tag by its name, the others in the relay's order; each with a
+  dot (online), its name, the provider it signed in with
   ("with GitHub"), Rename and, for the others, Remove
   (which asks first: "Remove? Click again", no double click). A new browser is named
   "<browser> on <system>" ("Chrome on macOS", "Edge on Windows", "Firefox on Linux"); the

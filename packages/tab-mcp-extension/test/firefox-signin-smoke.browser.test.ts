@@ -68,7 +68,7 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox)", () => {
 			signOut: true,
 		});
 		expect(shown.members).toHaveLength(1);
-		expect(shown.members[0]).toContain("this browser");
+		expect(shown.members[0]).toContain("This browser");
 		expect(relay.fakes.authorizeRequests.length).toBe(authorized + 1);
 		for (const end = Date.now() + 5_000; Date.now() < end; await Bun.sleep(100))
 			if ((await otherTabs(side)).length === 0) break;

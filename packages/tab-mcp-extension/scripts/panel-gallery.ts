@@ -242,20 +242,21 @@ const signedIn = (more: Partial<SignInView> = {}): SignInView => ({
 		displayName: "ada.lovelace@gmail.com",
 		address: true,
 	},
+	// Not first in the relay's order: the panel puts this browser first.
 	members: [
-		{
-			id: SELF,
-			label: "Chrome on macOS",
-			online: true,
-			self: true,
-			providerName: "Google",
-		},
 		{
 			id: WORK,
 			label: "Chrome · work",
 			online: true,
 			self: false,
 			providerName: "Microsoft",
+		},
+		{
+			id: SELF,
+			label: "Chrome on macOS",
+			online: true,
+			self: true,
+			providerName: "Google",
 		},
 		{
 			id: LAPTOP,
