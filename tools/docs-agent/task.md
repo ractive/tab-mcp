@@ -34,3 +34,4 @@ Developer skill:
   check the format on code.claude.com), plugins/tab-mcp/.codex-plugin/plugin.json and
   .agents/plugins/marketplace.json for Codex, and agents/openai.yaml if hyalo has one. For
   claude.ai, document the zip upload in the skill's README or the main README.
+
