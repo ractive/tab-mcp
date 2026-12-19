@@ -188,6 +188,12 @@ export interface EngineOptions extends Partial<OutlineOptions> {
 	capMs?: number;
 }
 
+/** A page's lines (for the changes after an action), and whether the walk ran out of time. */
+interface Lines {
+	tree: Rendered[];
+	stopped: boolean;
+}
+
 /** The engine of one document. */
 export class Engine {
 	readonly refs: Refs;
@@ -198,9 +204,11 @@ export class Engine {
 	/**
 	 * Batches that asked for their changes: id → the page's lines before
 	 * their first step, kept while a question or an address move splits
-	 * the batch into runs.
+	 * the batch into runs. Read again at the end even when no mutation was
+	 * seen: a typed value, a ticked box or a shadow root's change shows
+	 * none to the document.
 	 */
-	readonly #batches = new Map<string, { tree: Rendered[]; stopped: boolean }>();
+	readonly #batches = new Map<string, Lines>();
 	/** Element numbers for questions' states (`#idOf`). */
 	readonly #ids = new WeakMap<Element, number>();
 	#lastId = 0;
@@ -311,10 +319,36 @@ export class Engine {
 			result.moved = location.href;
 			return true;
 		};
-		const batch =
-			request.changes === undefined ? undefined : this.#batch(request.changes);
+		const wanted = request.changes;
+		let batch: Lines | undefined;
+		/** No lines from before the batch (lost, or they could not be read). */
+		let lost = false;
+		/** The batch's lines before its first step, read once its address is checked. */
+		const baseline = () => {
+			if (wanted === undefined || batch !== undefined || lost) return;
+			batch = this.#batches.get(wanted.batch);
+			if (batch !== undefined) return;
+			// A later run whose first one the page no longer has: no false "Nothing changed."
+			if (!wanted.first) {
+				lost = true;
+				return;
+			}
+			try {
+				batch = this.#tree();
+			} catch {
+				lost = true;
+				return;
+			}
+			this.#batches.set(wanted.batch, batch);
+			while (this.#batches.size > 4) {
+				const oldest = this.#batches.keys().next().value;
+				if (oldest === undefined) break;
+				this.#batches.delete(oldest);
+			}
+		};
 		for (const [index, step] of request.steps.entries()) {
 			if (moved()) break;
+			baseline();
 			try {
 				const risk = this.#risk(step, request.ask);
 				if (risk.refuse) {
@@ -343,7 +377,28 @@ export class Engine {
 				const clicked =
 					step.op === "click" ? this.#resolve(step.ref).element : undefined;
 				const before = clicked ? quietState(clicked) : undefined;
-				const done = await this.#do(step, context.href);
+				// A click handler may change the page before the settle wait looks.
+				let reacted = false;
+				const Observer = document.defaultView?.MutationObserver;
+				const watch =
+					clicked && Observer
+						? new Observer(() => {
+								reacted = true;
+							})
+						: undefined;
+				watch?.observe(document, {
+					subtree: true,
+					childList: true,
+					attributes: true,
+					characterData: true,
+				});
+				let done: StepResult;
+				try {
+					done = await this.#do(step, context.href);
+				} finally {
+					if ((watch?.takeRecords().length ?? 0) > 0) reacted = true;
+					watch?.disconnect();
+				}
 				result.steps.push(done);
 				if (done.left || this.#left) {
 					done.left = true;
@@ -358,6 +413,7 @@ export class Engine {
 					if (settled.timedOut) done.stillChanging = true;
 					if (
 						!settled.changed &&
+						!reacted &&
 						step.op === "click" &&
 						document.location.href === context.href &&
 						done.notes.length === 0 &&
@@ -390,13 +446,18 @@ export class Engine {
 			return result;
 		}
 		result.url = location.href;
-		if (batch && request.changes !== undefined) {
-			this.#batches.delete(request.changes);
-			const now = this.#tree();
-			const text =
-				batch.stopped || now.stopped
-					? undefined
-					: changes(batch.tree, now.tree, MAX_CHANGES);
+		if (wanted !== undefined) {
+			baseline();
+			this.#batches.delete(wanted.batch);
+			let text: string | undefined;
+			try {
+				const now = batch && !batch.stopped ? this.#tree() : undefined;
+				if (batch && now && !now.stopped)
+					text = changes(batch.tree, now.tree, MAX_CHANGES);
+			} catch {
+				// The steps ran: their results stay, with the outline.
+				text = undefined;
+			}
 			if (text === undefined) result.tooManyChanges = true;
 			else result.changes = text;
 		}
@@ -424,31 +485,13 @@ export class Engine {
 	}
 
 	/** The whole page's lines, for the changes after an action. */
-	#tree(): { tree: Rendered[]; stopped: boolean } {
+	#tree(): Lines {
 		const document = this.#document;
 		return outlineTree(
 			document.body ?? document.documentElement,
 			this.refs,
 			this.#options,
 		);
-	}
-
-	/**
-	 * The batch `id`'s lines before its first step: read now if this is its
-	 * first run. Not skipped when no mutation was seen: a typed value, a
-	 * ticked box or a shadow root's change shows none to the document.
-	 */
-	#batch(id: string): { tree: Rendered[]; stopped: boolean } {
-		const known = this.#batches.get(id);
-		if (known) return known;
-		const batch = this.#tree();
-		this.#batches.set(id, batch);
-		while (this.#batches.size > 4) {
-			const oldest = this.#batches.keys().next().value;
-			if (oldest === undefined) break;
-			this.#batches.delete(oldest);
-		}
-		return batch;
 	}
 
 	#resolve(

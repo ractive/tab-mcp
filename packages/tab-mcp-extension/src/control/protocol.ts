@@ -99,10 +99,11 @@ export interface RunRequest {
 	/**
 	 * Answer with what changed in the page since the first run of this
 	 * batch (an id the worker makes per call; a question or an address move
-	 * splits a batch into runs) instead of the outline: `changes`. Over
-	 * `MAX_CHANGES`, or the page too long to compare, the outline instead.
+	 * splits a batch into runs, and `first` says which is the first) instead
+	 * of the outline: `changes`. Over `MAX_CHANGES`, the page too long to
+	 * compare, or a later run whose batch the page no longer has: the outline.
 	 */
-	changes?: string;
+	changes?: { batch: string; first: boolean };
 }
 
 /** What one step did. */
@@ -163,7 +164,7 @@ export interface RunResult {
 	lastRef?: number;
 	/** With `changes` in the request: what changed ("Nothing changed." when nothing did). */
 	changes?: string;
-	/** With `changes` in the request: too many to list, so `snapshot` instead. */
+	/** With `changes` in the request: too many to list (or not known), so `snapshot` instead. */
 	tooManyChanges?: boolean;
 }
 

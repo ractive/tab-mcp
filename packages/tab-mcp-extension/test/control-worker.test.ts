@@ -436,9 +436,14 @@ describe("the gate, in order", () => {
 			new AbortController().signal,
 		);
 		expect(f.runs).toHaveLength(3);
-		const ids = f.runs.map((r) => r.request.changes);
+		const ids = f.runs.map((r) => r.request.changes?.batch);
 		expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
 		expect(new Set(ids).size).toBe(1);
+		expect(f.runs.map((r) => r.request.changes?.first)).toEqual([
+			true,
+			false,
+			false,
+		]);
 		expect(f.runs[2]?.request.steps).toEqual([]);
 		expect(f.runs[2]?.request.snapshot).toBeUndefined();
 		expect(outcome.changes).toBe("+ status: Ordered");
@@ -456,7 +461,8 @@ describe("the gate, in order", () => {
 			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
 			new AbortController().signal,
 		);
-		expect(f.runs.at(-1)?.request.changes).not.toBe(ids[0]);
+		expect(f.runs.at(-1)?.request.changes?.batch).not.toBe(ids[0]);
+		expect(f.runs.at(-1)?.request.changes?.first).toBe(true);
 		expect(many.tooManyChanges).toBe(true);
 		expect(many.snapshot?.url).toBe(`${SITE}/cart`);
 		// A navigation: the new page's outline.
@@ -475,6 +481,28 @@ describe("the gate, in order", () => {
 		expect(away.changes).toBeUndefined();
 		expect(away.snapshot?.url).toBe(`${SITE}/done`);
 		tabs.set(1, { id: 1, url: `${SITE}/cart`, title: "Cart" });
+		// A failed step: the error, and what the steps before it changed.
+		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [] }],
+			error: { index: 1, message: "No element e9 in this page." },
+			changes: "~ paragraph: 2 items",
+		});
+		const failed = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e9" },
+				],
+				changes: true,
+			},
+			new AbortController().signal,
+		);
+		expect(failed.error).toBe("No element e9 in this page.");
+		expect(failed.changes).toBe("~ paragraph: 2 items");
 	});
 
 	test("Don't allow ends the run there; nothing more is sent", async () => {

@@ -1210,17 +1210,25 @@ any of it to an AI app. Nothing visible in any of them.
 
 - [x] The outline kept as a tree, and the changes between two of them by reference
       (added, removed, changed, under their parents, at most 4,000 characters); the
-      full outline only for a new document. A request's `changes` names its batch:
-      the page's lines are read before the batch's first step and kept while a
-      question or an address move splits it into runs, so the changes after Allow
-      count from the first step. Lines with a reference are aligned by it, the others
-      by their text (the longest common run per parent); in a gap, a removed line and
-      an added one of the same role are one changed line. `+` lines come with what
-      is in them, `-` lines are one line, `~` lines show the new text. Over 4,000
-      characters, or a walk that ran out of time: the outline, with
-      `tooManyChanges`. A failed step still answers with the changes before it. The
-      second walk is not skipped when no mutation was seen: a typed value, a ticked
-      box and a shadow root's change show none to the document.
+      full outline only for a new document. A request's `changes` names its batch
+      and whether this is its first run: the page's lines are read before the
+      batch's first step (at the checked address) and kept while a question or an
+      address move splits it into runs, so the changes after Allow count from the
+      first step; a later run whose batch the page no longer has answers with the
+      outline. Lines with a reference are aligned by it, the others by their text
+      and, for a line with lines below it (`listitem`, `row`), the first named line
+      in them (the longest common run per parent; in a list over 1,000 lines, the
+      lines there once); in a gap, a removed line and an added one of the same role
+      are one changed line. `+` lines come with what is in them, `-` lines are one
+      line, `~` lines show the new text; a nameless line among others of its kind
+      says which one it is (`row — cell "Order 3"`). Over 4,000 characters, a walk
+      that ran out of time or failed: the outline, with `tooManyChanges`. A failed
+      step still answers with the changes before it. The second walk is not skipped
+      when no mutation was seen: a typed value, a ticked box and a shadow root's
+      change show none to the document. Found on the way: a reference whose
+      element was renamed or removed now reads as a changed page, not as an unknown
+      reference; a click whose handler changes the page at once no longer gets "did
+      not react".
 
 **PR 2c: the waits and two rules of a batch**
 

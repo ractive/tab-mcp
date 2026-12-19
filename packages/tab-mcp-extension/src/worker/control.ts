@@ -375,6 +375,8 @@ export class BrowserControl {
 		const outcome: ActOutcome = { tab, steps: [] };
 		/** The batch's id in the page: its changes count from its first run there. */
 		const batch = options.changes ? crypto.randomUUID() : undefined;
+		/** The first run of the batch in the page (a question or an address move makes more). */
+		let first = true;
 		/** What the end of the batch reads: the outline of a new page, also for its changes. */
 		const read = options.snapshot || options.changes;
 		let pending = options.steps;
@@ -402,7 +404,7 @@ export class BrowserControl {
 				steps: pending,
 				...(allowed ? { allowed } : {}),
 				...(options.snapshot ? { snapshot: {} } : {}),
-				...(batch === undefined ? {} : { changes: batch }),
+				...(batch === undefined ? {} : { changes: { batch, first } }),
 			};
 			let ran: { result: RunResult; page: PageTarget };
 			try {
@@ -431,6 +433,7 @@ export class BrowserControl {
 				throw error;
 			}
 			const result = ran.result;
+			first = false;
 			key = result.key;
 			page = ran.page;
 			outcome.steps.push(...result.steps);

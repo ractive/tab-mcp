@@ -1162,7 +1162,7 @@ describe("what changed (PR 2b)", () => {
 			href: PAGE,
 			ask: "risky",
 			steps,
-			changes: "b1",
+			changes: { batch: "b1", first: true },
 			...more,
 		});
 	const refOf = (text: string, name: string) => {
@@ -1295,7 +1295,7 @@ describe("what changed (PR 2b)", () => {
 			"+   status: Added to the cart",
 		]);
 		const none = await run(engine, [{ op: "scroll", direction: "down" }], {
-			changes: "b2",
+			changes: { batch: "b2", first: true },
 		});
 		expect(none.changes).toBe("Nothing changed.");
 	});
@@ -1336,6 +1336,7 @@ describe("what changed (PR 2b)", () => {
 		expect(asked.changes).toBeUndefined();
 		const allowed = await run(engine, steps.slice(1), {
 			allowed: { index: 0, token: asked.ask?.token ?? "" },
+			changes: { batch: "b1", first: false },
 		});
 		expect(allowed.error).toBeUndefined();
 		expect(allowed.changes?.split("\n")).toEqual([
@@ -1357,5 +1358,184 @@ describe("what changed (PR 2b)", () => {
 			`~ textbox (label) "Name" [${refOf(text, "Name")}]: "Ada"`,
 		);
 		expect(result.snapshot).toBeUndefined();
+	});
+
+	test("items without a name, told apart by what is in them: one removed or inserted at the top is one line, and a changed one says which", async () => {
+		const items = (from: number, to: number) =>
+			Array.from(
+				{ length: to - from },
+				(_, k) =>
+					`<li id="i${from + k}"><input type="checkbox" aria-label="Done ${from + k}"> Task ${from + k} <button>Hide</button></li>`,
+			).join("");
+		const document = page(`<ul>${items(1, 9)}</ul><button id="go">Go</button>`);
+		let action = () => {};
+		$(document, "#go").addEventListener("click", () => action());
+		const engine = new Engine(document, fast);
+		const go = refOf(engine.snapshot().outline, "Go");
+		action = () => $(document, "#i1").remove();
+		const removed = await run(engine, [{ op: "click", ref: go }]);
+		expect(removed.changes?.split("\n")).toEqual([
+			"  list:",
+			`-   listitem — checkbox (label) "Done 1" [e1]`,
+		]);
+		action = () => {
+			$(document, "ul").insertAdjacentHTML("afterbegin", items(0, 1));
+		};
+		const inserted = await run(engine, [{ op: "click", ref: go }], {
+			changes: { batch: "b2", first: true },
+		});
+		expect(inserted.changes?.split("\n")[1]).toBe("+   listitem:");
+		expect(inserted.changes?.split("\n")).toHaveLength(5);
+		action = () => {
+			$(document, "#i4").childNodes[1]?.replaceWith(" Task 4, done ");
+		};
+		const changed = await run(engine, [{ op: "click", ref: go }], {
+			changes: { batch: "b3", first: true },
+		});
+		const done4 = refOf(engine.snapshot().outline, "Done 4");
+		expect(changed.changes?.split("\n")).toEqual([
+			"  list:",
+			`    listitem — checkbox (label) "Done 4" [${done4}]:`,
+			"~     text: Task 4, done",
+		]);
+	});
+
+	test("a changed line whose lines below are the same ends without a colon", () => {
+		const button = line('button "A" [e1]', { ref: "e1", role: "button" });
+		expect(
+			changes(
+				[line('region "Cart (1)"', { role: "region" }, [button])],
+				[line('region "Cart (2)"', { role: "region" }, [button])],
+				4_000,
+			),
+		).toBe('~ region "Cart (2)"');
+	});
+
+	test("a very long list with one item moved: compared by its unique lines, two lines", () => {
+		const list = (order: number[]) =>
+			line(
+				"list",
+				{ role: "list" },
+				order.map((k) =>
+					line(`listitem: Item ${k}`, { role: "listitem", words: `Item ${k}` }),
+				),
+			);
+		const order = Array.from({ length: 1_100 }, (_, k) => k);
+		const moved = [...order.slice(1), 0];
+		expect(changes([list(order)], [list(moved)], 4_000)?.split("\n")).toEqual([
+			"  list:",
+			"-   listitem: Item 0",
+			"+   listitem: Item 0",
+		]);
+	});
+
+	test("hidden values stay hidden in the changes", async () => {
+		const document = page(`
+			<input type="password" aria-label="Password">
+			<label>Card <input autocomplete="cc-number" id="cc"></label>
+			<input autocomplete="one-time-code" aria-label="Code" id="otp">
+			<button id="fill">Fill</button>`);
+		$(document, "#fill").addEventListener("click", () => {
+			($(document, "input[type=password]") as HTMLInputElement).value =
+				"hunter2";
+			($(document, "#cc") as HTMLInputElement).value = "4111111111111111";
+			($(document, "#otp") as HTMLInputElement).value = "123456";
+		});
+		const engine = new Engine(document, fast);
+		const ref = refOf(engine.snapshot().outline, "Fill");
+		const result = await run(engine, [{ op: "click", ref }]);
+		const said = JSON.stringify(result);
+		expect(said).not.toContain("hunter2");
+		expect(said).not.toContain("4111");
+		expect(said).not.toContain("123456");
+	});
+
+	test("too different, or a walk out of time, or a later run whose batch is gone: the outline", async () => {
+		const document = page(`<input aria-label="Name"><button>More</button>`);
+		const engine = new Engine(document, fast);
+		const shot = engine.snapshot();
+		const slow = new Engine(document, { ...fast, budgetMs: -1 }, engine.refs);
+		const result = await run(slow, [
+			{ op: "type", ref: refOf(shot.outline, "Name"), text: "Ada" },
+		]);
+		expect(result.tooManyChanges).toBe(true);
+		expect(result.snapshot?.stopped).toBe(true);
+		const lost = await run(engine, [], {
+			changes: { batch: "never-seen", first: false },
+		});
+		expect(lost.tooManyChanges).toBe(true);
+		expect(lost.changes).toBeUndefined();
+		expect(lost.snapshot?.outline).toContain('"Ada"');
+	});
+
+	test("a failed step with too many changes before it: the error and the outline", async () => {
+		const document = page(`<button id="more">More</button>`);
+		$(document, "#more").addEventListener("click", () => {
+			for (let k = 0; k < 300; k++) {
+				const p = document.createElement("p");
+				p.textContent = `Paragraph number ${k} of the long answer`;
+				document.body.append(p);
+			}
+		});
+		const engine = new Engine(document, fast);
+		const ref = refOf(engine.snapshot().outline, "More");
+		const result = await run(engine, [
+			{ op: "click", ref },
+			{ op: "click", ref: "e999" },
+		]);
+		expect(result.error?.index).toBe(1);
+		expect(result.tooManyChanges).toBe(true);
+		expect(result.snapshot?.outline).toContain("Paragraph number 299");
+	});
+
+	test("an address move within the batch: the next run, at the checked address, has the changes from the first step", async () => {
+		const document = page(
+			`<p id="t">Page 1</p><button id="next">Next</button>`,
+		);
+		$(document, "#next").addEventListener("click", () => {
+			document.defaultView?.history.pushState({}, "", "/products/2");
+			$(document, "#t").textContent = "Page 2";
+		});
+		const engine = new Engine(document, fast);
+		const ref = refOf(engine.snapshot().outline, "Next");
+		const first = await run(engine, [{ op: "click", ref }]);
+		expect(first.moved).toBe("https://shop.example/products/2");
+		expect(first.changes).toBeUndefined();
+		const second = await run(engine, [], {
+			href: "https://shop.example/products/2",
+			changes: { batch: "b1", first: false },
+		});
+		expect(second.changes).toBe("~ paragraph: Page 2");
+	});
+
+	test("asking for changes does not change a step's error: a renamed button is a changed page", async () => {
+		const document = page(`<button id="b">Save</button>`);
+		const engine = new Engine(document, fast);
+		const ref = refOf(engine.snapshot().outline, "Save");
+		$(document, "#b").textContent = "Save draft";
+		const plain = await engine.run({
+			key: engine.key,
+			origin: new URL(PAGE).origin,
+			href: PAGE,
+			ask: "risky",
+			steps: [{ op: "click", ref }],
+		});
+		const withChanges = await run(engine, [{ op: "click", ref }]);
+		expect(plain.error?.message).toBe(
+			"The page changed since the snapshot. Call browser_snapshot again.",
+		);
+		expect(withChanges.error?.message).toBe(plain.error?.message as string);
+	});
+
+	test("a click whose handler changes the page at once is no click without a reaction", async () => {
+		const document = page(`<button id="b">Count</button><span id="n">0</span>`);
+		$(document, "#b").addEventListener("click", () => {
+			$(document, "#n").textContent = "1";
+		});
+		const engine = new Engine(document, fast);
+		const ref = refOf(engine.snapshot().outline, "Count");
+		const result = await run(engine, [{ op: "click", ref }]);
+		expect(result.steps[0]?.notes).toEqual([]);
+		expect(result.changes).toBe("~ text: 1");
 	});
 });

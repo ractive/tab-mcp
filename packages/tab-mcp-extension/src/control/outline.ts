@@ -139,6 +139,8 @@ export class Refs {
 	#counter = 0;
 	#byElement = new WeakMap<Element, RefEntry>();
 	#byRef = new Map<string, RefEntry>();
+	/** References given out once and no longer valid: the page changed under them. */
+	#retired = new Set<string>();
 
 	constructor(key: string = newPageKey()) {
 		this.key = key;
@@ -173,7 +175,7 @@ export class Refs {
 			if (kind === "act") known.kind = "act";
 			return known.ref;
 		}
-		if (known) this.#byRef.delete(known.ref);
+		if (known) this.#retire(known.ref);
 		const ref = `e${++this.#counter}`;
 		const entry = { ref, role, name, kind, element: new WeakRef(element) };
 		this.#byElement.set(element, entry);
@@ -185,7 +187,7 @@ export class Refs {
 	resolve(ref: string): Resolved {
 		if (!REF_PATTERN.test(ref)) return { problem: "unknown" };
 		const entry = this.#byRef.get(ref);
-		if (!entry) return { problem: "unknown" };
+		if (!entry) return { problem: this.#retired.has(ref) ? "gone" : "unknown" };
 		const element = entry.element.deref();
 		if (!element?.isConnected) return { problem: "gone" };
 		return { element, role: entry.role, name: entry.name, kind: entry.kind };
@@ -194,7 +196,16 @@ export class Refs {
 	/** Forget references whose elements are gone. */
 	prune(): void {
 		for (const [ref, entry] of this.#byRef)
-			if (!entry.element.deref()?.isConnected) this.#byRef.delete(ref);
+			if (!entry.element.deref()?.isConnected) this.#retire(ref);
+	}
+
+	#retire(ref: string): void {
+		this.#byRef.delete(ref);
+		this.#retired.add(ref);
+		if (this.#retired.size > 2_000) {
+			const oldest = this.#retired.values().next().value;
+			if (oldest !== undefined) this.#retired.delete(oldest);
+		}
 	}
 }
 
