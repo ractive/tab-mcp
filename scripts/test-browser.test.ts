@@ -261,16 +261,26 @@ const runs = (wf: Workflow, job: string): string[] =>
 
 test("no browser test reads a Markdown file: CI lets the browser jobs off for kb/ and *.md alone", async () => {
 	// What every browser file reaches through its relative imports, harnesses
-	// and the pages and packages they serve included (scripts/ci-changes.sh).
+	// and the pages they serve included (scripts/ci-changes.sh); the runner
+	// the browser jobs start; and every product source a test may build
+	// (the extension's build names its entry points as strings, not imports).
 	// Limits as for the launch check above: imports by package name are not
 	// followed, and a read of a path built at run time is not seen.
 	const seen = new Set<string>();
-	const todo = (await browserTestFiles(ROOT)).map((f) => join(ROOT, f));
+	const todo = [
+		...(await browserTestFiles(ROOT)),
+		"scripts/test-browser.ts",
+		...(await scan("{packages,examples}/*/src/**/*")),
+		...(await scan("test/e2e/src/**/*")),
+	].map((f) => join(ROOT, f));
 	const markdown: string[] = [];
-	/** A Markdown file named in `source`, outside a comment. */
+	/**
+	 * A Markdown file named in `source` as a path, a string or attribute that
+	 * ends in `.md` (not a mention in a help text), outside a comment.
+	 */
 	const named = (file: string, source: string) => {
 		for (const line of source.split("\n"))
-			if (/\.md\b/i.test(line) && !/^\s*(\*|\/\/|\/\*|<!--)/.test(line))
+			if (/\.md["'`]/i.test(line) && !/^\s*(\*|\/\/|\/\*|<!--)/.test(line))
 				markdown.push(`${file}: ${line.trim()}`);
 	};
 	const local = (from: string, path: string) =>
@@ -292,13 +302,15 @@ test("no browser test reads a Markdown file: CI lets the browser jobs off for kb
 		if (!CODE.includes(ext)) continue;
 		const source = await Bun.file(next).text();
 		named(next, source);
-		for (const { path } of transpiler(next).scanImports(source)) {
+		for (const { path } of transpiler(next).scanImports(
+			source.replace(/^#!.*/, ""),
+		)) {
 			if (!path.startsWith(".")) continue;
 			if (/\.md([?#]|$)/i.test(path)) markdown.push(`${next}: ${path}`);
 			else todo.push(resolveImport(next, path) ?? local(next, path));
 		}
 	}
-	expect(seen.size).toBeGreaterThan(50);
+	expect(seen.size).toBeGreaterThan(150);
 	expect(markdown).toEqual([]);
 });
 

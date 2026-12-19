@@ -82,11 +82,13 @@ test("Markdown and anything else runs everything", async () => {
 		await Bun.write(join(repo, "src/c.ts"), "c2\n");
 	});
 	expect(await outputs("pull_request")).toBe(ALL);
-	// A name that only contains .md, or a Markdown-like other extension.
-	await pullRequest("not-markdown", async () => {
-		await Bun.write(join(repo, "src/x.md.ts"), "x\n");
-		await Bun.write(join(repo, "docs/y.mdx"), "y\n");
-	});
+	// A name that only contains .md, and a Markdown-like other extension,
+	// each alone.
+	await pullRequest("md-in-name", () =>
+		Bun.write(join(repo, "src/x.md.ts"), "x\n"),
+	);
+	expect(await outputs("pull_request")).toBe(ALL);
+	await pullRequest("mdx", () => Bun.write(join(repo, "docs/y.mdx"), "y\n"));
 	expect(await outputs("pull_request")).toBe(ALL);
 });
 

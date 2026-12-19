@@ -6961,10 +6961,13 @@ check `verify` covers before a merge, so it was the owner's call.
   everything, and so does a rename from a code file to `.md` (no rename detection: the
   old path counts).
 - **Why it is safe:** no browser test reads a Markdown file. `scripts/test-browser.test.ts`
-  walks every browser file's relative imports (harnesses, served pages and their
-  scripts and style sheets included) and fails on an imported `.md` or a `.md` named in
-  the code outside a comment. Its limits are those of the launch check (DEC-218): imports
-  by package name are not followed, and a path built at run time is not seen.
+  walks, through their relative imports, every browser file (harnesses, served pages and
+  their scripts and style sheets included), the runner `scripts/test-browser.ts`, and
+  every product source a test may build (`packages/*/src`, `examples/*/src`,
+  `test/e2e/src`: the extension's build names its entry points as strings, which an
+  import walk alone would miss). It fails on an imported `.md` and on a string ending in
+  `.md` outside a comment. Its limits are those of the launch check (DEC-218): imports by
+  package name are not followed, and a path built at run time is not seen.
 - **Saves:** a docs-only pull request's checks from about 1 min 40 s (the browser legs
   after [tab-mcp#290](https://github.com/ractive/tab-mcp/pull/290)) to the fast job's
   time. 5 of the last 100 merged pull requests were docs only.
