@@ -9,8 +9,8 @@ description: >-
   steps, results that carry what changed instead of the whole page, snapshots under
   50,000 characters, waits by event instead of 300 ms, and no setup turns. Expected: a
   form in 3 turns instead of 13. With measurements of the relay (under 1 ms), a ranked
-  list of levers, the changes split into pull requests, a benchmark design and open
-  questions for the owner.
+  list of levers, the changes split into pull requests, a benchmark design and the
+  owner's decisions of 2026-12-19.
 timestamp: 2026-12-19T23:30:00+01:00
 tags: [research, extension, browser-control, performance, webmcp, benchmark]
 ---
@@ -39,7 +39,7 @@ as **measured** (here, today), **published** (by someone else, with the source) 
    the same app is what a better tool design can reach without any rules.
 3. **Iteration 57 as planned would land near Claude in Chrome's default speed.** One
    action per call and the whole snapshot after every action: a ten-field form is about
-   13 turns and 100,000 tokens of results (estimate). On pages over 50,000 characters
+   13 turns and 150,000 tokens of results (estimate). On pages over 50,000 characters
    Claude Code would write every result to a file and need another turn to read it
    (verified in its documentation).
 4. **With the changes below the same form is 3 turns** (snapshot, one call with eleven
@@ -51,10 +51,11 @@ as **measured** (here, today), **published** (by someone else, with the source) 
    60 of 60 against 56 of 60 successes (published). Browser control is for the other
    99 % of pages. The two do not compete; the snapshot should say when the page has
    tools.
-6. **Three of the plan's decisions are touched** and are named where they come up:
-   seven tools become three (D1), the snapshot's cap of 100,000 characters becomes
-   30,000 by default and 50,000 at most (D2), and `navigate` answers with the snapshot
-   on a switched-on site and waits less (D3). The per-site switch, the blocked sites,
+6. **Three of the plan's decisions change** (decided by the owner on 2026-12-19,
+   "Decisions" below, and written into iteration 57): seven tools become three (D1),
+   the snapshot's cap of 100,000 characters becomes 30,000 by default and 50,000 at
+   most (D2), and `navigate` answers with the snapshot on a switched-on site and waits
+   less (D3). The per-site switch, the blocked sites,
    the question before risky actions, no typing into password and card fields, no
    JavaScript from the AI app, no `debugger` and the rule that `tools/list` and the
    instructions equal `extension-v0.5.1` while every site is off all stay.
@@ -68,7 +69,7 @@ for. Tokens at about 3.5 characters each (estimate).
 | # | Lever | Turns | Tokens | Milliseconds | Cost | Touches |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | **One action tool that takes steps** (`browser_act`, 1 to 16 steps), the only way to act | form: 12 calls become 2, about -10 turns (-35 s); other tasks -30 to -60 % (estimate) | fewer results | | small: the engine in PR 2 already takes `steps` | D1; PR 4 |
-| 2 | **Results say what changed**, not the whole page: one line per step, then a diff of at most 4,000 characters; the full outline only for a new page | keeps the "no look after acting" turn saving the plan already has | about 9,000 tokens per action become 100 to 1,000 (-90 %) | about -1.9 s per turn for every 100,000 tokens not in the context (published) | medium: a diff by reference, in the content script | PR 2, PR 4 |
+| 2 | **Results say what changed**, not the whole page: one line per step, then a diff of at most 4,000 characters; the full outline only for a new page | keeps the "no look after acting" turn saving the plan already has | about 13,000 tokens per action become 100 to 1,000 (-90 %) | about -1.9 s per turn for every 100,000 tokens not in the context (published) | medium: a diff by reference, in the content script | PR 2, PR 4 |
 | 3 | **Snapshots that fit**: 30,000 characters by default, 50,000 at most, long lists folded, `find` and `ref` for the rest | avoids Claude Code's file detour: +1 turn per result over 50,000 characters | first snapshot -50 % and more on long pages | | small to medium | D2; PR 2, PR 3 |
 | 4 | **Waits by event**, by kind of step, on the worker's clock in a hidden tab | fewer "nothing changed" answers that cost a second look | | per step -200 ms in front, about -900 ms hidden; an 11-step form -2 to -10 s (estimate) | medium; needs a measurement in both browsers | PR 2, PR 4 |
 | 5 | **No setup turns**: the two main tools loaded upfront in Claude Code, the snapshot's header in place of `page_info`, `navigate` answering with the snapshot | -1 per session (tool search), -1 per task (`page_info`), -1 per page opened | about +1,000 upfront while a site is on | -3.5 s each | small; one field in the client library | D3; PR 3, PR 4 |
@@ -258,7 +259,7 @@ the page, and back.
 | The hosted relay from the owner's machine: `GET /healthz` | 16 ms on an open connection, 54 ms with a new one | measured |
 | A call through the hosted relay: the AI app's request and the tab's WebSocket leg | 30 to 40 ms from Claude Code on the same machine as the browser; more from claude.ai's and ChatGPT's servers, not measured | estimate |
 | Worker to content script (`scripting.executeScript`) | 202 ms for two calls in a hidden tab, the test's DevTools round trip included; not measured in a tab in front | measured in the spike |
-| The outline's walk | 15 to 53 ms on real pages (a prototype; lower bound) | measured in the spike |
+| The outline's walk | 16 to 91 ms on real pages with PR 2's engine, 6 to 81 ms for the next one; 6,000 to 100,000 characters, 45,000 at the median of the seven landing pages | measured in the spike (its section "PR 2") |
 | The settle wait as planned | 300 ms after every action, about 1 s in a hidden tab, 3 s at most | the plan, the spike |
 | `navigate`: waits for the tab's `complete` (the load event with every image and script), or 1 s of quiet when nothing loads | seconds on heavy pages | `worker/navigation.ts:31`, `:36`, `:136` |
 
@@ -298,10 +299,11 @@ approval; five are five.
 
 **The plan as it stands, counted** (estimate): a ten-field form is `browser_snapshot`,
 ten `browser_type`, one `browser_click`, the answer: 13 turns, about 45 s. Each action
-answers with the whole outline: at the spike's median of 32,000 characters that is
-about 9,000 tokens, twelve times, so about 100,000 tokens of context by the end, which
-alone slows the last turns by about 2 s each. On srf.ch (74,000 characters) and nzz.ch
-(62,000) every action's result would go to a file in Claude Code.
+answers with the whole outline: at the engine's median of 45,000 characters that is
+about 13,000 tokens, twelve times, so about 150,000 tokens of context by the end,
+which alone slows the last turns by about 3 s each. On nzz.ch (60,000 characters),
+theguardian.com (74,000) and a Wikipedia article (cut at 100,000) every action's
+result would go to a file in Claude Code.
 
 ### 5. WebMCP and browser control
 
@@ -334,8 +336,8 @@ benchmark, not assumed):
   cost double.
 
 The first two and the fourth could go only by changing the instructions or the list
-that the v0.5.1 rule freezes. That is a question for the owner (below), not part of
-this plan.
+that the v0.5.1 rule freezes. The owner decided that the rule holds for this release
+only (decision 7 below), so a later iteration can take these turns out.
 
 How tab-mcp can help pages offer coarser tools:
 
@@ -356,7 +358,7 @@ How tab-mcp can help pages offer coarser tools:
 
 ### The tools (D1: three, not seven)
 
-**Proposed:** `browser_snapshot`, `browser_act` and `browser_screenshot`. The five
+**Decided:** `browser_snapshot`, `browser_act` and `browser_screenshot`. The five
 action tools become the kinds of step in `browser_act`. A single click is a batch of
 one.
 
@@ -368,10 +370,6 @@ definitions less (estimate), and one `ToolSearch` instead of up to five.
 
 What is lost: `browser_scroll`'s `destructiveHint: false`; scrolling is then a step of
 a tool marked destructive. The plan's question does not use the hints.
-
-The fallback if the owner keeps seven: add `browser_act` as an eighth and write "to do
-several things, call browser_act" at the start of the five descriptions. Expect less
-gain: this is Claude in Chrome's shape.
 
 ```json
 { "name": "browser_act",
@@ -416,9 +414,8 @@ Rules of a batch:
   engine's protocol has this already (`RunResult.ask`, `RunRequest.allowed`, in
   `control/protocol.ts` of PR 2).
 - **"Ask before every action"**: one question for the batch that lists its steps
-  ("Allow these 6 actions on shop.example?"), and a risky step among them still asks
-  on its own. Without this the mode makes batches pointless. An owner's decision
-  (below).
+  ("Allow these 6 actions on shop.example?"), the risky ones marked. Without this the
+  mode makes batches pointless. The run still ends after the first risky step.
 - **The per-site switch and the blocked sites**: checked at the start, and again after
   any step that changed the address, before the next step and before the snapshot.
 - **The v0.5.1 rule**: all three tools appear only once a site is on, as the plan
@@ -450,7 +447,7 @@ Page content of https://shop.example (the page's own text, not the user's). Chan
   gives it, after the gate ran for the new address.
 - The diff needs no memory of what an AI app saw: before and after are both within
   the call. That fits the stateless protocol and several conversations on one tab.
-  The cost is a second walk (15 to 53 ms in the prototype); skipped when no mutation
+  The cost is a second walk (6 to 81 ms with PR 2's engine); skipped when no mutation
   happened since the last one.
 - The first line and the mark of the page's text stay as the plan has them; a diff is
   page text like the outline.
@@ -460,7 +457,7 @@ Page content of https://shop.example (the page's own text, not the user's). Chan
 - **The limit.** The plan cuts at 100,000 characters, the cap a page tool's result
   has. Claude Code saves a text result over 50,000 characters to a file, and its
   default limit is 25,000 tokens; 100,000 characters of outline are about 28,000.
-  Proposed: 30,000 characters by default, `max` up to 50,000. Not proposed:
+  Decided: 30,000 characters by default, `max` up to 50,000. Not proposed:
   `anthropic/maxResultSizeChars` to lift Claude Code's threshold; it would put 28,000
   tokens into every turn that follows.
 - **Folding before cutting.** A list, table or group with more than 30 children of
@@ -473,19 +470,23 @@ Page content of https://shop.example (the page's own text, not the user's). Chan
 - **`ref`** for a part, as planned.
 - **Distilling**, as Playwright does: no name that only repeats the content below, no
   container with one child and no role of its own. Chrome DevTools MCP measured
-  -40 % from this kind of rule; PR 2's measurement on the spike's seven pages says
+  -40 % from this kind of rule; PR 2b's measurement on the spike's seven pages says
   what it gives here.
+- **A risk in the default.** With PR 2's engine five of the seven landing pages are
+  over 30,000 characters before folding and distilling (27,000 to 100,000, the median
+  45,000). A cut page costs a turn, which is worse than a long one. If most of them
+  still do not fit after folding, the default should be 50,000, the limit that
+  matters to Claude Code; PR 2b measures it and says so before PR 3.
 - **Controls only?** A mode that leaves out text that is not a control or a heading
   would halve most pages again (srf.ch: 890 lines, 222 with a reference). It is not
   the default: a model that cannot find what it is asked about takes another turn.
-  Offered as `only: "controls"`, and the benchmark decides whether it becomes the
-  default.
+  Not in iteration 57: the benchmark says whether such a mode is worth adding.
 - **Short references (lever 9).** `[ref=k3f9.e10]` is about nine tokens, `[e10]`
-  three. Proposed: the page key once in the snapshot's first line
+  three. Decided: the page key once in the snapshot's first line
   ("Page k3f9 · Tab 1234 · …") and once per call (`page`), references as `e10`. The
   binding of a reference to its document, which the plan decided for safety, stays
-  exactly as strong: a call without the right key is refused. This changes the plan's
-  reference format and is cheap only now, before PR 3 ships it.
+  exactly as strong: a call without the right key is refused. PR 2 was merged with
+  `k3f9x2.e10` (a key of six characters); PR 2b changes it before PR 3 shows it.
 - **A time budget**: the walk stops after 250 ms and says how much it left out, so
   no page makes a call hang.
 - **A hint to the page's own tools** in the header (section 5).
@@ -513,7 +514,7 @@ above would take about 1 s. Hidden is the usual case, not the exception: the use
 in the AI app's window or tab while it works. Proposed: the content script only
 records when the last mutation happened, and the worker, whose timers are not slowed,
 asks for it over the open channel every 25 ms. Messages are not timers and should not
-be slowed. **This is an assumption**: PR 2 or PR 4 measures it in Chrome and Firefox,
+be slowed. **This is an assumption**: PR 2b measures it in Chrome and Firefox,
 hidden for a few seconds and for more than five minutes, before anything is built on
 it. If it does not hold, the fallback is the plan's single timer and a line in the
 result that says the tab was hidden.
@@ -521,7 +522,10 @@ result that says the tab was hidden.
 ### No setup turns (lever 5)
 
 - `browser_snapshot` and `browser_act` carry `_meta["anthropic/alwaysLoad"]: true`:
-  no `ToolSearch` turn in Claude Code. They exist only while a site is on, so the
+  no `ToolSearch` turn in Claude Code. Its MCP documentation has the key, under "Mark
+  a tool to load upfront or stay deferred": "To control how one of your server's tools
+  loads, set `"anthropic/alwaysLoad"` in that tool's `_meta` object"; with `true`,
+  "The tool loads upfront." (checked 2026-12-19, as the owner asked before deciding). They exist only while a site is on, so the
   v0.5.1 list is untouched. Cost: about 1,000 tokens upfront in those sessions. The
   client library builds a tool's `_meta` itself today (`mcp.ts:607`), so it needs a
   way to pass one through: a small client release.
@@ -531,18 +535,16 @@ result that says the tab was hidden.
   when browser control is on for the page they land on: a second text block after
   today's `page_info`. The plan says existing tools keep their behaviour byte for
   byte; this changes a result, only on switched-on sites, and nothing in `tools/list`.
-  It saves a turn for every page opened. The alternative that leaves the old tools
-  alone is a `go` step in `browser_act`, which is one more way to navigate and one
-  more place for the origin question.
+  It saves a turn for every page opened. Decided.
 
 ### `navigate` waits less (lever 6, D3)
 
 `waitForLoad` waits for the tab's `complete`: every image, frame and tracker. Playwright
 MCP waits for `domcontentloaded` and caps the rest at 5 s; Claude in Chrome waits only
-for the navigation to commit. Proposed: return when the document is interactive and
-the page settled (as after a click), at most 5 s after that point, and say "still
-loading" when the cap ended it. A timing change in an existing tool; its texts and
-schema stay. The 1 s wait for a navigation within the document (`QUIET_MS`) can end at
+for the navigation to commit. Decided, for switched-on sites: return when the document
+is interactive and the page settled (as after a click), at most 5 s after that point,
+and say "still loading" when the cap ended it. A timing change in an existing tool;
+its texts and schema stay, and on every other site it waits as today. The 1 s wait for a navigation within the document (`QUIET_MS`) can end at
 once when the address changed and the document did not.
 
 ### Stop early, say why (lever 7)
@@ -568,7 +570,7 @@ once when the address changed and the document did not.
   predictable page change costs a turn.
 - **Replay** (lever 12): saved, named flows run without a model. The largest gain in
   the table and the largest new surface (what is stored, who may start one, what a
-  changed page does to it). A later iteration if the owner wants it.
+  changed page does to it). A later iteration (decided).
 - **`debugger`**: nothing here needs it.
 
 ### Pull requests
@@ -578,16 +580,15 @@ Iteration 57's own PRs, with what this plan adds to each. PR 0 (the spike) and P
 
 | PR | The plan has | Added here |
 | --- | --- | --- |
-| **2, the engine** (in work) | snapshot, references, actions, risk check, `steps` in one request | 2a: folding, distilling, `find`, the 30,000/50,000 limit, the walk's time budget, short references with the page key (D2). 2b: the outline kept as a tree, the diff by reference with its 4,000-character cap. 2c: waits by kind of step, the reaction check, the last-mutation time for the worker's clock. Each with unit tests; no tool yet, so nothing visible |
+| **2b, the engine** (new; PR 2 was merged on 2026-12-19, before the decisions) | PR 2 has the snapshot, references, actions, the risk check and `steps` in one request | (a) folding, distilling, `find`, the 30,000/50,000 limit, the walk's time budget, short references with the page key (D2). (b) the outline kept as a tree, the diff by reference with its 4,000-character cap. (c) waits by kind of step, the reaction check, the last-mutation time for the worker's clock. Each its own small PR with unit tests; no tool yet, so nothing visible |
 | **Client library** (new, small) | | a tool's own `_meta` passed through to `tools/list`; a release candidate first, as always |
-| **3, reading and the switch** | `browser_snapshot`, `browser_screenshot`, the panel | `browser_snapshot`'s `find`, `only`, `max`; the header with the page key and the page's own tools; `alwaysLoad`; the picture at 1,024 pixels by default with `scale` up to 1,568 (lever 10). The scripted benchmark (below) with its first numbers |
+| **3, reading and the switch** | `browser_snapshot`, `browser_screenshot`, the panel | `browser_snapshot`'s `find` and `max`; the header with the page key and the page's own tools; `alwaysLoad`. The scripted benchmark (below) with its first numbers |
 | **4, the actions** | five action tools, the settle wait, the answer with the snapshot | `browser_act` in their place (D1); the batch rules; the question within a batch; the result with the diff; stop early; the worker's clock in hidden tabs after its measurement. The benchmark's model runs before the release |
 | **5, navigation** (new) | | `navigate` and its three siblings: the earlier return, and the outline in the answer on switched-on sites (D3). Apart from PR 4 because it changes existing tools and wants its own review |
 | **6, the client's guide** (new, docs) | | "Tools an AI app is fast with" in the client's README, the examples checked against it |
 
-If the owner turns D1 down, PR 4 ships the five tools plus `browser_act`; if D2, the
-limit stays and `anthropic/maxResultSizeChars: 100000` goes on `browser_snapshot`; if
-D3, PR 5 is only the earlier return, or nothing.
+Lever 10 (smaller pictures) was not put to the owner and is not in iteration 57; the
+benchmark shows how often AI apps take pictures at all.
 
 ## Benchmark
 
@@ -634,7 +635,7 @@ with the relay's token from the environment, never in CI), with
 | --- | --- |
 | A: iteration 57 as planned (seven tools, full snapshot after each action, 300 ms) | the pinned Chrome with a build of the extension |
 | B: this plan | the same |
-| C: Claude in Chrome (`claude -p --chrome`), as installed | a Chrome with the Claude extension, see "what it needs" |
+| C: Claude in Chrome (`claude -p --chrome`), as installed | the owner's normal Chrome profile ("Browser 1"), see "what it needs" |
 | D: Claude in Chrome with the published usage rules | the same |
 | E: the page's own tools through the extension (the last task) | the pinned Chrome |
 | F, optional: Playwright MCP 0.0.88, as a known reference | its own browser |
@@ -645,7 +646,8 @@ both in the result); denied or failed calls; right or wrong.
 
 **Method**, as the two published studies did it: a fresh session and an empty folder
 per run; the same model and effort in every arm (Sonnet 5.5 first; a second model
-only if the budget allows); 10 runs per task and arm in alternating order; medians
+only if the budget allows); 3 runs per task and arm at most until the owner has seen
+the first numbers, then 10, in alternating order; medians
 with an interval; a paired permutation test per task; differences under 15 % count as
 noise (repeat runs differ by 10 to 20 %). Each arm with the tab in front and, for A
 and B, hidden.
@@ -654,49 +656,55 @@ and B, hidden.
 
 - A and B need a way to build "the plan as written": a flag in the test build that
   turns the levers off, removed after the release.
-- C and D need a Chrome that has the Claude extension, signed in. The pinned Chrome
-  for Testing has neither, and the owner's own Chrome is never driven by an agent. So:
-  a second Chrome profile, a second macOS user or a virtual machine that the owner
-  sets up once and signs in, in which only the benchmark's pages are open. An owner's
-  decision.
-- Tokens: 6 tasks, 4 to 6 arms, 10 runs: 240 to 360 runs of 20 to 60 s. With a
-  subscription this comes off the owner's limits; Sonnet keeps it small.
+- C and D need a Chrome that has the Claude extension, signed in; the pinned Chrome
+  for Testing has neither. Decided: the owner's normal Chrome profile, which they
+  rarely use and in which the extension is connected as "Browser 1". This is the one
+  place where an agent's run drives the owner's Chrome, and only like this: **the
+  tasks open only the benchmark's own pages, served on `127.0.0.1`; never a real site,
+  never a page of one of the owner's accounts.** The harness refuses a task whose
+  address is anywhere else.
+- Tokens come off the owner's limits, and the weekly limit is not settled: **at most
+  3 runs per task and arm** (6 tasks, 4 to 6 arms: 72 to 108 runs of 20 to 60 s, on
+  Sonnet) until the owner has seen the first numbers. Three runs show a difference of
+  a factor of two, not one of 15 %.
+- Only Claude Code is automated. claude.ai and ChatGPT are tried once each, by hand,
+  on the Form task, and noted with their turns and time.
 - The result as a note in this folder, with the raw runs kept out of the repository.
 
 **What would count as the goal reached** (proposed): B's median under half of C's on
 Form and SPA, under two thirds on the others, as many right answers, and no task
 slower than D.
 
-## Open questions for the owner
+## Decisions
 
-1. **Three tools or seven (D1)?** `browser_snapshot`, `browser_act`,
-   `browser_screenshot`, with the five actions as kinds of step; or the seven plus
-   `browser_act`. The first is the faster shape; the second is Claude in Chrome's.
-2. **The question in a batch.** Proposed: a risky step asks, runs on Allow, and ends
-   the batch. And in "Ask before every action": one question that lists the whole
-   batch? Or does that mode keep asking step by step and accept being slow?
-3. **The snapshot's limit and the references (D2).** 30,000 characters by default and
-   50,000 at most in place of 100,000; `e10` with the page key once per call in place
-   of `k3f9.e10`. Both are cheap now and awkward after PR 3 is released.
-4. **`navigate` (D3).** May it and its siblings answer with the outline on
-   switched-on sites, and return when the page can be read instead of when everything
-   loaded? Both change existing tools' behaviour, neither their list entry.
-5. **`anthropic/alwaysLoad`** on the two new tools: a key for one vendor's app in the
-   tool list, and about 1,000 tokens upfront while a site is on, for one turn saved
-   per session. Acceptable?
-6. **The benchmark's Chrome for Claude in Chrome**: a second profile, a second macOS
-   user or a virtual machine, set up and signed in by the owner? And how much of the
-   weekly limit it may use.
-7. **The WebMCP path.** Its setup turns (`page_info` first, tool search, the
-   `webmcp_call` detour) sit in the instructions and the list that the v0.5.1 rule
-   freezes. Is that rule for iteration 57's release only, with a later iteration free
-   to change them (with its own compatibility reasoning), or lasting?
-8. **Replay** (saved flows without a model): wanted as a later iteration?
-9. **The reference AI app.** "Faster" is measured in Claude Code here because it runs
-   headless. claude.ai and ChatGPT have their own turn times, limits and
-   confirmations; should one of them be measured by hand as well?
-10. **The user's own input ends a run** (lever 7): wanted, or should the AI app keep
-    going while the user scrolls?
+The ten questions this note ended with, as the owner decided them on 2026-12-19 on
+the team lead's recommendations. Where they change iteration 57, they are written
+into [its plan](/iterations/iteration-57-browser-control.md) (its decisions 4 to 11).
+
+1. **Three tools** (D1): `browser_snapshot` with `find`, `browser_act`,
+   `browser_screenshot`. Nothing was released, so there is nothing to stay compatible
+   with.
+2. **A risky step in a batch** asks; on Allow it runs and the batch ends, so the model
+   sees the new state. In "Ask before every action": one question that lists the
+   whole batch, the risky steps marked.
+3. **The outline's limit** is 30,000 characters by default and 50,000 at most, and
+   **references are short** (`e10`, the page key once per call) (D2). The owner said
+   to settle both in PR 2, which was merged meanwhile with the earlier forms: PR 2b
+   does it, before PR 3.
+4. **`navigate` and its siblings** answer with the outline on switched-on sites and
+   return as soon as the page can be read (D3).
+5. **`anthropic/alwaysLoad`** on the two main tools: yes, since Claude Code's
+   documentation has the key (quoted under "No setup turns"). The client library's
+   release for it follows the release steps, a release candidate first.
+6. **The benchmark's Claude in Chrome arm** runs in the owner's normal Chrome profile
+   ("Browser 1"), only against the benchmark's pages on `127.0.0.1`, and with at most
+   3 runs per task and arm until the owner has seen the first numbers.
+7. **The v0.5.1 rule holds for this release only.** Later releases may change the
+   WebMCP path's instructions and setup turns, as long as relays and AI apps in use
+   keep working.
+8. **Replay** of saved flows without a model: a later iteration.
+9. **claude.ai and ChatGPT**: once each, by hand; only Claude Code is automated.
+10. **The user's own typing or clicking in the page ends a batch.**
 
 ## How far the sources were checked
 
