@@ -1765,10 +1765,9 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		expect(socket.of("trust.add")).toEqual([
 			{ type: "trust.add", issuer: ACME },
 		]);
-		expect(panel.state()?.signIn?.autoConnect?.pending).toEqual({
-			issuer: ACME,
-			adding: true,
-		});
+		expect(panel.state()?.signIn?.autoConnect?.pending).toEqual([
+			{ issuer: ACME, adding: true },
+		]);
 		socket.deliver({
 			type: "trust.failed",
 			issuer: ACME,
@@ -1816,6 +1815,34 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		);
 		expect(panel.state()?.problem).toBeUndefined();
 		expect(panel.state()?.signIn?.problem).toBeUndefined();
+		// A trust the group does not list: by the AI app's grant the panel names.
+		socket.deliver(
+			group({
+				...auto([]),
+				grants: [
+					{
+						grantId: "g_9",
+						client: {
+							id: "https://claude.ai/x",
+							name: "Claude",
+							host: "claude.ai",
+						},
+					},
+				],
+			}),
+		);
+		await until(
+			() => panel.state()?.signIn?.autoConnect?.trusts.length === 0,
+			"no trust",
+		);
+		receive({ type: "trust-remove", issuer: ACME, grantId: "g_9" });
+		await until(
+			() => socket.of("group.grant.revoke").length === 1,
+			"group.grant.revoke",
+		);
+		expect(socket.of("group.grant.revoke")).toEqual([
+			{ type: "group.grant.revoke", grantId: "g_9" },
+		]);
 		await stop();
 	});
 
@@ -2012,7 +2039,9 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			"notice",
 		);
 		const notice = first.panel.state()?.signIn?.notice;
-		expect(first.kv.data.get("signInNotice")).toBe(notice);
+		expect(first.kv.data.get("signInNotice")).toEqual([
+			{ text: notice, warning: true },
+		]);
 		const joined = first.fake.notifications.find((id) =>
 			id.startsWith("joined:"),
 		);

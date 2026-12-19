@@ -378,7 +378,9 @@ describe("a browser that joined the group", () => {
 		await signIn.start("github");
 		expect(sent.filter((m) => m["type"] === "signin.start")).toHaveLength(1);
 		expect(signIn.view()?.notice).toBe(joined);
-		expect(kv.data.get("signInNotice")).toBe(joined);
+		expect(kv.data.get("signInNotice")).toEqual([
+			{ text: joined, warning: true },
+		]);
 		// Another browser signed in with the account: the group moved.
 		signIn.receive(group([SELF, B, C]));
 		await settle();

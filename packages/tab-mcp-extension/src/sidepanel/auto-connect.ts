@@ -125,16 +125,29 @@ export function confirmNote(signIn: SignInView, choice: IssuerChoice): string {
 	return `Your account ${address} in ${choice.where} can then reach all your browsers without pairing. Allow only an organisation you belong to.`;
 }
 
-/** The allow or removal under way. */
+/** The allows and removals under way, one sentence each. */
 export function pendingText(view: AutoConnectView): string {
-	const pending = view.pending;
-	if (pending === undefined) return "";
-	if (pending.adding)
-		return `Checking ${pending.issuer}… This can take up to 15 seconds.`;
-	const name =
-		view.trusts.find((t) => t.issuer === pending.issuer)?.name ??
-		pending.issuer;
-	return `Stopping auto-connect from ${name}…`;
+	return (view.pending ?? [])
+		.map((op) => {
+			if (op.adding)
+				return `Checking ${op.issuer}… This can take up to 15 seconds.`;
+			const name =
+				view.trusts.find((t) => t.issuer === op.issuer)?.name ?? op.issuer;
+			return `Stopping auto-connect from ${name}…`;
+		})
+		.join(" ");
+}
+
+/** Whether an allow (`adding`) or removal of `issuer` is under way. */
+export function isPending(
+	view: AutoConnectView | undefined,
+	issuer: string,
+	adding: boolean,
+): boolean {
+	return (
+		view?.pending?.some((op) => op.issuer === issuer && op.adding === adding) ??
+		false
+	);
 }
 
 /** Who allowed a trust, and from where. */
@@ -243,12 +256,14 @@ export function autoConnectPanel(
 
 	function trustRow(trust: AutoConnectView["trusts"][number]): HTMLLIElement {
 		const key = trust.issuer;
-		const isArmed = armed.has(key);
+		const removing = isPending(view, key, false);
+		const isArmed = !removing && armed.has(key);
 		const remove = button(
-			isArmed ? "Remove? Click again" : "Remove",
+			removing ? "Removing…" : isArmed ? "Remove? Click again" : "Remove",
 			{ trust: trust.issuer },
 			() => {
-				if (view?.pending !== undefined) return;
+				// Already on its way: the worker sends it once.
+				if (isPending(view, key, false)) return;
 				const was = armed.get(key);
 				if (was === undefined) {
 					// Asks first: its AI apps are disconnected at once.
@@ -271,6 +286,7 @@ export function autoConnectPanel(
 			},
 		);
 		remove.toggleAttribute("data-armed", isArmed);
+		if (removing) remove.setAttribute("aria-disabled", "true");
 		return row(
 			trust.name,
 			`${trust.issuer} · ${addedText(trust)}`,
@@ -346,7 +362,7 @@ export function autoConnectPanel(
 								if (
 									isUnavailable(b) ||
 									options.quiet() ||
-									view?.pending !== undefined
+									isPending(view, o.issuer, true)
 								)
 									return;
 								send({ type: "trust-add", issuer: o.issuer });
@@ -357,11 +373,23 @@ export function autoConnectPanel(
 				),
 			);
 		}
+		// One being checked says so and takes no click; the others still do.
+		for (const b of el.operator.querySelectorAll<HTMLButtonElement>(
+			"button[data-offer]",
+		)) {
+			const checking = isPending(v, b.dataset["offer"] ?? "", true);
+			setText(b, checking ? "Checking…" : "Allow");
+			b.toggleAttribute("data-pending", checking);
+			if (checking) setAvailable(b, false);
+		}
 		el.operator.hidden = offers.length === 0;
 		// Only where a user may add one, and there is room.
 		el.form.hidden = legacy || full || v.kinds.length === 0;
 		setText(el.hint, hintText(v));
-		if (el.form.hidden || v.pending !== undefined) confirming = undefined;
+		if (el.form.hidden) confirming = undefined;
+		// Its own allow under way: the question was answered.
+		if (confirming !== undefined && isPending(v, confirming.issuer, true))
+			confirming = undefined;
 		el.confirm.hidden = confirming === undefined;
 		setText(el.confirmText, confirming?.question ?? "");
 		setText(el.confirmUrl, confirming?.issuer ?? "");
@@ -369,7 +397,7 @@ export function autoConnectPanel(
 			el.confirmNote,
 			confirming === undefined ? "" : confirmNote(s, confirming),
 		);
-		el.pending.hidden = v.pending === undefined;
+		el.pending.hidden = (v.pending ?? []).length === 0;
 		setText(el.pending, pendingText(v));
 		const problem = refused ?? v.problem;
 		el.problem.hidden = problem === undefined;
@@ -434,7 +462,7 @@ export function autoConnectPanel(
 			choice === undefined ||
 			isUnavailable(el.allow) ||
 			options.quiet() ||
-			view?.pending !== undefined
+			isPending(view, choice.issuer, true)
 		)
 			return;
 		send({ type: "trust-add", issuer: choice.issuer });
@@ -464,7 +492,10 @@ export function autoConnectPanel(
 		/** "Allow" and "Sign in again" ready or not, from `now`; the panel's other waits in `movedUntil`. */
 		arm(now: number, movedUntil: number): void {
 			for (const b of grantButtons())
-				setAvailable(b, now >= Math.max(movedUntil, until));
+				setAvailable(
+					b,
+					!b.hasAttribute("data-pending") && now >= Math.max(movedUntil, until),
+				);
 		},
 		/** Until when they wait (the panel's timer looks again till then). */
 		until: () => until,

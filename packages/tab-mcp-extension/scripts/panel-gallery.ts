@@ -666,7 +666,7 @@ const SHOTS: Shot[] = [
 	{
 		name: "auto-connect-checking",
 		state: withAutoConnect(
-			autoConnect({ trusts: [], pending: { issuer: ORG, adding: true } }),
+			autoConnect({ trusts: [], pending: [{ issuer: ORG, adding: true }] }),
 		),
 		click: OPEN_SETTINGS,
 	},

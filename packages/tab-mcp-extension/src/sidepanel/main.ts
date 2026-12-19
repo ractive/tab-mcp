@@ -247,20 +247,29 @@ function disconnectButton(
 			: group
 				? `group:${grant.grantId}`
 				: grant.grantId;
-	const armed = disconnectArmed.has(key);
-	button.textContent = armed
-		? auto !== undefined
-			? "Stop auto-connect? Click again"
-			: group
-				? "Disconnect from all? Click again"
-				: "Disconnect? Click again"
-		: auto !== undefined
-			? "Stop auto-connect"
-			: "Disconnect";
+	// Its removal on its way: says so, and takes no second one.
+	const stopping =
+		auto !== undefined &&
+		(state?.signIn?.stopping?.includes(auto.issuer) ?? false);
+	if (stopping) disconnectArmed.delete(key);
+	const armed = !stopping && disconnectArmed.has(key);
+	button.textContent = stopping
+		? "Stopping…"
+		: armed
+			? auto !== undefined
+				? "Stop auto-connect? Click again"
+				: group
+					? "Disconnect from all? Click again"
+					: "Disconnect? Click again"
+			: auto !== undefined
+				? "Stop auto-connect"
+				: "Disconnect";
 	// Armed, it is another button to the eye too (DEC-160).
 	button.toggleAttribute("data-armed", armed);
 	button.dataset["grant"] = key;
+	if (stopping) button.setAttribute("aria-disabled", "true");
 	button.addEventListener("click", () => {
+		if (stopping) return;
 		const armed = disconnectArmed.get(key);
 		if (armed === undefined) {
 			// Asks first: the app has to be added and paired again after.
@@ -278,7 +287,11 @@ function disconnectButton(
 			disconnectArmed.delete(key);
 			send(
 				auto !== undefined
-					? { type: "trust-remove", issuer: auto.issuer }
+					? {
+							type: "trust-remove",
+							issuer: auto.issuer,
+							grantId: grant.grantId,
+						}
 					: group
 						? { type: "revoke-group-grant", grantId: grant.grantId }
 						: { type: "revoke", grantId: grant.grantId },

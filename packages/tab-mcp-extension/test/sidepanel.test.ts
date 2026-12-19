@@ -3023,17 +3023,32 @@ describe("Settings > Auto-connect (iteration 55)", () => {
 		);
 	});
 
-	test("under way: what the relay checks, and how long it may take; its answer's problem", async () => {
+	test("under way: what the relay checks, and how long it may take; each one under way; its answer's problem", async () => {
 		const panel = await openPanel();
 		panel.show(
-			state(auto({ pending: { issuer: "https://x.example/i", adding: true } })),
+			state(
+				auto({ pending: [{ issuer: "https://x.example/i", adding: true }] }),
+			),
 		);
 		expect(text(panel, "trust-pending")).toBe(
 			"Checking https://x.example/i… This can take up to 15 seconds.",
 		);
-		panel.show(state(auto({ pending: { issuer: ACME, adding: false } })));
+		panel.show(state(auto({ pending: [{ issuer: ACME, adding: false }] })));
 		expect(text(panel, "trust-pending")).toBe(
 			"Stopping auto-connect from Claude…",
+		);
+		panel.show(
+			state(
+				auto({
+					pending: [
+						{ issuer: OPERATOR, adding: true },
+						{ issuer: ACME, adding: false },
+					],
+				}),
+			),
+		);
+		expect(text(panel, "trust-pending")).toBe(
+			`Checking ${OPERATOR}… This can take up to 15 seconds. Stopping auto-connect from Claude…`,
 		);
 		panel.show(state(auto({ problem: "No organisation answers." })));
 		expect(panel.$("#trust-pending")?.hidden).toBe(true);
@@ -3053,6 +3068,64 @@ describe("Settings > Auto-connect (iteration 55)", () => {
 		panel.later(WAIT_MS);
 		remove()?.click();
 		expect(panel.take()).toEqual([{ type: "trust-remove", issuer: ACME }]);
+	});
+
+	test("a removal and an allow under way: each button says so and takes no click; the others still do (review of PR 281)", async () => {
+		const panel = await openPanel();
+		const second = "https://identity.anthropic.com/issuers/second";
+		const withTrusts = (pending: Auto["pending"]) =>
+			state(
+				auto({
+					trusts: [
+						...auto().trusts,
+						{
+							...auto().trusts[0],
+							issuer: second,
+							name: "Second",
+						} as Auto["trusts"][number],
+					],
+					...(pending === undefined ? {} : { pending }),
+				}),
+			);
+		const remove = (issuer: string) =>
+			panel.$<HTMLButtonElement>(`#trusts button[data-trust="${issuer}"]`);
+		const allow = () =>
+			panel.$<HTMLButtonElement>(
+				`#operator-issuers button[data-offer="${OPERATOR}"]`,
+			);
+		panel.show(withTrusts(undefined));
+		panel.later(WAIT_MS);
+		panel.take();
+		// The allow under way: Remove still asks and sends.
+		panel.show(withTrusts([{ issuer: OPERATOR, adding: true }]));
+		expect(allow()?.textContent).toBe("Checking…");
+		expect(disabled(allow())).toBe("true");
+		panel.later(WAIT_MS);
+		expect(disabled(allow())).toBe("true");
+		allow()?.click();
+		remove(ACME)?.click();
+		panel.later(WAIT_MS);
+		remove(ACME)?.click();
+		expect(panel.take()).toEqual([{ type: "trust-remove", issuer: ACME }]);
+		// Its removal under way: Removing…, no click; the other trust's Remove still asks.
+		panel.show(
+			withTrusts([
+				{ issuer: OPERATOR, adding: true },
+				{ issuer: ACME, adding: false },
+			]),
+		);
+		expect(remove(ACME)?.textContent).toBe("Removing…");
+		expect(disabled(remove(ACME))).toBe("true");
+		remove(ACME)?.click();
+		expect(remove(ACME)?.textContent).toBe("Removing…");
+		remove(second)?.click();
+		expect(remove(second)?.textContent).toBe("Remove? Click again");
+		expect(panel.take()).toEqual([]);
+		// Both done: Allow again, after its wait.
+		panel.show(withTrusts(undefined));
+		expect(allow()?.textContent).toBe("Allow");
+		panel.later(WAIT_MS);
+		expect(disabled(allow())).toBeNull();
 	});
 
 	test("an operator's offer: Allow waits after it came, then sends", async () => {
@@ -3143,6 +3216,34 @@ describe("Settings > Auto-connect (iteration 55)", () => {
 		expect(stop()?.textContent).toBe("Stop auto-connect? Click again");
 		panel.later(WAIT_MS);
 		stop()?.click();
-		expect(panel.take()).toEqual([{ type: "trust-remove", issuer: ACME }]);
+		// With the grant: removed by it where the trust cannot be named.
+		expect(panel.take()).toEqual([
+			{ type: "trust-remove", issuer: ACME, grantId: "g_2" },
+		]);
+	});
+
+	test("Stop auto-connect under way: Stopping…, and no second one (review of PR 281)", async () => {
+		const panel = await openPanel();
+		const grant = {
+			grantId: "g_1",
+			name: "Claude",
+			host: "claude.ai",
+			autoConnect: { issuer: ACME, name: "Acme" },
+		};
+		const stop = () =>
+			panel.$<HTMLButtonElement>(`#grants button[data-grant^="auto:"]`);
+		panel.show(state(auto(), { grants: [grant], stopping: [ACME] }));
+		expect(stop()?.textContent).toBe("Stopping…");
+		expect(disabled(stop())).toBe("true");
+		panel.take();
+		stop()?.click();
+		panel.later(WAIT_MS);
+		stop()?.click();
+		expect(panel.take()).toEqual([]);
+		expect(stop()?.textContent).toBe("Stopping…");
+		// Refused: it asks again.
+		panel.show(state(auto(), { grants: [grant] }));
+		expect(stop()?.textContent).toBe("Stop auto-connect");
+		expect(disabled(stop())).toBeNull();
 	});
 });

@@ -322,22 +322,25 @@ describe("Settings > Auto-connect's view", () => {
 });
 
 describe("allowing and removing an organisation", () => {
-	test("Allow: sent, under way until the group lists it; one at a time", async () => {
+	test("Allow: sent, under way until the group lists it; the same one once, another alongside", async () => {
 		const { signIn, sent } = await signedIn();
 		signIn.receive(group([]));
 		await settle();
 		signIn.addTrust(ACME);
 		expect(sent).toEqual([{ type: "trust.add", issuer: ACME }]);
-		expect(signIn.view()?.autoConnect?.pending).toEqual({
-			issuer: ACME,
-			adding: true,
-		});
-		signIn.addTrust(OTHER);
+		expect(signIn.view()?.autoConnect?.pending).toEqual([
+			{ issuer: ACME, adding: true },
+		]);
+		signIn.addTrust(ACME);
 		expect(sent).toHaveLength(1);
-		// Another member's change meanwhile: still under way.
-		signIn.receive(group([trust(OTHER)]));
+		signIn.addTrust(OTHER);
+		expect(sent).toHaveLength(2);
+		// The other one done: this one still under way.
+		signIn.receive(group([trust(OTHER, SELF)]));
 		await settle();
-		expect(signIn.view()?.autoConnect?.pending).toBeDefined();
+		expect(signIn.view()?.autoConnect?.pending).toEqual([
+			{ issuer: ACME, adding: true },
+		]);
 		signIn.receive(group([trust(OTHER), trust(ACME, SELF)]));
 		await settle();
 		expect(signIn.view()?.autoConnect).not.toHaveProperty("pending");
@@ -404,7 +407,7 @@ describe("allowing and removing an organisation", () => {
 		expect(signIn.view()?.autoConnect).not.toHaveProperty("pending");
 	});
 
-	test("the connection lost while it waited: said once AI access is back, as it may have been done", async () => {
+	test("the connection lost while it waited: said once AI access is back, unless the group shows it done", async () => {
 		const { signIn } = await signedIn();
 		signIn.receive(group([]));
 		await settle();
@@ -414,10 +417,44 @@ describe("allowing and removing an organisation", () => {
 			type: "session",
 			signIn: { providers: [], member: SELF, autoConnect: OFFER },
 		});
-		signIn.receive(group([trust(ACME, SELF)]));
+		signIn.receive(group([]));
 		await settle();
 		expect(signIn.view()?.autoConnect?.problem).toBe(TRUST_CONNECTION_LOST);
+		// A later group shows it was done after all (review of PR 281).
+		signIn.receive(group([trust(ACME, SELF)]));
+		await settle();
+		expect(signIn.view()?.autoConnect).not.toHaveProperty("problem");
 		expect(signIn.view()?.autoConnect?.trusts).toHaveLength(1);
+	});
+
+	test("no answer in time, then a group that shows it done: the problem goes; one that does not: it stays (review of PR 281)", async () => {
+		const { signIn } = await signedIn({ waitMs: 20 });
+		signIn.receive(group([trust(ACME)]));
+		await settle();
+		signIn.removeTrust(ACME);
+		signIn.addTrust(OTHER);
+		await Bun.sleep(40);
+		expect(signIn.view()?.autoConnect?.problem).toBe(TRUST_NO_ANSWER);
+		// The removal done, the allow not yet: still unsure of it.
+		signIn.receive(group([]));
+		await settle();
+		expect(signIn.view()?.autoConnect?.problem).toBe(TRUST_NO_ANSWER);
+		signIn.receive(group([trust(OTHER, SELF)]));
+		await settle();
+		expect(signIn.view()?.autoConnect).not.toHaveProperty("problem");
+		// Another problem is not this one's to clear.
+		signIn.addTrust(ACME);
+		signIn.receive({
+			type: "trust.failed",
+			issuer: ACME,
+			reason: "not_found",
+			message: "x",
+		});
+		signIn.receive(group([trust(OTHER, SELF)]));
+		await settle();
+		expect(signIn.view()?.autoConnect?.problem).toBe(
+			trustFailedText("not_found", 8),
+		);
 	});
 
 	test("Remove: only a trust the group has; under way until the group no longer lists it", async () => {
@@ -428,13 +465,73 @@ describe("allowing and removing an organisation", () => {
 		expect(sent).toEqual([]);
 		signIn.removeTrust(ACME);
 		expect(sent).toEqual([{ type: "trust.remove", issuer: ACME }]);
-		expect(signIn.view()?.autoConnect?.pending).toEqual({
-			issuer: ACME,
-			adding: false,
-		});
+		expect(signIn.view()?.autoConnect?.pending).toEqual([
+			{ issuer: ACME, adding: false },
+		]);
+		expect(signIn.view()?.stopping).toEqual([ACME]);
+		// Clicked again meanwhile: sent once.
+		signIn.removeTrust(ACME);
+		expect(sent).toHaveLength(1);
 		signIn.receive(group([]));
 		await settle();
 		expect(signIn.view()?.autoConnect).not.toHaveProperty("pending");
+		expect(signIn.view()).not.toHaveProperty("stopping");
+	});
+
+	test("a removal is never dropped: alongside an allow under way, and by the AI app's grant where the trust cannot be named (review of PR 281)", async () => {
+		const autoGrant = (grantId: string, issuer = ACME) => ({
+			grantId,
+			client: { id: "https://claude.ai/x", name: "Claude", host: "claude.ai" },
+			autoConnect: { issuer, name: "Acme" },
+		});
+		const { signIn, sent } = await signedIn();
+		signIn.receive(group([trust(ACME)], { grants: [autoGrant("g_1")] }));
+		await settle();
+		signIn.addTrust(OTHER);
+		signIn.removeTrust(ACME, "g_1");
+		expect(sent).toEqual([
+			{ type: "trust.add", issuer: OTHER },
+			{ type: "trust.remove", issuer: ACME },
+		]);
+		expect(signIn.view()?.autoConnect?.pending).toEqual([
+			{ issuer: OTHER, adding: true },
+			{ issuer: ACME, adding: false },
+		]);
+		// The relay refuses the removal: the allow is still under way.
+		signIn.refused("trust.remove", "store_unavailable");
+		expect(signIn.view()?.autoConnect?.pending).toEqual([
+			{ issuer: OTHER, adding: true },
+		]);
+
+		// No auto-connect offered now: "Stop auto-connect" revokes the grant,
+		// the one of that issuer now (the AI app may have got a new one).
+		const noOffer = await signedIn({ offer: undefined });
+		noOffer.signIn.receive(
+			group([trust(ACME)], { grants: [autoGrant("g_2")] }),
+		);
+		await settle();
+		noOffer.signIn.removeTrust(ACME, "g_1");
+		expect(noOffer.sent).toEqual([
+			{ type: "group.grant.revoke", grantId: "g_2" },
+		]);
+		expect(noOffer.signIn.view()?.stopping).toEqual([ACME]);
+		// Refused: over, and said as a Disconnect's refusal is.
+		noOffer.signIn.refused("group.grant.revoke", "store_unavailable");
+		expect(noOffer.signIn.view()).not.toHaveProperty("stopping");
+		expect(noOffer.signIn.view()?.problem).toBeDefined();
+		noOffer.signIn.removeTrust(ACME, "g_2");
+		noOffer.signIn.receive(group([]));
+		await settle();
+		expect(noOffer.signIn.view()).not.toHaveProperty("stopping");
+
+		// The group does not list the trust (yet): by the grant id the panel gave.
+		const unlisted = await signedIn();
+		unlisted.signIn.receive(group([], { grants: [autoGrant("g_3")] }));
+		await settle();
+		unlisted.signIn.removeTrust(ACME, "g_3");
+		expect(unlisted.sent).toEqual([
+			{ type: "group.grant.revoke", grantId: "g_3" },
+		]);
 	});
 
 	test("the message cannot be sent: the panel says to turn on AI access, and nothing is under way", async () => {
@@ -565,6 +662,109 @@ describe("the announcements (iteration 55)", () => {
 		expect(notified.map((n) => n.title)).toEqual([
 			"A browser signed in with your e-mail address",
 			"Auto-connect allowed",
+		]);
+	});
+
+	test("an AI app's grant that runs out and comes back is no news, also after the worker started anew (review of PR 281)", async () => {
+		const { kv, signIn, notified } = await signedIn();
+		const autoGrant = (grantId: string) => ({
+			grantId,
+			client: { id: "https://claude.ai/x", name: "Claude", host: "claude.ai" },
+			autoConnect: { issuer: ACME, name: "Acme" },
+		});
+		const acme = [trust(ACME, SELF, "Acme")];
+		signIn.receive(group(acme));
+		signIn.receive(group(acme, { grants: [autoGrant("g_1")] }));
+		await settle();
+		expect(notified).toHaveLength(1);
+		// An hour later, no refresh token: gone from the group, then back.
+		signIn.receive(group(acme));
+		signIn.receive(group(acme, { grants: [autoGrant("g_2")] }));
+		await settle();
+		expect(notified).toHaveLength(1);
+		signIn.receive(group(acme));
+		await settle();
+		const again = host();
+		const restarted = new SignIn(kv, again.h, await SignIn.stored(kv));
+		restarted.receive({
+			type: "session",
+			signIn: { providers: [], member: SELF, autoConnect: OFFER },
+		});
+		restarted.receive(group(acme, { grants: [autoGrant("g_3")] }));
+		await settle();
+		expect(again.notified).toEqual([]);
+		// Removed and allowed again: news again.
+		restarted.receive(group([]));
+		restarted.receive(group(acme));
+		restarted.receive(group(acme, { grants: [autoGrant("g_4")] }));
+		await settle();
+		expect(again.notified).toHaveLength(1);
+	});
+
+	test("a notice not dismissed yet is added to, its warnings first; a long issuer shortened inside it (review of PR 281)", async () => {
+		const { kv, signIn, notified } = await signedIn();
+		const autoGrant = {
+			grantId: "g_1",
+			client: { id: "https://claude.ai/x", name: "Claude", host: "claude.ai" },
+			autoConnect: { issuer: ACME, name: "Acme" },
+		};
+		const LONG = `https://identity.example/issuers/${"a".repeat(1500)}/end-of-it`;
+		signIn.receive({
+			...group([trust(ACME, SELF, "Acme")]),
+			members: group([]).members.slice(0, 1),
+		});
+		await settle();
+		signIn.receive({
+			...group([trust(ACME, SELF, "Acme")]),
+			members: group([]).members.slice(0, 1),
+			grants: [autoGrant],
+		});
+		await settle();
+		const connected = signIn.view()?.notice;
+		expect(connected).toStartWith("“Claude” connected to your browsers");
+		signIn.receive(
+			group([trust(ACME, SELF, "Acme"), trust(LONG, B, "Far")], {
+				grants: [autoGrant],
+			}),
+		);
+		await settle();
+		const notice = signIn.view()?.notice ?? "";
+		expect(notice).toStartWith(
+			"“work Chrome” signed in with your e-mail address",
+		);
+		expect(notice).toContain(
+			`Auto-connect from Far (${LONG.slice(0, 60)}…${LONG.slice(-16)}) was allowed in “work Chrome”`,
+		);
+		expect(notice).toEndWith(connected ?? "");
+		expect(notice).not.toContain(LONG);
+		expect(notice.indexOf("signed in with")).toBeLessThan(
+			notice.indexOf("Auto-connect from Far"),
+		);
+		expect(notified.at(-1)?.message).not.toContain(LONG);
+		// Kept as it is shown, and dismissed as one.
+		const restarted = new SignIn(kv, host().h, await SignIn.stored(kv));
+		expect(restarted.view()?.notice).toBe(notice);
+		signIn.dismissNotice();
+		expect(signIn.view()).not.toHaveProperty("notice");
+	});
+
+	test("the notice an extension of before kept: one warning", async () => {
+		const kv = memoryKv();
+		await kv.set({
+			signInAccount: {
+				provider: "google",
+				providerName: "Google",
+				displayName: "ada@example.ch",
+				address: true,
+			},
+			signInNotice: "“work Chrome” signed in with your e-mail address.",
+		});
+		const stored = await SignIn.stored(kv);
+		expect(stored.notice).toEqual([
+			{
+				text: "“work Chrome” signed in with your e-mail address.",
+				warning: true,
+			},
 		]);
 	});
 });

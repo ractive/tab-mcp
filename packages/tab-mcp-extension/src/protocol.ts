@@ -110,8 +110,12 @@ export type PanelCommand =
 	 * operator's issuer's "Allow"), for all the group's browsers.
 	 */
 	| { type: "trust-add"; issuer: string }
-	/** "Remove" there, or "Stop auto-connect" in the AI apps' list: the trust and its AI apps end. */
-	| { type: "trust-remove"; issuer: string }
+	/**
+	 * "Remove" there, or "Stop auto-connect" in the AI apps' list: the trust
+	 * and its AI apps end. `grantId`: the AI app's grant ("Stop
+	 * auto-connect"), revoked instead when the trust is not listed.
+	 */
+	| { type: "trust-remove"; issuer: string; grantId?: string }
 	/**
 	 * "Pin this tab" or "Pin this tab instead": pin tab `tabId`, the tab the
 	 * panel shows or the tab in front (DEC-230).
@@ -689,12 +693,24 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 				? { type: "revoke-group-grant", grantId: m["grantId"] }
 				: undefined;
 		case "trust-add":
-		case "trust-remove":
 			return isString(m["issuer"]) &&
 				m["issuer"] !== "" &&
 				m["issuer"].length <= MAX_ISSUER
 				? { type: m["type"], issuer: m["issuer"] }
 				: undefined;
+		case "trust-remove": {
+			if (
+				!isString(m["issuer"]) ||
+				m["issuer"] === "" ||
+				m["issuer"].length > MAX_ISSUER
+			)
+				return undefined;
+			if (m["grantId"] === undefined)
+				return { type: "trust-remove", issuer: m["issuer"] };
+			return isString(m["grantId"])
+				? { type: "trust-remove", issuer: m["issuer"], grantId: m["grantId"] }
+				: undefined;
+		}
 		case "unpin":
 			return { type: "unpin" };
 		case "show-pinned":

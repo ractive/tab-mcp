@@ -1401,7 +1401,7 @@ export class Connection {
 				this.#signIn.addTrust(command.issuer);
 				return;
 			case "trust-remove":
-				this.#signIn.removeTrust(command.issuer);
+				this.#signIn.removeTrust(command.issuer, command.grantId);
 				return;
 			case "dismiss-sign-in-notice":
 				this.#signIn.dismissNotice();

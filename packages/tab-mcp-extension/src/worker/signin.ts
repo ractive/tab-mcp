@@ -147,8 +147,8 @@ export interface AutoConnectView {
 	/** The organisations allowed, oldest first, with the name of the browser that added each. */
 	trusts: (Trust & { addedByLabel?: string; addedHere: boolean })[];
 	maxTrusts: number;
-	/** An allow (`adding`) or a removal under way: the relay checks an organisation for up to 15 s. */
-	pending?: { issuer: string; adding: boolean };
+	/** The allows (`adding`) and removals under way: the relay checks an organisation for up to 15 s. */
+	pending?: { issuer: string; adding: boolean }[];
 	problem?: string;
 }
 
@@ -178,6 +178,11 @@ export interface SignInView {
 	legacy?: { provider: string };
 	/** Settings > Auto-connect: signed in, on a relay that offers it (iteration 55). */
 	autoConnect?: AutoConnectView;
+	/**
+	 * The issuers whose auto-connect is being stopped: their AI apps'
+	 * "Stop auto-connect" shows it (also where Settings > Auto-connect is not).
+	 */
+	stopping?: string[];
 	/** A sign-in with this provider (its name) is under way. */
 	pending?: string;
 	problem?: string;
@@ -678,12 +683,32 @@ export interface Known {
 	granted?: string[];
 }
 
+/**
+ * One part of the notice: a browser that joined, an organisation allowed,
+ * an AI app connected through one, or how the sign-in ended. `warning`:
+ * "if this was not you", shown first.
+ */
+export interface NoticePart {
+	text: string;
+	warning?: true;
+}
+
+/** At most this many parts are kept: the oldest that are no warning go first. */
+const MAX_NOTICE_PARTS = 12;
+
+/** An issuer URL inside a sentence: shortened in its middle when long. */
+export function shortIssuer(issuer: string): string {
+	return issuer.length <= 80
+		? issuer
+		: `${issuer.slice(0, 60)}…${issuer.slice(-16)}`;
+}
+
 /** What the worker keeps of the sign-in between its starts. */
 export interface StoredSignIn {
 	account?: Account;
 	known?: Known;
-	/** A notice of browsers that joined, not dismissed yet. */
-	notice?: string;
+	/** The notice not dismissed yet, in its parts. */
+	notice?: NoticePart[];
 }
 
 export class SignIn {
@@ -697,13 +722,24 @@ export class SignIn {
 	/** This session's: what the relay offers for auto-connect (none: nothing). */
 	#offer: AutoConnectOffer | undefined;
 	/**
-	 * An allow (`adding`) or a removal sent, until the relay's `group` shows
-	 * it done, `trust.failed` or an `error` answers it, or `TRUST_WAIT_MS`.
-	 * One at a time.
+	 * The allows (`adding`) and removals sent, by issuer, until the relay's
+	 * `group` shows them done, `trust.failed` or an `error` answers them, or
+	 * `TRUST_WAIT_MS`. `viaGrant`: a removal by the AI app's grant
+	 * (`group.grant.revoke`), where the trust could not be named.
 	 */
-	#trustOp:
-		| { issuer: string; adding: boolean; timer: ReturnType<typeof setTimeout> }
-		| undefined;
+	readonly #trustOps = new Map<
+		string,
+		{
+			adding: boolean;
+			viaGrant?: true;
+			timer: ReturnType<typeof setTimeout>;
+		}
+	>();
+	/**
+	 * Those that got no answer (no answer in time, the connection lost):
+	 * whether each was to allow; a group that shows it done ends the doubt.
+	 */
+	readonly #trustUnsure = new Map<string, boolean>();
 	/** Why the last allow or removal did not work: shown in Settings > Auto-connect. */
 	#trustProblem: string | undefined;
 	readonly #trustWaitMs: number;
@@ -715,7 +751,8 @@ export class SignIn {
 	#connected = false;
 	#pending: Provider | undefined;
 	#problem: string | undefined;
-	#notice: string | undefined;
+	/** The notice's parts, until OK; none: no notice. */
+	#notice: NoticePart[] = [];
 	/** Settles with the session's first `group`. */
 	#groupWait: { promise: Promise<void>; resolve: () => void } | undefined;
 	/** The flow that runs (a newer start makes the one before count for nothing). */
@@ -771,7 +808,7 @@ export class SignIn {
 		this.#trustWaitMs = trustWaitMs;
 		this.#account = stored.account;
 		this.#known = stored.known;
-		this.#notice = stored.notice;
+		this.#notice = stored.notice ?? [];
 	}
 
 	/** What the worker kept of the sign-in, read from `kv`. */
@@ -782,7 +819,21 @@ export class SignIn {
 			kv.get(NOTICE),
 		]);
 		const stored: StoredSignIn = {};
-		if (str(notice) && notice !== "") stored.notice = text(notice, 1000);
+		// An extension of before kept one string: a warning (a browser joined).
+		if (str(notice) && notice !== "")
+			stored.notice = [{ text: text(notice, 2000), warning: true }];
+		else if (Array.isArray(notice)) {
+			const parts = notice.flatMap((p): NoticePart[] =>
+				isObject(p) && str(p["text"]) && p["text"] !== ""
+					? [
+							p["warning"] === true
+								? { text: text(p["text"], 2000), warning: true }
+								: { text: text(p["text"], 2000) },
+						]
+					: [],
+			);
+			if (parts.length > 0) stored.notice = parts.slice(-MAX_NOTICE_PARTS);
+		}
 		const parsed = parseAccount(account);
 		if (parsed !== undefined) stored.account = parsed;
 		if (
@@ -858,19 +909,13 @@ export class SignIn {
 	 */
 	refused(about: string, code: string): boolean {
 		if (!SIGN_IN_MESSAGES.has(about)) return false;
-		if (about === "trust.add" || about === "trust.remove") {
-			// The one under way (the library does not hand on the error's
-			// `issuer`; there is only one at a time). A removal of one that
-			// is gone already: the next `group` shows it gone.
-			this.#endTrustOp(
-				code === "unknown_id" && about === "trust.remove"
-					? undefined
-					: code === "store_unavailable"
-						? "The change could not be saved. Try again in a moment."
-						: "This browser is no longer signed in. Sign in again.",
-			);
+		if (
+			(about === "trust.add" ||
+				about === "trust.remove" ||
+				about === "group.grant.revoke") &&
+			this.#trustRefused(about, code)
+		)
 			return true;
-		}
 		const why = refusedText(code, about);
 		if (why !== undefined) {
 			this.#problem = why;
@@ -886,11 +931,8 @@ export class SignIn {
 		this.#providers = undefined;
 		this.#offer = undefined;
 		this.#member = undefined;
-		if (this.#trustOp !== undefined) {
-			clearTimeout(this.#trustOp.timer);
-			this.#trustOp = undefined;
+		if (this.#dropTrustOps().length > 0)
 			this.#trustProblem = TRUST_CONNECTION_LOST;
-		}
 		// A sign-in under way can no longer finish: the panel says so, and so
 		// does the page, now if it waits, or when it comes (the tab stays:
 		// the user may be on the provider's page).
@@ -917,8 +959,9 @@ export class SignIn {
 	async reset(): Promise<void> {
 		this.disconnected();
 		this.#problem = undefined;
+		this.#trustUnsure.clear();
 		this.#trustProblem = undefined;
-		this.#notice = undefined;
+		this.#notice = [];
 		await this.#forget();
 		this.#host.targetsChanged();
 	}
@@ -954,7 +997,7 @@ export class SignIn {
 			const said = signIn !== undefined && !this.#replacing;
 			this.#run(async () => {
 				await this.#forget();
-				if (said) this.#notice = NO_LONGER_SIGNED_IN;
+				if (said) this.#notice = [{ text: NO_LONGER_SIGNED_IN }];
 				this.#host.changed();
 			});
 		}
@@ -989,7 +1032,7 @@ export class SignIn {
 		// sign-in of before signing in again keeps one that names browsers
 		// that joined, until OK (review of PR 280).
 		if (this.#member === undefined) {
-			this.#notice = undefined;
+			this.#notice = [];
 			void this.#kv.remove(NOTICE).catch(() => {});
 		}
 		// One under way is replaced: its tab closes (the relay ends its
@@ -1269,13 +1312,11 @@ export class SignIn {
 		const was = this.active;
 		this.#member = undefined;
 		this.#legacy = false;
-		if (this.#trustOp !== undefined) {
-			clearTimeout(this.#trustOp.timer);
-			this.#trustOp = undefined;
-		}
+		this.#dropTrustOps();
+		this.#trustUnsure.clear();
 		this.#trustProblem = undefined;
 		await this.#forget();
-		this.#notice =
+		const ended =
 			reason === "removed"
 				? "One of your other browsers removed this one. It is no longer signed in."
 				: reason === "expired"
@@ -1283,6 +1324,8 @@ export class SignIn {
 					: reason === "rekeyed"
 						? REKEYED
 						: undefined;
+		// Signed out: what the group said no longer applies to this browser.
+		this.#notice = ended === undefined ? [] : [{ text: ended }];
 		if (this.active !== was) this.#host.targetsChanged();
 		this.#host.changed();
 	}
@@ -1382,25 +1425,50 @@ export class SignIn {
 	/**
 	 * Allow auto-connect from `issuer` for the whole group. The relay checks
 	 * it (that it accepts it, and that an issuer answers there) and answers
-	 * with `group` to every member, or `trust.failed`.
+	 * with `group` to every member, or `trust.failed`. One under way for the
+	 * same issuer already: that one.
 	 */
 	addTrust(issuer: string): void {
-		const auto = this.#autoConnect();
-		if (auto === undefined || this.#trustOp !== undefined || !isIssuer(issuer))
+		if (
+			this.#autoConnect() === undefined ||
+			!isIssuer(issuer) ||
+			this.#trustOps.has(issuer)
+		)
 			return;
 		this.#sendTrust(issuer, true);
 	}
 
-	/** Stop auto-connect from `issuer`: the trust and the AI apps connected through it end. */
-	removeTrust(issuer: string): void {
-		const auto = this.#autoConnect();
-		if (
-			auto === undefined ||
-			this.#trustOp !== undefined ||
-			!auto.trusts.some((t) => t.issuer === issuer)
-		)
+	/**
+	 * Stop auto-connect from `issuer` ("Remove" in Settings, "Stop
+	 * auto-connect" in the AI apps' list): the trust and the AI apps
+	 * connected through it end. Never dropped (review of PR 281): it goes
+	 * alongside an allow under way, and a removal of the same issuer under
+	 * way already is this one. Where the trust cannot be named (the relay
+	 * offers no auto-connect now, or the group does not list it), the AI
+	 * app's grant goes instead, the one of that issuer now (its id may have
+	 * changed) or `grantId`: the relay removes its trust with it.
+	 */
+	removeTrust(issuer: string, grantId?: string): void {
+		if (this.#member === undefined) return;
+		if (this.#trustOps.get(issuer)?.adding === false) return;
+		if (this.#autoConnect()?.trusts.some((t) => t.issuer === issuer)) {
+			this.#sendTrust(issuer, false);
 			return;
-		this.#sendTrust(issuer, false);
+		}
+		const grants = this.#group?.grants ?? [];
+		const grant =
+			grants.find((g) => g.autoConnect?.issuer === issuer) ??
+			grants.find((g) => g.grantId === grantId);
+		if (grant === undefined) return;
+		// Said where the AI apps' list says what went wrong.
+		this.#problem = undefined;
+		if (
+			!this.#host.send({ type: "group.grant.revoke", grantId: grant.grantId })
+		) {
+			this.#notConnected();
+			return;
+		}
+		this.#startTrustOp(issuer, false, true);
 	}
 
 	#sendTrust(issuer: string, adding: boolean): void {
@@ -1415,27 +1483,85 @@ export class SignIn {
 			this.#host.changed();
 			return;
 		}
+		this.#startTrustOp(issuer, adding);
+	}
+
+	/** An allow or a removal sent: under way until the group shows it, an answer, or `trustWaitMs`. */
+	#startTrustOp(issuer: string, adding: boolean, viaGrant = false): void {
+		const was = this.#trustOps.get(issuer);
+		if (was !== undefined) clearTimeout(was.timer);
+		this.#trustUnsure.delete(issuer);
 		const timer = setTimeout(() => {
-			if (this.#trustOp?.timer === timer) this.#endTrustOp(TRUST_NO_ANSWER);
+			if (this.#trustOps.get(issuer)?.timer !== timer) return;
+			// Perhaps done all the same: a group that shows it clears this.
+			this.#trustUnsure.set(issuer, adding);
+			this.#endTrustOp(issuer, TRUST_NO_ANSWER);
 		}, this.#trustWaitMs);
-		this.#trustOp = { issuer, adding, timer };
+		this.#trustOps.set(issuer, {
+			adding,
+			timer,
+			...(viaGrant ? { viaGrant: true as const } : {}),
+		});
 		this.#host.changed();
 	}
 
-	/** The allow or removal under way is over; `problem`: why it did not work. */
-	#endTrustOp(problem: string | undefined): void {
-		if (this.#trustOp !== undefined) clearTimeout(this.#trustOp.timer);
-		this.#trustOp = undefined;
-		this.#trustProblem = problem;
+	/** The allow or removal of `issuer` is over; `problem`: why it did not work. */
+	#endTrustOp(issuer: string, problem: string | undefined): void {
+		const op = this.#trustOps.get(issuer);
+		if (op !== undefined) clearTimeout(op.timer);
+		this.#trustOps.delete(issuer);
+		if (problem !== undefined) this.#trustProblem = problem;
 		this.#host.changed();
+	}
+
+	/** All of them are over: the connection ended, or the sign-in. */
+	#dropTrustOps(): string[] {
+		const issuers = [...this.#trustOps.keys()];
+		for (const [issuer, op] of this.#trustOps) {
+			clearTimeout(op.timer);
+			this.#trustUnsure.set(issuer, op.adding);
+		}
+		this.#trustOps.clear();
+		return issuers;
+	}
+
+	/**
+	 * The relay refused one under way (`error` for `trust.add`,
+	 * `trust.remove`, or `group.grant.revoke` of a removal by its grant):
+	 * the oldest of that kind, as the library does not hand on the error's
+	 * `issuer`. Whether the problem is said in Settings; a removal by its
+	 * grant says it as a Disconnect does.
+	 */
+	#trustRefused(about: string, code: string): boolean {
+		const viaGrant = about === "group.grant.revoke";
+		const adding = about === "trust.add";
+		const found = [...this.#trustOps].find(
+			([, op]) => op.adding === adding && (op.viaGrant === true) === viaGrant,
+		);
+		if (viaGrant) {
+			if (found !== undefined) this.#endTrustOp(found[0], undefined);
+			return false;
+		}
+		if (found === undefined) return true;
+		this.#endTrustOp(
+			found[0],
+			code === "store_unavailable"
+				? "The change could not be saved. Try again in a moment."
+				: code === "unknown_id" && !adding
+					? // Gone already: the next `group` shows it gone.
+						undefined
+					: "This browser is no longer signed in. Sign in again.",
+		);
+		return true;
 	}
 
 	/** `trust.failed`: the relay did not allow it. */
 	#trustFailed(m: Readonly<Json>): void {
-		const op = this.#trustOp;
+		const issuer = m["issuer"];
 		// Only the answer to this browser's own allow.
-		if (op === undefined || !op.adding || m["issuer"] !== op.issuer) return;
+		if (!str(issuer) || this.#trustOps.get(issuer)?.adding !== true) return;
 		this.#endTrustOp(
+			issuer,
 			trustFailedText(
 				str(m["reason"]) ? m["reason"] : "",
 				this.#group?.autoConnect?.maxTrusts ?? 8,
@@ -1443,9 +1569,37 @@ export class SignIn {
 		);
 	}
 
+	/**
+	 * A group came: the allows and removals it shows done are over, and so
+	 * is the doubt of those that got no answer (review of PR 281).
+	 */
+	#trustsShown(record: GroupRecord): void {
+		const trusts = record.autoConnect?.trusts;
+		const shows = (issuer: string, adding: boolean) => {
+			const listed = trusts?.some((t) => t.issuer === issuer) === true;
+			return adding
+				? listed
+				: !listed &&
+						!record.grants.some((g) => g.autoConnect?.issuer === issuer);
+		};
+		for (const [issuer, op] of [...this.#trustOps])
+			if (shows(issuer, op.adding)) this.#endTrustOp(issuer, undefined);
+		if (this.#trustUnsure.size === 0) return;
+		for (const [issuer, adding] of [...this.#trustUnsure])
+			if (shows(issuer, adding)) this.#trustUnsure.delete(issuer);
+		if (
+			this.#trustUnsure.size === 0 &&
+			(this.#trustProblem === TRUST_NO_ANSWER ||
+				this.#trustProblem === TRUST_CONNECTION_LOST)
+		) {
+			this.#trustProblem = undefined;
+			this.#host.changed();
+		}
+	}
+
 	/** The panel's OK under a notice. */
 	dismissNotice(): void {
-		this.#notice = undefined;
+		this.#notice = [];
 		void this.#kv.remove(NOTICE).catch(() => {});
 		this.#host.changed();
 	}
@@ -1475,15 +1629,8 @@ export class SignIn {
 		// Before the write below: a call meanwhile goes where the group says.
 		const moved = where(before) !== where(record);
 		if (moved) this.#host.targetsChanged();
-		// The allow or removal under way is done once the group shows it.
-		const op = this.#trustOp;
+		this.#trustsShown(record);
 		const trusts = record.autoConnect?.trusts;
-		if (
-			op !== undefined &&
-			trusts !== undefined &&
-			trusts.some((t) => t.issuer === op.issuer) === op.adding
-		)
-			this.#endTrustOp(undefined);
 		const ids = record.members.map((x) => x.id);
 		const known = this.#known;
 		const same = known !== undefined && known.self === record.self;
@@ -1549,7 +1696,20 @@ export class SignIn {
 			);
 		const next: Known = { self: record.self, members: ids };
 		const nextTrusts = issuers ?? (same ? known.trusts : undefined);
-		const nextGranted = granted ?? (same ? known.granted : undefined);
+		// An organisation stays among those that connected an AI app while
+		// the group allows it: its grants run out (an hour, no refresh token)
+		// and come back with the next assertion, which is no news (review of
+		// PR 281); only once it is removed and allowed again.
+		const seen = same ? known.granted : undefined;
+		const nextGranted =
+			granted === undefined || issuers === undefined
+				? seen
+				: [
+						...new Set([
+							...(seen ?? []).filter((i) => issuers.includes(i)),
+							...granted,
+						]),
+					];
 		if (nextTrusts !== undefined) next.trusts = nextTrusts;
 		if (nextGranted !== undefined) next.granted = nextGranted;
 		const sameSet = (a?: string[], b?: string[]) =>
@@ -1586,21 +1746,23 @@ export class SignIn {
 	 * browsers that joined the group, organisations it now allows
 	 * auto-connect from (added in another browser), and the first AI app
 	 * connected through each (iteration 55): what reaches all the browsers
-	 * is told in every one of them.
+	 * is told in every one of them. Added to a notice not dismissed yet, so
+	 * that no "if this was not you" goes unread; those come first.
 	 */
 	async #announce(
 		labels: string[],
 		allowed: { name: string; issuer: string; by: string | undefined }[] = [],
 		connected: { app: string; organisation: string }[] = [],
 	): Promise<void> {
-		const notice: string[] = [];
+		const notice: NoticePart[] = [];
 		const notify: [title: string, message: string][] = [];
 		if (labels.length > 0) {
 			const names = labels.map(quoted).join(", ");
 			const one = labels.length === 1;
-			notice.push(
-				`${names} signed in with your e-mail address and ${one ? "is now one of" : "are now among"} your browsers. If this was not you, remove ${one ? "it" : "them"} below.`,
-			);
+			notice.push({
+				text: `${names} signed in with your e-mail address and ${one ? "is now one of" : "are now among"} your browsers. If this was not you, remove ${one ? "it" : "them"} below.`,
+				warning: true,
+			});
 			notify.push([
 				one
 					? "A browser signed in with your e-mail address"
@@ -1610,24 +1772,32 @@ export class SignIn {
 		}
 		for (const t of allowed) {
 			const by = t.by === undefined ? "" : ` in ${quoted(t.by)}`;
-			notice.push(
-				`Auto-connect from ${t.name} (${t.issuer}) was allowed${by}: AI apps of that organisation can now reach your browsers without pairing. If this was not you, remove it in Settings > Auto-connect.`,
-			);
+			const issuer = shortIssuer(t.issuer);
+			notice.push({
+				text: `Auto-connect from ${t.name} (${issuer}) was allowed${by}: AI apps of that organisation can now reach your browsers without pairing. If this was not you, remove it in Settings > Auto-connect.`,
+				warning: true,
+			});
 			notify.push([
 				"Auto-connect allowed",
-				`${t.name} (${t.issuer}) can now reach your browsers without pairing. If this was not you, remove it in the tab-mcp panel's settings.`,
+				`${t.name} (${issuer}) can now reach your browsers without pairing. If this was not you, remove it in the tab-mcp panel's settings.`,
 			]);
 		}
 		for (const c of connected) {
-			notice.push(
-				`${quoted(c.app)} connected to your browsers through auto-connect from ${c.organisation}. To stop it, click “Stop auto-connect” in the list of AI apps.`,
-			);
+			notice.push({
+				text: `${quoted(c.app)} connected to your browsers through auto-connect from ${c.organisation}. To stop it, click “Stop auto-connect” in the list of AI apps.`,
+			});
 			notify.push([
 				"An AI app connected through auto-connect",
 				`${quoted(c.app)} can now reach your browsers, through auto-connect from ${c.organisation}.`,
 			]);
 		}
-		this.#notice = text(notice.join(" "), 1000);
+		const parts = [...this.#notice, ...notice];
+		// Too many: the oldest that are no warning go first, then the oldest.
+		while (parts.length > MAX_NOTICE_PARTS) {
+			const info = parts.findIndex((p) => !p.warning);
+			parts.splice(info === -1 ? 0 : info, 1);
+		}
+		this.#notice = parts;
 		await this.#kv.set({ [NOTICE]: this.#notice });
 		for (const [title, message] of notify)
 			this.#host.notify(
@@ -1713,7 +1883,7 @@ export class SignIn {
 			this.#providers === undefined &&
 			account === undefined &&
 			this.#problem === undefined &&
-			this.#notice === undefined
+			this.#notice.length === 0
 		)
 			return undefined;
 		const connected = this.#connected;
@@ -1751,7 +1921,17 @@ export class SignIn {
 		}
 		if (this.#pending !== undefined) view.pending = this.#pending.name;
 		if (this.#problem !== undefined) view.problem = this.#problem;
-		if (this.#notice !== undefined) view.notice = this.#notice;
+		const stopping = [...this.#trustOps]
+			.filter(([, op]) => !op.adding)
+			.map(([issuer]) => issuer);
+		if (group !== undefined && stopping.length > 0) view.stopping = stopping;
+		if (this.#notice.length > 0)
+			view.notice = [
+				...this.#notice.filter((p) => p.warning),
+				...this.#notice.filter((p) => !p.warning),
+			]
+				.map((p) => p.text)
+				.join(" ");
 		return view;
 	}
 
@@ -1769,13 +1949,13 @@ export class SignIn {
 		const base = {
 			kinds: offer.user,
 			provider: account.provider,
-			...(this.#trustOp === undefined
+			...(this.#trustOps.size === 0
 				? {}
 				: {
-						pending: {
-							issuer: this.#trustOp.issuer,
-							adding: this.#trustOp.adding,
-						},
+						pending: [...this.#trustOps].map(([issuer, op]) => ({
+							issuer,
+							adding: op.adding,
+						})),
 					}),
 			...(this.#trustProblem === undefined
 				? {}
