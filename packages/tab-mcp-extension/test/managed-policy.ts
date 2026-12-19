@@ -96,13 +96,19 @@ export const SEND = (
 	command: PanelCommand,
 ) => `new Promise((resolve, reject) => {
 	const port = chrome.runtime.connect({ name: ${JSON.stringify(PANEL_PORT)} });
-	// The worker went (a restart) before it answered: fail here, not at the
-	// test's timeout.
-	port.onDisconnect.addListener(() =>
-		reject(new Error("the worker's port closed before it ran the command")),
-	);
+	// The worker went (a restart) or never answered: fail here, saying so,
+	// not at the test's timeout.
+	const timer = setTimeout(() => {
+		port.disconnect();
+		reject(new Error(${JSON.stringify(`the worker did not run ${command.type} in 5 s`)}));
+	}, 5000);
+	port.onDisconnect.addListener(() => {
+		clearTimeout(timer);
+		reject(new Error("the worker's port closed before it ran the command"));
+	});
 	port.onMessage.addListener((message) => {
 		if (message?.type !== "calls") return;
+		clearTimeout(timer);
 		port.disconnect();
 		resolve(true);
 	});

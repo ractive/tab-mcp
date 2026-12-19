@@ -1038,10 +1038,15 @@ export class Page extends Target {
 	/**
 	 * The isolated world called `name` (an extension's content scripts run in
 	 * one named after the extension) in the top frame, or in the frame whose
-	 * page is of `origin`.
+	 * page is of `origin`, looked for during `timeoutMs`.
 	 */
-	async isolatedWorld(name: string, origin?: string): Promise<World> {
-		for (let attempt = 0; attempt < 50; attempt++) {
+	async isolatedWorld(
+		name: string,
+		origin?: string,
+		timeoutMs = 5_000,
+	): Promise<World> {
+		const end = Date.now() + timeoutMs;
+		for (;;) {
 			const all = [...this.#contexts].flatMap(([sessionId, contexts]) =>
 				[...contexts.values()].map((c) => ({ sessionId, c })),
 			);
@@ -1059,6 +1064,7 @@ export class Page extends Target {
 					c.auxData.frameId === frameId,
 			);
 			if (found) return { sessionId: found.sessionId, contextId: found.c.id };
+			if (Date.now() >= end) break;
 			await Bun.sleep(100);
 		}
 		const seen = [...this.#contexts.values()].flatMap((contexts) =>

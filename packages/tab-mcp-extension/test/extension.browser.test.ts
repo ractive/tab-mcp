@@ -3138,8 +3138,13 @@ const libraryMirrors = `"modelContext" in document && document.documentElement.h
 
 /** The extension's content script is in `page`, put there by a click (`injectInto`). */
 async function byClick(page: Page): Promise<void> {
-	const world = await page.isolatedWorld("tab-mcp browser extension");
+	// One budget for both: the world can come late too (CI under load).
 	const end = Date.now() + 10_000;
+	const world = await page.isolatedWorld(
+		"tab-mcp browser extension",
+		undefined,
+		10_000,
+	);
 	while (
 		!(await page.eval<boolean>(
 			"globalThis.tabMcpContentScript === true && globalThis.tabMcpByClick === true",
