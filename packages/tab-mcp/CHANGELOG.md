@@ -9,7 +9,7 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
-## Unreleased
+## [0.15.0-rc.1][relay-0.15.0-rc.1] - 2026-12-19
 
 ### Changed
 
@@ -907,6 +907,7 @@ CI-signed tarball (no GitHub release, no Docker image). It runs on Bun 1.4.3 or 
 - `/healthz` with the version, and JSON-line logs that never contain request or response
   bodies.
 
+[relay-0.15.0-rc.1]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.15.0-rc.1
 [relay-0.14.0]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.14.0
 [relay-0.13.3]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.3
 [relay-0.13.2]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.2
