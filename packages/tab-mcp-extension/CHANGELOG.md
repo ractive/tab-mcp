@@ -20,9 +20,9 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   relay sends as optional data collection permissions (`personallyIdentifyingInfo`,
   `authenticationInfo`, as addons.mozilla.org expects), and "Sign in with …" asks for
   them first, in the click; Firefox does not ask again once they are allowed. Declined,
-  nothing starts and the panel says "Not signed in: signing in needs your permission to
-  share your e-mail address with the relay." Without a sign-in nothing is asked, and the
-  Chrome and Edge builds are unchanged.
+  nothing starts (a browser signed in stays so) and the panel says "Signing in needs your
+  permission to share your e-mail address with the relay." Without a sign-in nothing is
+  asked, and the Chrome and Edge builds are unchanged.
 
 ## [0.5.0][extension-0.5.0] - 2026-12-19
 

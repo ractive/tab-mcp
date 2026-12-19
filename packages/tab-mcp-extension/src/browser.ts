@@ -65,9 +65,13 @@ export const SIGN_IN_DATA = [
 	"authenticationInfo",
 ] as const;
 
-/** What the panel says when the user did not allow `SIGN_IN_DATA`. */
+/**
+ * What the panel says when the user did not allow `SIGN_IN_DATA`: true
+ * signed out and for a browser signed in that signs in again ("Sign in
+ * again", Settings > Auto-connect), which stays signed in.
+ */
 export const SIGN_IN_DECLINED =
-	"Not signed in: signing in needs your permission to share your e-mail address with the relay.";
+	"Signing in needs your permission to share your e-mail address with the relay.";
 
 /** Firefox's `permissions.request`, the part used here. */
 export type RequestDataCollection = (permissions: {

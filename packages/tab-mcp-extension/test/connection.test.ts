@@ -1398,6 +1398,24 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
+	test("Firefox, signed in, a sign-in again (a sign-in of before) declined: still signed in, the same sentence, no start", async () => {
+		const { panel, receive, socket, stop } = await signedIn(
+			{ providers: PROVIDERS, member: SELF, legacy: true },
+			{ stored: { signInAccount: ACCOUNT } },
+		);
+		socket.deliver(group());
+		await until(() => panel.state()?.signIn?.members !== undefined, "group");
+		receive({ type: "sign-in-declined" });
+		await until(
+			() => panel.state()?.signIn?.problem === SIGN_IN_DECLINED,
+			"why",
+		);
+		expect(panel.state()?.signIn?.account?.displayName).toBe("ada@example.com");
+		expect(socket.of("signin.start")).toEqual([]);
+		expect(socket.of("signin.out")).toEqual([]);
+		await stop();
+	});
+
 	test("GitHub with several verified addresses: the extension's page offers them; the one taken goes back as signin.pick, only from that tab and only one of them; signed in as it", async () => {
 		const { c, panel, receive, socket, fake, stop } = await signedIn({
 			providers: [...PROVIDERS, { id: "github", name: "GitHub" }],
