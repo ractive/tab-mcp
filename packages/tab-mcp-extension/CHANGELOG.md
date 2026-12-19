@@ -83,6 +83,19 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   has to approve the app “tab-mcp relay” first"). A new member's name is "<browser> on <system>"
   ("Chrome on macOS"). The sign-in buttons wait 750 ms after they came or moved, as the
   other controls that grant something do.
+- **Auto-connect** (iteration 55; with a relay that offers it). Signed in, Settings has
+  "Auto-connect": your organisation's Claude or ChatGPT reaches all your browsers
+  without pairing, once one of them allows that organisation. "Add organisation" takes
+  the Issuer URL your organisation's admin gives you, names it ("Allow auto-connect
+  from this Claude organisation?") and shows it whole before "Allow"; the server checks
+  it (up to 15 seconds, shown as "Checking …") and says why in plain words when it
+  does not take it. The organisations allowed are listed with the browser that allowed
+  each and Remove; the server's own offers have "Allow". An AI app connected through
+  auto-connect is listed with its organisation and "Stop auto-connect", which stops
+  auto-connect from that organisation for all your browsers. A new organisation, and
+  the first AI app connected through each, are announced in every panel with a notice
+  and a notification. Without a sign-in in the last 30 days, or with a sign-in of
+  before tab-mcp knew you by your e-mail address, the panel asks to sign in again.
 - **Where AI apps work, signed in**: one pin for the group, the same in every panel of
   it (owner, 2026-11-28): "Pin this tab", "Pin this tab instead" and `use_tab` pin for
   the group, "Unpin" unpins in all its browsers. A tab pinned in another browser of the group runs

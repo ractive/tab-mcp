@@ -204,6 +204,36 @@
 			</div>
 		</form>
 		<p id="relay-problem" class="problem" hidden></p>
+		<!-- Auto-connect (iteration 55): signed in, on a relay that offers it. An organisation's AI app reaches the browsers of the e-mail address without pairing. -->
+		<section id="auto-connect" class="auto-connect" aria-labelledby="auto-connect-heading" hidden>
+			<h3 id="auto-connect-heading">Auto-connect</h3>
+			<p id="auto-connect-what" class="muted small"></p>
+			<p id="auto-connect-who"></p>
+			<div id="auto-connect-again" class="buttons" hidden><button id="auto-connect-sign-in" type="button"></button></div>
+			<p id="auto-connect-signing-in" class="muted small" role="status" hidden></p>
+			<ul id="trusts" class="grants trusts" aria-label="Organisations that can auto-connect"></ul>
+			<p id="trusts-note" class="muted small" hidden></p>
+			<ul id="operator-issuers" class="grants trusts" aria-label="Organisations this tab-mcp server offers" hidden></ul>
+			<form id="trust-form" class="trust-form" hidden>
+				<label for="trust-issuer">Add organisation</label>
+				<div class="field">
+					<input id="trust-issuer" name="issuer" type="url" spellcheck="false" autocomplete="off" aria-describedby="trust-hint">
+					<button type="submit">Add</button>
+				</div>
+				<p id="trust-hint" class="muted small"></p>
+			</form>
+			<fieldset id="trust-confirm" class="trust-confirm" aria-labelledby="trust-confirm-text" hidden>
+				<p id="trust-confirm-text"></p>
+				<p id="trust-confirm-url" class="issuer-url"></p>
+				<p id="trust-confirm-note" class="muted small"></p>
+				<div class="buttons">
+					<button id="trust-allow" type="button" class="strong">Allow</button>
+					<button id="trust-cancel" type="button">Cancel</button>
+				</div>
+			</fieldset>
+			<p id="trust-pending" class="muted small" role="status" hidden></p>
+			<p id="trust-problem" class="problem" role="alert" hidden></p>
+		</section>
 	</details>
 </main>
 <script type="module" src="./main.ts"></script>

@@ -118,9 +118,11 @@ pinned tab's id alone in the browser's session storage, as said below):
   or GitHub) and the verified e-mail address the panel shows after "Signed in as" (for
   a sign-in made before tab-mcp knew users by their address, the account's name it
   was given then), and
-  the relay's random ids of the browsers of the address's group it has seen (so that a
-  browser that joined while this one was off is announced), and the notice that names
-  browsers that joined, until it is dismissed;
+  the relay's random ids of the browsers of the address's group it has seen, and, where
+  the relay offers auto-connect, the Issuer URLs of the organisations the group allows
+  and of those through which an AI app connected already (so that a browser that
+  joined, an organisation allowed or an AI app that connected while this one was off is
+  announced), and the notice that names them, until it is dismissed;
   forgotten at sign-out, at "Disconnect all AI apps", when the relay says the browser is no
   longer signed in (also by a session that names no sign-in of it), and when the relay
   changes. None of it is sent anywhere.
@@ -204,10 +206,24 @@ for GitHub with several, the list to choose from), and the group: its browsers' 
 the provider each signed in with and whether they are online, where calls go, and the
 AI apps connected to all of them.
 
+Auto-connect, where the relay offers it (Settings > Auto-connect): the user allows an
+organisation's AI app (its Claude or ChatGPT) to reach all the browsers of the e-mail
+address without pairing, by the Issuer URL its admin gives them, or by "Allow" on one
+the relay's operator offers. The extension sends the relay that URL to allow it, or to
+stop it ("Remove", "Stop auto-connect"); the relay checks it by reading the issuer's
+public discovery document and keys from that URL, and sends the group's organisations
+back to each of its browsers, with which browser allowed each. From then on the AI app
+presents, at the relay, a statement signed by that organisation that names the user's
+e-mail address, and gets a connection to the group of that address if one of its
+browsers allowed the organisation and one signed in during the last 30 days. Nothing of
+the browser goes to the organisation.
+
 What the relay keeps: a keyed hash of the verified e-mail address (never the address
 itself, the account's id or the name), which provider each browser signed in with, the
-browser's name, when it signed in (a sign-in lasts 90 days), and the group's setting of
-where calls go. The hosted relay's policy says
+browser's name, when it signed in (a sign-in lasts 90 days), the group's setting of
+where calls go, and the organisations it allows auto-connect from (their Issuer URLs,
+when and by which browser each was allowed), until a browser removes one or the
+group's last browser signs out. The hosted relay's policy says
 more: https://ractive.ch/tab-mcp/privacy/. A browser's own tabs never reach another
 browser of the group.
 
@@ -216,7 +232,8 @@ browser of the group.
 - No analytics, no tracking, no advertising, no crash reports.
 - No data is sold or given to third parties, other than the relay and the AI app the user
   chose, as above, the sign-in provider the user chose, which sees the user's sign-in
-  there, the relay's host (for the hosted relay bunny.net), and a page that uses
+  there, an organisation the user allowed auto-connect from, whose AI app then reaches
+  the user's browsers as a connected AI app does, the relay's host (for the hosted relay bunny.net), and a page that uses
   the tab-mcp library, which learns what the handshake tells it (above).
 - No use of the data for anything but passing a page's tools to the user's AI app,
   opening pages in the tab for it, and telling a page that uses the tab-mcp library which

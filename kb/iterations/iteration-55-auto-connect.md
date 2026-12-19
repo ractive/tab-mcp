@@ -723,10 +723,10 @@ PR 3 as built (where it differs from the design above):
 
 ### PR 4: extension, auto-connect
 
-- [ ] Settings "Auto-connect": trusts, add, remove, operator issuers' "Allow"; the grant
+- [x] Settings "Auto-connect": trusts, add, remove, operator issuers' "Allow"; the grant
       list's "Stop auto-connect"
-- [ ] Notices and notifications for a new trust and the first grant of a trust
-- [ ] `PRIVACY.md`, README, store texts; panel gallery states
+- [x] Notices and notifications for a new trust and the first grant of a trust
+- [x] `PRIVACY.md`, README, store texts; panel gallery states
 
 ### PR 5: ractive.ch (hosted relay; owner's steps marked)
 

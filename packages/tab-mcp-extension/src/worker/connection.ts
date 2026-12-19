@@ -1174,6 +1174,12 @@ export class Connection {
 			case "revoke-group-grant":
 				this.#signIn.revokeGrant(command.grantId);
 				return;
+			case "trust-add":
+				this.#signIn.addTrust(command.issuer);
+				return;
+			case "trust-remove":
+				this.#signIn.removeTrust(command.issuer);
+				return;
 			case "dismiss-sign-in-notice":
 				this.#signIn.dismissNotice();
 				return;

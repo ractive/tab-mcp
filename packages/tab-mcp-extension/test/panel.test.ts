@@ -554,7 +554,7 @@ describe("the tab card's texts", () => {
 				"This is your AI app's own website.",
 			);
 			// Settings is closed at first (owner, 2026-12-06): it holds the
-			// server's address alone, which few change.
+			// server's address, which few change, and, signed in, auto-connect.
 			expect(doc.querySelector("details.settings")?.hasAttribute("open")).toBe(
 				false,
 			);
@@ -565,7 +565,7 @@ describe("the tab card's texts", () => {
 				[...doc.querySelectorAll("button.strong")].map((b) =>
 					b.textContent?.trim(),
 				),
-			).toEqual(["Turn on AI access", "Done", "Save"]);
+			).toEqual(["Turn on AI access", "Done", "Save", "Allow"]);
 			expect(doc.querySelector(".primary")).toBeNull();
 			// Tooltips only on the buttons that are an icon alone, with their
 			// name: the two Copy buttons, and the pin ("Pin this tab" /
@@ -594,6 +594,8 @@ describe("the tab card's texts", () => {
 				"Your browsers",
 				"AI apps work in",
 				"Tools",
+				// In Settings, signed in where the relay offers it (iteration 55).
+				"Auto-connect",
 			]);
 			// The AI access switch is named by the card's heading: no second
 			// "AI access" beside it.

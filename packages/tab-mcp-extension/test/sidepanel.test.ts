@@ -2693,3 +2693,315 @@ describe("your browsers: a rename while states come (review 2, DEC-233)", () => 
 		expect(field.value).toBe("office Chr");
 	});
 });
+
+describe("Settings > Auto-connect (iteration 55)", () => {
+	const SELF = "m_self000000000000";
+	const OTHER = "m_other00000000000";
+	const ACME = "https://identity.anthropic.com/issuers/acme";
+	const OPERATOR = "https://login.example.com/acme";
+	type Auto = NonNullable<NonNullable<PanelState["signIn"]>["autoConnect"]>;
+	const auto = (more: Partial<Auto> = {}): Auto => ({
+		kinds: [
+			{ name: "Claude", example: "https://identity.anthropic.com/issuers/…" },
+			{ name: "ChatGPT", example: "https://auth.openai.com/issuers/…" },
+		],
+		provider: "google",
+		operator: [{ issuer: OPERATOR, name: "Acme's Claude" }],
+		trusts: [
+			{
+				issuer: ACME,
+				name: "Claude",
+				addedAt: "2026-12-19T10:00:00.000Z",
+				addedBy: OTHER,
+				addedByLabel: "work Chrome",
+				addedHere: false,
+			},
+		],
+		maxTrusts: 8,
+		...more,
+	});
+	const state = (
+		autoConnect: Auto | undefined,
+		more: Partial<NonNullable<PanelState["signIn"]>> = {},
+	): PanelState => ({
+		...stateWith([]),
+		signIn: {
+			providers: [],
+			connected: true,
+			account: {
+				providerName: "Google",
+				displayName: "ada@example.ch",
+				address: true,
+			},
+			members: [
+				{
+					id: SELF,
+					label: "Chrome on macOS",
+					online: true,
+					self: true,
+					providerName: "Google",
+				},
+			],
+			maxMembers: 16,
+			ways: ["Google"],
+			grants: [],
+			...(autoConnect === undefined ? {} : { autoConnect }),
+			...more,
+		},
+	});
+	const text = (panel: Awaited<ReturnType<typeof openPanel>>, id: string) =>
+		panel.$(`#${id}`)?.textContent;
+
+	test("what it is, whom it works for, the organisations allowed, the server's offers; nothing of it without the worker's view", async () => {
+		const panel = await openPanel();
+		panel.show(state(undefined));
+		expect(panel.$("#auto-connect")?.hidden).toBe(true);
+		panel.show(state(auto()));
+		expect(panel.$("#auto-connect")?.hidden).toBe(false);
+		// In Settings, after the server's address.
+		expect(panel.$("details.settings #auto-connect")).not.toBeNull();
+		expect(text(panel, "auto-connect-what")).toBe(
+			"Your organisation's Claude or ChatGPT can reach your browsers without pairing.",
+		);
+		expect(text(panel, "auto-connect-who")).toBe(
+			"Works for the Claude or ChatGPT account with the address ada@example.ch.",
+		);
+		expect(panel.$("#auto-connect-again")?.hidden).toBe(true);
+		expect(
+			[...panel.doc.querySelectorAll("#trusts li .app")].map(
+				(e) => e.textContent,
+			),
+		).toEqual([`Claude ${ACME} · allowed in “work Chrome”`]);
+		expect(text(panel, "trusts-note")).toBe(
+			"Removing an organisation disconnects its AI apps from all your browsers.",
+		);
+		expect(
+			[...panel.doc.querySelectorAll("#operator-issuers li .app")].map(
+				(e) => e.textContent,
+			),
+		).toEqual([`Acme's Claude ${OPERATOR}`]);
+		expect(panel.$("#trust-form")?.hidden).toBe(false);
+		expect(text(panel, "trust-hint")).toBe(
+			"Paste the Issuer URL your organisation's admin gave you, such as https://identity.anthropic.com/issuers/… or https://auth.openai.com/issuers/….",
+		);
+		expect(panel.$("#trust-confirm")?.hidden).toBe(true);
+		// Not connected: the worker's view is not used.
+		panel.show(state(auto(), { connected: false }));
+		expect(panel.$("#auto-connect")?.hidden).toBe(true);
+	});
+
+	test("Add organisation: checked first, then named by its kind and shown whole; Allow waits after it came, then sends", async () => {
+		const panel = await openPanel();
+		panel.show(state(auto({ operator: [] })));
+		const field = panel.$<HTMLInputElement>(
+			"#trust-issuer",
+		) as HTMLInputElement;
+		const form = panel.$<HTMLFormElement>("#trust-form") as HTMLFormElement;
+		const submit = () =>
+			form.dispatchEvent(
+				new (panel.doc.defaultView as typeof globalThis).Event("submit"),
+			);
+		field.value = "https://evil.example/issuers/x";
+		submit();
+		expect(text(panel, "trust-problem")).toStartWith(
+			"This is not the address of an organisation this tab-mcp server accepts.",
+		);
+		expect(panel.$("#trust-confirm")?.hidden).toBe(true);
+		field.value = ` ${ACME}/ `;
+		submit();
+		expect(text(panel, "trust-problem")).toBe(
+			"Auto-connect from this organisation is allowed already.",
+		);
+		// Typing takes the problem away.
+		field.value = "https://identity.anthropic.com/issuers/new-org/";
+		field.dispatchEvent(
+			new (panel.doc.defaultView as typeof globalThis).Event("input"),
+		);
+		expect(panel.$("#trust-problem")?.hidden).toBe(true);
+		submit();
+		expect(panel.$("#trust-confirm")?.hidden).toBe(false);
+		expect(text(panel, "trust-confirm-text")).toBe(
+			"Allow auto-connect from this Claude organisation?",
+		);
+		// The address without the / it was pasted with: as the relay takes it.
+		expect(text(panel, "trust-confirm-url")).toBe(
+			"https://identity.anthropic.com/issuers/new-org",
+		);
+		expect(text(panel, "trust-confirm-note")).toBe(
+			"Your account with your e-mail address ada@example.ch in that organisation's Claude can then reach all your browsers without pairing. Allow only an organisation you belong to.",
+		);
+		const allow = panel.$<HTMLButtonElement>("#trust-allow");
+		panel.take();
+		allow?.click();
+		expect(disabled(allow)).toBe("true");
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(allow)).toBeNull();
+		allow?.click();
+		expect(panel.take()).toEqual([
+			{
+				type: "trust-add",
+				issuer: "https://identity.anthropic.com/issuers/new-org",
+			},
+		]);
+		expect(panel.$("#trust-confirm")?.hidden).toBe(true);
+		expect(field.value).toBe("");
+	});
+
+	test("Cancel closes the confirmation without sending", async () => {
+		const panel = await openPanel();
+		panel.show(state(auto({ trusts: [] })));
+		const field = panel.$<HTMLInputElement>(
+			"#trust-issuer",
+		) as HTMLInputElement;
+		field.value = "https://auth.openai.com/issuers/ws_1";
+		panel
+			.$<HTMLFormElement>("#trust-form")
+			?.dispatchEvent(
+				new (panel.doc.defaultView as typeof globalThis).Event("submit"),
+			);
+		expect(text(panel, "trust-confirm-text")).toBe(
+			"Allow auto-connect from this ChatGPT organisation?",
+		);
+		panel.take();
+		panel.$<HTMLButtonElement>("#trust-cancel")?.click();
+		expect(panel.$("#trust-confirm")?.hidden).toBe(true);
+		expect(panel.take()).toEqual([]);
+		// An operator's offer pasted: named by the operator.
+		field.value = OPERATOR;
+		panel
+			.$<HTMLFormElement>("#trust-form")
+			?.dispatchEvent(
+				new (panel.doc.defaultView as typeof globalThis).Event("submit"),
+			);
+		expect(text(panel, "trust-confirm-text")).toBe(
+			"Allow auto-connect from Acme's Claude?",
+		);
+		expect(text(panel, "trust-confirm-note")).toStartWith(
+			"Your account with your e-mail address ada@example.ch in Acme's Claude can then reach",
+		);
+	});
+
+	test("under way: what the relay checks, and how long it may take; its answer's problem", async () => {
+		const panel = await openPanel();
+		panel.show(
+			state(auto({ pending: { issuer: "https://x.example/i", adding: true } })),
+		);
+		expect(text(panel, "trust-pending")).toBe(
+			"Checking https://x.example/i… This can take up to 15 seconds.",
+		);
+		panel.show(state(auto({ pending: { issuer: ACME, adding: false } })));
+		expect(text(panel, "trust-pending")).toBe(
+			"Stopping auto-connect from Claude…",
+		);
+		panel.show(state(auto({ problem: "No organisation answers." })));
+		expect(panel.$("#trust-pending")?.hidden).toBe(true);
+		expect(text(panel, "trust-problem")).toBe("No organisation answers.");
+	});
+
+	test("Remove asks with a second click, not a double click, and sends the organisation", async () => {
+		const panel = await openPanel();
+		panel.show(state(auto()));
+		const remove = () =>
+			panel.$<HTMLButtonElement>(`#trusts button[data-trust="${ACME}"]`);
+		panel.take();
+		remove()?.click();
+		expect(remove()?.textContent).toBe("Remove? Click again");
+		remove()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		remove()?.click();
+		expect(panel.take()).toEqual([{ type: "trust-remove", issuer: ACME }]);
+	});
+
+	test("an operator's offer: Allow waits after it came, then sends", async () => {
+		const panel = await openPanel();
+		panel.show(state(auto()));
+		const allow = panel.$<HTMLButtonElement>(
+			`#operator-issuers button[data-offer="${OPERATOR}"]`,
+		);
+		expect(allow?.textContent).toBe("Allow");
+		panel.take();
+		allow?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		allow?.click();
+		expect(panel.take()).toEqual([{ type: "trust-add", issuer: OPERATOR }]);
+	});
+
+	test("full: no field and no offers, and why", async () => {
+		const panel = await openPanel();
+		panel.show(state(auto({ maxTrusts: 1 })));
+		expect(panel.$("#trust-form")?.hidden).toBe(true);
+		expect(panel.$("#operator-issuers")?.hidden).toBe(true);
+		expect(text(panel, "trusts-note")).toBe(
+			"Your browsers allow the most organisations there can be (1). Remove one to add another.",
+		);
+	});
+
+	test("no browser signed in during 30 days, or a sign-in of before: sign in again, which waits after it came", async () => {
+		const panel = await openPanel();
+		panel.show(state(auto({ blocked: "stale" })));
+		expect(text(panel, "auto-connect-who")).toBe(
+			"Sign in again to use auto-connect: none of your browsers signed in during the last 30 days.",
+		);
+		const again = panel.$<HTMLButtonElement>("#auto-connect-sign-in");
+		expect(panel.$("#auto-connect-again")?.hidden).toBe(false);
+		expect(again?.textContent).toBe("Sign in again with Google");
+		panel.take();
+		again?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		again?.click();
+		expect(panel.take()).toEqual([{ type: "sign-in", provider: "google" }]);
+		panel.show(state(auto({ blocked: "stale" }), { pending: "Google" }));
+		expect(panel.$("#auto-connect-again")?.hidden).toBe(true);
+		expect(text(panel, "auto-connect-signing-in")).toBe(
+			"Signing in with Google… Finish it in the tab that opened.",
+		);
+		panel.show(
+			state(auto({ blocked: "legacy", trusts: [], operator: [] }), {
+				legacy: { provider: "google" },
+			}),
+		);
+		expect(text(panel, "auto-connect-who")).toBe(
+			"Sign in again to use auto-connect: this browser signed in before tab-mcp knew you by your e-mail address.",
+		);
+		expect(panel.$("#trust-form")?.hidden).toBe(true);
+		expect(panel.$("#trusts-note")?.hidden).toBe(true);
+	});
+
+	test("the AI apps' list: an auto-connect app names its organisation and has Stop auto-connect, which removes the organisation, whatever its grant's id is by then", async () => {
+		const panel = await openPanel();
+		const withGrant = (grantId: string) =>
+			state(auto(), {
+				grants: [
+					{
+						grantId,
+						name: "Claude",
+						host: "claude.ai",
+						autoConnect: { issuer: ACME, name: "Acme" },
+					},
+				],
+			});
+		panel.show(withGrant("g_1"));
+		expect(
+			[...panel.doc.querySelectorAll("#grants .app")].map((e) => e.textContent),
+		).toEqual([
+			"Claude claude.ai",
+			"Claude claude.ai · auto-connect from Acme · all your browsers",
+		]);
+		const stop = () =>
+			panel.$<HTMLButtonElement>(`#grants button[data-grant^="auto:"]`);
+		expect(stop()?.textContent).toBe("Stop auto-connect");
+		panel.take();
+		stop()?.click();
+		expect(stop()?.textContent).toBe("Stop auto-connect? Click again");
+		// The AI app revoked its own token meanwhile: a new grant id.
+		panel.show(withGrant("g_2"));
+		expect(stop()?.textContent).toBe("Stop auto-connect? Click again");
+		panel.later(WAIT_MS);
+		stop()?.click();
+		expect(panel.take()).toEqual([{ type: "trust-remove", issuer: ACME }]);
+	});
+});

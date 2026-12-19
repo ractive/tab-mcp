@@ -271,6 +271,51 @@ const signedIn = (more: Partial<SignInView> = {}): SignInView => ({
 	...more,
 });
 
+/** Settings > Auto-connect (iteration 55), as the hosted relay would offer it. */
+const ORG = "https://identity.anthropic.com/issuers/9f3c1e2a-acme";
+const autoConnect = (
+	more: Partial<NonNullable<SignInView["autoConnect"]>> = {},
+): NonNullable<SignInView["autoConnect"]> => ({
+	kinds: [
+		{ name: "Claude", example: "https://identity.anthropic.com/issuers/…" },
+		{ name: "ChatGPT", example: "https://auth.openai.com/issuers/…" },
+	],
+	provider: "google",
+	operator: [],
+	trusts: [
+		{
+			issuer: ORG,
+			name: "Claude",
+			addedAt: "2026-12-19T10:00:00.000Z",
+			addedBy: WORK,
+			addedByLabel: "Chrome · work",
+			addedHere: false,
+		},
+	],
+	maxTrusts: 8,
+	...more,
+});
+/** The panel with Settings open, signed in with auto-connect. */
+const withAutoConnect = (
+	auto: NonNullable<SignInView["autoConnect"]>,
+	more: Partial<SignInView> = {},
+): PanelState =>
+	base({
+		signIn: signedIn({
+			autoConnect: auto,
+			grants: [
+				{
+					grantId: "g_auto",
+					name: "Claude",
+					host: "claude.ai",
+					autoConnect: { issuer: ORG, name: "Claude" },
+				},
+			],
+			...more,
+		}),
+	});
+const OPEN_SETTINGS = `document.querySelector("details.settings").open = true; document.getElementById("auto-connect").scrollIntoView()`;
+
 const BUSY = base({
 	signIn: signedIn({
 		notice:
@@ -574,6 +619,69 @@ const SHOTS: Shot[] = [
 	{
 		name: "signed-in-busy-narrow",
 		state: BUSY,
+		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],
+	},
+	{
+		name: "auto-connect-settings",
+		state: withAutoConnect(
+			autoConnect({
+				operator: [
+					{
+						issuer: "https://identity.anthropic.com/issuers/ractive",
+						name: "ractive's Claude",
+					},
+				],
+			}),
+		),
+		click: OPEN_SETTINGS,
+	},
+	{
+		name: "auto-connect-confirm",
+		state: withAutoConnect(autoConnect({ trusts: [] })),
+		click: `${OPEN_SETTINGS}; document.getElementById("trust-issuer").value = ${JSON.stringify(ORG)}; document.getElementById("trust-form").requestSubmit()`,
+	},
+	{
+		name: "auto-connect-checking",
+		state: withAutoConnect(
+			autoConnect({ trusts: [], pending: { issuer: ORG, adding: true } }),
+		),
+		click: OPEN_SETTINGS,
+	},
+	{
+		name: "auto-connect-not-found",
+		state: withAutoConnect(
+			autoConnect({
+				trusts: [],
+				problem:
+					"No organisation answers at that address. Check the Issuer URL you copied from your organisation's auto-connect setup.",
+			}),
+		),
+		click: OPEN_SETTINGS,
+	},
+	{
+		name: "auto-connect-sign-in-again",
+		state: withAutoConnect(autoConnect({ blocked: "stale" })),
+		click: OPEN_SETTINGS,
+	},
+	{
+		name: "auto-connect-legacy",
+		state: withAutoConnect(autoConnect({ blocked: "legacy", trusts: [] }), {
+			legacy: { provider: "google" },
+			grants: [],
+		}),
+		click: OPEN_SETTINGS,
+	},
+	{
+		name: "auto-connect-grant-announced",
+		state: withAutoConnect(autoConnect(), {
+			notice:
+				"“Claude” connected to your browsers through auto-connect from Claude. To stop it, click “Stop auto-connect” in the list of AI apps.",
+		}),
+	},
+	{
+		name: "auto-connect-settings-narrow",
+		state: withAutoConnect(autoConnect()),
+		click: OPEN_SETTINGS,
 		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],
 	},
 ];

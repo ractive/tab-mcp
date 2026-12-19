@@ -1715,6 +1715,88 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
+	test("auto-connect (iteration 55): the panel's allow and removal go to the relay as trust.add and trust.remove; trust.failed and the relay's error for them are Settings' lines, not the connection's", async () => {
+		const ACME = "https://identity.anthropic.com/issuers/acme";
+		const offer = {
+			operator: [],
+			user: [
+				{
+					name: "Claude",
+					example: "https://identity.anthropic.com/issuers/…",
+				},
+			],
+		};
+		const { panel, receive, socket, stop } = await signedIn(
+			{ providers: PROVIDERS, member: SELF, autoConnect: offer },
+			{ stored: { signInAccount: { ...ACCOUNT, address: true } } },
+		);
+		const auto = (trusts: unknown[]) => ({
+			autoConnect: { fresh: true, trusts, maxTrusts: 8 },
+		});
+		socket.deliver(group(auto([])));
+		await until(
+			() => panel.state()?.signIn?.autoConnect !== undefined,
+			"Settings > Auto-connect",
+		);
+		receive({ type: "trust-add", issuer: ACME });
+		await until(() => socket.of("trust.add").length === 1, "trust.add");
+		expect(socket.of("trust.add")).toEqual([
+			{ type: "trust.add", issuer: ACME },
+		]);
+		expect(panel.state()?.signIn?.autoConnect?.pending).toEqual({
+			issuer: ACME,
+			adding: true,
+		});
+		socket.deliver({
+			type: "trust.failed",
+			issuer: ACME,
+			reason: "unavailable",
+			message: "That issuer cannot be reached right now.",
+		});
+		await until(
+			() => panel.state()?.signIn?.autoConnect?.problem !== undefined,
+			"why not",
+		);
+		expect(panel.state()?.signIn?.autoConnect?.problem).toBe(
+			"That organisation cannot be reached right now. Try again in a few minutes.",
+		);
+		receive({ type: "trust-add", issuer: ACME });
+		await until(() => socket.of("trust.add").length === 2, "trust.add again");
+		const trust = {
+			issuer: ACME,
+			name: "Claude",
+			addedAt: "2026-12-19T10:00:00.000Z",
+			addedBy: SELF,
+		};
+		socket.deliver(group(auto([trust])));
+		await until(
+			() => panel.state()?.signIn?.autoConnect?.pending === undefined,
+			"allowed",
+		);
+		expect(panel.state()?.signIn?.autoConnect?.trusts).toMatchObject([
+			{ issuer: ACME, addedHere: true },
+		]);
+		receive({ type: "trust-remove", issuer: ACME });
+		await until(() => socket.of("trust.remove").length === 1, "trust.remove");
+		socket.deliver({
+			type: "error",
+			code: "store_unavailable",
+			message: "store",
+			for: "trust.remove",
+			issuer: ACME,
+		});
+		await until(
+			() => panel.state()?.signIn?.autoConnect?.problem !== undefined,
+			"the store's problem",
+		);
+		expect(panel.state()?.signIn?.autoConnect?.problem).toBe(
+			"The change could not be saved. Try again in a moment.",
+		);
+		expect(panel.state()?.problem).toBeUndefined();
+		expect(panel.state()?.signIn?.problem).toBeUndefined();
+		await stop();
+	});
+
 	test("review 4: a session that could not read this browser's sign-in (unknown) keeps it, unused and not shown; one without a member forgets it and says so; a relay without sign-in forgets it; a refusal of a group message is the sign-in's line", async () => {
 		const first = await signedIn(
 			{ providers: PROVIDERS, unknown: true },

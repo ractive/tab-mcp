@@ -38,7 +38,7 @@ import { LIST_TABS_HINT } from "../../tab-mcp/src/signin/route.ts";
 import { testGroupKey } from "../../tab-mcp/test/signin-fixture.ts";
 import { build } from "../scripts/build.ts";
 import { CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
-import { TAB_CLOSED } from "../src/worker/signin.ts";
+import { TAB_CLOSED, trustFailedText } from "../src/worker/signin.ts";
 import {
 	Browser,
 	chromeMajor,
@@ -49,6 +49,9 @@ import {
 import {
 	ACCOUNT_VIEW,
 	type AccountView,
+	ADD_ORGANISATION,
+	AUTO_CONNECT_VIEW,
+	type AutoConnectView,
 	callTool,
 	gate,
 	groupClient,
@@ -230,7 +233,7 @@ describe.skipIf(chrome === undefined)(
 		let b: Side | undefined;
 
 		beforeAll(async () => {
-			relay = await startSignInRelay();
+			relay = await startSignInRelay({ autoConnect: true });
 			dir = browserTempDir("extension-signin-build-");
 			extension = join(dir, "dist");
 			await build({ outdir: extension, test: true, minify: false });
@@ -284,6 +287,88 @@ describe.skipIf(chrome === undefined)(
 			// The worker closed the sign-in tab, and the user is on the page again.
 			await noOtherTabs(a);
 			expect(await inFront(a)).toBe(`${SITE}/plain.html`);
+		});
+
+		test("Settings > Auto-connect (iteration 55): an Issuer URL checked by the relay, refused where nothing answers, allowed, listed and kept with the address's group, removed; the operator's offer allowed with one click", async () => {
+			const issuers = relay.issuers;
+			if (issuers === undefined) throw new Error("no test issuers");
+			const group = testGroupKey("alice@gmail.example");
+			const untilAuto = async (check: (v: AutoConnectView) => boolean) => {
+				const end = Date.now() + 20_000;
+				let last: AutoConnectView | undefined;
+				for (;;) {
+					last = await a.panel
+						.eval<AutoConnectView>(AUTO_CONNECT_VIEW)
+						.catch(() => last);
+					if (last !== undefined && check(last)) return last;
+					if (Date.now() > end)
+						throw new Error(
+							`Settings > Auto-connect stayed ${JSON.stringify(last)}; the relay logged: ${relay.logs.slice(-8).join(" | ")}`,
+						);
+					await Bun.sleep(100);
+				}
+			};
+			const allow = async () => {
+				await untilAuto((v) => v.confirm !== null);
+				await a.panel.waitFor(READY("#trust-allow"));
+				await a.panel.click("#trust-allow");
+			};
+			expect(await untilAuto((v) => v.shown)).toEqual({
+				shown: true,
+				what: "Your organisation's Claude can reach your browsers without pairing.",
+				who: "Works for the Claude account with the address alice@gmail.example.",
+				trusts: [],
+				offers: [issuers.operator],
+				form: true,
+				confirm: null,
+				pending: null,
+				problem: null,
+			});
+			// Of the right form, but no issuer answers there: the relay says so.
+			await a.panel.eval(ADD_ORGANISATION(issuers.missing));
+			expect((await untilAuto((v) => v.confirm !== null)).confirm).toEqual([
+				"Allow auto-connect from this Claude organisation?",
+				issuers.missing,
+			]);
+			await allow();
+			expect((await untilAuto((v) => v.problem !== null)).problem).toBe(
+				trustFailedText("not_found", 8),
+			);
+			// One that answers: allowed for the address's group.
+			await a.panel.eval(ADD_ORGANISATION(issuers.acme));
+			await allow();
+			const allowed = await untilAuto((v) => v.trusts.length === 1);
+			expect(allowed).toMatchObject({
+				trusts: [`Claude ${issuers.acme} · allowed in this browser`],
+				pending: null,
+				problem: null,
+				confirm: null,
+			});
+			expect(
+				(await relay.store.listTrusts(group)).map((t) => t.issuer),
+			).toEqual([issuers.acme]);
+			// Remove asks with a second click.
+			const remove = `#trusts button[data-trust="${issuers.acme}"]`;
+			await a.panel.click(remove);
+			await Bun.sleep(CONFIRM_DELAY_MS + 100);
+			await a.panel.click(remove);
+			await untilAuto((v) => v.trusts.length === 0);
+			expect(await relay.store.listTrusts(group)).toEqual([]);
+			// The operator's own offer: Allow, once its wait is over.
+			const offer = `#operator-issuers button[data-offer="${issuers.operator}"]`;
+			await a.panel.waitFor(READY(offer));
+			await a.panel.click(offer);
+			const operator = await untilAuto((v) => v.trusts.length === 1);
+			expect(operator).toMatchObject({
+				trusts: [`Acme's Claude ${issuers.operator} · allowed in this browser`],
+				offers: [],
+			});
+			// Left as it was for the tests after this one.
+			const removeOperator = `#trusts button[data-trust="${issuers.operator}"]`;
+			await a.panel.click(removeOperator);
+			await Bun.sleep(CONFIRM_DELAY_MS + 100);
+			await a.panel.click(removeOperator);
+			await untilAuto((v) => v.trusts.length === 0);
 		});
 
 		test("Sign out: the relay ends it, the panel offers the sign-in again", async () => {

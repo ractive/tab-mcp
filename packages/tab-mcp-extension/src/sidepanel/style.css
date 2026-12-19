@@ -894,6 +894,15 @@ html:has(#questions[open]) {
 	grid-column: 2;
 }
 
+/* An organisation of Settings > Auto-connect: no dot, its name over its address. */
+.grants.trusts .app.stacked {
+	grid-template-columns: 1fr;
+}
+
+.grants.trusts .app.stacked .host {
+	grid-column: 1;
+}
+
 .grants .host {
 	color: var(--ink-2);
 	font-size: 12px;
@@ -1517,6 +1526,46 @@ button.pin[data-pinned="true"] .pin-slash {
 
 .settings .problem {
 	margin-top: var(--s2);
+}
+
+/* Settings > Auto-connect (iteration 55): under the relay, a rule between. */
+.auto-connect {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+	margin-top: var(--s4);
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
+}
+
+.auto-connect p,
+.auto-connect .problem {
+	margin: 0;
+}
+
+.settings .auto-connect form {
+	margin-top: 0;
+}
+
+/* An issuer's address is shown whole: it is what the user checks. */
+.issuer-url {
+	overflow-wrap: anywhere;
+}
+
+/* "Allow auto-connect from …?": the address, what it does, Allow and Cancel. */
+.trust-confirm {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+	min-width: 0;
+	margin: 0;
+	padding: var(--s2) var(--s3);
+	border: 1px solid var(--edge);
+	border-radius: var(--r-card);
+}
+
+#trust-confirm-text {
+	font-weight: 600;
 }
 
 /* Last and one step more specific: `hidden` wins over the display rules above. */

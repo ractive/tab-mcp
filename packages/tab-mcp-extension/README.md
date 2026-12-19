@@ -573,6 +573,35 @@ itself once, for "Signed in as <address> with <provider>".
   is pinned it says nothing of it. Working in a particular browser is the AI app's, per
   conversation: it passes a `tab` id from `list_tabs` with every call. Tab ids stay the
   browser's own; the relay adds and takes off the member part (`<member>:<tab>`).
+- **Auto-connect** (iteration 55), where the relay offers it (`session.signIn.autoConnect`)
+  and while signed in: Settings > Auto-connect. An organisation's Claude or ChatGPT
+  reaches all the browsers of the e-mail address without pairing, once one of them
+  allows that organisation (a trust of the group, `trust.add`). It shows what it is
+  ("Your organisation's Claude or ChatGPT can reach your browsers without pairing.", the
+  kinds the relay accepts), whom it works for ("Works for the Claude or ChatGPT account
+  with the address <address>."), the organisations allowed, each with the browser that
+  allowed it and Remove (a second click; `trust.remove`, which disconnects its AI apps
+  from all the browsers), and the relay operator's own offers, each with "Allow".
+  "Add organisation" takes the Issuer URL the organisation's admin gives its members:
+  the panel checks its form against the kinds' examples (`…` one path segment, a `/` at
+  the end dropped), names it ("Allow auto-connect from this Claude organisation?") and
+  shows it whole, with what it does, before "Allow". The relay checks it again and
+  reads the issuer's discovery document and keys, which can take some 15 seconds: the
+  panel shows "Checking <URL>… This can take up to 15 seconds." until the group lists it
+  or the relay says why not (`trust.failed`: each reason in the panel's own words; no
+  answer in 30 seconds, or the connection lost, says so too). "Allow" and the
+  operator's "Allow" wait 750 ms after they came or moved, as the other controls that
+  grant something do. No browser of the group signed in during the last 30 days, or a
+  sign-in of before groups were e-mail addresses (whose group has no trusts): "Sign in
+  again to use auto-connect", with "Sign in again with <provider>" (signing in again
+  with the same address keeps the browser the member it is). An AI app connected
+  through auto-connect is listed under "AI access" with "auto-connect from
+  <organisation>" and "Stop auto-connect" instead of Disconnect: it would connect again
+  at once, so the organisation's trust goes (`trust.remove`, by the organisation, not
+  the grant's id, which the AI app's own revocation changes). An organisation allowed
+  in another browser of the group, and the first AI app connected through each, are
+  announced in every panel with a notice and a notification, as a browser that joined
+  is; one allowed in this browser is not.
 
 ## Permissions
 

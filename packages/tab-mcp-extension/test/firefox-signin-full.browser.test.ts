@@ -4,8 +4,9 @@
  * provider's refusal on the sign-in page and in the panel, the sign-in tab
  * closed before the provider answered, two Firefoxes signed in with one
  * e-mail address listing each other (one at Google, one at GitHub after
- * choosing that address on the extension's page, DEC-239), renaming one and
- * removing the other. The
+ * choosing that address on the extension's page, DEC-239), an organisation
+ * allowed for auto-connect in one listed and announced in the other and
+ * removed there (iteration 55), renaming one and removing the other. The
  * smoke part is
  * firefox-signin-smoke.browser.test.ts.
  *
@@ -23,6 +24,7 @@ import {
 import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
 import { LIST_TABS_HINT } from "../../tab-mcp/src/signin/route.ts";
+import { testGroupKey } from "../../tab-mcp/test/signin-fixture.ts";
 import { CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
 import { TAB_CLOSED } from "../src/worker/signin.ts";
 import { findFirefox, Tab } from "./firefox.ts";
@@ -39,12 +41,16 @@ import {
 	untilView,
 } from "./firefox-signin.ts";
 import {
+	ADD_ORGANISATION,
+	AUTO_CONNECT_VIEW,
+	type AutoConnectView,
 	callTool,
 	gate,
 	groupClient,
 	listTabs,
 	PAGE_ANSWER,
 	PICK,
+	READY,
 	SELF_ID,
 	type SignInRelay,
 	startSignInRelay,
@@ -66,7 +72,7 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 	let second: Side | undefined;
 
 	beforeAll(async () => {
-		relay = await startSignInRelay();
+		relay = await startSignInRelay({ autoConnect: true });
 		built = await buildFirefox();
 		side = await openSide(binary as string, built.outdir, relay);
 	}, 90_000);
@@ -201,6 +207,68 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 			expect(shown.notice).toContain(
 				"signed in with your e-mail address and is now one of your browsers",
 			);
+		});
+	}, 90_000);
+
+	test("auto-connect (iteration 55): an organisation allowed in the first is listed and announced in the second, which can remove it for both", async () => {
+		const other = second;
+		const issuers = relay.issuers;
+		if (other === undefined || issuers === undefined)
+			throw new Error("no second Firefox, or no test issuers");
+		const untilAuto = async (
+			at: Side,
+			check: (v: AutoConnectView) => boolean,
+		) => {
+			const end = Date.now() + 20_000;
+			let last: AutoConnectView | undefined;
+			for (;;) {
+				last = await at.panel
+					.eval<AutoConnectView>(AUTO_CONNECT_VIEW)
+					.catch(() => last);
+				if (last !== undefined && check(last)) return last;
+				if (Date.now() > end)
+					throw new Error(
+						`Settings > Auto-connect stayed ${JSON.stringify(last)}; the relay logged: ${relay.logs.slice(-8).join(" | ")}`,
+					);
+				await Bun.sleep(100);
+			}
+		};
+		await step(
+			"the first allows an organisation by its Issuer URL",
+			async () => {
+				await untilAuto(side, (v) => v.shown && v.form);
+				await side.panel.eval(ADD_ORGANISATION(issuers.acme));
+				await untilAuto(side, (v) => v.confirm !== null);
+				await side.panel.waitFor(READY("#trust-allow"));
+				await side.panel.eval(`document.getElementById("trust-allow").click()`);
+				const shown = await untilAuto(side, (v) => v.trusts.length === 1);
+				expect(shown.trusts).toEqual([
+					`Claude ${issuers.acme} · allowed in this browser`,
+				]);
+			},
+		);
+		await step("the second lists it, and announces it", async () => {
+			const shown = await untilAuto(other, (v) => v.trusts.length === 1);
+			expect(shown.trusts[0]).toStartWith(
+				`Claude ${issuers.acme} · allowed in “`,
+			);
+			const account = await untilView(other, relay, (v) =>
+				(v.notice ?? "").includes("Auto-connect from Claude"),
+			);
+			expect(account.notice).toContain(`(${issuers.acme}) was allowed in “`);
+		});
+		await step("Remove in the second ends it for both", async () => {
+			const remove = JSON.stringify(
+				`#trusts button[data-trust="${issuers.acme}"]`,
+			);
+			await other.panel.eval(`document.querySelector(${remove}).click()`);
+			await Bun.sleep(CONFIRM_DELAY_MS + 100);
+			await other.panel.eval(`document.querySelector(${remove}).click()`);
+			await untilAuto(other, (v) => v.trusts.length === 0);
+			await untilAuto(side, (v) => v.trusts.length === 0);
+			expect(
+				await relay.store.listTrusts(testGroupKey("alice@gmail.example")),
+			).toEqual([]);
 		});
 	}, 90_000);
 
