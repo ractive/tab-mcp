@@ -302,7 +302,8 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   "How do I add it?" under the address says how to add it in Claude, ChatGPT, Claude Code
   and Codex (the client library's steps, the commands each with a Copy), and links to the
   [connect page](https://ractive.ch/tab-mcp/connect/). A Copy the clipboard refuses
-  selects the text in place to copy by hand. Connected AI apps are listed, each with a dot
+  selects the text in place to copy by hand. Connected AI apps are listed under "Your AI
+  apps" (shown only with one listed), each with a dot
   (green while connected, grey while off or connecting); while connected each has a
   Disconnect button (which asks first, and takes no double click). Only the relay can
   disconnect an AI app, so while off or connecting the list has no Disconnect and says why;
@@ -533,8 +534,9 @@ itself once, for "Signed in as <address> with <provider>".
   account from any browser, moves the account's group into the address's; the first
   `group` without `legacy` says so and the line goes. Moved by another browser, this
   one was never told the address: the panel then says "Signed in with <provider>".
-- **The group**: every browser signed in with the same e-mail address, up to 16, each with a dot
-  (online), its name, "this browser" for this one, the provider it signed in with
+- **The group**: every browser signed in with the same e-mail address, up to 16, this one
+  first with a "This browser" tag by its name, the others in the relay's order; each with a
+  dot (online), its name, the provider it signed in with
   ("with GitHub"), Rename and, for the others, Remove
   (which asks first: "Remove? Click again", no double click). A new browser is named
   "<browser> on <system>" ("Chrome on macOS", "Edge on Windows", "Firefox on Linux"); the

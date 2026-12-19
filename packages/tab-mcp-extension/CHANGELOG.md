@@ -167,6 +167,11 @@ shows, and codes work as before. Signed in or not, codes keep working.
   says "while this tab is in front".
 - A page tool's call the AI app cancelled before it reached the page is not sent to the
   page at all.
+- **This browser first in "Your browsers", and "Your AI apps"** (owner, 2026-12-19). The list of the browsers
+  signed in with your address starts with this one, marked with a "This browser" tag by
+  its name (was "this browser" in its state line, in the relay's order); the others keep
+  their order. The connected AI apps under "AI access" have a heading of their own, "Your
+  AI apps", as the browsers have "Your browsers"; it shows only with an AI app listed.
 
 ## [0.4.0][extension-0.4.0] - 2026-11-24
 

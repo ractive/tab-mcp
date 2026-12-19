@@ -189,9 +189,9 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 						"Signed in as alice@gmail.example with GitHub",
 					);
 					expect(
-						shown.members.filter((m) => m.includes("this browser")),
+						shown.members.filter((m) => m.includes("This browser")),
 					).toEqual([
-						expect.stringMatching(/this browser · online · with GitHub$/),
+						expect.stringMatching(/This browser online · with GitHub$/),
 					]);
 				},
 			);
@@ -308,7 +308,7 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 					document.querySelector('#members li[data-member="${self}"] button[type="submit"]').click();
 				})()`);
 				const shown = await untilView(side, relay, (v) =>
-					v.members.includes(`${NEW_NAME} this browser · online · with Google`),
+					v.members.includes(`${NEW_NAME} This browser online · with Google`),
 				);
 				expect(shown.members).toHaveLength(2);
 			});
@@ -361,7 +361,7 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 					(v) => v.members.length === 1,
 				);
 				expect(shown.members).toEqual([
-					`${NEW_NAME} this browser · online · with Google`,
+					`${NEW_NAME} This browser online · with Google`,
 				]);
 			});
 			await step("the AI app no longer reaches the second", async () => {

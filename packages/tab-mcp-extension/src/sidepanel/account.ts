@@ -10,8 +10,8 @@
  * each, until "Connect your AI app" closes. "Your browsers", a card of its
  * own, shows only while signed in (or with a notice): "Signed in as
  * <address> with <provider>" and that the address connects the browsers
- * (DEC-239), the group's members, each with the provider it signed in
- * with, with Rename and Remove (asked in the panel first, no
+ * (DEC-239), the group's members (this browser first, tagged "This
+ * browser"), each with the provider it signed in with, with Rename and Remove (asked in the panel first, no
  * `confirm()`), a notice when a browser joined, and Sign out. The AI apps
  * connected to all of them are in the AI access card's list, with the
  * others (main.ts). The worker does the rest (`worker/signin.ts`).
@@ -268,10 +268,17 @@ export function accountPanel(
 		const name = document.createElement("span");
 		name.className = "app-name";
 		name.textContent = member.label;
+		// This browser: a tag by its name, in words (a screen reader reads
+		// it with the name), not in the state line as well.
+		if (member.self) {
+			const tag = document.createElement("span");
+			tag.className = "badge self";
+			tag.textContent = "This browser";
+			name.append(" ", tag);
+		}
 		const state = document.createElement("span");
 		state.className = "host";
 		state.textContent = [
-			member.self ? "this browser" : "",
 			member.online ? "online" : "not online",
 			member.providerName === undefined ? "" : `with ${member.providerName}`,
 		]
@@ -409,7 +416,10 @@ export function accountPanel(
 			el.card.contains(document.activeElement)
 				? Object.entries(document.activeElement.dataset)[0]
 				: undefined;
-		const members = v.members ?? [];
+		// This browser first, the others in the relay's order.
+		const members = (v.members ?? []).toSorted(
+			(a, b) => Number(b.self) - Number(a.self),
+		);
 		if (renaming !== undefined && !members.some((m) => m.id === renaming))
 			renaming = undefined;
 		// The row being renamed stays as it is, with what was typed, its

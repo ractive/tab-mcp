@@ -333,7 +333,7 @@ export const ADD_ORGANISATION = (issuer: string) => `(() => {
 })()`;
 
 /** This browser's member id, from its own row in "Your browsers". */
-export const SELF_ID = `[...document.querySelectorAll("#members li")].find((li) => li.textContent.includes("this browser"))?.dataset.member`;
+export const SELF_ID = `[...document.querySelectorAll("#members li")].find((li) => li.querySelector(".badge.self") !== null)?.dataset.member`;
 
 export interface AccountView {
 	card: boolean;

@@ -273,7 +273,7 @@ describe.skipIf(chrome === undefined)(
 				signOut: true,
 			});
 			expect(shown.members).toHaveLength(1);
-			expect(shown.members[0]).toEndWith("this browser · online · with Google");
+			expect(shown.members[0]).toEndWith("This browser online · with Google");
 			// The tab went through the fake provider, with the relay's client and
 			// its callback.
 			const asked = relay.fakes.authorizeRequests.slice(authorized);
@@ -516,9 +516,9 @@ describe.skipIf(chrome === undefined)(
 						"Signed in as alice@gmail.example with GitHub",
 					);
 					expect(
-						shown.members.filter((m) => m.includes("this browser")),
+						shown.members.filter((m) => m.includes("This browser")),
 					).toEqual([
-						expect.stringMatching(/this browser · online · with GitHub$/),
+						expect.stringMatching(/This browser online · with GitHub$/),
 					]);
 					expect(
 						shown.members.filter((m) => m.endsWith("with Google")),
@@ -551,9 +551,9 @@ describe.skipIf(chrome === undefined)(
 				);
 				// The second's own label, as its row names it.
 				const own = (await view(second)).members.find((m) =>
-					m.includes("this browser"),
+					m.includes("This browser"),
 				);
-				expect(label).toBe(`A tab in ${own?.split(" this browser")[0]}`);
+				expect(label).toBe(`A tab in ${own?.split(" This browser")[0]}`);
 				// Pinned in the group: the first's button says so too.
 				await a.panel.waitFor(
 					`document.getElementById("pin").dataset.pinned === "true"`,
@@ -607,9 +607,7 @@ describe.skipIf(chrome === undefined)(
 						`#members li[data-member="${self}"] button[type="submit"]`,
 					);
 					const shown = await untilView(a, relay, (v) =>
-						v.members.includes(
-							`${NEW_NAME} this browser · online · with Google`,
-						),
+						v.members.includes(`${NEW_NAME} This browser online · with Google`),
 					);
 					expect(shown.members).toHaveLength(2);
 				});
@@ -667,7 +665,7 @@ describe.skipIf(chrome === undefined)(
 						(v) => v.members.length === 1,
 					);
 					expect(shown.members).toEqual([
-						`${NEW_NAME} this browser · online · with Google`,
+						`${NEW_NAME} This browser online · with Google`,
 					]);
 				});
 				await step("the AI app no longer reaches the second", async () => {

@@ -2321,7 +2321,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		);
 		expect(panel.$("#sign-in")?.hidden).toBe(true);
 		expect(texts(panel, "#members .app")).toEqual([
-			"Chrome on macOS this browser · online · with Microsoft",
+			"Chrome on macOS This browser online · with Microsoft",
 			"work Chrome not online · with GitHub",
 		]);
 		// A member without a provider (the relay did not say): no "with".
@@ -2333,7 +2333,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			}),
 		);
 		expect(texts(panel, "#members .app")).toEqual([
-			"Chrome on macOS this browser · online",
+			"Chrome on macOS This browser online",
 		]);
 		panel.show(signedIn());
 		// This browser has no Remove: its own is Sign out.
@@ -2361,6 +2361,74 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(disabled(panel.$("#sign-out"))).toBeNull();
 		panel.$<HTMLButtonElement>("#sign-out")?.click();
 		expect(panel.take()).toEqual([{ type: "sign-out" }]);
+	});
+
+	test("the AI apps under AI access have the heading Your AI apps, as the browsers have Your browsers; only with one listed", async () => {
+		const panel = await openPanel();
+		const heading = () => panel.$("#grants-heading");
+		// This browser's AI app: the heading, an h2 as "Your browsers".
+		panel.show(stateWith([]));
+		expect(heading()?.tagName).toBe(panel.$("#account-heading")?.tagName);
+		expect(heading()?.textContent).toBe("Your AI apps");
+		expect(heading()?.hidden).toBe(false);
+		expect(texts(panel, "#grants .app-name")).toEqual(["Claude"]);
+		// "AI access" with its switch stays the section's title.
+		expect(panel.$("#ai-heading")?.textContent).toBe("AI access");
+		// None: no heading over an empty list; the state line says it.
+		panel.show({ ...stateWith([]), grants: [] });
+		expect(heading()?.hidden).toBe(true);
+		expect(panel.$("#grants li")).toBeNull();
+		// Only the group's (signed in): the heading again.
+		panel.show({ ...signedIn(), grants: [] });
+		expect(heading()?.hidden).toBe(false);
+		expect(texts(panel, "#grants .app-name")).toEqual(["Claude"]);
+		// Off, the AI apps kept: still listed, still under it.
+		panel.show({ ...stateWith([]), status: "off" });
+		expect(heading()?.hidden).toBe(false);
+		panel.show({ ...stateWith([]), status: "off", grants: [] });
+		expect(heading()?.hidden).toBe(true);
+	});
+
+	test("this browser comes first, the others in the relay's order, and is tagged in words", async () => {
+		const panel = await openPanel();
+		const THIRD = "m_third";
+		panel.show(
+			signedIn({
+				members: [
+					{ id: OTHER, label: "work Chrome", online: true, self: false },
+					{ id: SELF, label: "Chrome on macOS", online: true, self: true },
+					{ id: THIRD, label: "Firefox on Linux", online: false, self: false },
+				],
+			}),
+		);
+		expect(
+			[...panel.doc.querySelectorAll<HTMLElement>("#members li")].map(
+				(li) => li.dataset["member"],
+			),
+		).toEqual([SELF, OTHER, THIRD]);
+		// The tag is text by the name, only in this browser's row; its state
+		// line no longer says it.
+		expect(texts(panel, "#members .badge")).toEqual(["This browser"]);
+		expect(
+			panel.$(`#members li[data-member="${SELF}"] .app-name .badge.self`)
+				?.textContent,
+		).toBe("This browser");
+		expect(texts(panel, "#members .host")).toEqual([
+			"online",
+			"online",
+			"not online",
+		]);
+		// Still no Remove for it, wherever the relay put it.
+		expect(texts(panel, `#members li[data-member="${SELF}"] button`)).toEqual([
+			"Rename",
+		]);
+		// Renaming it: the field, with its name alone (not the tag).
+		panel.$<HTMLButtonElement>(`[data-rename="${SELF}"]`)?.click();
+		expect(
+			panel.$<HTMLInputElement>(`#members li[data-member="${SELF}"] input`)
+				?.value,
+		).toBe("Chrome on macOS");
+		expect(panel.$("#members li")?.dataset["member"]).toBe(SELF);
 	});
 
 	test("a sign-in of before groups were e-mail addresses: the name it had, why to sign in again and its button; once moved, the provider alone (DEC-239)", async () => {
