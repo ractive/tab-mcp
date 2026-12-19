@@ -131,6 +131,15 @@ function tell(message: unknown): void {
 /** The mirror's chunk loads a moment after the `TabMcp` is made. */
 const settle = () => Bun.sleep(30); // the page's message events, with room on a loaded machine
 
+/** Resolves once `ok()` holds; fails with `what` after 2 s (a loaded machine). */
+async function until(ok: () => boolean, what: string): Promise<void> {
+	const end = Date.now() + 2_000;
+	while (!ok()) {
+		if (Date.now() > end) throw new Error(`${what}: not after 2 s`);
+		await Bun.sleep(1);
+	}
+}
+
 const CLAUDE = { name: "Claude", host: "claude.ai" };
 const ON = {
 	v: 1,
@@ -186,7 +195,12 @@ async function todoPage(options: Partial<TabMcpOptions> = {}) {
 describe("the announcement", () => {
 	test("a page that mirrors (the default, no webmcp option) says hello once it starts and marks <html>", async () => {
 		tab();
-		await settle();
+		await until(
+			() =>
+				heard.length > 0 &&
+				window.document.documentElement.hasAttribute("data-tab-mcp-handshake"),
+			"the hello and the mark",
+		);
 		expect(heard).toEqual([
 			{ v: 1, type: "hello", library: VERSION, app: "test-page", apps: [] },
 		]);
