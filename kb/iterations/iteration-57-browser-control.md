@@ -68,8 +68,10 @@ Everything else in this plan is decided below with its reason.
    needs `<all_urls>` or `activeTab` (Chrome docs; MDN, `activeTab` since Firefox 126);
    Firefox's `tabs.captureTab` needs `<all_urls>`. Chromium checks for the `<all_urls>`
    pattern itself, so the extension's optional `http://*/*` and `https://*/*`, or a
-   site's origin, almost certainly do not count (PR 0 confirms). `activeTab` is per tab:
-   Chrome keeps it for that tab across same-origin navigations, Firefox for one page.
+   site's origin, do not count (PR 0 confirmed it in both browsers; Firefox has no
+   `tabs.captureTab` at all without `<all_urls>`). `activeTab` is per tab: Chrome keeps
+   it for that tab across same-origin navigations, Firefox only until the next
+   navigation, the same origin included.
    The choice: (a) pictures only of a tab the user clicked the tab-mcp icon on, the
    panel saying so; or (b) `<all_urls>` in `optional_host_permissions`, asked at the
    first picture. (b) is "access to all sites" in everything but name (`file:` pages
@@ -348,10 +350,10 @@ Per browser (decision 3):
 | | Chrome, Edge | Firefox |
 | --- | --- | --- |
 | API | `tabs.captureVisibleTab(windowId)` | `tabs.captureVisibleTab(windowId)` (`captureTab` needs `<all_urls>`) |
-| Permission | `activeTab`: the user clicked the tab-mcp icon on this tab; kept across same-origin navigations in that tab | `activeTab`: a click on this page (Firefox 126+; `strict_min_version` is 140) |
+| Permission | `activeTab`: the user clicked the tab-mcp icon on this tab; kept across same-origin navigations in that tab | `activeTab`: a click on this page, lost at the next navigation (Firefox 126+; `strict_min_version` is 140) |
 | Which tab | only the tab in front of its window | the same |
-| Rate | at most 2 a second (`MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND`); the extension spaces calls | no documented limit; spaced the same |
-| Window | a minimized or covered window may fail ("view is invisible", to confirm in PR 0) | to confirm in PR 0 |
+| Rate | at most 2 a second (`MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND`; a second capture within about 500 ms fails, PR 0); the extension waits until 500 ms have passed since the last one | no documented limit; spaced the same |
+| Window | a minimized or covered window may fail ("view is invisible"); headless cannot show it, so checked by hand in PR 3 before the release | the same |
 
 Without the click: "To let AI apps take pictures of this tab, the user clicks the
 tab-mcp icon on it. Use browser_snapshot to read the page meanwhile." Another tab than
@@ -396,13 +398,19 @@ The risk check looks at what the click **activates**, not only the element hit: 
 and a submit button its form with the button's own `form`, `formaction` and
 `formmethod`.
 
+A link with `target="_blank"` opens a new tab even from a synthetic click (PR 0). The
+result says so ("It opened a new tab: <address>."), with the new tab's id from
+`tabs.onCreated` with that `openerTabId`; the new tab is under the per-site rule like
+any other. `window.open` from a synthetic click is blocked by the browser (no user
+activation), so a page's own popups do not open.
+
 Output (every action): a text block "Done. Tab 1234 · Address … · Title …" (and
 "It went to another page." or "It went to `https://other.example`, where browser control
 is off."), then the new snapshot as a second text block (Playwright MCP's actions
 answer with the page's state too; it saves the AI app a call), after the gate's steps
 2-4 ran again for the page now in the tab. The page counts as settled after no DOM
-change for 300 ms, at most 3 s by the worker's clock (a background tab's timers are
-throttled; the result says "The page was still changing after 3 s." when it timed
+change for 300 ms, at most 3 s by the worker's clock (a background tab's timers run
+on a one-second beat, so there it takes about 1 s, PR 0; the result says "The page was still changing after 3 s." when it timed
 out); a navigation waits for the load as `navigate` does (`waitForLoad`, 30 s).
 
 ### `browser_type`
@@ -412,7 +420,11 @@ submit?: boolean, tab? }`.
 
 Into an `input`, `textarea` or editable element: focus, select all if `clear`, then
 `document.execCommand("insertText")`, which fires `beforeinput` and `input` as typing
-does and works with React, Vue and most editors; where it inserts nothing, the native
+does and works with React 19, Vue 3, Svelte 5, ProseMirror and Lexical (PR 0). In an
+editable element it targets the editing host (`isContentEditable`, the closest
+`contenteditable`), sets the selection there and waits for the next `selectionchange`
+(at most 100 ms) before inserting: Lexical reads the selection only then. Where it
+inserts nothing, the native
 `value` setter and `input` and `change` events. `submit: true` then submits the field's
 form (`requestSubmit()`), with the risk check of a form submission. Refused for the
 fields the snapshot hides (above): "The user must type into this field themselves."
@@ -567,7 +579,13 @@ An action asks when any of these holds:
    after a click is not caught here; the page it leads to has browser control off
    unless switched on.
 3. **Its words say so.** The accessible name, value and `title` of what the action
-   activates, the chosen options' labels, and for a link its address, matched (whole
+   activates, if it is a button or another control (`button`, `input` buttons,
+   `summary`, roles `button`, `menuitem`, `option`, `tab`, `switch`, `checkbox`), or a
+   link whose name has at most three words; and the chosen options' labels. A link
+   with a longer name is a title (an article's, a product's) and its address is not
+   word-checked: on seven real pages nearly every match on a link was a headline,
+   every match on a button a real one (PR 0); rules 2, 4 and 5 cover where links lead.
+   Matched (whole
    words and phrases, case and accents ignored) against a list per kind, in English,
    German, French and Italian, the languages of the owner's users:
    - pay, buy, order now, place order, purchase, checkout, subscribe, donate, book now,
@@ -589,7 +607,9 @@ An action asks when any of these holds:
      the element is in one (an element named or labelled cookie, consent, Datenschutz).
    Left out on purpose, as they ask on nearly every page and train the user to click
    Allow: bare cancel, close, back, sign in, reply, share, "order by" and sort controls.
-   PR 0 measures how often the list asks on its pages and trims it.
+   PR 0 measured it on seven pages: with the scope above, the cookie banner's "Alle
+   Anbieter akzeptieren", "Donate", "Create account" and "Jetzt kaufen" ask; the
+   headlines do not. The list stays as it is.
 4. **The page is a checkout or an account's settings**: the address's path has `cart`,
    `checkout`, `payment`, `pay`, `billing`, `order`, `kasse`, `warenkorb`, `panier`,
    `carrello`, `account/delete`, `settings/security`; then every click on a button (not
@@ -879,22 +899,29 @@ broken or half-shown.
 In the test browsers (Chrome for Testing, Edge's Chromium, the test Firefox), with a
 throwaway build:
 
-- [ ] `captureVisibleTab` with only the `http(s)://*` grant, with only a site origin,
+- [x] `captureVisibleTab` with only the `http(s)://*` grant, with only a site origin,
       with `activeTab` after a click; Firefox `captureTab` and `captureVisibleTab` the
-      same. Confirms decision 3's premise. Also with the window minimized, covered by
-      another app's window, and not focused.
-- [ ] Synthetic click, `execCommand("insertText")` and the value setter on React 19,
+      same. Confirms decision 3's premise. (Edge's Chromium not run: the same Chromium
+      check.)
+- [ ] The window minimized, covered by another app's window, and not focused: headless
+      cannot, moved to a check by hand in PR 3.
+- [x] Synthetic click, `execCommand("insertText")` and the value setter on React 19,
       Vue 3, Svelte 5 and plain forms, and in ProseMirror and Lexical editors (the
       frameworks from the repo's examples or a copy in `test/vendor/`); `requestSubmit`
       on each; all of it also with the window not focused and in a background tab
       hidden for more than 5 minutes (Chrome's intensive timer throttling), measuring
-      the settle wait by the worker's clock.
-- [ ] Snapshot time and size on three heavy pages (a news site, a web shop, a webmail's
+      the settle wait by the worker's clock. (A window not focused: headless cannot;
+      with the hidden tab, by hand in PR 3.)
+- [x] Snapshot time and size on three heavy pages (a news site, a web shop, a webmail's
       public demo): target under 300 ms and 100,000 characters for the visible outline.
       On the same pages and three more: how many controls the word list asks for, to
-      trim it before PR 2.
+      trim it before PR 2. (News sites, a shop, GitHub, Wikipedia and Hacker News; no
+      webmail demo, which needs an account. Wikipedia's article is 243,000 characters:
+      the cut is needed.)
 - [ ] Whether claude.ai, Claude Code, ChatGPT and Codex show a text-only result with an
       image block as expected (the picture), using a page tool that returns one today.
+      Not run (needs the owner's accounts): moved to PR 3, where `browser_screenshot`
+      exists.
 
 ### PR 1: relay, `browser_*` tools take `tab` (relay 0.16.0)
 
@@ -967,6 +994,7 @@ listing text in the release's steps (`kb/operations/chrome-web-store.md`).
 
 # Citations
 
+- [Browser control spike (PR 0)](/research/browser-control-spike-2026-12.md)
 - [Playwright MCP: tools and their inputs](https://github.com/microsoft/playwright-mcp)
 - [Playwright: `ariaSnapshot.ts`, references computed in the page](https://github.com/microsoft/playwright/blob/main/packages/injected/src/ariaSnapshot.ts)
 - [Anthropic: Use Claude in Chrome safely](https://support.claude.com/en/articles/12902428-use-claude-in-chrome-safely)
