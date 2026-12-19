@@ -40,7 +40,9 @@ import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
 import { build } from "../scripts/build.ts";
+import { TEST_CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
 import { LOAD_TIMEOUT_MS } from "../src/worker/navigation.ts";
+import { TEST_NOTIFICATION_GUARD_MS } from "../src/worker/questions.ts";
 import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
 import {
 	Browser,
@@ -151,6 +153,14 @@ interface Stack {
 
 const panelUrl = (browser: Browser) =>
 	`chrome-extension://${browser.extensionId}/sidepanel/index.html`;
+
+/**
+ * The test build's delays against a click that comes too soon, and a
+ * margin (iteration 56): past the notification's guard, and past
+ * Disconnect's arming. The store package has the shipped ones.
+ */
+const PAST_GUARD_MS = TEST_NOTIFICATION_GUARD_MS * 2;
+const PAST_ARMING_MS = TEST_CONFIRM_DELAY_MS + 50;
 
 /** At most `ms` for a diagnostic: a worker gone since (a reload) never answers. */
 const within = <T>(promise: Promise<T>, ms = 3_000): Promise<T> =>
@@ -1665,7 +1675,7 @@ describe.skipIf(chrome === undefined)(
 						),
 					).toContain("user gesture");
 					// After the guard against an Allow that came too soon.
-					await Bun.sleep(600);
+					await Bun.sleep(PAST_GUARD_MS);
 					await clickNotification(stack, id, 0);
 					const result = await asked;
 					expect(result.isError).toBeFalsy();
@@ -1743,13 +1753,13 @@ describe.skipIf(chrome === undefined)(
 			await browser.clickIcon(stack.tab, other);
 			await stack.panel.waitFor(`document.visibilityState === "hidden"`);
 			const handed = await newNotification(stack);
-			await Bun.sleep(600);
+			await Bun.sleep(PAST_GUARD_MS);
 			await clickNotification(stack, handed, 0);
 			expect((await first).content[0]?.text).toContain("covered");
 			// Asked while covered: a notification at once.
 			const second = call(stack, "page_place_order", { item: "hidden" });
 			const asked = await newNotification(stack, [handed]);
-			await Bun.sleep(600);
+			await Bun.sleep(PAST_GUARD_MS);
 			await clickNotification(stack, asked, 0);
 			expect((await second).content[0]?.text).toContain("hidden");
 			// Ours in front again.
@@ -1906,7 +1916,7 @@ describe.skipIf(chrome === undefined)(
 					return [button.hasAttribute("data-armed"), getComputedStyle(button).borderTopColor === danger];
 				})()`),
 			).toEqual([true, true]);
-			await Bun.sleep(800);
+			await Bun.sleep(PAST_ARMING_MS);
 			for (const type of ["keyDown", "keyUp"])
 				await stack.panel.send("Input.dispatchKeyEvent", {
 					type,
@@ -1949,15 +1959,27 @@ describe.skipIf(chrome === undefined)(
 				await stack.browser.send("Extensions.loadUnpacked", {
 					path: stack.extension,
 				});
-				await Bun.sleep(1000);
 				stack.worker = await stack.browser.readyWorker(
 					stack.browser.extensionId as string,
+					10_000,
+					stack.worker,
 				);
-				// The alarm comes: still nothing taken back.
+				// The alarm comes: still nothing taken back. Once it fired (a
+				// one-time alarm is gone then), the worker had the time a
+				// connection takes to start.
 				await stack.worker.eval(
 					`chrome.alarms.create("tab-mcp-keepup", { when: Date.now() + 50 })`,
 				);
-				await Bun.sleep(1500);
+				for (const end = Date.now() + 10_000; ; await Bun.sleep(50)) {
+					if (
+						await stack.worker.eval<boolean>(
+							`chrome.alarms.get("tab-mcp-keepup").then((a) => a === undefined)`,
+						)
+					)
+						break;
+					if (Date.now() > end) throw new Error("the alarm never came");
+				}
+				await Bun.sleep(500);
 				expect(impostor.state).toBe("connected");
 				expect(await notifications(stack)).toEqual([]);
 				// The panel shows the notice from what was kept.
@@ -2007,10 +2029,11 @@ describe.skipIf(chrome === undefined)(
 			await stack.browser.send("Extensions.loadUnpacked", {
 				path: stack.extension,
 			});
-			await Bun.sleep(1000);
 			// The new worker, once its script has run: a click before would be lost.
 			stack.worker = await stack.browser.readyWorker(
 				stack.browser.extensionId as string,
+				10_000,
+				stack.worker,
 			);
 		}
 
@@ -2536,8 +2559,9 @@ describe.skipIf(chrome === undefined)(
 			await readsSettled(stack.tab);
 			await toolReads(stack.tab);
 			await registerLater(stack.tab, "later_two");
-			// The content script tells the worker after 250 ms; nobody reads.
-			await Bun.sleep(1500);
+			// The content script tells the worker after 250 ms; nobody reads
+			// (500 ms past it).
+			await Bun.sleep(750);
 			expect(await toolReads(stack.tab)).toBe(0);
 			// The panel shows the page's tools as they are now.
 			stack.panel = await openPanel(stack.browser, stack.tab);
@@ -2980,7 +3004,7 @@ describe.skipIf(chrome === undefined)(
 					// Disconnect asks first: a click arms it, a second one after a
 					// moment disconnects.
 					await stack.panel.click("#grants button");
-					await Bun.sleep(800);
+					await Bun.sleep(PAST_ARMING_MS);
 					await stack.panel.click("#grants button");
 					await tab.waitFor(
 						"window.tabMcpPage.mcp.extension?.apps.length === 0",

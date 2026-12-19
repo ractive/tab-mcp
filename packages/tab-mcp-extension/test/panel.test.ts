@@ -10,15 +10,18 @@ import { Window } from "happy-dom";
 import { allSitesButton } from "../src/browser.ts";
 import type { PanelState, TabView } from "../src/protocol.ts";
 import {
+	ALLOW_DELAY_MS,
 	ALLOW_SITE_NOTE,
 	ALWAYS_ALLOW_ALL,
 	allowAllLabel,
 	allowAllView,
+	allowDelayMs,
 	allowSiteView,
 	alwaysAllowNote,
 	alwaysAllowSite,
 	CONFIRM_DELAY_MS,
 	cardView,
+	confirmDelayMs,
 	confirms,
 	disconnectAllLabel,
 	disconnectAllNote,
@@ -28,6 +31,8 @@ import {
 	type SwitchIntent,
 	switchExpiry,
 	switchShown,
+	TEST_ALLOW_DELAY_MS,
+	TEST_CONFIRM_DELAY_MS,
 	webmcpNote,
 } from "../src/sidepanel/card.ts";
 import {
@@ -224,6 +229,17 @@ describe("the card's clicks", () => {
 		expect(confirms(1000, 1000 + 120)).toBe(false);
 		expect(confirms(1000, 1000 + CONFIRM_DELAY_MS - 1)).toBe(false);
 		expect(confirms(1000, 1000 + CONFIRM_DELAY_MS)).toBe(true);
+	});
+
+	test("the confirmation and the Allow wait are 750 ms in the extension, 100 ms in the test build only", () => {
+		expect(CONFIRM_DELAY_MS).toBe(750);
+		expect(TEST_CONFIRM_DELAY_MS).toBe(100);
+		expect(ALLOW_DELAY_MS).toBe(750);
+		expect(TEST_ALLOW_DELAY_MS).toBe(100);
+		// No `define` here, as in the store build: the panel's tests
+		// (sidepanel.test.ts) and the test above run the shipped values.
+		expect(confirmDelayMs).toBe(CONFIRM_DELAY_MS);
+		expect(allowDelayMs).toBe(ALLOW_DELAY_MS);
 	});
 
 	test("the switch keeps the user's flip until the state follows, or the wait ends", () => {

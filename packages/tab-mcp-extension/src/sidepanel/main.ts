@@ -32,6 +32,7 @@ import { CallsView, summaryText } from "./calls.ts";
 import {
 	allowAllLabel,
 	allowAllView,
+	allowDelayMs,
 	allowSiteView,
 	alwaysAllowNote,
 	alwaysAllowSite,
@@ -63,9 +64,6 @@ import {
 import { copyButton, copyText, SELECTED, setupSteps } from "./setup.ts";
 import { cardSubject, targetShown } from "./target.ts";
 import { detailsBlock, detailsButton } from "./tool-info.ts";
-
-/** How long the panel must be visible and focused before Allow counts. */
-const ALLOW_DELAY_MS = 750;
 
 const $ = <T extends HTMLElement>(id: string) =>
 	document.getElementById(id) as T;
@@ -563,7 +561,7 @@ function showDialog(open: boolean): void {
 		for (const notice of dialog.querySelectorAll(".question-notice"))
 			noticeAtTop(notice);
 		// With the close, not at its event a task later.
-		quietUntil = Date.now() + ALLOW_DELAY_MS;
+		quietUntil = Date.now() + allowDelayMs;
 		dialog.close();
 		arm();
 	}
@@ -581,7 +579,7 @@ $("questions").addEventListener("close", () => {
 	if (cards.size > 0) ($("questions") as HTMLDialogElement).showModal();
 	else {
 		// A close showDialog did not make (Escape): the quiet time from now.
-		quietUntil = Math.max(quietUntil, Date.now() + ALLOW_DELAY_MS);
+		quietUntil = Math.max(quietUntil, Date.now() + allowDelayMs);
 		arm();
 	}
 });
@@ -640,7 +638,7 @@ function expiredNotice(q: QuestionSummary): HTMLElement {
 
 /**
  * Allow counts once the panel has been visible and focused for
- * ALLOW_DELAY_MS with the question shown; leaving it starts the wait again.
+ * allowDelayMs with the question shown; leaving it starts the wait again.
  */
 function arm(): void {
 	const now = Date.now();
@@ -651,7 +649,7 @@ function arm(): void {
 		setReady(
 			card,
 			focusedSince !== undefined &&
-				now - Math.max(shownAt, focusedSince) >= ALLOW_DELAY_MS,
+				now - Math.max(shownAt, focusedSince) >= allowDelayMs,
 		);
 	updateCountdowns($("questions"), now);
 	// Why Allow waits while the focus is elsewhere (the page, the AI app): the
@@ -784,7 +782,7 @@ function askDetails(name: string): void {
  * one row's switch does not turn another's.
  */
 function rowsMoved(): void {
-	movedUntil = Date.now() + ALLOW_DELAY_MS;
+	movedUntil = Date.now() + allowDelayMs;
 	arm();
 }
 
@@ -1009,8 +1007,8 @@ function showTab(s: PanelState): void {
 	]);
 	if ((allowAll.shown || allowSite.shown) && shownAs !== allowAllShown) {
 		if (switched)
-			toolsQuietUntil = Math.max(toolsQuietUntil, Date.now() + ALLOW_DELAY_MS);
-		else movedUntil = Date.now() + ALLOW_DELAY_MS;
+			toolsQuietUntil = Math.max(toolsQuietUntil, Date.now() + allowDelayMs);
+		else movedUntil = Date.now() + allowDelayMs;
 		arm();
 	}
 	allowAllShown = shownAs;
@@ -1097,7 +1095,7 @@ function showTarget(s: PanelState): void {
 	]);
 	if (at !== pinAt) {
 		pinAt = at;
-		if (shown.canPin) pinUntil = now + ALLOW_DELAY_MS;
+		if (shown.canPin) pinUntil = now + allowDelayMs;
 	}
 	setAvailable(pin, pinPossible && now >= Math.max(movedUntil, pinUntil));
 	const instead = $("pin-instead");
@@ -1110,7 +1108,7 @@ function showTarget(s: PanelState): void {
 	]);
 	if (insteadIs !== insteadAt) {
 		insteadAt = insteadIs;
-		if (shown.instead) insteadUntil = now + ALLOW_DELAY_MS;
+		if (shown.instead) insteadUntil = now + allowDelayMs;
 	}
 	setAvailable(instead, now >= Math.max(movedUntil, insteadUntil));
 }
@@ -1149,7 +1147,7 @@ const account = accountPanel(
 	(command) => send(command),
 	{
 		quiet,
-		waitMs: ALLOW_DELAY_MS,
+		waitMs: allowDelayMs,
 		pairingShown: () => !$("pairing").hidden,
 		resized: () => checkPositions(),
 	},
@@ -1180,7 +1178,7 @@ const autoConnect = autoConnectPanel(
 		problem: $("trust-problem"),
 	},
 	(command) => send(command),
-	{ quiet, waitMs: ALLOW_DELAY_MS, resized: () => checkPositions() },
+	{ quiet, waitMs: allowDelayMs, resized: () => checkPositions() },
 );
 
 /** The "Fill in the code for me" switch under "Connect your AI app" (DEC-203, DEC-210). */
@@ -1301,7 +1299,7 @@ function checkPositions(): void {
 		now.tab === toolsAt.tab &&
 		now.at !== toolsAt.at
 	) {
-		movedUntil = Date.now() + ALLOW_DELAY_MS;
+		movedUntil = Date.now() + allowDelayMs;
 		arm();
 	}
 	toolsAt = now;
