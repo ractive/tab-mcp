@@ -488,6 +488,29 @@ const SHOTS: Shot[] = [
 		state: base({ status: "off", replaced: { sibling: false } }),
 	},
 	{
+		name: "relay-set-by-organization",
+		state: base({
+			relay: "https://tab-mcp.company.example",
+			managedRelay: { relay: "https://tab-mcp.company.example" },
+		}),
+		click: `document.querySelector("details.settings").open = true`,
+	},
+	{
+		name: "relay-set-by-organization-not-valid",
+		state: base({
+			status: "off",
+			grants: [],
+			managedRelay: {
+				relay: "http://tab-mcp.company.example",
+				problem:
+					"Plain http: works only for localhost; use https: for other hosts.",
+			},
+			problem:
+				"The server address set by your organization does not work: “http://tab-mcp.company.example”. Plain http: works only for localhost; use https: for other hosts. AI access stays off until your organization corrects it.",
+		}),
+		click: `document.querySelector("details.settings").open = true`,
+	},
+	{
 		name: "signed-in-busy-narrow",
 		state: BUSY,
 		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],

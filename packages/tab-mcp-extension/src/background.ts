@@ -280,6 +280,11 @@ chrome.runtime.onConnect.addListener((port) => {
 	);
 });
 
+// The organization's policy changed: its relay address (DEC-238).
+chrome.storage.onChanged.addListener((_changes, area) => {
+	if (area === "managed") withConnection((c) => c.managedChanged());
+});
+
 chrome.alarms.onAlarm.addListener((alarm) => {
 	if (alarm.name === ALARM) withConnection((c) => c.keepUp());
 });

@@ -44,11 +44,12 @@ const transpiler = new Bun.Transpiler({ loader: "ts" });
 
 /**
  * Whether TypeScript `source` uses `chrome.storage` or `browser.storage` in
- * its code other than its `session` area: comments left out by the
+ * its code other than its `session` area, the `managed` one (read only,
+ * DEC-238) and the change event (for `managed`): comments left out by the
  * transpiler, strings kept whole.
  */
 function usesStorage(source: string): boolean {
-	return /\b(chrome|browser)\.storage\b(?!\.session\b)/.test(
+	return /\b(chrome|browser)\.storage\b(?!\.(session|managed|onChanged)\b)/.test(
 		transpiler.transformSync(source),
 	);
 }
@@ -96,10 +97,12 @@ describe("manifest", () => {
 		expect(store["host_permissions"]).toBeUndefined();
 	});
 
-	test("no code uses chrome.storage but its session area, in the worker alone: the settings are in IndexedDB, where a content script cannot reach", async () => {
-		// The `storage` permission is for `storage.session` alone, the pinned
-		// tab of one browser session (DEC-230), which content scripts cannot
-		// reach (its access level stays the default, trusted contexts). The
+	test("no code uses chrome.storage but its session area, and reads its managed one, in the worker alone: the settings are in IndexedDB, where a content script cannot reach", async () => {
+		// The `storage` permission is for `storage.session`, the pinned tab of
+		// one browser session (DEC-230), which content scripts cannot reach
+		// (its access level stays the default, trusted contexts), and for
+		// reading `storage.managed`, the relay address an organization set
+		// (DEC-238), which the browser fills from policy, not the page. The
 		// areas a content script's world could read (where a page's
 		// compromised renderer would run its code with the extension's APIs),
 		// `local` and `sync`, hold nothing.
@@ -124,6 +127,25 @@ describe("manifest", () => {
 				sessionUsers.push(file);
 		}
 		expect(sessionUsers).toEqual(["worker/targets.ts"]);
+		// The organization's relay address (DEC-238): `managed`, which the
+		// extension only reads, in the worker; the change event in the
+		// background script, for the area `managed` alone.
+		const managedUsers: string[] = [];
+		const changeUsers: string[] = [];
+		for await (const file of new Bun.Glob("**/*.ts").scan(
+			join(import.meta.dir, "../src"),
+		)) {
+			const code = transpiler.transformSync(
+				await Bun.file(join(import.meta.dir, "../src", file)).text(),
+			);
+			if (/\bstorage\??\.managed\b/.test(code)) managedUsers.push(file);
+			if (/\bstorage\??\.onChanged\b/.test(code)) changeUsers.push(file);
+		}
+		expect(managedUsers).toEqual(["worker/managed.ts"]);
+		expect(changeUsers).toEqual(["background.ts"]);
+		expect(
+			await Bun.file(join(import.meta.dir, "../src/background.ts")).text(),
+		).toContain('if (area === "managed")');
 		expect(
 			await Bun.file(join(import.meta.dir, "../src/worker/targets.ts")).text(),
 		).not.toContain("setAccessLevel");
