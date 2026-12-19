@@ -26,6 +26,14 @@ const BINDING_METHODS = [
 ] as const;
 type BindingMethod = (typeof BINDING_METHODS)[number];
 
+const TRUST_METHODS = [
+	"putTrust",
+	"getTrust",
+	"listTrusts",
+	"deleteTrust",
+] as const;
+type TrustMethod = (typeof TRUST_METHODS)[number];
+
 const METHODS = [
 	"put",
 	"get",
@@ -36,6 +44,7 @@ const METHODS = [
 	"claimNonce",
 	...BINDING_METHODS,
 	"checkHashKey",
+	...TRUST_METHODS,
 	"mergeLegacyGroup",
 ] as const;
 
@@ -44,6 +53,13 @@ export function hasBindings(
 	store: TokenStore,
 ): store is TokenStore & Required<Pick<TokenStore, BindingMethod>> {
 	return BINDING_METHODS.every((m) => typeof store[m] === "function");
+}
+
+/** Whether a store keeps groups' trusts of issuers: all four trust methods (iteration 55). */
+export function hasTrusts(
+	store: TokenStore,
+): store is TokenStore & Required<Pick<TokenStore, TrustMethod>> {
+	return TRUST_METHODS.every((m) => typeof store[m] === "function");
 }
 
 /**

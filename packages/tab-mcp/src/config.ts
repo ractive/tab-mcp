@@ -4,6 +4,12 @@
  */
 
 import { decodeHashKey, MIN_HASH_KEY_BYTES } from "./signin/email.ts";
+import {
+	type IdJagIssuer,
+	type IdJagUserIssuer,
+	validateOperatorIssuers,
+	validateUserIssuers,
+} from "./signin/issuers.ts";
 
 export type TrustProxy = "none" | "x-real-ip" | "x-forwarded-for";
 export type LogLevel = "error" | "warn" | "info" | "debug";
@@ -152,6 +158,17 @@ export interface RelayConfig {
 	 * sign-in). Never logged.
 	 */
 	hashKey?: string;
+	/**
+	 * `TAB_MCP_ID_JAG_ISSUERS` (iteration 55): the operator's issuers of
+	 * identity assertions for auto-connect, offered to signed-in users with
+	 * "Allow". Needs browser sign-in.
+	 */
+	idJagIssuers?: IdJagIssuer[];
+	/**
+	 * `TAB_MCP_ID_JAG_USER_ISSUERS` (iteration 55): patterns of the issuers a
+	 * signed-in user may add for auto-connect. Needs browser sign-in.
+	 */
+	idJagUserIssuers?: IdJagUserIssuer[];
 	/** Hosts whose Client ID Metadata Documents are accepted; empty = any. */
 	clientIdHosts: string[];
 	trustProxy: TrustProxy;
@@ -279,6 +296,8 @@ export const ENV_NAMES: Readonly<Partial<Record<keyof RelayConfig, string>>> = {
 	grantLifetimeMs: "TAB_MCP_GRANT_LIFETIME_S",
 	logLevel: "TAB_MCP_LOG_LEVEL",
 	hashKey: "TAB_MCP_HASH_KEY",
+	idJagIssuers: "TAB_MCP_ID_JAG_ISSUERS",
+	idJagUserIssuers: "TAB_MCP_ID_JAG_USER_ISSUERS",
 };
 
 /** Every `TAB_MCP_*` variable the relay reads. */
@@ -521,6 +540,7 @@ export function resolveConfig(input: Partial<RelayConfig> = {}): RelayConfig {
 	validateIdentity(config);
 	validateSignIn(config);
 	validateHashKey(config);
+	validateAutoConnect(config);
 	config.clientIdHosts = config.clientIdHosts.map((h) => {
 		const host = h.trim().toLowerCase();
 		if (!/^[a-z0-9.-]+(:\d+)?$/.test(host)) {
@@ -848,6 +868,51 @@ function validateHashKey(config: RelayConfig): void {
 	}
 }
 
+/**
+ * Auto-connect's issuers (iteration 55): both settings checked, empty lists
+ * dropped. Either needs browser sign-in (and so `TAB_MCP_HASH_KEY`). An
+ * operator's issuer that is not a Claude or OpenAI one without `domains`
+ * stops the relay (owner, 2026-12-18).
+ */
+function validateAutoConnect(config: RelayConfig): void {
+	const settings = [
+		["idJagIssuers", validateOperatorIssuers],
+		["idJagUserIssuers", validateUserIssuers],
+	] as const;
+	for (const [key, validate] of settings) {
+		const value = config[key] as unknown;
+		if (value === undefined) continue;
+		let checked: unknown[];
+		try {
+			checked = validate(value, config.development);
+		} catch (error) {
+			throw new ConfigError(
+				`${ENV_NAMES[key]}: ${error instanceof Error ? error.message : String(error)}`,
+				key,
+			);
+		}
+		if (checked.length === 0) {
+			delete config[key];
+			continue;
+		}
+		if (config.signIn === undefined || config.signIn.apps.length === 0) {
+			throw new ConfigError(
+				`${ENV_NAMES[key]} needs browser sign-in (TAB_MCP_SIGN_IN_APPS, a provider and TAB_MCP_HASH_KEY): auto-connect finds a user's browsers by the e-mail address they signed in with`,
+				key,
+			);
+		}
+		(config as unknown as Record<string, unknown>)[key] = checked;
+	}
+}
+
+/** Whether auto-connect is configured (either `TAB_MCP_ID_JAG_*` setting). */
+export function autoConnectConfigured(config: RelayConfig): boolean {
+	return (
+		(config.idJagIssuers?.length ?? 0) > 0 ||
+		(config.idJagUserIssuers?.length ?? 0) > 0
+	);
+}
+
 /** Whether the sessions of `app` may sign in (DEC-231). */
 export function signInAllowed(config: RelayConfig, app: string): boolean {
 	return config.signIn?.apps.includes(app) === true;
@@ -1138,6 +1203,20 @@ export function configFromEnv(env: Env): Partial<RelayConfig> {
 	}
 	const hashKey = env["TAB_MCP_HASH_KEY"];
 	if (hashKey !== undefined && hashKey !== "") out.hashKey = hashKey;
+	for (const [key, name] of [
+		["idJagIssuers", "TAB_MCP_ID_JAG_ISSUERS"],
+		["idJagUserIssuers", "TAB_MCP_ID_JAG_USER_ISSUERS"],
+	] as const) {
+		const raw = env[name];
+		if (raw === undefined || raw.trim() === "") continue;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(raw);
+		} catch {
+			throw new ConfigError(`${name} must be a JSON array`, key);
+		}
+		(out as Record<string, unknown>)[key] = parsed;
+	}
 	set(
 		"trustProxy",
 		oneOf(env, "TAB_MCP_TRUST_PROXY", [

@@ -75,6 +75,8 @@ than 0.
 | `TAB_MCP_SIGN_IN_GOOGLE_CLIENT_ID`, `TAB_MCP_SIGN_IN_GOOGLE_CLIENT_SECRET` | none | The relay's client at Google (a web application) and its secret: both or neither. |
 | `TAB_MCP_SIGN_IN_MICROSOFT_CLIENT_ID`, `TAB_MCP_SIGN_IN_MICROSOFT_CLIENT_SECRET` | none | The relay's app registration at Microsoft (multi-tenant, personal and work accounts) and its client secret: both or neither. |
 | `TAB_MCP_SIGN_IN_GITHUB_CLIENT_ID`, `TAB_MCP_SIGN_IN_GITHUB_CLIENT_SECRET` | none | The relay's OAuth App at GitHub and its client secret: both or neither. |
+| `TAB_MCP_ID_JAG_ISSUERS` | none | Auto-connect: the issuers of identity assertions this relay offers its users, a JSON array of `{issuer, name, domains?, clients?}` (see [Auto-connect](#auto-connect)). Needs browser sign-in. An issuer that is not a Claude or OpenAI issuer must name `domains`, else the relay refuses to start. |
+| `TAB_MCP_ID_JAG_USER_ISSUERS` | none | Auto-connect: patterns of issuers a user may allow, a JSON array of `{pattern, name, clients?}`, e.g. `[{"pattern": "https://identity.anthropic.com/issuers/*", "name": "Claude"}]`. Needs browser sign-in. |
 
 Settings that run a timer (`TAB_MCP_REQUEST_TIMEOUT_S`, `TAB_MCP_KEEPALIVE_S`,
 `TAB_MCP_SESSION_LIFETIME_S`, `TAB_MCP_HEARTBEAT_S`, `TAB_MCP_BODY_TIMEOUT_S`, and the same
@@ -361,6 +363,68 @@ TAB_MCP_HASH_KEY=…                             # openssl rand -base64 32, set 
   older relay still opens the file, and the group grants then stop until their AI apps
   sign in again); the group's pin is kept in memory and is lost when the relay restarts
   (calls then go to the tab in front until a tab is pinned again).
+
+## Auto-connect
+
+An AI app's organisation can connect its members' AI apps to their browsers without the
+pairing page (iteration 55, DEC-239): MCP's Enterprise-Managed Authorization. The AI app
+(Claude: an organisation's connector with "Auto-connect" set up) presents at the relay's
+`/token` an identity assertion (an ID-JAG, a JWT signed by the organisation's issuer) that
+names the user's e-mail address, and gets an access token for the group of browsers
+signed in with that address, if one of them allowed that issuer. It needs browser
+sign-in above.
+
+```sh
+# Issuers a user may allow in the extension (the hosted relay sets these two):
+TAB_MCP_ID_JAG_USER_ISSUERS='[
+  {"pattern": "https://identity.anthropic.com/issuers/*", "name": "Claude"},
+  {"pattern": "https://auth.openai.com/issuers/*", "name": "ChatGPT"}]'
+# Issuers this relay's operator offers ("Allow" in the extension), e.g. a company's:
+TAB_MCP_ID_JAG_ISSUERS='[
+  {"issuer": "https://identity.anthropic.com/issuers/acme", "name": "Acme's Claude",
+   "domains": ["acme.com"]}]'
+```
+
+- **Who allows it.** Always a user: in the extension (Settings > Auto-connect) a
+  signed-in browser adds the issuer URL its organisation's admin gives them, or allows an
+  issuer of `TAB_MCP_ID_JAG_ISSUERS`. The relay checks that the issuer publishes its
+  discovery document and keys before it keeps the trust with the group (at most 8 per
+  group). The relay grants a token only when the asserted address's group trusts the
+  issuer, the settings still allow it, and a browser of the group signed in during the
+  last 30 days.
+- **`TAB_MCP_ID_JAG_USER_ISSUERS`.** `pattern` is an `https:` URL in which `*` stands for
+  exactly one path segment of `A-Z a-z 0-9 - _` (at most 128 characters); anything else
+  is literal. `name` (1-64 characters) is shown in the extension. `clients` (optional): the
+  client ids (client metadata document URLs) that may present an assertion of these
+  issuers; without it, any AI app that authenticates with `private_key_jwt` as the
+  assertion's `client_id`. List only issuers whose assertions carry the user's own
+  account address, such as the AI vendors' (Claude's
+  `https://identity.anthropic.com/issuers/<organisation>`, OpenAI's
+  `https://auth.openai.com/issuers/<workspace>`).
+- **`TAB_MCP_ID_JAG_ISSUERS`.** `issuer` exact. An identity provider's issuer (Okta,
+  Microsoft Entra) asserts whatever address its admin enters, so it must name the e-mail
+  `domains` it may assert (`["acme.com"]`); the relay refuses to start without them. The
+  AI vendors' issuers need none.
+- **What it needs from the AI app.** Client authentication with `private_key_jwt`
+  (a client metadata document with `jwks_uri`, DEC-106); the assertion's `aud` is the
+  relay's issuer (`TAB_MCP_PUBLIC_URL`), its `resource` the connector's address
+  `<TAB_MCP_PUBLIC_URL>/s/<app>/mcp` for an app in `TAB_MCP_SIGN_IN_APPS`. The issuer
+  publishes its keys through `<issuer>/.well-known/openid-configuration` (or RFC 8414's
+  `/.well-known/oauth-authorization-server<path>`), ES256 or RS256. The access token lasts
+  `TAB_MCP_ACCESS_TOKEN_TTL_S`; there is no refresh token: the AI app presents a new
+  assertion.
+- **Without either setting** nothing changes: the metadata does not name the grant, and
+  `/token` answers it `unsupported_grant_type` as before. The metadata never names an
+  issuer.
+- **Stopping it.** A member removes the trust in the extension ("Stop auto-connect"):
+  its tokens end at once. Signing out the group's last browser ends its trusts too. The
+  AI app revoking its own token ends that connection's tokens; its next assertion
+  connects again.
+  Removing an issuer from the settings refuses its next assertion; tokens already issued
+  run out within `TAB_MCP_ACCESS_TOKEN_TTL_S`.
+- **Store.** A store of your own needs the trust methods ([token store](token-store.md)),
+  or the relay refuses to start with these settings. The SQLite store keeps them in its
+  `trusts` table (schema 10).
 
 ## Open relay
 

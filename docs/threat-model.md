@@ -1352,6 +1352,56 @@ one, or the one whose window had the focus last, and `list_tabs` to every member
   group wait for a member; `focus` has a budget of its own (20, then two a second per
   session) and is dropped past it, so switching windows quickly never closes a session.
 
+### A18: Auto-connect (identity assertions from an AI app's organisation)
+
+With `TAB_MCP_ID_JAG_*` set, an AI app gets a token for a group by presenting an identity
+assertion (ID-JAG) of an issuer the group trusts, without the pairing page
+([configuration](configuration.md#auto-connect), [protocol](protocol.md#auto-connect)).
+Whoever controls someone's mailbox has won anyway (A16); what this adds:
+
+- **Only a member's own choice.** A group is reached only from an issuer one of its
+  members added (or allowed, for an operator issuer), so a hostile organisation reaches
+  nobody who did not add it. The hosted relay's patterns admit only the AI vendors'
+  issuers, where the vendor signs its account's own address. An identity provider's
+  issuer asserts any address its admin types: the relay accepts one only from the
+  operator's setting, with the e-mail `domains` it may assert, and refuses to start
+  without them.
+- **The issuer reaches every group that trusts it.** An AI vendor can sign any address
+  under its issuers: inherent, as it is for the AI app's other connectors.
+- **A stolen assertion** is useless without the AI app's key (`private_key_jwt`, the
+  `client_id` claim must be the authenticated client), works once (`jti`, per issuer, kept
+  until it expires), and lives at most 10 minutes (Claude's: 45 seconds). `aud` and
+  `resource` must be this relay's, so an assertion meant for another server is refused.
+- **Freshness.** A member removed from the organisation keeps access until the last
+  access token ends (one hour, no refresh token). An address passed on to someone else
+  counts only while a member of the group signed in during the last 30 days.
+- **Fetches.** The relay fetches an issuer's documents only after `iss` matched an
+  operator issuer, or a user pattern whose asserted address's group trusts it, exactly,
+  with the rules of client metadata fetches (A3), so an arbitrary assertion makes it fetch
+  nothing. A trust is stored only for an issuer that publishes a discovery document and
+  keys when it is added, and a group may try 10 new issuers, then one a minute, so a
+  signed-in attacker cannot make trusts of made-up issuers. Cache slots (1000) and fetch
+  limits are per issuer, since every Claude organisation's issuer is on one host; the AI
+  vendors' issuer hosts get a host limit for many organisations. An issuer whose fetch
+  fails waits 30 seconds, doubling to 15 minutes, and one that fails when added keeps no
+  cache slot, so made-up or broken issuers neither use up the others' fetches nor push
+  their keys out of the cache. What remains: a party with many signed-in addresses that
+  adds many real issuers (each needs a real organisation) can use the vendor host's
+  share; the keys already cached keep working meanwhile.
+- **What answers tell.** For a user's issuer, every failure before the signature
+  verified (the group does not trust the issuer, an unknown key, keys that cannot be
+  loaded) gets the same status and body, `invalid_grant` with one text, and counts
+  against the network's assertion failures; the cause is only logged. `access_denied` has
+  one text, given only for a valid assertion of a trusted issuer. The time of the answer
+  can still tell an authenticated client whether the asserted address's group trusts an
+  issuer (only then are keys looked up, and fetched at most once per 10 minutes); it
+  names no address the client did not already have. Logs name the issuer's host and a
+  hash, never the address.
+- **Stopping.** Removing the trust (or "Stop auto-connect" on its grant) revokes its
+  tokens at once, calls in flight included (`-31009`); signing out the last browser ends
+  the group's trusts. The AI app's own `/revoke` ends its current tokens only: its next
+  assertion connects it again, since the trust is the members' decision.
+
 ## Safe defaults
 
 - No page origin is allowed until configured; `*` only explicitly, with a warning.

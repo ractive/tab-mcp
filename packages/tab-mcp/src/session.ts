@@ -546,6 +546,18 @@ export class TabSession {
 				);
 				return;
 			}
+			case "trust.add":
+			case "trust.remove": {
+				// Parsed as such only while `signInV2` (iteration 55).
+				const signIn = this.#host.signIn;
+				if (signIn === undefined) return;
+				await this.#serialSignIn(() =>
+					msg.type === "trust.add"
+						? signIn.addTrust(this, msg.issuer)
+						: signIn.removeTrust(this, msg.issuer),
+				);
+				return;
+			}
 			case "focus":
 				this.#host.signIn?.focus(this);
 				return;
@@ -718,6 +730,7 @@ export class TabSession {
 											? { legacy: true }
 											: {}),
 									}),
+							...(this.signInV2 ? signIn.autoConnectOffer() : {}),
 						},
 					}
 				: {}),
@@ -984,6 +997,9 @@ export class TabSession {
 				: {}),
 			...(about.type === "member.rename" || about.type === "member.remove"
 				? { member: about.member }
+				: {}),
+			...(about.type === "trust.add" || about.type === "trust.remove"
+				? { issuer: about.issuer }
 				: {}),
 		});
 	}

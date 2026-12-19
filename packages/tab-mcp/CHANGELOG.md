@@ -59,6 +59,32 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 - The token store's optional `checkHashKey` and `mergeLegacyGroup`, and
   `BindingRecord.legacy` (with conformance tests), and the exports `REKEYED_PREFIX`,
   `HashKeyCheck` and `LegacyMerge`.
+- Auto-connect (iteration 55): MCP's Enterprise-Managed Authorization. With
+  `TAB_MCP_ID_JAG_USER_ISSUERS` (patterns of issuers a user may allow, such as
+  `https://identity.anthropic.com/issuers/*`) or `TAB_MCP_ID_JAG_ISSUERS` (the
+  operator's issuers, with the e-mail `domains` an identity provider may assert: the
+  relay does not start without them), `/token` accepts the JWT bearer grant with an
+  identity assertion (ID-JAG) from a `private_key_jwt` client, and issues a one-hour
+  access token without refresh token for the group of the asserted address, if a member
+  added that issuer and a member signed in during the last 30 days. The metadata then
+  lists `urn:ietf:params:oauth:grant-type:jwt-bearer` and
+  `authorization_grant_profiles_supported`, never an issuer; without the settings both
+  are as before. Issuer keys come from the issuer's discovery document, fetched only
+  after the issuer matched, and cached. Logs `oauth.id_jag_granted` and
+  `oauth.id_jag_refused`, without address or token.
+- For `signin.v2` sessions: `session.signIn.autoConnect`, `group.autoConnect`,
+  `group.grants[].autoConnect`, and the messages `trust.add`, `trust.remove` and
+  `trust.failed`. Removing a trust, or revoking its grant, ends its tokens at once.
+  `trust.add` stores a new issuer only once its discovery document and keys load
+  (`trust.failed` `not_found`, `unavailable`, `rate_limited`). An AI app's `/revoke`
+  ends its tokens, not auto-connect. Trusts are only for an address's group: a browser
+  still in its account's group of before gets no `group.autoConnect` and
+  `trust.failed` `legacy` until it signs in again.
+- The token store's optional trust methods `putTrust`, `getTrust`, `listTrusts` and
+  `deleteTrust` (all or none, with conformance tests), the type `TrustRecord`, and
+  `TokenRecord.issuer`. The
+  SQLite store is at schema 10 (a `trusts` table and `tokens.issuer`; relays from
+  schema 6 on still open the file).
 
 ## [0.14.0][relay-0.14.0] - 2026-12-13
 

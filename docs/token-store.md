@@ -57,6 +57,7 @@ interface TokenRecord {
   subject?: string;       // identity binding: hash of the person the grant was made for
   clientAuth?: "private_key_jwt"; // the grant needs the AI app's client assertion
   group?: string;         // a group grant: the group it was made for (DEC-232)
+  issuer?: string;        // an auto-connect grant: the issuer of its identity assertion
 }
 
 interface GrantSummary {
@@ -119,13 +120,18 @@ interface TokenStore {
   deleteBinding?(selector: BindingSelector): Promise<BindingRecord | undefined>;
   checkHashKey?(check: string): Promise<HashKeyCheck>; // "first" | "same" | "changed"
   mergeLegacyGroup?(from: string, to: string, maxMembers: number, now: number): Promise<LegacyMerge | "full">;
+  // Auto-connect (iteration 55): all four or none.
+  putTrust?(record: TrustRecord, maxPerGroup: number): Promise<"ok" | "exists" | "full">;
+  getTrust?(group: string, issuer: string): Promise<TrustRecord | undefined>;
+  listTrusts?(group: string): Promise<TrustRecord[]>;
+  deleteTrust?(group: string, issuer: string): Promise<TrustRecord | undefined>;
   close?(): Promise<void>;
 }
 ```
 
 `TokenStore`, `TokenRecord`, `GrantSummary`, `RevokeSelector`, `RevokeOptions`,
-`BindingRecord`, `BindingSelector`, `HashKeyCheck`, `LegacyMerge` and `TokenKind` are
-exported as types from `@ractive-ch/tab-mcp`. All times are milliseconds since the Unix
+`BindingRecord`, `BindingSelector`, `HashKeyCheck`, `LegacyMerge`, `TrustRecord` and
+`TokenKind` are exported as types from `@ractive-ch/tab-mcp`. All times are milliseconds since the Unix
 epoch.
 
 | Method | What it must do |
@@ -140,6 +146,7 @@ epoch.
 | `putBinding`, `getBinding`, `listBindings`, `renameBinding`, `deleteBinding` | Optional, all five or none (DEC-231): the sign-ins of browsers, one `BindingRecord` per address id (`group`, an HMAC of the verified e-mail address with the relay's hash key, DEC-239, or with `legacy: true` the account's key of a sign-in made before; `memberId`, unique; `provider`, `app`, `label`, `createdAt`, `expiresAt`, `legacy?`). Store `legacy` and return it unchanged, absent when false; the relay never writes `true`, but a store that keeps bindings from before DEC-239 sets it on them. A binding with `expiresAt <= now` counts as absent in every method, and `deleteExpired` should drop it. `putBinding` inserts or replaces the binding of the record's address id and returns `"full"`, storing nothing, when the group already has `maxMembers` live bindings of other addresses; counting and writing are one atomic step (a transaction), so two browsers cannot both take a group's last place. `listBindings` returns a group's live bindings oldest first (`createdAt`, then `memberId`). `renameBinding` changes the label of a live member of the group and returns whether there was one. `deleteBinding` deletes the binding of an address id or of a member id in a group and returns it. `revoke` leaves bindings alone. A group's pin (DEC-232) is not stored: the relay keeps it in memory. A relay with `TAB_MCP_SIGN_IN_APPS` refuses to start with a store that lacks them. |
 | `checkHashKey` | Optional (DEC-239), for a store with the binding methods: keep `check` (a check value of `TAB_MCP_HASH_KEY`, never the key) and say how it compares with the kept one: `"first"` when none was kept, `"same"`, or `"changed"`. On `"changed"`, in one atomic step with keeping the new value, set every binding's `group` to `REKEYED_PREFIX` (`rekeyed.`, exported) followed by its `memberId`, and delete every token record that has a `group`. The relay calls it once at start; it deletes a rekeyed binding when its browser connects and tells the browser to sign in again. Without it the relay cannot notice a new key: the old bindings then stay, each in a group no address matches, until they end. |
 | `mergeLegacyGroup` | Optional (DEC-239), for a store with the binding methods: an account signed in again, and its group of before (`from`, the account's key) joins its address's group (`to`). In one atomic step: every live binding with `legacy` and group `from` gets group `to` and loses `legacy` (member id, label and times stay), and every token record with group `from` gets group `to` and the address id `group:<to>`. Return `{bindings, tokens}`: the bindings moved, as they are now, and how many token records moved. Return `"full"`, changing nothing, when the live bindings of `to` and those moving would together be more than `maxMembers`. Without it, sign-ins of before stay in their groups until they end. |
+| `putTrust`, `getTrust`, `listTrusts`, `deleteTrust` | Optional, all four or none (iteration 55): the issuers a group trusts for auto-connect, one `TrustRecord` (`group`, `issuer`, `grantSeed`, `memberId` of the member that added it, `createdAt`) per group and issuer, the issuer compared exactly. `putTrust` stores a new record and returns `"ok"`; `"exists"`, changing nothing, when the group has that issuer already (the old `grantSeed` stays); `"full"`, storing nothing, when the group has `maxPerGroup` trusts. Counting and writing are one atomic step. `listTrusts` returns a group's trusts oldest first (`createdAt`, then `issuer`); `deleteTrust` deletes one and returns it. `deleteExpired` should drop the trusts of a group without a live binding, and `checkHashKey`'s `"changed"` deletes every trust. `TokenRecord.issuer` marks the tokens of an auto-connect grant; `listGrants` copies it into the summary. A relay with `TAB_MCP_ID_JAG_ISSUERS` or `TAB_MCP_ID_JAG_USER_ISSUERS` refuses to start with a store that lacks them. |
 | `close` | Optional: release connections or file handles. |
 
 ## Guarantees
@@ -417,25 +424,28 @@ Map the methods like this:
   ON CONFLICT (key) DO UPDATE SET expires_at = excluded.expires_at WHERE
   nonces.expires_at <= $now`; return whether one row changed.
 - `app`: a text column on `tokens`, not null, for `app`.
-- `subject`, `client_auth` and `group_key`: nullable text columns on `tokens` for
-  `subject`, `clientAuth` and `group`.
+- `subject`, `client_auth`, `group_key` and `issuer`: nullable text columns on `tokens`
+  for `subject`, `clientAuth`, `group` and `issuer`.
 - The binding methods, if the relay lets browsers sign in: a table `bindings` (one row
   per address id, `member_id` unique, an index on the group).
 - `legacy`: an integer column on `bindings`, not null, default 1 (so a row written by
   an older relay that does not know it is one of before); write it on every insert.
 - `checkHashKey`: a one-row table `hash_key` for the check value; compare, rekey and
   write it in one transaction (`UPDATE bindings SET group_key = 'rekeyed.' ||
-  member_id`, `DELETE FROM tokens WHERE group_key IS NOT NULL`).
+  member_id`, `DELETE FROM tokens WHERE group_key IS NOT NULL`, `DELETE FROM trusts`).
 - `mergeLegacyGroup`: in one transaction, count, then `UPDATE bindings SET group_key =
   $to, legacy = 0 WHERE group_key = $from AND legacy = 1 AND expires_at > $now` and
   `UPDATE tokens SET group_key = $to, address_id = 'group:' || $to WHERE group_key =
   $from`.
+- The trust methods, for auto-connect: a table `trusts` (primary key `(group_key,
+  issuer)`); `putTrust` counts and inserts in one transaction.
 
 The built-in `SqliteTokenStore` in the
 [relay's source](../packages/tab-mcp/src/store/sqlite.ts) follows exactly this plan and
-is a complete example. Its schema is at version 9: 6 added the `app` column, 7 the
+is a complete example. Its schema is at version 10: 6 added the `app` column, 7 the
 `bindings` table (DEC-231), 8 the tokens' `group_key` (DEC-232), 9 the bindings' `legacy`
-column and the `hash_key` table (DEC-239).
+column and the `hash_key` table (DEC-239), 10 the `trusts` table and the tokens'
+`issuer` (iteration 55).
 A file from before 6 is migrated when it is opened, and that step deletes every token in
 it: they were made for addresses that no longer exist, so every AI app pairs again. The
 steps to 7, 8 and 9 keep every token and every binding: at 9 the bindings of before are

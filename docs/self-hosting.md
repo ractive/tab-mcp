@@ -155,6 +155,7 @@ ones to decide on for a public relay:
 | `TAB_MCP_UNPAIRED_IDLE_TIMEOUT_S` | 600 by default. A tab session that never had a grant, never started pairing ("Connect your AI app"), never had its user signed in (identity binding) and never got an MCP request is closed after this long (close code 4002, like the idle timeout), instead of after `TAB_MCP_IDLE_TIMEOUT_S` (3600). No AI app can use such a session, and they are what fills the session slots (see [Known limit: session slots](#known-limit-session-slots)). A page with its pairing dialog open, or with any AI app paired, is never closed by it. The browser extension connects again within a minute; a web page shows that it is disconnected until the user connects again. |
 | `TAB_MCP_GRANT_LIFETIME_S` | 90 days by default: an AI app pairs again at the latest 90 days after pairing. Shorter limits a leaked token further at the cost of pairing more often. |
 | `TAB_MCP_LOG_LEVEL` | `info`. Logs are JSON lines on stdout without request or response bodies; `debug` adds detail, still without bodies. |
+| `TAB_MCP_ID_JAG_USER_ISSUERS`, `TAB_MCP_ID_JAG_ISSUERS` | Optional, with browser sign-in: auto-connect, an AI app's organisation connecting its members without the pairing page (see [Auto-connect](#auto-connect) and [configuration](configuration.md#auto-connect)). |
 | `TAB_MCP_HASH_KEY` | With browser sign-in (`TAB_MCP_SIGN_IN_APPS`) only, and then required: at least 32 random bytes, base64 (`openssl rand -base64 32`), from your platform's secret store. **Set the key once** (see [The hash key](#the-hash-key)). |
 
 Leave `NODE_ENV` as the image sets it (`production`). `development` allows `http:` and
@@ -639,6 +640,32 @@ group grants of before: they stay in their accounts' groups and work as before, 
 next sign-in with each account moves its group into the group of its e-mail address,
 with its browsers and its AI apps. A first start with the key does not end them; only a
 later change of the key does.
+
+### Auto-connect
+
+With `TAB_MCP_ID_JAG_USER_ISSUERS` or `TAB_MCP_ID_JAG_ISSUERS` set, the relay's `/token`
+accepts identity assertions (MCP's Enterprise-Managed Authorization,
+[configuration](configuration.md#auto-connect)). What to know when running it:
+
+- The relay fetches an issuer's discovery document and keys (`https:` only, with the
+  rules of client metadata fetches: no private addresses, 5 seconds, 64 KiB) when a
+  member adds it (a trust is stored only if they load) and after an assertion's issuer
+  matched a trust or an operator issuer exactly, and caches them for 10 minutes (an
+  unknown key id fetches again, at most every 5 seconds; the last good keys serve for an
+  hour while the issuer is down). Cache slots (1000) and fetch limits are per issuer;
+  an issuer whose fetch failed waits 30 seconds, doubling to 15 minutes. When the keys
+  cannot be loaded, `/token` answers an operator's issuer `temporarily_unavailable`
+  (503) and a user's issuer as an untrusted one (`invalid_grant`); both are logged as
+  `oauth.id_jag_keys_unavailable`.
+- Logs: `oauth.id_jag_granted` and `oauth.id_jag_refused` (with `reason`), each with the
+  issuer's host, a short hash of the issuer and the client's host; never the address,
+  the subject or a token. `autoconnect.trust_added` and `autoconnect.trust_removed`
+  likewise.
+- The store keeps each assertion's `jti` until it expires (refused a second time), and the
+  trusts (SQLite `trusts`, schema 10). A new `TAB_MCP_HASH_KEY` deletes the trusts with
+  the groups.
+- The answers' `error_description` are shown to the AI app's admin (Claude's "Test
+  connection"): they say what to do and never which issuers a group trusts.
 
 ### Ending every connection
 

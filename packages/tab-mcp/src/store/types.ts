@@ -71,6 +71,15 @@ export interface TokenRecord {
 	 * open).
 	 */
 	group?: string;
+	/**
+	 * An auto-connect grant (iteration 55): the issuer of the identity
+	 * assertion (ID-JAG) it was made with; the grant is a group grant
+	 * (`group`) through that group's trust of the issuer. A store that drops
+	 * it shows the grant as a pairing-page group grant: removing the trust
+	 * then does not find it, and its token (no refresh token) ends within
+	 * its lifetime instead of at once.
+	 */
+	issuer?: string;
 }
 
 /** One connected AI app of an address. */
@@ -82,6 +91,8 @@ export interface GrantSummary {
 	createdAt: number;
 	/** The grant's `subject`, if it has one (DEC-077). */
 	subject?: string;
+	/** The grant's `issuer`, if it is an auto-connect grant (iteration 55). */
+	issuer?: string;
 }
 
 export type RevokeSelector = { grantId: string } | { addressId: string };
@@ -138,6 +149,27 @@ export interface BindingRecord {
  * dots) and no other rekeyed binding.
  */
 export const REKEYED_PREFIX = "rekeyed.";
+
+/**
+ * A group's trust of an issuer of identity assertions (iteration 55): AI
+ * apps of that issuer's organisation may auto-connect to the group. Added
+ * by a member; one per `(group, issuer)`.
+ */
+export interface TrustRecord {
+	/** The group (a binding's `group`). */
+	group: string;
+	/** The issuer URL, exactly. */
+	issuer: string;
+	/**
+	 * Random per record: the ids of its grants are derived from it and the
+	 * client id, so a trust removed and added again makes new grants, which
+	 * the old ones' tombstones do not refuse.
+	 */
+	grantSeed: string;
+	/** The member that added it. */
+	memberId: string;
+	createdAt: number;
+}
 
 /** What `checkHashKey` found: no check value yet, the same one, or another. */
 export type HashKeyCheck = "first" | "same" | "changed";
@@ -241,12 +273,35 @@ export interface TokenStore {
 	 * the one kept before. If it differs, every binding and every group grant
 	 * was made with another key and matches nothing any more: in one atomic
 	 * step, every binding's `group` becomes `REKEYED_PREFIX` + its `memberId`,
-	 * every token record with a `group` is deleted, and `check` is kept.
+	 * every token record with a `group` and every trust (where the store
+	 * has trusts) is deleted, and `check` is kept.
 	 * Returns `"changed"` then, `"same"` for the value kept, `"first"` when
 	 * none was. Without it the relay cannot notice a new key: old bindings
 	 * then stay until they expire, in groups of their own.
 	 */
 	checkHashKey?(check: string): Promise<HashKeyCheck>;
+	/**
+	 * Optional, all four or none (iteration 55): groups' trusts of issuers,
+	 * for auto-connect. A relay with a `TAB_MCP_ID_JAG_*` setting refuses to
+	 * start with a store that lacks them. `deleteExpired` should drop the
+	 * trusts of groups without a live binding; `checkHashKey`, when it finds
+	 * another key, deletes every trust.
+	 *
+	 * `putTrust` inserts the trust of `(record.group, record.issuer)` if there
+	 * is none: `"exists"`, changing nothing, if there is; `"full"`, storing
+	 * nothing, if the group already has `maxPerGroup` trusts. Counting and
+	 * inserting must be atomic.
+	 */
+	putTrust?(
+		record: TrustRecord,
+		maxPerGroup: number,
+	): Promise<"ok" | "exists" | "full">;
+	/** The trust of `(group, issuer)`, or `undefined`. */
+	getTrust?(group: string, issuer: string): Promise<TrustRecord | undefined>;
+	/** The trusts of a group, oldest first. */
+	listTrusts?(group: string): Promise<TrustRecord[]>;
+	/** Delete one trust; returns it, or `undefined` if there was none. */
+	deleteTrust?(group: string, issuer: string): Promise<TrustRecord | undefined>;
 	/**
 	 * Optional, for a store with bindings (DEC-239): an account signed in
 	 * again, and its group of before (`from`, the account's key) joins the
