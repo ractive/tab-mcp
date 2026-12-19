@@ -666,6 +666,14 @@ main > .card ~ .settings {
 	border-top: 1px solid var(--rule);
 }
 
+/*
+ * "Your AI apps", as "Your browsers": with space above, so it does not
+ * read as one title with "AI access" right over it.
+ */
+#grants-heading {
+	margin-top: var(--s2);
+}
+
 /* The section's heading with the AI access switch beside it. */
 .card-head {
 	display: flex;

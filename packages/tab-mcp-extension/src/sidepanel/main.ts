@@ -357,6 +357,8 @@ function showConnection(s: PanelState): void {
 		...s.grants.map((grant) => ({ grant, group: false })),
 		...(s.signIn?.grants ?? []).map((grant) => ({ grant, group: true })),
 	];
+	// Its heading, as "Your browsers" has one: only with an AI app listed.
+	$("grants-heading").hidden = listed.length === 0;
 	$("grants").replaceChildren(
 		...listed.map(({ grant, group }) => {
 			const li = document.createElement("li");

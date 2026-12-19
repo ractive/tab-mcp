@@ -2363,6 +2363,32 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.take()).toEqual([{ type: "sign-out" }]);
 	});
 
+	test("the AI apps under AI access have the heading Your AI apps, as the browsers have Your browsers; only with one listed", async () => {
+		const panel = await openPanel();
+		const heading = () => panel.$("#grants-heading");
+		// This browser's AI app: the heading, an h2 as "Your browsers".
+		panel.show(stateWith([]));
+		expect(heading()?.tagName).toBe(panel.$("#account-heading")?.tagName);
+		expect(heading()?.textContent).toBe("Your AI apps");
+		expect(heading()?.hidden).toBe(false);
+		expect(texts(panel, "#grants .app-name")).toEqual(["Claude"]);
+		// "AI access" with its switch stays the section's title.
+		expect(panel.$("#ai-heading")?.textContent).toBe("AI access");
+		// None: no heading over an empty list; the state line says it.
+		panel.show({ ...stateWith([]), grants: [] });
+		expect(heading()?.hidden).toBe(true);
+		expect(panel.$("#grants li")).toBeNull();
+		// Only the group's (signed in): the heading again.
+		panel.show({ ...signedIn(), grants: [] });
+		expect(heading()?.hidden).toBe(false);
+		expect(texts(panel, "#grants .app-name")).toEqual(["Claude"]);
+		// Off, the AI apps kept: still listed, still under it.
+		panel.show({ ...stateWith([]), status: "off" });
+		expect(heading()?.hidden).toBe(false);
+		panel.show({ ...stateWith([]), status: "off", grants: [] });
+		expect(heading()?.hidden).toBe(true);
+	});
+
 	test("this browser comes first, the others in the relay's order, and is tagged in words", async () => {
 		const panel = await openPanel();
 		const THIRD = "m_third";

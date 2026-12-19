@@ -584,6 +584,8 @@ describe("the tab card's texts", () => {
 				[...doc.querySelectorAll("h2, h3, h4")].map((h) => h.textContent),
 			).toEqual([
 				"AI access",
+				// With an AI app listed, as "Your browsers" over the browsers.
+				"Your AI apps",
 				// Signed out, where the relay offers sign-in (DEC-233).
 				"Sign in for all your browsers",
 				"Connect your AI app",
