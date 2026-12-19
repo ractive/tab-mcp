@@ -786,21 +786,34 @@ function foldedChildren(node: OutlineLine, ctx: Serializing): OutlineNode[] {
 	return kept;
 }
 
-/** Lines of `nodes`, indented; text pieces next to each other joined. */
-function serialize(
-	nodes: OutlineNode[],
-	indent: string,
-	out: Lines,
-	ctx: Serializing,
-): void {
+/**
+ * One line of the outline as it is written, with the lines below it: what
+ * the text and the difference after an action (PR 2b) are made of.
+ */
+export interface Rendered {
+	/** Without indent and dash: `button "Save" [e3]`, `listitem: Item 1`, `text: …`. */
+	line: string;
+	/** The page's own words on the line: its name, value and text. */
+	words: string;
+	/** The element's role (`text` for a line of text). */
+	role?: string;
+	ref?: string;
+	children: Rendered[];
+}
+
+/** The lines of `nodes`; text pieces next to each other joined. */
+function render(nodes: OutlineNode[], ctx: Serializing): Rendered[] {
+	const out: Rendered[] = [];
 	let text = "";
-	const push = (line: string, words: string) => {
-		out.lines.push(line);
-		out.words.push(words);
-	};
 	const flush = () => {
 		const line = collapse(text);
-		if (line) push(`${indent}- text: ${cut(line, MAX_TEXT)}`, line);
+		if (line)
+			out.push({
+				line: `text: ${cut(line, MAX_TEXT)}`,
+				words: line,
+				role: "text",
+				children: [],
+			});
 		text = "";
 	};
 	for (const node of nodes) {
@@ -815,17 +828,34 @@ function serialize(
 		const inline = onlyText
 			? collapse(children.map((c) => ("text" in c ? c.text : " ")).join(""))
 			: "";
-		const words = `${node.name ?? ""} ${node.value ?? ""} ${inline}`;
+		const own = {
+			words: `${node.name ?? ""} ${node.value ?? ""} ${inline}`,
+			...(node.role === undefined ? {} : { role: node.role }),
+			...(node.ref === undefined ? {} : { ref: node.ref }),
+		};
 		if (children.length === 0 || (onlyText && inline === ""))
-			push(`${indent}- ${node.line}`, words);
+			out.push({ ...own, line: node.line, children: [] });
 		else if (onlyText)
-			push(`${indent}- ${node.line}: ${cut(inline, MAX_TEXT)}`, words);
-		else {
-			push(`${indent}- ${node.line}:`, words);
-			serialize(children, `${indent}  `, out, ctx);
-		}
+			out.push({
+				...own,
+				line: `${node.line}: ${cut(inline, MAX_TEXT)}`,
+				children: [],
+			});
+		else out.push({ ...own, line: node.line, children: render(children, ctx) });
 	}
 	flush();
+	return out;
+}
+
+/** Lines of `rendered`, indented. */
+function serialize(rendered: Rendered[], indent: string, out: Lines): void {
+	for (const one of rendered) {
+		out.lines.push(
+			`${indent}- ${one.line}${one.children.length > 0 ? ":" : ""}`,
+		);
+		out.words.push(one.words);
+		serialize(one.children, `${indent}  `, out);
+	}
 }
 
 /** Only controls (lines with a reference) and headings, with the lines they are in. */
@@ -915,8 +945,6 @@ export interface Outline {
 	matches?: number;
 	interactive: number;
 	elements: number;
-	/** The tree the outline was written from (the diff's input). */
-	nodes: OutlineNode[];
 }
 
 /** The outline of `root` (the document's body, or a reference's element). */
@@ -948,14 +976,14 @@ export function outline(
 		...(whole ? {} : { root: nodes[0] }),
 	};
 	let written: Lines = { lines: [], words: [] };
-	serialize(nodes, "", written, ctx);
+	serialize(render(nodes, ctx), "", written);
 	const length = (lines: string[]) =>
 		lines.reduce((sum, line) => sum + line.length + 1, 0);
 	// Folding only where the page does not fit as it is; a search looks through everything.
 	if (find === "" && length(written.lines) > all.maxChars) {
 		ctx.fold = true;
 		written = { lines: [], words: [] };
-		serialize(nodes, "", written, ctx);
+		serialize(render(nodes, ctx), "", written);
 	}
 	let lines = written.lines;
 	let matches: number | undefined;
@@ -992,6 +1020,24 @@ export function outline(
 		...(matches === undefined ? {} : { matches }),
 		interactive: walker.interactive,
 		elements: walker.elements,
-		nodes,
+	};
+}
+
+/**
+ * The whole page's lines as the plain outline has them, nothing folded or
+ * cut: what the difference after an action compares (PR 2b).
+ */
+export function outlineTree(
+	root: Element,
+	refs: Refs,
+	options: Partial<OutlineOptions> = {},
+): { tree: Rendered[]; stopped: boolean } {
+	const all: OutlineOptions = { ...DEFAULTS, ...options, distill: true };
+	refs.prune();
+	const walker = new Walker(refs, all);
+	const nodes = walker.children(root, true);
+	return {
+		tree: render(nodes, { refs, fold: false, folded: 0 }),
+		stopped: walker.stopped,
 	};
 }

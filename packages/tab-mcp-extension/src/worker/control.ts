@@ -109,6 +109,10 @@ export interface ActOutcome {
 	/** Browser control is off where it went: why (nothing more ran, no snapshot). */
 	stoppedThere?: string;
 	snapshot?: Snapshot;
+	/** With `changes`: what changed in the page ("Nothing changed." when nothing did). */
+	changes?: string;
+	/** With `changes`: too many to list, so `snapshot` instead. */
+	tooManyChanges?: boolean;
 }
 
 /** `<member>:<id>` as this browser's own `<id>`; another member's refused. */
@@ -336,10 +340,18 @@ export class BrowserControl {
 
 	/**
 	 * Run `steps` in one page, in order, asking where a step is risky;
-	 * `snapshot`: end with the page's outline.
+	 * `snapshot`: end with the page's outline; `changes`: end with what
+	 * changed in it since the first step (the outline if too many changed,
+	 * or for a new page).
 	 */
 	async act(
-		options: { tab?: string; page?: string; steps: Step[]; snapshot?: boolean },
+		options: {
+			tab?: string;
+			page?: string;
+			steps: Step[];
+			snapshot?: boolean;
+			changes?: boolean;
+		},
 		signal: AbortSignal,
 	): Promise<ActOutcome> {
 		if (options.steps.length === 0) throw new ControlError("No steps to do.");
@@ -356,11 +368,15 @@ export class BrowserControl {
 		tab: TargetTab,
 		page: PageTarget | undefined,
 		key: string | undefined,
-		options: { steps: Step[]; snapshot?: boolean },
+		options: { steps: Step[]; snapshot?: boolean; changes?: boolean },
 		signal: AbortSignal,
 	): Promise<ActOutcome> {
 		const deps = this.#deps;
 		const outcome: ActOutcome = { tab, steps: [] };
+		/** The batch's id in the page: its changes count from its first run there. */
+		const batch = options.changes ? crypto.randomUUID() : undefined;
+		/** What the end of the batch reads: the outline of a new page, also for its changes. */
+		const read = options.snapshot || options.changes;
 		let pending = options.steps;
 		let allowed: RunRequest["allowed"];
 		/** Address moves in a row with no step done. */
@@ -386,6 +402,7 @@ export class BrowserControl {
 				steps: pending,
 				...(allowed ? { allowed } : {}),
 				...(options.snapshot ? { snapshot: {} } : {}),
+				...(batch === undefined ? {} : { changes: batch }),
 			};
 			let ran: { result: RunResult; page: PageTarget };
 			try {
@@ -409,7 +426,7 @@ export class BrowserControl {
 						],
 						left: true,
 					});
-					return this.#after(outcome, tab.id, signal, options.snapshot);
+					return this.#after(outcome, tab.id, signal, read);
 				}
 				throw error;
 			}
@@ -417,6 +434,9 @@ export class BrowserControl {
 			key = result.key;
 			page = ran.page;
 			outcome.steps.push(...result.steps);
+			if (result.changes !== undefined) outcome.changes = result.changes;
+			if (result.tooManyChanges) outcome.tooManyChanges = true;
+			if (result.snapshot) outcome.snapshot = result.snapshot;
 			if (result.error) {
 				outcome.error = result.error.message;
 				return outcome;
@@ -451,7 +471,7 @@ export class BrowserControl {
 				continue;
 			}
 			if (result.steps.at(-1)?.left)
-				return this.#after(outcome, tab.id, signal, options.snapshot);
+				return this.#after(outcome, tab.id, signal, read);
 			if (result.moved !== undefined) {
 				// The same document at another address: check it, then go on.
 				moves = result.steps.length > 0 ? 0 : moves + 1;
@@ -465,7 +485,7 @@ export class BrowserControl {
 				// An allowed step that ran is used up; one that did not finds
 				// the address changed and refuses.
 				if (result.steps.length > 0) allowed = undefined;
-				if (pending.length === 0 && !options.snapshot) {
+				if (pending.length === 0 && !read) {
 					try {
 						await this.check(tab);
 					} catch (error) {
@@ -476,7 +496,6 @@ export class BrowserControl {
 				}
 				continue;
 			}
-			if (result.snapshot) outcome.snapshot = result.snapshot;
 			return outcome;
 		}
 	}

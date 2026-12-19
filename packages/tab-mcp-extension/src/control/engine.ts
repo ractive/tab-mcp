@@ -8,20 +8,24 @@
  * pages, React, Vue, Svelte, ProseMirror and Lexical take them.
  */
 
+import { changes } from "./diff.ts";
 import { isTextField } from "./fields.ts";
 import {
 	nameOf,
 	type Outline,
 	type OutlineOptions,
 	outline,
+	outlineTree,
 	type RefKind,
 	Refs,
+	type Rendered,
 	roleOf,
 } from "./outline.ts";
 import {
 	type AskAnswer,
 	type AskMode,
 	DEFAULT_OUTLINE,
+	MAX_CHANGES,
 	MAX_OUTLINE,
 	MIN_OUTLINE,
 	type RunRequest,
@@ -191,6 +195,12 @@ export class Engine {
 	readonly #options: EngineOptions;
 	/** Questions asked: token → what the page was when asked. */
 	readonly #asked = new Map<string, string>();
+	/**
+	 * Batches that asked for their changes: id → the page's lines before
+	 * their first step, kept while a question or an address move splits
+	 * the batch into runs.
+	 */
+	readonly #batches = new Map<string, { tree: Rendered[]; stopped: boolean }>();
 	/** Element numbers for questions' states (`#idOf`). */
 	readonly #ids = new WeakMap<Element, number>();
 	#lastId = 0;
@@ -219,7 +229,7 @@ export class Engine {
 	/** The outline of the page, or of `ref`'s element; `max`, `find`, `only` as the request asks. */
 	snapshot(
 		options: SnapshotOptions = {},
-	): Snapshot & Pick<Outline, "interactive" | "elements" | "nodes"> {
+	): Snapshot & Pick<Outline, "interactive" | "elements"> {
 		const document = this.#document;
 		let root: Element = document.body ?? document.documentElement;
 		if (options.ref !== undefined)
@@ -247,7 +257,6 @@ export class Engine {
 			...(result.matches === undefined ? {} : { matches: result.matches }),
 			interactive: result.interactive,
 			elements: result.elements,
-			nodes: result.nodes,
 		};
 	}
 
@@ -302,13 +311,15 @@ export class Engine {
 			result.moved = location.href;
 			return true;
 		};
+		const batch =
+			request.changes === undefined ? undefined : this.#batch(request.changes);
 		for (const [index, step] of request.steps.entries()) {
-			if (moved()) return result;
+			if (moved()) break;
 			try {
 				const risk = this.#risk(step, request.ask);
 				if (risk.refuse) {
 					result.error = { index, message: risk.refuse };
-					return result;
+					break;
 				}
 				if (risk.reasons.length > 0) {
 					const allowed = request.allowed;
@@ -322,11 +333,11 @@ export class Engine {
 								message:
 									"The page changed while the user was asked; nothing was done.",
 							};
-							return result;
+							break;
 						}
 					} else {
 						result.ask = this.#question(index, step, risk, state);
-						return result;
+						break;
 					}
 				}
 				const clicked =
@@ -336,7 +347,7 @@ export class Engine {
 				result.steps.push(done);
 				if (done.left || this.#left) {
 					done.left = true;
-					return result;
+					break;
 				}
 				if (request.settle !== false) {
 					const settled = await settle(
@@ -359,35 +370,85 @@ export class Engine {
 				}
 				if (this.#left) {
 					done.left = true;
-					return result;
+					break;
 				}
 			} catch (error) {
 				result.error = {
 					index,
 					message: error instanceof Error ? error.message : String(error),
 				};
-				return result;
+				break;
 			}
 		}
-		if (moved()) return result;
-		result.url = document.location.href;
-		if (request.snapshot) {
+		// The batch goes on in another run (a question, an address move) or
+		// in another document: its changes come at its end, or not at all.
+		if (result.moved !== undefined || result.ask || result.steps.at(-1)?.left)
+			return result;
+		// Nothing is read at an address the worker has not checked.
+		if (withoutHash(location.href) !== withoutHash(request.href)) {
+			if (!result.error) moved();
+			return result;
+		}
+		result.url = location.href;
+		if (batch && request.changes !== undefined) {
+			this.#batches.delete(request.changes);
+			const now = this.#tree();
+			const text =
+				batch.stopped || now.stopped
+					? undefined
+					: changes(batch.tree, now.tree, MAX_CHANGES);
+			if (text === undefined) result.tooManyChanges = true;
+			else result.changes = text;
+		}
+		const outline =
+			result.tooManyChanges ||
+			(request.snapshot !== undefined &&
+				result.changes === undefined &&
+				!result.error);
+		if (outline) {
 			try {
 				const {
 					interactive: _,
 					elements: __,
-					nodes: ___,
 					...snapshot
-				} = this.snapshot(request.snapshot);
+				} = this.snapshot(request.snapshot ?? {});
 				result.snapshot = snapshot;
 			} catch (error) {
-				result.error = {
+				result.error ??= {
 					index: request.steps.length,
 					message: error instanceof Error ? error.message : String(error),
 				};
 			}
 		}
 		return result;
+	}
+
+	/** The whole page's lines, for the changes after an action. */
+	#tree(): { tree: Rendered[]; stopped: boolean } {
+		const document = this.#document;
+		return outlineTree(
+			document.body ?? document.documentElement,
+			this.refs,
+			this.#options,
+		);
+	}
+
+	/**
+	 * The batch `id`'s lines before its first step: read now if this is its
+	 * first run. Not skipped when no mutation was seen: a typed value, a
+	 * ticked box or a shadow root's change shows none to the document.
+	 */
+	#batch(id: string): { tree: Rendered[]; stopped: boolean } {
+		const known = this.#batches.get(id);
+		if (known) return known;
+		const batch = this.#tree();
+		this.#batches.set(id, batch);
+		while (this.#batches.size > 4) {
+			const oldest = this.#batches.keys().next().value;
+			if (oldest === undefined) break;
+			this.#batches.delete(oldest);
+		}
+		return batch;
 	}
 
 	#resolve(

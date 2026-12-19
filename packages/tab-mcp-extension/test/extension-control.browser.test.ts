@@ -93,9 +93,9 @@ describe.skipIf(chrome === undefined)(
 			pageKey = result.snapshot.key;
 			return result;
 		};
-		const act = (steps: Step[], snapshot = false) =>
+		const act = (steps: Step[], snapshot = false, changes = false) =>
 			worker.eval<ActOutcome>(
-				`tabMcpControlTest.control.act(${JSON.stringify({ page: pageKey, steps, snapshot })}, new AbortController().signal)`,
+				`tabMcpControlTest.control.act(${JSON.stringify({ page: pageKey, steps, snapshot, changes })}, new AbortController().signal)`,
 			);
 		const state = () =>
 			page.eval<{
@@ -192,6 +192,32 @@ describe.skipIf(chrome === undefined)(
 			expect(now.size).toBe("L");
 			expect(now.widget).toBe(1);
 			expect(outcome.snapshot?.outline).toContain('option "L" [selected]');
+		});
+
+		test("with changes, the answer is what changed, not the outline", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			const before = (await state()).count;
+			const outcome = await act(
+				[
+					{ op: "click", ref: refOf(text, "Add one") },
+					{ op: "type", ref: refOf(text, "Name"), text: "Grace" },
+				],
+				false,
+				true,
+			);
+			expect(outcome.error).toBeUndefined();
+			expect(outcome.snapshot).toBeUndefined();
+			const lines = outcome.changes?.split("\n") ?? [];
+			expect(lines).toContain(`~ status: ${before + 1}`);
+			expect(
+				lines.some((l) => l.startsWith("~ ") && l.endsWith('"Grace"')),
+			).toBe(true);
+			const none = await act(
+				[{ op: "scroll", direction: "down" }],
+				false,
+				true,
+			);
+			expect(none.changes).toBe("Nothing changed.");
 		});
 
 		test("a covered button is named, not clicked; typing into the password field is refused", async () => {
