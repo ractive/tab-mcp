@@ -368,11 +368,19 @@ describe("a browser that joined the group", () => {
 		});
 		expect(signIn.view()?.account).not.toHaveProperty("address");
 		expect(signIn.view()?.account).not.toHaveProperty("kind");
-		// Signing in again is allowed while legacy.
+		// A browser joined the group of before: announced.
+		signIn.receive({ ...group([SELF, B, C]), legacy: true });
+		await settle();
+		const joined = signIn.view()?.notice;
+		expect(joined).toContain("signed in with your e-mail address");
+		// Signing in again is allowed while legacy, and keeps that notice
+		// until OK (review of PR 280).
 		await signIn.start("github");
 		expect(sent.filter((m) => m["type"] === "signin.start")).toHaveLength(1);
+		expect(signIn.view()?.notice).toBe(joined);
+		expect(kv.data.get("signInNotice")).toBe(joined);
 		// Another browser signed in with the account: the group moved.
-		signIn.receive(group([SELF, B]));
+		signIn.receive(group([SELF, B, C]));
 		await settle();
 		expect(signIn.view()?.legacy).toBeUndefined();
 		expect(signIn.view()?.account?.displayName).toBe("ada");
@@ -427,7 +435,7 @@ describe("the sign-in's tab (DEC-233)", () => {
 	];
 
 	/** A sign-in connected to a relay that offers it, and the tabs it opened and closed. */
-	function setup(answerWaitMs?: number) {
+	function setup(answerWaitMs?: number, choiceMs?: number) {
 		const sent: Record<string, unknown>[] = [];
 		const opened: { url: string; windowId?: number; id: number }[] = [];
 		const closed: SignInTab[] = [];
@@ -459,7 +467,7 @@ describe("the sign-in's tab (DEC-233)", () => {
 			targetShown: () => {},
 			focusedHere: async () => false,
 		};
-		const signIn = new SignIn(memoryKv(), h, {}, answerWaitMs);
+		const signIn = new SignIn(memoryKv(), h, {}, answerWaitMs, choiceMs);
 		signIn.receive({ type: "session", signIn: { providers: PROVIDERS } });
 		const of = (type: string) => sent.filter((m) => m["type"] === type);
 		/** "Sign in with Google" in window 3, and the relay's URL: the tab's id. */
@@ -836,10 +844,10 @@ describe("the sign-in's tab (DEC-233)", () => {
 		});
 
 		test("not chosen in time: the panel says so, and a late choice is not sent", async () => {
-			const { signIn, of, begin } = setup();
+			const { signIn, of, begin } = setup(undefined, 20);
 			const tab = await begin("github");
 			void signIn.pageReturned(tab, "?signin=code-1");
-			signIn.receive(choose(EMAILS, 20));
+			signIn.receive(choose());
 			await Bun.sleep(40);
 			expect(signIn.view()?.problem).toBe(CHOICE_EXPIRED);
 			expect(signIn.view()?.pending).toBeUndefined();
@@ -848,11 +856,26 @@ describe("the sign-in's tab (DEC-233)", () => {
 				text: NO_SIGN_IN_HERE,
 			});
 			expect(of("signin.pick")).toEqual([]);
-			// The relay's time is never longer than its own 2 minutes here.
-			const again = await begin("github");
-			const answer = signIn.pageReturned(again, "?signin=code-2");
+		});
+
+		test("the time to choose is the relay's 2 minutes on this browser's clock, not the relay's expiresAt: a clock ahead of the relay's still gets all of it (review of PR 280)", async () => {
+			const { signIn, begin } = setup();
+			const tab = await begin("github");
+			const answer = signIn.pageReturned(tab, "?signin=code-1");
+			// This browser 3 minutes ahead: the relay's expiresAt is past here.
+			signIn.receive(choose(EMAILS, -60_000));
+			const before = Date.now();
+			const got = await answer;
+			expect(got.choose?.expiresAt).toBeGreaterThanOrEqual(before + 119_000);
+			expect(got.choose?.expiresAt).toBeLessThanOrEqual(Date.now() + 120_000);
+			await Bun.sleep(20);
+			expect(signIn.view()?.problem).toBeUndefined();
+			expect(signIn.view()?.pending).toBe("GitHub");
+			// Nor longer, whatever the relay says.
+			const other = await begin("github");
+			const longer = signIn.pageReturned(other, "?signin=code-2");
 			signIn.receive(choose(EMAILS, 86_400_000));
-			expect((await answer).choose?.expiresAt).toBeLessThanOrEqual(
+			expect((await longer).choose?.expiresAt).toBeLessThanOrEqual(
 				Date.now() + 120_000,
 			);
 		});

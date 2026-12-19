@@ -1380,10 +1380,11 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			emails,
 			expiresAt,
 		});
+		// The relay's 2 minutes on this browser's clock, not its expiresAt.
 		expect(await pages[0]).toEqual({
 			ok: true,
 			text: "",
-			choose: { provider: "GitHub", emails, expiresAt: Date.parse(expiresAt) },
+			choose: { provider: "GitHub", emails, expiresAt: expect.any(Number) },
 		});
 		// Still under way in the panel: the choice is in the tab.
 		expect(panel.state()?.signIn?.pending).toBe("GitHub");

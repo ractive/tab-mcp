@@ -193,7 +193,7 @@ export const CHOICE_EXPIRED =
 const MAX_EMAIL = 254;
 /** Most addresses in one choice (the relay's `MAX_CHOICES`). */
 const MAX_CHOICES = 100;
-/** The longest a choice stays open, whatever the relay says: its own 2 minutes. */
+/** How long a choice stays open here: the relay's own 2 minutes (`CHOICE_TTL_MS`). */
 const CHOICE_MAX_MS = 120_000;
 
 /** A sign-in whose tab was closed before the relay sent it back. */
@@ -540,22 +540,25 @@ export class SignIn {
 	 */
 	#lostTab: number | undefined;
 	readonly #answerWaitMs: number;
+	readonly #choiceMs: number;
 	/** The window of the panel the sign-in started from: its tab opens there. */
 	#window: number | undefined;
 	/** Messages to the relay, one after the other: the account's writes keep their order. */
 	#queue: Promise<unknown> = Promise.resolve();
 
 	/** `stored`: what `SignIn.stored()` read at the worker's start. */
-	/** `answerWaitMs`: `ANSWER_WAIT_MS` but in tests. */
+	/** `answerWaitMs`, `choiceMs`: `ANSWER_WAIT_MS` and the relay's 2 minutes but in tests. */
 	constructor(
 		kv: Kv,
 		host: SignInHost,
 		stored: StoredSignIn = {},
 		answerWaitMs = ANSWER_WAIT_MS,
+		choiceMs = CHOICE_MAX_MS,
 	) {
 		this.#kv = kv;
 		this.#host = host;
 		this.#answerWaitMs = answerWaitMs;
+		this.#choiceMs = choiceMs;
 		this.#account = stored.account;
 		this.#known = stored.known;
 		this.#notice = stored.notice;
@@ -729,8 +732,13 @@ export class SignIn {
 		if (offered === undefined || (this.#member !== undefined && !this.#legacy))
 			return;
 		this.#problem = undefined;
-		this.#notice = undefined;
-		void this.#kv.remove(NOTICE).catch(() => {});
+		// Signed out, a sign-in ends the notice of how the last one ended; a
+		// sign-in of before signing in again keeps one that names browsers
+		// that joined, until OK (review of PR 280).
+		if (this.#member === undefined) {
+			this.#notice = undefined;
+			void this.#kv.remove(NOTICE).catch(() => {});
+		}
 		// One under way is replaced: its tab closes (the relay ends its
 		// link at the new start).
 		const old = this.#tab;
@@ -869,12 +877,11 @@ export class SignIn {
 			this.#fail("The sign-in did not finish. Try again.");
 			return;
 		}
+		// The relay's own 2 minutes from now, on this browser's clock: its
+		// `expiresAt` is the relay's clock, which this one may be ahead of (a
+		// pick it finds late, it refuses: `code_refused`).
 		const now = Date.now();
-		const at = str(m["expiresAt"]) ? Date.parse(m["expiresAt"]) : Number.NaN;
-		const expiresAt = Math.min(
-			Number.isFinite(at) ? at : now + CHOICE_MAX_MS,
-			now + CHOICE_MAX_MS,
-		);
+		const expiresAt = now + this.#choiceMs;
 		this.#answer({
 			ok: true,
 			text: "",
