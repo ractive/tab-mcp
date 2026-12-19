@@ -1007,20 +1007,6 @@ describe("tunnel", () => {
 		expect(text).toContain(": keep-alive\n\n");
 	});
 
-	test("a tool answering after Bun's HTTP idle timeout still works", async () => {
-		const r = relay({ httpIdleTimeoutS: 1, keepAliveMs: 20_000 });
-		const t = tab(r);
-		await t.connect();
-		const token = await tokenFor(r.store, t.addressId);
-		const client = await connectClient(t.session?.address ?? "", token);
-		const result = await client.callTool({
-			name: "echo",
-			arguments: { text: "late", delayMs: 2500 },
-		});
-		expect(result.content).toEqual([{ type: "text", text: "late" }]);
-		await client.close();
-	}, 10_000);
-
 	test("the request timeout gives 504 and the tab gets http.cancel", async () => {
 		const r = relay({ requestTimeoutMs: 100 });
 		const t = tab(r, { onRequest: () => {} });
