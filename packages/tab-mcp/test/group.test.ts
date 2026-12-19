@@ -196,11 +196,16 @@ class Member {
 		ctx: Ctx,
 		readonly name: string,
 		readonly tabs: FakeTab[],
-		options: { secret?: string; capabilities?: unknown; sse?: boolean } = {},
+		options: {
+			secret?: string;
+			capabilities?: unknown;
+			sse?: boolean;
+			app?: string;
+		} = {},
 	) {
 		this.tab = new ScriptedTab(ctx.wsUrl, {
 			origin: CHROME,
-			appId: APP,
+			appId: options.app ?? APP,
 			...(options.capabilities === null
 				? {}
 				: { capabilities: options.capabilities ?? ["signin.v1"] }),
@@ -350,7 +355,7 @@ async function member(
 	ctx: Ctx,
 	name: string,
 	tabsOf: FakeTab[] = [],
-	options: { sse?: boolean } = {},
+	options: { sse?: boolean; app?: string } = {},
 ): Promise<Member> {
 	const m = new Member(ctx, name, tabsOf, options);
 	await m.tab.connect();
@@ -383,13 +388,14 @@ async function groupToken(
 	ctx: Ctx,
 	group: string,
 	grantId?: string,
+	app = APP,
 ): Promise<string> {
 	const { token } = await issueAccessToken(
 		ctx.store,
 		{
 			...(grantId === undefined ? {} : { grantId }),
 			addressId: groupAddress(group),
-			app: APP,
+			app,
 			clientId: "https://client.example/cimd.json",
 			clientName: "Test client",
 			group,
@@ -885,6 +891,201 @@ describe("the group's grants", () => {
 			code: "unknown_id",
 			for: "group.grant.revoke",
 		});
+	});
+});
+
+describe("browser control tools take tab (iteration 57)", () => {
+	const FIREFOX_APP = "tab-mcp-extension-firefox";
+	const OTHER_APP = "other-sign-in-app";
+
+	/** A tool call at an app's address. */
+	async function callAt(
+		ctx: Ctx,
+		app: string,
+		token: string,
+		name: string,
+		args: Record<string, unknown> = {},
+		headers: Record<string, string> = {},
+	): Promise<ToolResult> {
+		const res = await mcpPost(
+			ctx.relay.addressFor(app),
+			rpc(1, "tools/call", { name, arguments: args }),
+			{ token, headers },
+		);
+		expect(res.status).toBe(200);
+		return (await answer(res))["result"] as ToolResult;
+	}
+
+	test("browser_click with <member>:<tab> goes to that member with the browser's own tab id, the header too", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		const b = await member(ctx, "Firefox");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		const result = await callAt(
+			ctx,
+			APP,
+			token,
+			"browser_click",
+			{ tab: `${b.memberId}:42`, ref: "e3" },
+			{ "mcp-param-tab": `${b.memberId}:42` },
+		);
+		expect(b.calls).toEqual([
+			{ name: "browser_click", args: { tab: "42", ref: "e3" } },
+		]);
+		expect(b.requests[0]?.headers["mcp-param-tab"]).toBe("42");
+		expect(a.calls).toEqual([]);
+		expect(lastText(result)).toBe(
+			`Answered by the browser “Firefox” (its tabs are ${b.memberId}:<id> in list_tabs).`,
+		);
+	});
+
+	test("the same at the Firefox extension's address", async () => {
+		const ctx = start({
+			signIn: {
+				apps: [APP, FIREFOX_APP],
+				providers: { google: fakes.clients.google },
+			},
+		});
+		const a = await member(ctx, "Firefox", [], { app: FIREFOX_APP });
+		const b = await member(ctx, "work Chrome", [], { app: FIREFOX_APP });
+		const token = await groupToken(
+			ctx,
+			await groupOf(ctx, a),
+			undefined,
+			FIREFOX_APP,
+		);
+		await callAt(ctx, FIREFOX_APP, token, "browser_snapshot", {
+			tab: `${b.memberId}:7`,
+		});
+		expect(b.calls).toEqual([{ name: "browser_snapshot", args: { tab: "7" } }]);
+		expect(a.calls).toEqual([]);
+	});
+
+	test("without tab: by the focus, then by the pin; the call arrives as it was sent", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome", [], { sse: false });
+		const b = await member(ctx, "Firefox");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		a.tab.send({ type: "focus" });
+		await b.group((g) => g.focus === a.memberId);
+		await callAt(ctx, APP, token, "browser_snapshot");
+		expect(a.calls).toEqual([{ name: "browser_snapshot", args: {} }]);
+		await callAt(ctx, APP, token, "use_tab", { tab: `${b.memberId}:5` });
+		await a.group((g) => g.pin?.member === b.memberId);
+		await callAt(ctx, APP, token, "browser_type", { ref: "e1", text: "hi" });
+		expect(b.calls.at(-1)).toEqual({
+			name: "browser_type",
+			args: { ref: "e1", text: "hi" },
+		});
+		expect(a.calls).toHaveLength(1);
+	});
+
+	test("a tab that names no member is an error result with the list_tabs hint; no member gets it", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		for (const tab of ["42", "m_nobody:42", `${a.memberId}:x`, 42]) {
+			const result = await callAt(ctx, APP, token, "browser_click", {
+				tab,
+				ref: "e1",
+			});
+			expect(result.isError).toBe(true);
+			expect(result.content[0]?.text).toContain("Call list_tabs");
+		}
+		expect(a.calls).toEqual([]);
+	});
+
+	test("a page's tool called browser_x (page_browser_x) keeps its tab, byte for byte; the call follows the focus", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome", [], { sse: false });
+		const b = await member(ctx, "Firefox");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		a.tab.send({ type: "focus" });
+		await b.group((g) => g.focus === a.memberId);
+		const body = JSON.stringify(
+			rpc(7, "tools/call", {
+				name: "page_browser_x",
+				arguments: { tab: `${b.memberId}:1` },
+			}),
+		);
+		const res = await mcpPost(ctx.address, body, { token });
+		const result = (await answer(res))["result"] as ToolResult;
+		expect(result.isError).toBeUndefined();
+		expect(a.requests.at(-1)?.body).toBe(body);
+		expect(b.calls).toEqual([]);
+	});
+
+	test("at another sign-in app's address browser_x keeps its tab, byte for byte, also to an extension's member; the eight tab tools still take tab", async () => {
+		const ctx = start({
+			signIn: {
+				apps: [APP, OTHER_APP],
+				providers: { google: fakes.clients.google },
+			},
+		});
+		const a = await member(ctx, "work Chrome", [], {
+			sse: false,
+			app: OTHER_APP,
+		});
+		// The group mixes the apps: b serves the extension's.
+		const b = await member(ctx, "Firefox");
+		const token = await groupToken(
+			ctx,
+			await groupOf(ctx, a),
+			undefined,
+			OTHER_APP,
+		);
+		a.tab.send({ type: "focus" });
+		await b.group((g) => g.focus === a.memberId);
+		for (const tab of [`${b.memberId}:1`, "m_nobody:1", "Sheet2"]) {
+			const body = JSON.stringify(
+				rpc(7, "tools/call", { name: "browser_x", arguments: { tab } }),
+			);
+			const res = await mcpPost(ctx.relay.addressFor(OTHER_APP), body, {
+				token,
+			});
+			const result = (await answer(res))["result"] as ToolResult;
+			expect(result.isError).toBeUndefined();
+			expect(a.requests.at(-1)?.body).toBe(body);
+		}
+		expect(b.calls).toEqual([]);
+		await callAt(ctx, OTHER_APP, token, "page_info", {
+			tab: `${b.memberId}:3`,
+		});
+		expect(b.calls).toEqual([{ name: "page_info", args: { tab: "3" } }]);
+		// Its joined list_tabs names only the eight.
+		const list = (await callAt(ctx, OTHER_APP, token, "list_tabs"))
+			.structuredContent as { note: string };
+		expect(list.note).toContain("go_back, go_forward or reload to work");
+		expect(list.note).not.toContain("browser_");
+	});
+
+	test("the eight tab tools take tab as before; the joined list_tabs names the browser_ tools too", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		const b = await member(ctx, "Firefox");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		const names = [
+			"page_info",
+			"webmcp_tools",
+			"webmcp_call",
+			"navigate",
+			"go_back",
+			"go_forward",
+			"reload",
+			"use_tab",
+		];
+		for (const name of names) {
+			await callAt(ctx, APP, token, name, { tab: `${b.memberId}:9` });
+		}
+		expect(b.calls).toEqual(
+			names.map((name) => ({ name, args: { tab: "9" } })),
+		);
+		expect(a.calls).toEqual([]);
+		const list = (await callAt(ctx, APP, token, "list_tabs"))
+			.structuredContent as { note: string };
+		expect(list.note).toContain(
+			"Pass it as tab to page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward, reload or a browser_ tool where the browser offers one to work in that tab without moving the pin, or call use_tab to pin it.",
+		);
 	});
 });
 
