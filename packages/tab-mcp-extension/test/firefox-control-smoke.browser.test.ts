@@ -33,7 +33,7 @@ afterAll(() => firefox.close());
 /** The reference of the line naming `name` in an outline. */
 function refOf(outline: string, name: string): string {
 	const line = outline.split("\n").find((l) => l.includes(`"${name}"`));
-	const ref = /\[ref=([a-z0-9]{4}\.e\d+)\]/.exec(line ?? "")?.[1];
+	const ref = /\[ref=([a-z0-9]{6}\.e\d+)\]/.exec(line ?? "")?.[1];
 	if (!ref) throw new Error(`no ref for ${name} in\n${outline}`);
 	return ref;
 }
@@ -57,9 +57,12 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 			count: number;
 			names: string[];
 			size: string;
+			searches: number;
 			orders: number;
 			widget: number;
 			covered: number;
+			slotted: number;
+			sent: string[];
 		}>("window.controlState");
 
 	beforeAll(async () => {
@@ -77,7 +80,7 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		);
 		await inControl(`t.setSite(${JSON.stringify(stack.site)})`);
 		const text = (await snapshot()).snapshot.outline;
-		expect(text).toMatch(/button "Add one" \[ref=[a-z0-9]{4}\.e\d+\]/);
+		expect(text).toMatch(/button "Add one" \[ref=[a-z0-9]{6}\.e\d+\]/);
 		expect(text).toMatch(/textbox "Password" \[ref=\S+\]: \(hidden\)/);
 		expect(text).not.toContain("hunter2");
 		expect(text).toContain('button "Widget button"');
@@ -119,5 +122,26 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		await inControl("t.answers.push(true)");
 		expect((await act([{ op: "click", ref: order }])).error).toBeUndefined();
 		expect((await state()).orders).toBe(1);
+	});
+
+	test("keys: Enter in a comment box asks before the page hears it; a search submits without a question; a slotted label's button takes the click", async () => {
+		const text = (await snapshot()).snapshot.outline;
+		const typed = await act([
+			{ op: "type", ref: refOf(text, "Comment"), text: "hi" },
+			{ op: "key", key: "Enter" },
+		]);
+		expect(typed.declined?.verb).toBe("press Enter in");
+		expect((await state()).sent).toEqual([]);
+		const searched = await act([
+			{ op: "type", ref: refOf(text, "Search"), text: "shoes", submit: true },
+		]);
+		expect(searched.error).toBeUndefined();
+		expect(searched.declined).toBeUndefined();
+		const slotted = await act([
+			{ op: "click", ref: refOf(text, "Slotted save") },
+		]);
+		expect(slotted.error).toBeUndefined();
+		const now = await state();
+		expect([now.searches, now.slotted]).toEqual([1, 1]);
 	});
 });

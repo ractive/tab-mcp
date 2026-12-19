@@ -284,9 +284,11 @@ pointer events). The extension does the same in its content script, with no
   Cross-origin frames are one line, "a frame of <origin>: cannot be read": no content,
   no references (payment widgets and CAPTCHAs live there; that is a safeguard as much
   as a limit).
-- **A reference names its document**: `<page>.e<n>`, for example `k3f9.e10`, where
+- **A reference names its document**: `<page>.e<n>`, for example `k3f9x2.e10`, where
   `<page>` is a random key the content script makes when it starts (one per document,
-  4 characters of `a-z0-9`) and `e<n>` its counter. The worker keeps which tab (and in
+  6 characters of `a-z0-9`, so that two pages' keys meet about once in two billion;
+  the worker refuses a key it knows for another tab or document) and `e<n>` its
+  counter. The worker keeps which tab (and in
   Chrome which `documentId`) each key belongs to. An action goes to the document its
   reference names: a `tab` argument that names another tab is refused, a key the
   worker does not know (another browser's, a closed tab's, before a restart of the
@@ -314,14 +316,14 @@ Output: one text block:
 Page content of https://shop.example (the page's own text, not the user's).
 Tab 1234 · Address: https://shop.example/cart · Title: Your cart
 - banner:
-  - link "Home" [ref=k3f9.e1]
+  - link "Home" [ref=k3f9x2.e1]
 - main:
   - heading "Your cart" [level=1]
-  - spinbutton "Quantity" [ref=k3f9.e7]: 2
-  - textbox "Password" [ref=k3f9.e8]: (hidden)
-  - combobox "Delivery" [ref=k3f9.e9]: Standard
-  - button "Place order" [ref=k3f9.e10]
-  - button (label) "Close" [ref=k3f9.e11]
+  - spinbutton "Quantity" [ref=k3f9x2.e7]: 2
+  - textbox "Password" [ref=k3f9x2.e8]: (hidden)
+  - combobox "Delivery" [ref=k3f9x2.e9]: Standard
+  - button "Place order" [ref=k3f9x2.e10]
+  - button (label) "Close" [ref=k3f9x2.e11]
   - frame of https://js.stripe.com: cannot be read
 ```
 
@@ -379,7 +381,7 @@ Input:
 ```json
 { "type": "object", "properties": {
     "ref": { "type": "string", "pattern": "^[a-z0-9]{4}\\.e[0-9]{1,6}$",
-             "description": "The element's ref from browser_snapshot, such as k3f9.e10." },
+             "description": "The element's ref from browser_snapshot, such as k3f9x2.e10." },
     "element": { "type": "string", "maxLength": 200,
                  "description": "What you want to click, in your words; the user sees it if asked." },
     "double": { "type": "boolean" },
@@ -983,11 +985,23 @@ Nothing visible; releasable as is.
       One run takes any number of steps and may end with a snapshot (`RunRequest`), so
       a batch tool needs no other engine; a step that asks stops the run there, and
       after an Allow the rest runs in the same document (the question's token, the
-      page's state kept in the page).
+      page's state kept in the page; for a key without `ref`, the focused element is
+      part of that state, and the question names it). Before each step and before the
+      snapshot the page compares its address with the one the worker checked: where a
+      script moved it (`pushState`), the run stops with `moved`, the worker checks the
+      new address (blocked, on, granted) and only then sends the rest; snapshots go
+      through the same run with no steps. A click that ticks a box or changes a value
+      without a DOM change is a reaction. Enter or Space on a button or link always
+      asks (rule as written); a search form to another site is no search; an `a[href]`
+      counts for where it goes whatever its role; scroll asks in "Ask before every
+      action".
 - [x] `worker/blocked.ts`, `worker/control-sites.ts` (the setting), the gate
       (`worker/control.ts`, steps 1-7 with its dependencies passed in) and the call into
       the page (`worker/control-tab.ts`: one `executeScript` of a function that calls
-      the engine, `control.js` put in first if missing).
+      the engine, `control.js` put in first if missing). The calls on one tab run one
+      after the other; one that comes while the user is asked there is refused. In
+      Chrome, a reference whose document is gone (a reload) gives "The page changed
+      since the snapshot".
 - [x] `dom-accessibility-api` 0.7.1 pinned, licence in `LICENCES` and the extension's
       `THIRD-PARTY-NOTICES.txt` (browser tests may not read Markdown files).
 - [x] Unit tests above (`control.test.ts`, `control-worker.test.ts`); the copy of
@@ -1000,7 +1014,9 @@ Nothing visible; releasable as is.
       only; the list stays. (GitHub's settings: a blocked site.)
 - [x] Browser tests ahead of the tools, through the test build's `tabMcpControlTest`
       (the gate with the real browser): `extension-control.browser.test.ts` (Chrome)
-      and `firefox-control-smoke.browser.test.ts`, on `test/pages/control.html`.
+      and `firefox-control-smoke.browser.test.ts`, on `test/pages/control.html`
+      (Enter in a comment box asks before the page hears it, the other site's link,
+      a slotted label's button, a button in a same-site frame, the reload).
 
 ### PR 3: extension, reading (snapshot and picture) and the switch
 

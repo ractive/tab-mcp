@@ -15,7 +15,7 @@ export const CONTROL_SCRIPT = "control.js";
 export const CONTROL_GLOBAL = "__tabMcpControl";
 
 /** A reference from a snapshot: `<page key>.e<n>`. */
-export const REF_PATTERN = /^([a-z0-9]{4})\.e([0-9]{1,6})$/;
+export const REF_PATTERN = /^([a-z0-9]{6})\.e([0-9]{1,6})$/;
 
 /** One thing to do in the page. */
 export type Step =

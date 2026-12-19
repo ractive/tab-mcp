@@ -7,7 +7,11 @@
  *
  * One `act` runs any number of steps and may end with a snapshot, so an AI
  * app's several actions cost one call; a step that asks stops the run
- * there, and after an Allow the rest runs on in the same document.
+ * there, and after an Allow the rest runs on in the same document. The
+ * calls on one tab run one after the other, and a call that comes while
+ * the user is asked about one is refused. Snapshots go through the same
+ * run: the page refuses when its address is not the one checked here, and
+ * the address it moved to is checked before anything more is read or done.
  */
 
 import { PANEL } from "../browser.ts";
@@ -37,6 +41,11 @@ export const BEING_ASKED =
 	"The user is being asked about an action in this tab; wait for the answer.";
 export const POLICY_OFF =
 	"Browser control is turned off in this browser by its administrator.";
+export const KEEPS_MOVING =
+	"The page keeps changing its address, so nothing more was done. Call browser_snapshot again.";
+export const KEY_CLASH =
+	"This page's references clash with another page's. Reload the page, then call browser_snapshot again.";
+export const TAB_CLOSED = "The tab was closed.";
 
 /** What the gate needs from the browser and the rest of the worker. */
 export interface ControlDeps {
@@ -53,7 +62,6 @@ export interface ControlDeps {
 	policyOff(): boolean;
 	/** Call the engine in the tab's top document (put in first if missing). */
 	run(target: PageTarget, request: RunRequest): Promise<Ran<RunResult>>;
-	snapshot(target: PageTarget, ref: string | undefined): Promise<Ran<Snapshot>>;
 	/** Ask the user about a risky step; true: allowed once. */
 	ask(question: ControlQuestion, signal: AbortSignal): Promise<boolean>;
 	/** Wait until the page in the tab has loaded after a navigation. */
@@ -94,7 +102,7 @@ export interface ActOutcome {
 	error?: string;
 	/** The page went to another address; where. */
 	wentTo?: string;
-	/** Browser control is off where it went: why (no snapshot then). */
+	/** Browser control is off where it went: why (nothing more ran, no snapshot). */
 	stoppedThere?: string;
 	snapshot?: Snapshot;
 }
@@ -133,6 +141,8 @@ const pageOf = (tabId: number, documentId: string | undefined): PageTarget =>
 
 /** Page keys remembered at most (the oldest go first). */
 const MAX_PAGES = 500;
+/** Address moves in a row with no step done before a call gives up. */
+const MAX_MOVES = 3;
 
 export class BrowserControl {
 	readonly #deps: ControlDeps;
@@ -140,6 +150,8 @@ export class BrowserControl {
 	readonly #pages = new Map<string, PageTarget>();
 	/** Tabs with a question open. */
 	readonly #asking = new Set<number>();
+	/** Per tab, the end of the calls queued there. */
+	readonly #queues = new Map<number, Promise<unknown>>();
 
 	constructor(deps: ControlDeps) {
 		this.#deps = deps;
@@ -166,7 +178,17 @@ export class BrowserControl {
 		return { origin, ask: sites[origin]?.ask ?? "risky" };
 	}
 
+	/** Remember which tab and document `key` is; a key known for another page is refused. */
 	#remember(key: string, target: PageTarget): void {
+		const known = this.#pages.get(key);
+		if (
+			known &&
+			(known.tabId !== target.tabId ||
+				(known.documentId !== undefined &&
+					target.documentId !== undefined &&
+					known.documentId !== target.documentId))
+		)
+			throw new ControlError(KEY_CLASH);
 		this.#pages.delete(key);
 		this.#pages.set(key, target);
 		while (this.#pages.size > MAX_PAGES) {
@@ -212,21 +234,86 @@ export class BrowserControl {
 		return { tab: found, page, key };
 	}
 
+	/**
+	 * Run `work` after the calls queued on the tab before it; refused while
+	 * the user is asked there (plan step 6: nothing may change a form under
+	 * its question). The tab is read again once it is this call's turn.
+	 */
+	async #inTurn<T>(
+		tabId: number,
+		work: (tab: TargetTab) => Promise<T>,
+	): Promise<T> {
+		if (this.#asking.has(tabId)) throw new ControlError(BEING_ASKED);
+		const before = this.#queues.get(tabId) ?? Promise.resolve();
+		const mine = before.then(async () => {
+			const tab = await this.#deps.getTab(tabId);
+			if (!tab) throw new ControlError(TAB_CLOSED);
+			return work(tab);
+		});
+		const end = mine.then(
+			() => undefined,
+			() => undefined,
+		);
+		this.#queues.set(tabId, end);
+		try {
+			return await mine;
+		} finally {
+			if (this.#queues.get(tabId) === end) this.#queues.delete(tabId);
+		}
+	}
+
+	/** Call the engine; the document it answered from is remembered under its key. */
+	async #run(
+		tab: TargetTab,
+		page: PageTarget | undefined,
+		request: RunRequest,
+	): Promise<{ result: RunResult; page: PageTarget }> {
+		const ran = await this.#deps.run(page ?? { tabId: tab.id }, request);
+		const target = pageOf(tab.id, ran.documentId ?? page?.documentId);
+		this.#remember(ran.result.key, target);
+		return { result: ran.result, page: target };
+	}
+
 	/** The outline of the page in the tab (or of one element). */
 	async snapshot(options: {
 		tab?: string;
 		ref?: string;
 	}): Promise<SnapshotOutcome> {
 		const refs = options.ref === undefined ? [] : [options.ref];
-		const { tab, page } = await this.#target(refs, options.tab);
-		if (this.#asking.has(tab.id)) throw new ControlError(BEING_ASKED);
-		await this.check(tab);
-		const ran = await this.#deps.snapshot(
-			page ?? { tabId: tab.id },
-			options.ref,
-		);
-		this.#remember(ran.result.key, pageOf(tab.id, ran.documentId));
-		return { tab, snapshot: ran.result };
+		const target = await this.#target(refs, options.tab);
+		return this.#inTurn(target.tab.id, async (tab) => {
+			const read = await this.#read(tab, target.page, target.key, options.ref);
+			return { tab: read.tab, snapshot: read.snapshot };
+		});
+	}
+
+	/**
+	 * Read the page through the engine: steps 2-4 on the address, then the
+	 * snapshot; where the page has moved on, its new address is checked
+	 * and the read made again.
+	 */
+	async #read(
+		tab: TargetTab,
+		page: PageTarget | undefined,
+		key: string | undefined,
+		ref: string | undefined,
+	): Promise<{ tab: TargetTab; snapshot: Snapshot }> {
+		for (let moves = 0; ; moves++) {
+			const { origin, ask } = await this.check(tab);
+			const { result } = await this.#run(tab, page, {
+				...(key === undefined ? {} : { key }),
+				origin,
+				href: tab.url,
+				ask,
+				steps: [],
+				snapshot: ref === undefined ? {} : { ref },
+			});
+			if (result.error) throw new ControlError(result.error.message);
+			if (result.snapshot) return { tab, snapshot: result.snapshot };
+			if (result.moved === undefined || moves >= MAX_MOVES)
+				throw new ControlError(KEEPS_MOVING);
+			tab = { ...tab, url: result.moved };
+		}
 	}
 
 	/**
@@ -237,19 +324,42 @@ export class BrowserControl {
 		options: { tab?: string; steps: Step[]; snapshot?: boolean },
 		signal: AbortSignal,
 	): Promise<ActOutcome> {
-		const deps = this.#deps;
 		if (options.steps.length === 0) throw new ControlError("No steps to do.");
 		const refs = options.steps.flatMap((step) =>
 			"ref" in step && step.ref !== undefined ? [step.ref] : [],
 		);
-		let { tab, page, key } = await this.#target(refs, options.tab);
-		if (this.#asking.has(tab.id)) throw new ControlError(BEING_ASKED);
+		const target = await this.#target(refs, options.tab);
+		return this.#inTurn(target.tab.id, (tab) =>
+			this.#act(tab, target.page, target.key, options, signal),
+		);
+	}
+
+	async #act(
+		tab: TargetTab,
+		page: PageTarget | undefined,
+		key: string | undefined,
+		options: { steps: Step[]; snapshot?: boolean },
+		signal: AbortSignal,
+	): Promise<ActOutcome> {
+		const deps = this.#deps;
 		const outcome: ActOutcome = { tab, steps: [] };
 		let pending = options.steps;
 		let allowed: RunRequest["allowed"];
+		/** Address moves in a row with no step done. */
+		let moves = 0;
 		for (;;) {
 			signal.throwIfAborted();
-			const { origin, ask } = await this.check(tab);
+			let checked: Awaited<ReturnType<BrowserControl["check"]>>;
+			try {
+				checked = await this.check(tab);
+			} catch (error) {
+				// Where the page moved to, browser control may be off: stop there.
+				if (outcome.wentTo === undefined || !(error instanceof ControlError))
+					throw error;
+				outcome.stoppedThere = error.message;
+				return outcome;
+			}
+			const { origin, ask } = checked;
 			const request: RunRequest = {
 				...(key === undefined ? {} : { key }),
 				origin,
@@ -259,22 +369,35 @@ export class BrowserControl {
 				...(allowed ? { allowed } : {}),
 				...(options.snapshot ? { snapshot: {} } : {}),
 			};
-			let ran: Ran<RunResult>;
+			let ran: { result: RunResult; page: PageTarget };
 			try {
-				ran = await deps.run(page ?? { tabId: tab.id }, request);
+				ran = await this.#run(tab, page, request);
 			} catch (error) {
-				// The document went away under the run: a navigation.
+				if (error instanceof ControlError) throw error;
 				const now = await deps.getTab(tab.id);
-				if (now && now.url !== tab.url) {
-					outcome.steps.push({ notes: [], left: true });
+				if (!now) throw new ControlError(TAB_CLOSED);
+				const message = error instanceof Error ? error.message : String(error);
+				// Chrome: the document the refs name is gone, so nothing ran in it.
+				if (
+					page?.documentId !== undefined &&
+					/no document with id/i.test(message)
+				)
+					throw new ControlError(PAGE_CHANGED);
+				// The document went away under the run: a navigation.
+				if (now.url !== tab.url) {
+					outcome.steps.push({
+						notes: [
+							"The page unloaded during this step, so what it did is not known.",
+						],
+						left: true,
+					});
 					return this.#after(outcome, tab.id, signal, options.snapshot);
 				}
 				throw error;
 			}
 			const result = ran.result;
 			key = result.key;
-			page = pageOf(tab.id, ran.documentId ?? page?.documentId);
-			this.#remember(result.key, page);
+			page = ran.page;
 			outcome.steps.push(...result.steps);
 			if (result.error) {
 				outcome.error = result.error.message;
@@ -306,14 +429,34 @@ export class BrowserControl {
 				outcome.tab = now;
 				pending = pending.slice(index);
 				allowed = { index: 0, token: result.ask.token };
+				moves = 0;
 				continue;
 			}
 			if (result.steps.at(-1)?.left)
 				return this.#after(outcome, tab.id, signal, options.snapshot);
 			if (result.moved !== undefined) {
+				// The same document at another address: check it, then go on.
+				moves = result.steps.length > 0 ? 0 : moves + 1;
+				if (moves > MAX_MOVES) throw new ControlError(KEEPS_MOVING);
 				const now = await deps.getTab(tab.id);
-				if (!now) throw new ControlError(PAGE_CHANGED);
-				return this.#snapshotThere(outcome, now, options.snapshot);
+				if (!now) throw new ControlError(TAB_CLOSED);
+				tab = { ...now, url: result.moved };
+				outcome.tab = tab;
+				outcome.wentTo = result.moved;
+				pending = pending.slice(result.steps.length);
+				// An allowed step that ran is used up; one that did not finds
+				// the address changed and refuses.
+				if (result.steps.length > 0) allowed = undefined;
+				if (pending.length === 0 && !options.snapshot) {
+					try {
+						await this.check(tab);
+					} catch (error) {
+						if (!(error instanceof ControlError)) throw error;
+						outcome.stoppedThere = error.message;
+					}
+					return outcome;
+				}
+				continue;
 			}
 			if (result.snapshot) outcome.snapshot = result.snapshot;
 			return outcome;
@@ -328,29 +471,20 @@ export class BrowserControl {
 		snapshot: boolean | undefined,
 	): Promise<ActOutcome> {
 		await this.#deps.waitForLoad(tabId, signal);
-		const now = await this.#deps.getTab(tabId);
-		if (!now) throw new ControlError("The tab was closed.");
-		return this.#snapshotThere(outcome, now, snapshot);
-	}
-
-	async #snapshotThere(
-		outcome: ActOutcome,
-		tab: TargetTab,
-		snapshot: boolean | undefined,
-	): Promise<ActOutcome> {
+		const tab = await this.#deps.getTab(tabId);
+		if (!tab) throw new ControlError(TAB_CLOSED);
 		outcome.tab = tab;
 		outcome.wentTo = tab.url;
 		try {
-			await this.check(tab);
+			if (snapshot) {
+				const read = await this.#read(tab, undefined, undefined, undefined);
+				outcome.tab = read.tab;
+				outcome.wentTo = read.tab.url;
+				outcome.snapshot = read.snapshot;
+			} else await this.check(tab);
 		} catch (error) {
 			if (!(error instanceof ControlError)) throw error;
 			outcome.stoppedThere = error.message;
-			return outcome;
-		}
-		if (snapshot) {
-			const ran = await this.#deps.snapshot({ tabId: tab.id }, undefined);
-			this.#remember(ran.result.key, pageOf(tab.id, ran.documentId));
-			outcome.snapshot = ran.result;
 		}
 		return outcome;
 	}

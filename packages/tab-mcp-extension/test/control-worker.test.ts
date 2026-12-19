@@ -9,6 +9,7 @@ import type {
 	RunRequest,
 	RunResult,
 	Snapshot,
+	Step,
 } from "../src/control/protocol.ts";
 import type { TargetTab } from "../src/tabs.ts";
 import { blockedReason, registrableDomain } from "../src/worker/blocked.ts";
@@ -17,9 +18,11 @@ import {
 	BrowserControl,
 	type ControlDeps,
 	type ControlQuestion,
+	KEY_CLASH,
 	localTab,
 	OTHER_MEMBER,
 	OTHER_PAGE,
+	PAGE_CHANGED,
 	type PageTarget,
 	POLICY_OFF,
 } from "../src/worker/control.ts";
@@ -60,6 +63,13 @@ describe("blocked sites, one test per row", () => {
 			blockedReason("https://claude.ai/", {
 				...CONTEXT,
 				appHosts: ["code.claude.ai"],
+			}),
+		).toContain("AI app's own site");
+		// A host with a port: the name counts.
+		expect(
+			blockedReason("https://chat.example.com/x", {
+				...CONTEXT,
+				appHosts: ["chat.example.com:8443"],
 			}),
 		).toContain("AI app's own site");
 		expect(blocked("https://console.anthropic.com/keys")).toContain("console");
@@ -230,22 +240,19 @@ describe("the gate, in order", () => {
 			run: async (target, request) => {
 				f.runs.push({ target, request });
 				const next = f.answers.shift();
+				const key = request.key ?? `p${target.tabId}aaaa`;
 				return {
 					result: next ?? {
-						key: request.key ?? `k${target.tabId}aa`.slice(0, 4),
+						key,
 						url: request.href,
 						steps: request.steps.map(() => ({ notes: [] })),
+						...(request.snapshot
+							? { snapshot: snapshotOf(key, request.href) }
+							: {}),
 					},
 					documentId: `doc${target.tabId}`,
 				};
 			},
-			snapshot: async (target) => ({
-				result: snapshotOf(
-					`p${target.tabId}aa`.slice(0, 4),
-					tabs.get(target.tabId)?.url ?? "",
-				),
-				documentId: `doc${target.tabId}`,
-			}),
 			ask: async (question) => {
 				f.questions.push(question);
 				return typeof f.answer === "function" ? f.answer() : f.answer;
@@ -268,27 +275,27 @@ describe("the gate, in order", () => {
 		const f = fake();
 		const control = new BrowserControl(f.deps);
 		const { snapshot } = await control.snapshot({});
-		expect(snapshot.key).toBe("p1aa");
+		expect(snapshot.key).toBe("p1aaaa");
 		f.front = 2; // the user switched tabs
 		const signal = new AbortController().signal;
-		await control.act({ steps: [{ op: "click", ref: "p1aa.e1" }] }, signal);
+		await control.act({ steps: [{ op: "click", ref: "p1aaaa.e1" }] }, signal);
 		expect(f.runs.at(-1)?.target).toEqual({ tabId: 1, documentId: "doc1" });
-		expect(f.runs.at(-1)?.request.key).toBe("p1aa");
+		expect(f.runs.at(-1)?.request.key).toBe("p1aaaa");
 		await expect(
 			control.act(
-				{ tab: "2", steps: [{ op: "click", ref: "p1aa.e1" }] },
+				{ tab: "2", steps: [{ op: "click", ref: "p1aaaa.e1" }] },
 				signal,
 			),
 		).rejects.toThrow("The ref is from another tab than the one tab names.");
 		await expect(
-			control.act({ steps: [{ op: "click", ref: "zz99.e1" }] }, signal),
+			control.act({ steps: [{ op: "click", ref: "zz9999.e1" }] }, signal),
 		).rejects.toThrow(OTHER_PAGE);
 		await expect(
 			control.act(
 				{
 					steps: [
-						{ op: "click", ref: "p1aa.e1" },
-						{ op: "click", ref: "p2aa.e1" },
+						{ op: "click", ref: "p1aaaa.e1" },
+						{ op: "click", ref: "p2aaaa.e1" },
 					],
 				},
 				signal,
@@ -310,6 +317,7 @@ describe("the gate, in order", () => {
 				url: "https://claude.ai/chat",
 				title: "",
 			}),
+			getTab: async () => ({ id: 9, url: "https://claude.ai/chat", title: "" }),
 			sites: async () => ({
 				"https://claude.ai": { ask: "risky", requested: false, since: 1 },
 			}),
@@ -332,7 +340,7 @@ describe("the gate, in order", () => {
 		let release!: (yes: boolean) => void;
 		f.answer = () => new Promise<boolean>((resolve) => (release = resolve));
 		f.answers.push({
-			key: "p1aa",
+			key: "p1aaaa",
 			url: `${SITE}/cart`,
 			steps: [{ notes: [] }],
 			ask: {
@@ -345,8 +353,8 @@ describe("the gate, in order", () => {
 		});
 		const signal = new AbortController().signal;
 		const steps = [
-			{ op: "type", ref: "p1aa.e2", text: "2" },
-			{ op: "click", ref: "p1aa.e3" },
+			{ op: "type", ref: "p1aaaa.e2", text: "2" },
+			{ op: "click", ref: "p1aaaa.e3" },
 			{ op: "scroll", direction: "down" },
 		] as const;
 		const acting = control.act({ steps: [...steps], snapshot: true }, signal);
@@ -359,7 +367,7 @@ describe("the gate, in order", () => {
 		});
 		await expect(control.snapshot({})).rejects.toThrow(BEING_ASKED);
 		await expect(
-			control.act({ steps: [{ op: "click", ref: "p1aa.e1" }] }, signal),
+			control.act({ steps: [{ op: "click", ref: "p1aaaa.e1" }] }, signal),
 		).rejects.toThrow(BEING_ASKED);
 		release(true);
 		const outcome = await acting;
@@ -377,8 +385,9 @@ describe("the gate, in order", () => {
 		f.answer = false;
 		const control = new BrowserControl(f.deps);
 		await control.snapshot({});
+		f.runs.length = 0;
 		f.answers.push({
-			key: "p1aa",
+			key: "p1aaaa",
 			url: `${SITE}/cart`,
 			steps: [],
 			ask: {
@@ -390,7 +399,7 @@ describe("the gate, in order", () => {
 			},
 		});
 		const outcome = await control.act(
-			{ steps: [{ op: "click", ref: "p1aa.e1" }] },
+			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
 			new AbortController().signal,
 		);
 		expect(outcome.declined).toEqual({
@@ -410,12 +419,12 @@ describe("the gate, in order", () => {
 			tabs.set(1, { id: 1, url: `${SITE}/done`, title: "Done" });
 		};
 		f.answers.push({
-			key: "p1aa",
+			key: "p1aaaa",
 			url: `${SITE}/cart`,
 			steps: [{ notes: [], left: true }],
 		});
 		const outcome = await control.act(
-			{ steps: [{ op: "click", ref: "p1aa.e1" }], snapshot: true },
+			{ steps: [{ op: "click", ref: "p1aaaa.e1" }], snapshot: true },
 			new AbortController().signal,
 		);
 		expect(loaded).toBe(1);
@@ -426,12 +435,12 @@ describe("the gate, in order", () => {
 		};
 		await control.snapshot({});
 		f.answers.push({
-			key: "p1aa",
+			key: "p1aaaa",
 			url: `${SITE}/done`,
 			steps: [{ notes: [], left: true }],
 		});
 		const away = await control.act(
-			{ steps: [{ op: "click", ref: "p1aa.e1" }], snapshot: true },
+			{ steps: [{ op: "click", ref: "p1aaaa.e1" }], snapshot: true },
 			new AbortController().signal,
 		);
 		expect(away.stoppedThere).toContain(
@@ -439,5 +448,155 @@ describe("the gate, in order", () => {
 		);
 		expect(away.snapshot).toBeUndefined();
 		tabs.set(1, { id: 1, url: `${SITE}/cart`, title: "Cart" });
+	});
+
+	test("the address moves within the page (pushState): the new one is checked, then the rest runs", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart/2`,
+			steps: [{ notes: [] }],
+			moved: `${SITE}/cart/2`,
+		});
+		const steps: Step[] = [
+			{ op: "click", ref: "p1aaaa.e1" },
+			{ op: "click", ref: "p1aaaa.e2" },
+		];
+		const outcome = await control.act(
+			{ steps, snapshot: true },
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(2);
+		expect(f.runs[1]?.request.href).toBe(`${SITE}/cart/2`);
+		expect(f.runs[1]?.request.steps).toEqual(steps.slice(1));
+		expect(outcome.steps).toHaveLength(2);
+		expect(outcome.wentTo).toBe(`${SITE}/cart/2`);
+		expect(outcome.snapshot?.url).toBe(`${SITE}/cart/2`);
+	});
+
+	test("the address moves to a blocked page: nothing more is done or read there", async () => {
+		const github = { id: 5, url: "https://github.com/foo", title: "" };
+		const f = fake({
+			forCall: async () => github,
+			getTab: async () => github,
+			sites: async () => ({
+				"https://github.com": { ask: "risky", requested: false, since: 1 },
+			}),
+		});
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		const settings = "https://github.com/settings/tokens";
+		f.answers.push({
+			key: "p5aaaa",
+			url: settings,
+			steps: [{ notes: [] }],
+			moved: settings,
+		});
+		const outcome = await control.act(
+			{
+				steps: [
+					{ op: "click", ref: "p5aaaa.e1" },
+					{ op: "click", ref: "p5aaaa.e2" },
+				],
+				snapshot: true,
+			},
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(1);
+		expect(outcome.steps).toHaveLength(1);
+		expect(outcome.stoppedThere).toContain("account settings pages");
+		expect(outcome.snapshot).toBeUndefined();
+		// A snapshot whose page moved there is refused too.
+		f.answers.push({
+			key: "p5aaaa",
+			url: settings,
+			steps: [],
+			moved: settings,
+		});
+		await expect(control.snapshot({})).rejects.toThrow(
+			"account settings pages",
+		);
+	});
+
+	test("a second call that comes before the first one's question waits for it to end; its steps never run under the question", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		let release!: (yes: boolean) => void;
+		f.answer = () => new Promise<boolean>((resolve) => (release = resolve));
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [],
+			ask: {
+				index: 0,
+				verb: "click",
+				target: "button “Pay”",
+				reasons: ["it submits a form"],
+				token: "t",
+			},
+		});
+		const signal = new AbortController().signal;
+		const first = control.act(
+			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			signal,
+		);
+		// Started before the first call's run has answered with its question.
+		const second = control.act(
+			{ steps: [{ op: "click", ref: "p1aaaa.e2" }] },
+			signal,
+		);
+		await Bun.sleep(5);
+		expect(f.questions).toHaveLength(1);
+		expect(f.runs).toHaveLength(1);
+		release(true);
+		await first;
+		await second;
+		expect(f.runs.map((run) => run.request.steps[0])).toEqual([
+			{ op: "click", ref: "p1aaaa.e1" },
+			{ op: "click", ref: "p1aaaa.e1" },
+			{ op: "click", ref: "p1aaaa.e2" },
+		]);
+	});
+
+	test("Chrome: the document the refs name is gone (a reload): the page changed, nothing ran", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.deps.run = async () => {
+			throw new Error("No document with id doc1 in tab with id 1.");
+		};
+		await expect(
+			control.act(
+				{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+				new AbortController().signal,
+			),
+		).rejects.toThrow(PAGE_CHANGED);
+	});
+
+	test("a page key already known for another tab is refused, not taken over", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.front = 2;
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/other`,
+			steps: [],
+			snapshot: snapshotOf("p1aaaa", `${SITE}/other`),
+		});
+		await expect(control.snapshot({})).rejects.toThrow(KEY_CLASH);
+		f.front = 1;
+		f.runs.length = 0;
+		await control.act(
+			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			new AbortController().signal,
+		);
+		expect(f.runs[0]?.target.tabId).toBe(1);
 	});
 });

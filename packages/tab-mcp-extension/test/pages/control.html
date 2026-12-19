@@ -28,6 +28,7 @@
 <button type="button" id="order">Place order</button>
 
 <tab-widget id="widget"></tab-widget>
+<slot-button id="slotted"><span>Slotted save</span></slot-button>
 <div id="closed-host"></div>
 
 <span id="cover-box"><button type="button" id="covered">Covered button</button><span id="cover"></span></span>
@@ -53,7 +54,7 @@
 	const other = location.hostname === "localhost" ? `${location.protocol}//127.0.0.1:${location.port}` : "https://other.example";
 	document.getElementById("away").href = `${other}/control.html`;
 	document.getElementById("cross").src = `${other}/frame.html`;
-	const state = { count: 0, names: [], size: "S", searches: 0, logins: 0, orders: 0, widget: 0, covered: 0, sent: [] };
+	const state = { count: 0, names: [], size: "S", searches: 0, logins: 0, orders: 0, widget: 0, slotted: 0, covered: 0, sent: [] };
 	window.controlState = state;
 	document.getElementById("count").addEventListener("click", () => {
 		state.count++;
@@ -74,6 +75,14 @@
 			const root = this.attachShadow({ mode: "open" });
 			root.innerHTML = '<button type="button">Widget button</button>';
 			root.querySelector("button").addEventListener("click", () => state.widget++);
+		}
+	});
+	// A design system's button: the label is light DOM shown through a slot.
+	customElements.define("slot-button", class extends HTMLElement {
+		connectedCallback() {
+			const root = this.attachShadow({ mode: "open" });
+			root.innerHTML = '<button type="button"><slot></slot></button>';
+			root.querySelector("button").addEventListener("click", () => state.slotted++);
 		}
 	});
 	document.getElementById("closed-host").attachShadow({ mode: "closed" }).innerHTML = '<button type="button">Closed root button</button>';

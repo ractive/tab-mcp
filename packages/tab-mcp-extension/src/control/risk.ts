@@ -28,21 +28,36 @@ export interface PageContext {
 	ask: AskMode;
 }
 
-/** `closest` through open shadow roots up to their hosts. */
+/**
+ * The parent in the flat tree: the slot a slotted node shows in, else the
+ * parent, a shadow root's host in place of the root.
+ */
+export function flatParent(node: globalThis.Node): globalThis.Node | null {
+	const slot = (node as Element).assignedSlot;
+	if (slot) return slot;
+	const parent: globalThis.Node | null = node.parentNode;
+	return parent?.nodeType === 11
+		? ((parent as ShadowRoot).host ?? null)
+		: parent;
+}
+
+/** `closest` in the flat tree (open shadow roots, slots). */
 export function closestFlat(
 	element: Element,
 	selector: string,
 ): Element | null {
-	let node: globalThis.Node | null = element;
-	while (node) {
+	for (
+		let node: globalThis.Node | null = element;
+		node;
+		node = flatParent(node)
+	)
 		if (node.nodeType === 1 && (node as Element).matches(selector))
 			return node as Element;
-		const parent: globalThis.Node | null = node.parentNode;
-		node =
-			parent?.nodeType === 11 ? ((parent as ShadowRoot).host ?? null) : parent;
-	}
 	return null;
 }
+
+const BUTTON_OR_LINK =
+	"button, a[href], area[href], input[type=submit], input[type=button], input[type=image], input[type=reset], [role=button], [role=link]";
 
 const ACTIVATES =
 	"button, a[href], area[href], input, select, textarea, summary, [role=button], [role=link], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=tab], [role=option], [role=checkbox], [role=radio], [role=switch]";
@@ -66,18 +81,12 @@ const parse = (href: string, base: string): URL | undefined => {
 };
 
 /**
- * A link that navigates: an `a[href]` or `area[href]` to an http(s)
- * address that is not this document with another fragment, with no role
- * but `link`.
+ * Where an `a[href]` or `area[href]` goes, whatever its role: an http(s)
+ * address that is not this document with another fragment.
  */
-export function navigatingLink(
-	element: Element,
-	page: string,
-): URL | undefined {
+export function linkTarget(element: Element, page: string): URL | undefined {
 	if (element.localName !== "a" && element.localName !== "area")
 		return undefined;
-	const role = element.getAttribute("role");
-	if (role && role !== "link") return undefined;
 	const href = element.getAttribute("href");
 	if (href === null || href.trim().startsWith("#")) return undefined;
 	const url = parse(href, element.baseURI || page);
@@ -88,6 +97,19 @@ export function navigatingLink(
 	if (here && url.hash !== "" && withoutHash(url) === withoutHash(here))
 		return undefined;
 	return url;
+}
+
+/**
+ * A link that navigates and reads as a link (no role but `link`): its
+ * name counts as words only at three words or fewer (rule 3).
+ */
+export function navigatingLink(
+	element: Element,
+	page: string,
+): URL | undefined {
+	const role = element.getAttribute("role");
+	if (role && role !== "link") return undefined;
+	return linkTarget(element, page);
 }
 
 /** The submit button's form, if `element` is a submit button. */
@@ -150,18 +172,14 @@ export function submissionReasons(
 	const origin = parse(page, page)?.origin;
 	const weight = weights(form);
 	const heavy = weight.password || weight.card || weight.file;
+	// A search stays on this site: one to another site asks (rule 2).
+	const here = action !== undefined && action.origin === origin;
 	const search =
 		form.getAttribute("role") === "search" ||
 		closestFlat(form, "[role=search], search") !== null ||
-		form.querySelector("input[type=search]") !== null;
-	if (!heavy && search) return [];
-	if (
-		!heavy &&
-		method === "get" &&
-		action?.origin === origin &&
-		weight.text === 1
-	)
-		return [];
+		(form.querySelector("input[type=search]") !== null && weight.text === 1);
+	if (!heavy && here && search) return [];
+	if (!heavy && here && method === "get" && weight.text === 1) return [];
 	const parts: string[] = [];
 	if (method === "post") parts.push("sent with POST");
 	if (weight.password) parts.push("with a password field");
@@ -201,13 +219,14 @@ function wordReasons(matches: WordMatch[], element: Element): string[] {
 
 /** The words that count for `target` (rule 3); `name` is its accessible name. */
 function targetWords(target: Element, name: string, page: string): WordMatch[] {
-	const link = navigatingLink(target, page);
 	const texts: string[] = [];
 	const seen = new Map<string, WordMatch>();
-	if (link) {
+	// An address counts by its acting words only (PR 2: a slug's words are titles).
+	const address = linkTarget(target, page);
+	if (address)
+		for (const match of addressMatches(address)) seen.set(match.kind, match);
+	if (navigatingLink(target, page)) {
 		if (wordCount(name) <= 3) texts.push(name);
-		// An address counts by its acting words only (PR 2: a slug's words are titles).
-		for (const match of addressMatches(link)) seen.set(match.kind, match);
 	} else {
 		texts.push(name);
 		const value = (target as HTMLInputElement).value;
@@ -281,10 +300,12 @@ export function clickRisk(
 	const submit = submitted(target);
 	if (submit)
 		reasons.push(...submissionReasons(submit.form, submit.submitter, page));
+	// Any a[href] counts for where it goes, whatever its role (a sanitizer keeps roles).
+	const address = linkTarget(target, page);
 	const link = navigatingLink(target, page);
 	const origin = parse(page, page)?.origin;
-	if (link && link.origin !== origin)
-		reasons.push(`it goes to another site: ${link.origin}`);
+	if (address && address.origin !== origin)
+		reasons.push(`it goes to another site: ${address.origin}`);
 	const view = target.ownerDocument.defaultView;
 	const targetName =
 		target === element && name !== ""
@@ -303,10 +324,15 @@ export function clickRisk(
 	if (
 		(target.localName === "a" || target.localName === "area") &&
 		(target.hasAttribute("download") ||
-			(link !== undefined && DOWNLOADS.test(link.pathname)))
+			(address !== undefined && DOWNLOADS.test(address.pathname)))
 	)
 		reasons.push("it downloads a file");
 	return finish(reasons, context);
+}
+
+/** Scrolling: a question only where the site asks before every action. */
+export function scrollRisk(context: PageContext): Risk {
+	return finish([], context);
 }
 
 /** Typing `text` into `field`; `submit`: its form is submitted afterwards. */
@@ -439,9 +465,25 @@ export function keyRisk(
 			reasons: [],
 		};
 	if (MOVES.has(key.key) && !modified) return finish([], context);
+	/** Enter or Space on a focused element: a button or link always asks (the page's keydown acts first), plus what a click on it weighs. */
+	const press = (element: Element, label: string): Risk => {
+		const click = clickRisk(element, { ...context, ask: "risky" }, name);
+		if (click.refuse) return click;
+		const reasons = activated(element).matches(BUTTON_OR_LINK)
+			? [`it may send or act: ${label} on a button or link`, ...click.reasons]
+			: click.reasons;
+		return finish(reasons, context);
+	};
 	if (key.key === "Enter") {
 		if (field) {
-			if (searchField(field) && !modified) return finish([], context);
+			if (searchField(field) && !modified) {
+				// A search to another site asks like any submission there (rule 2).
+				const form = (field as HTMLInputElement).form;
+				return finish(
+					form ? submissionReasons(form, undefined, context.href) : [],
+					context,
+				);
+			}
 			if (
 				field.localName === "textarea" ||
 				(field as HTMLElement).isContentEditable
@@ -454,11 +496,8 @@ export function keyRisk(
 					reasons.push(reason);
 			return finish(reasons, context);
 		}
-		if (focused && focused !== focused.ownerDocument.body) {
-			const click = clickRisk(focused, { ...context, ask: "risky" }, name);
-			if (click.refuse) return click;
-			return finish(click.reasons, context);
-		}
+		if (focused && focused !== focused.ownerDocument.body)
+			return press(focused, "Enter");
 		return finish(["it may be a keyboard shortcut"], context);
 	}
 	if (
@@ -466,11 +505,8 @@ export function keyRisk(
 		!field &&
 		focused &&
 		focused !== focused.ownerDocument.body
-	) {
-		const click = clickRisk(focused, { ...context, ask: "risky" }, name);
-		if (click.refuse) return click;
-		return finish(click.reasons, context);
-	}
+	)
+		return press(focused, "Space");
 	if (field && !modified) {
 		if (secret === "code")
 			return finish(["it types into a one-time code field"], context);

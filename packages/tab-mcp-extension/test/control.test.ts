@@ -16,6 +16,7 @@ import {
 	clickRisk,
 	keyRisk,
 	parseKey,
+	scrollRisk,
 	selectRisk,
 	typeRisk,
 } from "../src/control/risk.ts";
@@ -162,29 +163,29 @@ describe("the outline", () => {
 
 	test("roles, names, values and references in Playwright's form; hidden values and hidden text left out", () => {
 		const document = page(CART);
-		const refs = new Refs("k3f9");
+		const refs = new Refs("k3f9x2");
 		const { outline: text } = outline(document.body, refs, { layout: false });
 		expect(text).toBe(
 			[
 				"- banner:",
-				'  - link "Home" [ref=k3f9.e1]',
+				'  - link "Home" [ref=k3f9x2.e1]',
 				"- main:",
 				'  - heading "Your cart" [level=1]',
 				"  - paragraph: Two items, ready.",
 				"  - text: Quantity",
-				'  - spinbutton "Quantity" [ref=k3f9.e2]: "2"',
+				'  - spinbutton "Quantity" [ref=k3f9x2.e2]: "2"',
 				"  - text: Password",
-				'  - textbox "Password" [ref=k3f9.e3]: (hidden)',
-				'  - textbox (label) "Card" [ref=k3f9.e4]: (hidden)',
-				'  - combobox (label) "Delivery" [ref=k3f9.e5]:',
+				'  - textbox "Password" [ref=k3f9x2.e3]: (hidden)',
+				'  - textbox (label) "Card" [ref=k3f9x2.e4]: (hidden)',
+				'  - combobox (label) "Delivery" [ref=k3f9x2.e5]:',
 				'    - option "Standard"',
 				'    - option "Express" [selected]',
-				'  - button "Place order" [ref=k3f9.e6]',
-				'  - button (label) "Close" [ref=k3f9.e7]: x',
+				'  - button "Place order" [ref=k3f9x2.e6]',
+				'  - button (label) "Close" [ref=k3f9x2.e7]: x',
 				"  - text: but this shows",
-				'  - checkbox (label) "Gift" [checked] [ref=k3f9.e8]',
+				'  - checkbox (label) "Gift" [checked] [ref=k3f9x2.e8]',
 				"  - frame of https://js.stripe.com: cannot be read",
-				'  - clickable "Delete this" [ref=k3f9.e9]',
+				'  - clickable "Delete this" [ref=k3f9x2.e9]',
 			].join("\n"),
 		);
 		expect(text).not.toContain("hunter2");
@@ -195,15 +196,15 @@ describe("the outline", () => {
 
 	test("references stay while role and name stay; a changed name gets a new one", () => {
 		const document = page(`<button>Save</button><button id="b">Next</button>`);
-		const refs = new Refs("abcd");
+		const refs = new Refs("abcdef");
 		const first = outline(document.body, refs, { layout: false }).outline;
 		expect(outline(document.body, refs, { layout: false }).outline).toBe(first);
 		$(document, "#b").textContent = "Delete";
 		const second = outline(document.body, refs, { layout: false }).outline;
-		expect(second).toContain('button "Save" [ref=abcd.e1]');
-		expect(second).toContain('button "Delete" [ref=abcd.e3]');
-		expect(refs.resolve("abcd.e2")).toEqual({ problem: "unknown" });
-		expect(refs.resolve("zzzz.e1")).toEqual({ problem: "other-page" });
+		expect(second).toContain('button "Save" [ref=abcdef.e1]');
+		expect(second).toContain('button "Delete" [ref=abcdef.e3]');
+		expect(refs.resolve("abcdef.e2")).toEqual({ problem: "unknown" });
+		expect(refs.resolve("zzzzzz.e1")).toEqual({ problem: "other-page" });
 	});
 
 	test("open shadow roots are walked, closed ones not", () => {
@@ -212,7 +213,7 @@ describe("the outline", () => {
 		open.innerHTML = "<button>Inside open</button>";
 		const closed = $(document, "#closed").attachShadow({ mode: "closed" });
 		closed.innerHTML = "<button>Inside closed</button>";
-		const { outline: text } = outline(document.body, new Refs("abcd"), {
+		const { outline: text } = outline(document.body, new Refs("abcdef"), {
 			layout: false,
 		});
 		expect(text).toContain('button "Inside open"');
@@ -225,7 +226,7 @@ describe("the outline", () => {
 			(_, i) => `<button>Button number ${i}</button>`,
 		).join("");
 		const document = page(items);
-		const result = outline(document.body, new Refs("abcd"), {
+		const result = outline(document.body, new Refs("abcdef"), {
 			layout: false,
 			maxChars: 1_000,
 		});
@@ -290,6 +291,20 @@ describe("the risk check (fixtures with their reasons)", () => {
 		).toEqual([
 			"it submits a form sent with POST, to another site (https://other.example)",
 		]);
+		// A search form to another site is no search exemption (rule 2).
+		expect(
+			reasons(
+				`<form role="search" action="https://other.example/c"><input name="q"><button>Go</button></form>`,
+				"button",
+			),
+		).toEqual(["it submits a form to another site (https://other.example)"]);
+		// A filter field does not make a bigger form a search.
+		expect(
+			reasons(
+				`<form><input type="search" name="f"><input name="title"><button>Save</button></form>`,
+				"button",
+			),
+		).toEqual(["it submits a form"]);
 	});
 
 	test("what a click activates: a label's control, a button around a span", () => {
@@ -308,6 +323,16 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(
 			reasons(`<a href="https://other.example/">Partner</a>`, "a"),
 		).toEqual(["it goes to another site: https://other.example"]);
+		// Whatever its role: a sanitizer keeps role="button".
+		expect(
+			reasons(
+				`<a role="button" href="https://other.example/?q=1">Next</a>`,
+				"a",
+			),
+		).toEqual(["it goes to another site: https://other.example"]);
+		expect(reasons(`<a role="button" href="/setup.exe">Next</a>`, "a")).toEqual(
+			["it downloads a file"],
+		);
 		expect(reasons(`<a href="/x">Delete</a>`, "a")).toEqual([
 			"its words say “delete”",
 		]);
@@ -423,7 +448,10 @@ describe("the risk check (fixtures with their reasons)", () => {
 			<textarea id="comment"></textarea>
 			<form role="search"><input id="q"></form>
 			<input id="pw" type="password">
-			<button id="b">Place order</button>`);
+			<button id="b">Place order</button>
+			<button id="next" type="button">Next</button>
+			<input id="box" type="checkbox">
+			<form role="search" action="https://other.example/c"><input id="away"></form>`);
 		const risk = (text: string, selector?: string) => {
 			const key = parseKey(text);
 			if (!key) throw new Error(`not a key: ${text}`);
@@ -447,7 +475,20 @@ describe("the risk check (fixtures with their reasons)", () => {
 			"The user must type into this field themselves.",
 		);
 		expect(risk("Enter", "#b").reasons).toEqual([
+			"it may send or act: Enter on a button or link",
 			"its words say “place order”",
+		]);
+		// A button or link always asks for Enter and Space (the page's keydown acts first).
+		expect(risk("Enter", "#next").reasons).toEqual([
+			"it may send or act: Enter on a button or link",
+		]);
+		expect(risk("Space", "#next").reasons).toEqual([
+			"it may send or act: Space on a button or link",
+		]);
+		expect(risk("Space", "#box").reasons).toEqual([]);
+		// A search to another site asks like any submission there.
+		expect(risk("Enter", "#away").reasons).toEqual([
+			"it submits a form to another site (https://other.example)",
 		]);
 		expect(parseKey("Control++")).toEqual({
 			key: "+",
@@ -464,6 +505,10 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(
 			clickRisk($(document, "button"), { href: PAGE, ask: "every" }).reasons,
 		).toEqual(["the site is set to ask before every action"]);
+		expect(scrollRisk({ href: PAGE, ask: "every" }).reasons).toEqual([
+			"the site is set to ask before every action",
+		]);
+		expect(scrollRisk({ href: PAGE, ask: "risky" }).reasons).toEqual([]);
 	});
 });
 
@@ -483,7 +528,7 @@ describe("runs of steps", () => {
 	});
 	const refOf = (text: string, name: string) => {
 		const line = text.split("\n").find((l) => l.includes(`"${name}"`));
-		const ref = /\[ref=([a-z0-9]{4}\.e\d+)\]/.exec(line ?? "")?.[1];
+		const ref = /\[ref=([a-z0-9]{6}\.e\d+)\]/.exec(line ?? "")?.[1];
 		if (!ref) throw new Error(`no ref for ${name} in\n${text}`);
 		return ref;
 	};
@@ -594,7 +639,7 @@ describe("runs of steps", () => {
 		expect(
 			(
 				await engine.run(
-					request(engine, [{ op: "click", ref: save }], { key: "zzzz" }),
+					request(engine, [{ op: "click", ref: save }], { key: "zzzzzz" }),
 				)
 			).error?.message,
 		).toBe("The page changed since the snapshot. Call browser_snapshot again.");
@@ -691,5 +736,118 @@ describe("runs of steps", () => {
 			}),
 		);
 		expect(submits).toBe(1);
+	});
+
+	test("the address moves during a run (pushState): the run stops there, before the next step, and reads nothing", async () => {
+		const document = page(
+			`<button id="one">Settings</button><button id="two">Generate</button>`,
+			"https://github.com/foo",
+		);
+		const window = document.defaultView as unknown as Window;
+		$(document, "#one").addEventListener("click", () =>
+			window.history.pushState({}, "", "/settings/tokens"),
+		);
+		let second = 0;
+		$(document, "#two").addEventListener("click", () => second++);
+		const engine = new Engine(document, fast);
+		const text = engine.snapshot().outline;
+		const result = await engine.run({
+			key: engine.key,
+			origin: "https://github.com",
+			href: "https://github.com/foo",
+			ask: "risky",
+			steps: [
+				{ op: "click", ref: refOf(text, "Settings") },
+				{ op: "click", ref: refOf(text, "Generate") },
+			],
+			snapshot: {},
+		});
+		expect(result.steps).toHaveLength(1);
+		expect(result.moved).toBe("https://github.com/settings/tokens");
+		expect(result.snapshot).toBeUndefined();
+		expect(second).toBe(0);
+		// No steps: a read of a page that moved is refused the same way.
+		const read = await engine.run({
+			origin: "https://github.com",
+			href: "https://github.com/foo",
+			ask: "risky",
+			steps: [],
+			snapshot: {},
+		});
+		expect(read.moved).toBe("https://github.com/settings/tokens");
+		expect(read.snapshot).toBeUndefined();
+		// A fragment is no move.
+		window.history.pushState({}, "", "/settings/tokens#top");
+		const same = await engine.run({
+			origin: "https://github.com",
+			href: "https://github.com/settings/tokens",
+			ask: "risky",
+			steps: [],
+			snapshot: {},
+		});
+		expect(same.snapshot).toBeDefined();
+	});
+
+	test("a key without ref: the question names the focused element, and an Allow is for that element only", async () => {
+		const document = page(
+			`<form><textarea id="c" aria-label="Comment"></textarea></form><button id="del">Remove</button>`,
+		);
+		let clicked = 0;
+		$(document, "#del").addEventListener("click", () => clicked++);
+		const engine = new Engine(document, fast);
+		engine.snapshot();
+		($(document, "#c") as HTMLElement).focus();
+		const asked = await engine.run(
+			request(engine, [{ op: "key", key: "Enter" }]),
+		);
+		expect(asked.ask?.target).toBe("textbox “Comment”");
+		// The page moves the focus while the user is asked.
+		($(document, "#del") as HTMLElement).focus();
+		const after = await engine.run(
+			request(engine, [{ op: "key", key: "Enter" }], {
+				allowed: { index: 0, token: asked.ask?.token ?? "" },
+			}),
+		);
+		expect(after.error?.message).toBe(
+			"The page changed while the user was asked; nothing was done.",
+		);
+		expect(clicked).toBe(0);
+	});
+
+	test("clicking a checkbox is a reaction, though no DOM node changes", async () => {
+		const document = page(`<label><input type="checkbox"> Gift</label>`);
+		const engine = new Engine(document, fast);
+		const result = await engine.run(
+			request(engine, [
+				{ op: "click", ref: refOf(engine.snapshot().outline, "Gift") },
+			]),
+		);
+		expect(($(document, "input") as HTMLInputElement).checked).toBe(true);
+		expect(result.steps[0]?.notes).toEqual([]);
+	});
+});
+
+describe("the outline's names", () => {
+	test("a hidden field's value never shows through a name (aria-labelledby with the field)", () => {
+		const document = page(
+			`<span id="l">Card</span><input id="cc" autocomplete="cc-number" value="4111111111111111" aria-labelledby="l cc">
+			<button aria-labelledby="b cc">Pay</button><span id="b">Pay with</span>`,
+		);
+		const { outline: text } = outline(document.body, new Refs("abcdef"), {
+			layout: false,
+		});
+		expect(text).not.toContain("4111");
+		expect(text).toContain('"Card (hidden)"');
+		expect(text).toContain('"Pay with (hidden)"');
+	});
+
+	test("a visible name over 200 characters is cut, not marked as a label", () => {
+		const words = Array.from({ length: 60 }, (_, i) => `word${i}`).join(" ");
+		const document = page(`<a href="/x">${words}</a>`);
+		const { outline: text } = outline(document.body, new Refs("abcdef"), {
+			layout: false,
+		});
+		expect(text).toContain('- link "word0');
+		expect(text).not.toContain("(label)");
 	});
 });

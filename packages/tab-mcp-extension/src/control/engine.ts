@@ -29,10 +29,13 @@ import type {
 import {
 	activated,
 	clickRisk,
+	closestFlat,
+	flatParent,
 	type Key,
 	keyRisk,
 	parseKey,
 	type Risk,
+	scrollRisk,
 	selectRisk,
 	typeRisk,
 } from "./risk.ts";
@@ -68,15 +71,29 @@ function deepElementFromPoint(
 	return element;
 }
 
-/** Whether `inner` is `outer` or inside it, through shadow roots. */
+/** Whether `inner` is `outer` or inside it in the flat tree (shadow roots, slots). */
 function within(inner: Element, outer: Element): boolean {
-	let node: globalThis.Node | null = inner;
-	while (node) {
+	for (let node: globalThis.Node | null = inner; node; node = flatParent(node))
 		if (node === outer) return true;
-		const parent: globalThis.Node | null = node.parentNode;
-		node = parent?.nodeType === 11 ? (parent as ShadowRoot).host : parent;
-	}
 	return false;
+}
+
+/** An address without its fragment: a fragment changes no check. */
+const withoutHash = (href: string) => href.split("#")[0];
+
+/**
+ * What a click can change that no DOM mutation shows: a box's or radio's
+ * checkedness, a field's value, a list's choice, a `details`' state.
+ */
+function quietState(element: Element): string {
+	const target = activated(element) as HTMLInputElement & HTMLSelectElement;
+	return JSON.stringify([
+		target.checked,
+		target.indeterminate,
+		target.value,
+		target.selectedIndex,
+		(closestFlat(element, "details") as HTMLDetailsElement | null)?.open,
+	]);
 }
 
 /** The focused element, through open shadow roots. */
@@ -169,6 +186,9 @@ export class Engine {
 	readonly #options: EngineOptions;
 	/** Questions asked: token → what the page was when asked. */
 	readonly #asked = new Map<string, string>();
+	/** Element numbers for questions' states (`#idOf`). */
+	readonly #ids = new WeakMap<Element, number>();
+	#lastId = 0;
 	#left = false;
 
 	constructor(
@@ -224,8 +244,23 @@ export class Engine {
 						"The page in the tab is now of another site. Call browser_snapshot again.",
 				},
 			};
+		// A download or a cancelled navigation fires `beforeunload` and stays.
+		this.#left = false;
 		const context = { href: location.href, ask: request.ask };
+		/**
+		 * The address moved from the one the worker checked (a script's
+		 * `pushState` on a single-page site): stop, so the worker checks the
+		 * new one (blocked, on, granted) before anything else is read or done.
+		 */
+		const moved = () => {
+			if (withoutHash(location.href) === withoutHash(request.href))
+				return false;
+			result.url = location.href;
+			result.moved = location.href;
+			return true;
+		};
 		for (const [index, step] of request.steps.entries()) {
+			if (moved()) return result;
 			try {
 				const risk = this.#risk(step, request.ask);
 				if (risk.refuse) {
@@ -251,6 +286,9 @@ export class Engine {
 						return result;
 					}
 				}
+				const clicked =
+					step.op === "click" ? this.#resolve(step.ref).element : undefined;
+				const before = clicked ? quietState(clicked) : undefined;
 				const done = await this.#do(step, context.href);
 				result.steps.push(done);
 				if (done.left || this.#left) {
@@ -268,7 +306,9 @@ export class Engine {
 						!settled.changed &&
 						step.op === "click" &&
 						document.location.href === context.href &&
-						done.notes.length === 0
+						done.notes.length === 0 &&
+						clicked !== undefined &&
+						before === quietState(clicked)
 					)
 						done.notes.push(
 							"The page did not react to the click (nothing changed).",
@@ -286,17 +326,21 @@ export class Engine {
 				return result;
 			}
 		}
+		if (moved()) return result;
 		result.url = document.location.href;
 		if (request.snapshot) {
-			if (document.location.href !== request.href && request.steps.length > 0)
-				result.moved = document.location.href;
-			else {
+			try {
 				const {
 					interactive: _,
 					elements: __,
 					...snapshot
 				} = this.snapshot(request.snapshot.ref);
 				result.snapshot = snapshot;
+			} catch (error) {
+				result.error = {
+					index: request.steps.length,
+					message: error instanceof Error ? error.message : String(error),
+				};
 			}
 		}
 		return result;
@@ -365,31 +409,55 @@ export class Engine {
 			}
 			case "scroll":
 				if (step.ref) this.#resolve(step.ref);
-				return { reasons: [] };
+				return scrollRisk(context);
 		}
 	}
 
-	/** What must not change while the user is asked: the address, the step, the form's values. */
-	#state(step: Step): string {
-		const parts: unknown[] = [this.#document.location.href, step];
+	/** The element a step acts on: its ref's, or for a key without one the focused element. */
+	#target(step: Step): Element | undefined {
 		const ref = "ref" in step ? step.ref : undefined;
 		if (ref) {
-			const element = this.refs.resolve(ref);
-			if (!("problem" in element)) {
-				const target = activated(element.element);
-				const form =
-					(target as HTMLButtonElement).form ??
-					(target.closest("form") as HTMLFormElement | null);
-				if (form)
-					parts.push(
-						Array.from(form.elements).map((field) => [
-							field.getAttribute("name"),
-							(field as HTMLInputElement).type,
-							(field as HTMLInputElement).value,
-							(field as HTMLInputElement).checked,
-						]),
-					);
-			}
+			const resolved = this.refs.resolve(ref);
+			return "problem" in resolved ? undefined : resolved.element;
+		}
+		if (step.op !== "key") return undefined;
+		const focused = deepActive(this.#document);
+		return focused && focused !== this.#document.body ? focused : undefined;
+	}
+
+	/** A number per element, so a question's state names the very element. */
+	#idOf(element: Element): number {
+		let id = this.#ids.get(element);
+		if (id === undefined) {
+			id = ++this.#lastId;
+			this.#ids.set(element, id);
+		}
+		return id;
+	}
+
+	/**
+	 * What must not change while the user is asked: the address, the step,
+	 * the element it acts on (for a key without ref, the focused one), its
+	 * form's values.
+	 */
+	#state(step: Step): string {
+		const parts: unknown[] = [this.#document.location.href, step];
+		const element = this.#target(step);
+		parts.push(element ? this.#idOf(element) : null);
+		if (element) {
+			const target = activated(element);
+			const form =
+				(target as HTMLButtonElement).form ??
+				(target.closest("form") as HTMLFormElement | null);
+			if (form)
+				parts.push(
+					Array.from(form.elements).map((field) => [
+						field.getAttribute("name"),
+						(field as HTMLInputElement).type,
+						(field as HTMLInputElement).value,
+						(field as HTMLInputElement).checked,
+					]),
+				);
 		}
 		return JSON.stringify(parts);
 	}
@@ -406,10 +474,10 @@ export class Engine {
 			this.#asked.delete(oldest);
 		}
 		let target = "the page";
-		if ("ref" in step && step.ref) {
-			const resolved = this.refs.resolve(step.ref);
-			if (!("problem" in resolved))
-				target = describe(resolved.role, resolved.name);
+		const element = this.#target(step);
+		if (element) {
+			const { role, name } = this.#describe(element);
+			target = describe(role, name);
 		}
 		const verb =
 			step.op === "click"

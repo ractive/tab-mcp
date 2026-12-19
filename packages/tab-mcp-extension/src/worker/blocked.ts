@@ -107,7 +107,8 @@ export function blockedReason(
 	if (relay && address.origin === relay.origin)
 		return "Browser control never works on the relay's own pages: its pairing page would let an AI app connect another AI app.";
 	for (const appHost of context.appHosts) {
-		const app = appHost.toLowerCase();
+		// A host may carry a port ("chat.example:8443"); the name alone counts.
+		const app = parse(`https://${appHost}`)?.hostname.toLowerCase() ?? "";
 		if (app === "") continue;
 		if (onDomain(host, app) || onDomain(host, registrableDomain(app)))
 			return "Browser control never works on a connected AI app's own site: an AI app driving its own chat could answer its own questions.";

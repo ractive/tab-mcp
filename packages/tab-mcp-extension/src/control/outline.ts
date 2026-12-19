@@ -10,6 +10,7 @@
 
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { secretKind } from "./fields.ts";
+import { REF_PATTERN } from "./protocol.ts";
 import { normalize } from "./words.ts";
 
 /** At most this many characters of outline (A13's cap for a page result). */
@@ -84,10 +85,10 @@ const cut = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max - 1)}…` : text;
 const quote = (text: string) => JSON.stringify(text);
 
-/** A new page key: 4 characters of `a-z0-9`. */
+/** A new page key: 6 characters of `a-z0-9`. */
 export function newPageKey(): string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
-	const bytes = crypto.getRandomValues(new Uint8Array(4));
+	const bytes = crypto.getRandomValues(new Uint8Array(6));
 	return [...bytes].map((b) => alphabet[b % alphabet.length]).join("");
 }
 
@@ -128,7 +129,7 @@ export class Refs {
 
 	/** The element of `ref`, with the role and name it had in the snapshot. */
 	resolve(ref: string): Resolved {
-		const match = /^([a-z0-9]{4})\.e[0-9]{1,6}$/.exec(ref);
+		const match = REF_PATTERN.exec(ref);
 		if (!match) return { problem: "unknown" };
 		if (match[1] !== this.key) return { problem: "other-page" };
 		const entry = this.#byRef.get(ref);
@@ -230,15 +231,53 @@ export function roleOf(element: Element, style?: CSSStyleDeclaration): string {
 }
 
 /**
- * The accessible name as the outline shows it and a reference keeps it:
- * collapsed, cut at 200 characters; a role-less clickable element, which
- * the name algorithm gives no name, by its text.
+ * The values of the hidden fields (password, card, code) a name can take
+ * in: the element itself, what `aria-labelledby` names, its labels, and
+ * the fields inside any of them (the name algorithm reads an embedded
+ * field's value).
  */
-export function nameOf(element: Element, role: string): string {
+function secretValues(element: Element): string[] {
+	const root = element.getRootNode() as Document | ShadowRoot;
+	const sources: Element[] = [element];
+	for (const id of (element.getAttribute("aria-labelledby") ?? "").split(
+		/\s+/,
+	)) {
+		const named = id ? root.getElementById?.(id) : null;
+		if (named) sources.push(named);
+	}
+	const labels = (element as HTMLInputElement).labels;
+	if (labels) sources.push(...labels);
+	const values: string[] = [];
+	for (const source of sources)
+		for (const field of [source, ...source.querySelectorAll("input, textarea")])
+			if (secretKind(field)) {
+				const value = collapse((field as HTMLInputElement).value ?? "");
+				if (value) values.push(value);
+			}
+	return values;
+}
+
+/**
+ * The accessible name, collapsed and not cut, with hidden fields' values
+ * left out; a role-less clickable element, which the name algorithm gives
+ * no name, by its text.
+ */
+function fullName(element: Element, role: string): string {
 	let name = collapse(computeAccessibleName(element));
 	if (name === "" && role === "clickable")
 		name = collapse(element.textContent ?? "");
-	return cut(name, MAX_NAME);
+	if (name !== "")
+		for (const value of secretValues(element))
+			name = name.replaceAll(value, "(hidden)");
+	return name;
+}
+
+/**
+ * The accessible name as the outline shows it and a reference keeps it:
+ * `fullName` cut at 200 characters.
+ */
+export function nameOf(element: Element, role: string): string {
+	return cut(fullName(element, role), MAX_NAME);
 }
 
 /**
@@ -442,10 +481,12 @@ class Walker {
 	}
 
 	node(element: Element, role: string): OutlineNode {
-		const name = nameOf(element, role);
+		const full = fullName(element, role);
+		const name = cut(full, MAX_NAME);
 		let line = role;
 		if (name) {
-			const label = !visibleWords(element).includes(normalize(name));
+			// The whole name: a cut one ends in part of a word.
+			const label = !visibleWords(element).includes(normalize(full));
 			line += `${label ? " (label)" : ""} ${quote(name)}`;
 		}
 		const states = marks(element, role);

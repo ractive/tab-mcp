@@ -9,7 +9,7 @@ import type { AskMode } from "../control/protocol.ts";
 import { getTab, tabInFront } from "../tabs.ts";
 import { BrowserControl, type ControlQuestion } from "./control.ts";
 import type { ControlSites } from "./control-sites.ts";
-import { runInTab, snapshotInTab } from "./control-tab.ts";
+import { runInTab } from "./control-tab.ts";
 
 export function controlForTests() {
 	const sites: ControlSites = {};
@@ -31,7 +31,6 @@ export function controlForTests() {
 			chrome.permissions.contains({ origins: [`${origin}/*`] }),
 		policyOff: () => false,
 		run: runInTab,
-		snapshot: snapshotInTab,
 		ask: async (question) => {
 			questions.push(question);
 			return answers.shift() ?? false;

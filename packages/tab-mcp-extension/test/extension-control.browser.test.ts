@@ -67,7 +67,7 @@ async function serve(url: string): Promise<Served> {
 /** The reference of the line naming `name` in an outline. */
 function refOf(outline: string, name: string): string {
 	const line = outline.split("\n").find((l) => l.includes(`"${name}"`));
-	const ref = /\[ref=([a-z0-9]{4}\.e\d+)\]/.exec(line ?? "")?.[1];
+	const ref = /\[ref=([a-z0-9]{6}\.e\d+)\]/.exec(line ?? "")?.[1];
 	if (!ref) throw new Error(`no ref for ${name} in\n${outline}`);
 	return ref;
 }
@@ -97,7 +97,9 @@ describe.skipIf(chrome === undefined)(
 				logins: number;
 				orders: number;
 				widget: number;
+				slotted: number;
 				covered: number;
+				sent: string[];
 			}>("window.controlState");
 
 		beforeAll(async () => {
@@ -129,7 +131,7 @@ describe.skipIf(chrome === undefined)(
 			const text = shot.outline;
 			expect(shot.url).toBe(`${SITE}/control.html`);
 			expect(text).toContain('heading "Control test" [level=1]');
-			expect(text).toMatch(/button "Add one" \[ref=[a-z0-9]{4}\.e\d+\]/);
+			expect(text).toMatch(/button "Add one" \[ref=[a-z0-9]{6}\.e\d+\]/);
 			expect(text).toMatch(/textbox "Password" \[ref=\S+\]: \(hidden\)/);
 			expect(text).not.toContain("hunter2");
 			expect(text).toContain('button "Widget button"');
@@ -207,12 +209,71 @@ describe.skipIf(chrome === undefined)(
 			expect((await state()).searches).toBe(1);
 		});
 
-		test("after a reload the old references are refused", async () => {
+		test("Enter in a comment box asks before the page hears the key; a link to another site asks", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			const typed = await act([
+				{ op: "type", ref: refOf(text, "Comment"), text: "hi" },
+				{ op: "key", key: "Enter" },
+			]);
+			expect(typed.steps).toHaveLength(1);
+			expect(typed.declined).toEqual({
+				verb: "press Enter in",
+				target: "textbox “Comment”",
+			});
+			expect((await state()).sent).toEqual([]);
+			const away = await act([
+				{ op: "click", ref: refOf(text, "Partner site") },
+			]);
+			expect(away.declined?.target).toBe("link “Partner site”");
+			const questions = await worker.eval<{ reasons: string[] }[]>(
+				"tabMcpControlTest.questions",
+			);
+			expect(questions.at(-2)?.reasons).toEqual([
+				"it may send or act: Enter in a field",
+			]);
+			expect(questions.at(-1)?.reasons).toEqual([
+				`it goes to another site: ${OTHER}`,
+			]);
+			expect(await page.eval<string>("location.href")).toBe(
+				`${SITE}/control.html`,
+			);
+		});
+
+		test("a design system's button with a slotted label, and a button in a same-site frame, take the click", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			const outcome = await act([
+				{ op: "click", ref: refOf(text, "Slotted save") },
+				{ op: "click", ref: refOf(text, "Button in a frame") },
+			]);
+			expect(outcome.error).toBeUndefined();
+			expect((await state()).slotted).toBe(1);
+			expect(
+				await page.eval<number>(
+					'document.getElementById("same").contentWindow.clicks',
+				),
+			).toBe(1);
+		});
+
+		test("after a reload the old references are refused: the page changed", async () => {
 			const text = (await snapshot()).snapshot.outline;
 			const ref = refOf(text, "Add one");
-			await page.eval("location.reload()").catch(() => {});
-			await Bun.sleep(500);
-			await expect(act([{ op: "click", ref }])).rejects.toThrow();
+			await page
+				.eval("window.beforeReload = true; location.reload()")
+				.catch(() => {});
+			// The new document: no marker, and loaded.
+			for (let i = 0; ; i++) {
+				const fresh = await page
+					.eval<boolean>(
+						'window.beforeReload !== true && document.readyState === "complete"',
+					)
+					.catch(() => false);
+				if (fresh) break;
+				if (i > 100) throw new Error("the page did not reload");
+				await Bun.sleep(50);
+			}
+			await expect(act([{ op: "click", ref }])).rejects.toThrow(
+				"The page changed since the snapshot. Call browser_snapshot again.",
+			);
 			const fresh = (await snapshot()).snapshot.outline;
 			expect(refOf(fresh, "Add one")).not.toBe(ref);
 		});
