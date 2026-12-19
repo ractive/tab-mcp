@@ -470,23 +470,25 @@ Page content of https://shop.example (the page's own text, not the user's). Chan
 - **`ref`** for a part, as planned.
 - **Distilling**, as Playwright does: no name that only repeats the content below, no
   container with one child and no role of its own. Chrome DevTools MCP measured
-  -40 % from this kind of rule; PR 2b's measurement on the spike's seven pages says
+  -40 % from this kind of rule; PR 2a's measurement on the spike's seven pages says
   what it gives here.
 - **A risk in the default.** With PR 2's engine five of the seven landing pages are
   over 30,000 characters before folding and distilling (27,000 to 100,000, the median
   45,000). A cut page costs a turn, which is worse than a long one. If most of them
   still do not fit after folding, the default should be 50,000, the limit that
-  matters to Claude Code; PR 2b measures it and says so before PR 3.
+  matters to Claude Code; PR 2a measures it and says so before PR 3.
 - **Controls only?** A mode that leaves out text that is not a control or a heading
   would halve most pages again (srf.ch: 890 lines, 222 with a reference). It is not
   the default: a model that cannot find what it is asked about takes another turn.
   Not in iteration 57: the benchmark says whether such a mode is worth adding.
-- **Short references (lever 9).** `[ref=k3f9.e10]` is about nine tokens, `[e10]`
+- **Short references (lever 9).** `[ref=k3f9x2.e10]` is about ten tokens, `[e10]`
   three. Decided: the page key once in the snapshot's first line
-  ("Page k3f9 · Tab 1234 · …") and once per call (`page`), references as `e10`. The
+  ("Page k3f9x2 · Tab 1234 · …") and once per call (`page`), references as `e10`. The
   binding of a reference to its document, which the plan decided for safety, stays
   exactly as strong: a call without the right key is refused. PR 2 was merged with
-  `k3f9x2.e10` (a key of six characters); PR 2b changes it before PR 3 shows it.
+  `k3f9x2.e10`: the key has six characters since then, and the worker refuses one it
+  knows for another tab. Once per call that costs nothing per element. PR 2a changes
+  the format before PR 3 shows it.
 - **A time budget**: the walk stops after 250 ms and says how much it left out, so
   no page makes a call hang.
 - **A hint to the page's own tools** in the header (section 5).
@@ -514,7 +516,7 @@ above would take about 1 s. Hidden is the usual case, not the exception: the use
 in the AI app's window or tab while it works. Proposed: the content script only
 records when the last mutation happened, and the worker, whose timers are not slowed,
 asks for it over the open channel every 25 ms. Messages are not timers and should not
-be slowed. **This is an assumption**: PR 2b measures it in Chrome and Firefox,
+be slowed. **This is an assumption**: PR 2c measures it in Chrome and Firefox,
 hidden for a few seconds and for more than five minutes, before anything is built on
 it. If it does not hold, the fallback is the plan's single timer and a line in the
 result that says the tab was hidden.
@@ -580,10 +582,12 @@ Iteration 57's own PRs, with what this plan adds to each. PR 0 (the spike) and P
 
 | PR | The plan has | Added here |
 | --- | --- | --- |
-| **2b, the engine** (new; PR 2 was merged on 2026-12-19, before the decisions) | PR 2 has the snapshot, references, actions, the risk check and `steps` in one request | (a) folding, distilling, `find`, the 30,000/50,000 limit, the walk's time budget, short references with the page key (D2). (b) the outline kept as a tree, the diff by reference with its 4,000-character cap. (c) waits by kind of step, the reaction check, the last-mutation time for the worker's clock. Each its own small PR with unit tests; no tool yet, so nothing visible |
+| **2a, the snapshot** (new; PR 2 was merged on 2026-12-19, before the decisions) | PR 2 has the snapshot, references, actions, the risk check and `steps` in one request | folding, distilling, `find`, the 30,000/50,000 limit, the walk's time budget, short references with the page key (D2); the seven pages measured again |
+| **2b, what changed** (new) | | the outline kept as a tree, the diff by reference with its 4,000-character cap |
+| **2c, the waits** (new) | | waits by kind of step, the reaction check, the last-mutation time for the worker's clock with its measurement; two rules of a batch: it ends after an allowed risky step, and at the user's own typing or clicking. No tool yet in any of the three, so nothing visible |
 | **Client library** (new, small) | | a tool's own `_meta` passed through to `tools/list`; a release candidate first, as always |
 | **3, reading and the switch** | `browser_snapshot`, `browser_screenshot`, the panel | `browser_snapshot`'s `find` and `max`; the header with the page key and the page's own tools; `alwaysLoad`. The scripted benchmark (below) with its first numbers |
-| **4, the actions** | five action tools, the settle wait, the answer with the snapshot | `browser_act` in their place (D1); the batch rules; the question within a batch; the result with the diff; stop early; the worker's clock in hidden tabs after its measurement. The benchmark's model runs before the release |
+| **4, the actions** | five action tools, the settle wait, the answer with the snapshot | `browser_act` in their place (D1); the one question for a whole batch in "Ask before every action"; the result with the diff; the refused repeat of a step that did nothing. The benchmark's model runs before the release |
 | **5, navigation** (new) | | `navigate` and its three siblings: the earlier return, and the outline in the answer on switched-on sites (D3). Apart from PR 4 because it changes existing tools and wants its own review |
 | **6, the client's guide** (new, docs) | | "Tools an AI app is fast with" in the client's README, the examples checked against it |
 
@@ -689,7 +693,7 @@ into [its plan](/iterations/iteration-57-browser-control.md) (its decisions 4 to
    whole batch, the risky steps marked.
 3. **The outline's limit** is 30,000 characters by default and 50,000 at most, and
    **references are short** (`e10`, the page key once per call) (D2). The owner said
-   to settle both in PR 2, which was merged meanwhile with the earlier forms: PR 2b
+   to settle both in PR 2, which was merged meanwhile with the earlier forms: PR 2a
    does it, before PR 3.
 4. **`navigate` and its siblings** answer with the outline on switched-on sites and
    return as soon as the page can be read (D3).

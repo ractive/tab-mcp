@@ -97,7 +97,7 @@ say the same:
    question that lists the batch, its risky steps marked.
 6. **The outline** is at most 30,000 characters by default and 50,000 on request (not
    100,000), and references are short (`e10`), with the page key once per call. PR 2
-   was merged with the earlier forms; PR 2b changes both before PR 3 shows them.
+   was merged with the earlier forms; PR 2a changes both before PR 3 shows them.
 7. **`navigate`, `go_back`, `go_forward` and `reload`** answer with the outline too
    when the page they land on is on a switched-on site, and return as soon as the page
    can be read.
@@ -501,7 +501,7 @@ Page content of https://shop.example (the page's own text, not the user's). Chan
 A hidden tab's timers run once a second (PR 0), and a tab is usually hidden while its
 AI app works. `control.js` therefore only records when the last DOM change was, and
 the worker, whose timers are not slowed, asks for it. Whether messages to a hidden tab
-are really not slowed is measured in PR 2b in both browsers, also after 5 minutes
+are really not slowed is measured in PR 2c in both browsers, also after 5 minutes
 hidden; if they are, the fallback is one timer re-armed by a `MutationObserver` (never
 chained timeouts: in a tab hidden for over 5 minutes they run once a minute), and the
 result says that the tab was hidden.
@@ -1169,25 +1169,35 @@ Nothing visible; releasable as is.
       (Enter in a comment box asks before the page hears it, the other site's link,
       a slotted label's button, a button in a same-site frame, the reload).
 
-### PR 2b: the engine, the performance plan's decisions
+### PR 2a, 2b, 2c: the engine, the performance plan's decisions
 
-PR 2 was merged before these decisions; this follows it, before PR 3 shows any of it
-to an AI app. Nothing visible.
+PR 2 was merged before these decisions; three small PRs follow it, before PR 3 shows
+any of it to an AI app. Nothing visible in any of them.
+
+**PR 2a: the snapshot**
 
 - [ ] The outline (decision 6): 30,000 characters by default and 50,000 at most,
       long lists folded, repeated names and single-child containers left out, `find`,
-      the walk's time limit; references as `e10` with the page key in the first line
-      and once per request (today `k3f9x2.e10` in every reference). Measured again on
-      PR 0's seven pages: characters before and after. Five of the seven are over
-      30,000 with PR 2's engine; if most still are after folding, the default goes to
-      50,000 (a cut page costs the AI app a turn), said before PR 3.
+      the walk's time limit.
+- [ ] Short references: `e10`, with the page key (six characters since PR 2) in the
+      first line and once per request, in place of `k3f9x2.e10` in every reference.
+- [ ] Measured again on PR 0's seven pages: characters before and after. Five of the
+      seven are over 30,000 with PR 2's engine; if most still are after folding, the
+      default goes to 50,000 (a cut page costs the AI app a turn), said before PR 3.
+
+**PR 2b: what changed**
+
 - [ ] The outline kept as a tree, and the changes between two of them (added,
-      removed, changed, at most 4,000 characters).
-- [ ] The batch's ends (decisions 5 and 10): after an Allow the run ends with that
-      step (today the rest runs in the same document); the question for a whole batch
-      in "Ask before every action"; a step without a reaction; the user's own typing
-      or clicking.
-- [ ] The waits by kind of step, in place of one wait after every step.
+      removed, changed, under their parents, at most 4,000 characters).
+
+**PR 2c: the waits and two rules of a batch**
+
+- [ ] The waits by kind of step, in place of one wait after every step; a step
+      without a reaction ends the run.
+- [ ] The two rules (decisions 5 and 10): after an Allow the run ends with that step
+      (today the rest runs in the same document); the user's own typing or clicking
+      ends it. The one question for a whole batch in "Ask before every action" comes
+      with `browser_act` in PR 4.
 - [ ] Measured in both browsers: whether the worker can time the wait in a hidden tab
       through messages (hidden for seconds and for more than 5 minutes).
 
