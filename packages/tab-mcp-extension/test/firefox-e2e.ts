@@ -244,12 +244,16 @@ export async function start(
 	let firefox: Firefox | undefined;
 	let before: Set<string> | undefined;
 	const stop = async () => {
-		if (shared === undefined) await firefox?.close();
-		else if (firefox !== undefined && before !== undefined)
-			await leave(firefox, before);
-		await relay.stop();
-		server.stop(true);
-		rmSync(dir, { recursive: true, force: true });
+		try {
+			if (shared === undefined) await firefox?.close();
+			else if (firefox !== undefined && before !== undefined)
+				await leave(firefox, before);
+		} finally {
+			// Also when tabs stayed open in a shared Firefox (`leave` throws).
+			await relay.stop();
+			server.stop(true);
+			rmSync(dir, { recursive: true, force: true });
+		}
 	};
 	try {
 		const outdir = join(dir, "dist");

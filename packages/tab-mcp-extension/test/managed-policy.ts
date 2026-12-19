@@ -92,8 +92,15 @@ export const STORED = (key: string) => `new Promise((resolve, reject) => {
  * the answer to a "calls" sent after it comes only then (iteration 56: no
  * fixed wait for a refusal).
  */
-export const SEND = (command: PanelCommand) => `new Promise((resolve) => {
+export const SEND = (
+	command: PanelCommand,
+) => `new Promise((resolve, reject) => {
 	const port = chrome.runtime.connect({ name: ${JSON.stringify(PANEL_PORT)} });
+	// The worker went (a restart) before it answered: fail here, not at the
+	// test's timeout.
+	port.onDisconnect.addListener(() =>
+		reject(new Error("the worker's port closed before it ran the command")),
+	);
 	port.onMessage.addListener((message) => {
 		if (message?.type !== "calls") return;
 		port.disconnect();

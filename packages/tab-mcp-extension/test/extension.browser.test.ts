@@ -1964,21 +1964,32 @@ describe.skipIf(chrome === undefined)(
 					10_000,
 					stack.worker,
 				);
+				// The worker's start has run to its end: AI access is still on,
+				// so it set its periodic alarm again (a reload clears alarms).
+				// Before that, the start could replace the test's alarm below.
+				const alarm = (until: string, what: string) =>
+					(async () => {
+						for (const end = Date.now() + 10_000; ; await Bun.sleep(50)) {
+							if (
+								await stack.worker.eval<boolean>(
+									`chrome.alarms.get("tab-mcp-keepup").then((a) => ${until})`,
+								)
+							)
+								return;
+							if (Date.now() > end) throw new Error(what);
+						}
+					})();
+				await alarm(
+					"a?.periodInMinutes === 1",
+					"the start set no periodic alarm",
+				);
 				// The alarm comes: still nothing taken back. Once it fired (a
 				// one-time alarm is gone then), the worker had the time a
 				// connection takes to start.
 				await stack.worker.eval(
 					`chrome.alarms.create("tab-mcp-keepup", { when: Date.now() + 50 })`,
 				);
-				for (const end = Date.now() + 10_000; ; await Bun.sleep(50)) {
-					if (
-						await stack.worker.eval<boolean>(
-							`chrome.alarms.get("tab-mcp-keepup").then((a) => a === undefined)`,
-						)
-					)
-						break;
-					if (Date.now() > end) throw new Error("the alarm never came");
-				}
+				await alarm("a === undefined", "the alarm never came");
 				await Bun.sleep(500);
 				expect(impostor.state).toBe("connected");
 				expect(await notifications(stack)).toEqual([]);
