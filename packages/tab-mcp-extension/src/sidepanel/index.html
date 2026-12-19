@@ -193,9 +193,11 @@
 			<label for="relay">Server (relay)</label>
 			<div class="field">
 				<input id="relay" name="relay" type="url" spellcheck="false" autocomplete="off">
-				<button type="submit" class="strong">Save</button>
+				<button id="relay-save" type="submit" class="strong">Save</button>
 			</div>
 		</form>
+		<!-- Set by the organization's policy (DEC-238): the address is fixed. -->
+		<p id="relay-managed" class="muted small" hidden>Set by your organization.</p>
 		<p id="relay-problem" class="problem" hidden></p>
 	</details>
 </main>

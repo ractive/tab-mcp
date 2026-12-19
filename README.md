@@ -108,6 +108,9 @@ it sets `webmcp: false` (with older versions of the library, only with `webmcp: 
   [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tab-mcp-browser-extension/)
   (Firefox 140 or later; [In Firefox](packages/tab-mcp-extension/README.md#in-firefox)).
   There is none for Safari; pages reach Safari users with the client library.
+- **In an organization with its own relay:** the extension's relay address can be set by
+  policy, for example through Microsoft Intune
+  ([For administrators](packages/tab-mcp-extension/README.md#for-administrators-the-relay-address-by-policy)).
 
 ## Live examples
 

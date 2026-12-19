@@ -6831,3 +6831,51 @@ tools on allbirds.ch" and "Always allow the tools listed below".
   - Texts: `PRIVACY.md` says "Disconnect all AI apps"; the fill-in problem names
     "Server (relay)" in Settings; the README says the site's switch shows with
     read-only tools too.
+
+## DEC-238: the relay address by policy (owner)
+
+2026-12-16. The owner: a company's IT department runs its own relay and wants to set
+the browser extension's relay address by policy when it allows the extension through
+Intune (Edge, Chrome, Firefox; Windows and macOS). One setting for now, `relay`, the
+relay's https address; nothing else. Iteration 54.
+
+- The extension's managed storage (`storage.managed`), described by
+  `managed-schema.json` (`storage.managed_schema` in the Chrome/Edge manifest; Firefox
+  needs no schema and warns about the key, so its manifest has none). Chrome and Edge read it from their `3rdparty` extension policy, Firefox from
+  `3rdparty` → `Extensions` → `tab-mcp@ractive.ch`. The extension reads it, writes
+  nothing there.
+- Set and valid (`relayProblem` finds nothing): the relay, whatever the user chose. The
+  panel shows it fixed with "Set by your organization."; the worker refuses `set-relay`
+  while any address is set by policy, not only the panel. The user's own address stays
+  stored and applies again once the policy is taken away.
+- Set and not valid (not an address, `http:` for a host other than the loopback, empty,
+  not a string): the extension does not connect, to that relay or any other, and the
+  panel says why with the address as set ("The server address set by your organization
+  does not work: “…”. <why> AI access stays off until your organization corrects it.");
+  the AI access switch is disabled and the worker refuses `connect`, the keep-up alarm's
+  connect and "Disconnect all AI apps" (it connects). No silent fallback to the user's
+  address: the organization asked for its relay, and the user's would send the user's
+  pages through a relay the organization did not choose. As the brief of 2026-12-16
+  preferred.
+- Not set, or managed storage that cannot be read (no policy: Firefox rejects then;
+  managed storage missing): as without policy.
+- A change (`storage.onChanged` with area `managed`; at a start, the address the worker
+  saw last, kept as `managedRelay`, against the one now) changes the relay the way the
+  user's change in Settings does: AI access goes off for the relay before, its grants
+  and sign-in go, and the user turns AI access on (pairing is per relay anyway). Not an
+  automatic reconnect: the user's change does not reconnect either, and the AI apps
+  must pair with the new relay in any case.
+- No browser test: setting a policy in the pinned test browsers would change their
+  installations (Chrome reads platform policy locations, Firefox a `distribution`
+  folder next to its binary). Unit tests cover the worker and the panel.
+- Review of PR 276: managed storage that fails to read for another reason than
+  Firefox's "Managed storage manifest not found" is unknown, not none: the address seen
+  last holds (a passing error must not switch to the user's relay and drop the
+  organization's relay's pairings). The relay the stored per-relay settings belong to
+  is kept (`relayInUse`) and taken up at a start; the policy counts as applied only
+  once the switch is done; the address seen last is kept whole, its validity with it.
+- Second review of PR 276: a switch ends the connection to the relay before first,
+  before any write; until a policy is applied or a switch is done, nothing connects,
+  and the alarm or the user's "connect" does it again; `relayInUse` is the switch's
+  last write; a policy that cannot be read is read again by the alarm (rather than
+  holding the user's relay off until a read succeeds).

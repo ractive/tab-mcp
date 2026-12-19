@@ -4,8 +4,10 @@
  * page's origin and cannot reach it, whatever Chrome's version and from the
  * first moment of a browser start. The extension writes nothing into
  * `chrome.storage.local` or `sync`, which content scripts could read; its
- * `storage` permission is for `storage.session` alone, the pinned tab of
- * one browser session (DEC-230), which content scripts cannot reach.
+ * `storage` permission is for `storage.session`, the pinned tab of one
+ * browser session (DEC-230), which content scripts cannot reach, and for
+ * reading `storage.managed`, the relay address an organization set by
+ * policy (DEC-238).
  */
 
 /** What the worker keeps: a key, a value that IndexedDB can clone. */

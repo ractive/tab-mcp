@@ -445,7 +445,9 @@ describe("the style sheet's rules", () => {
 			)
 			.flatMap((r) => selectors(r.selector))
 			.filter((s) => s.includes("input"));
-		expect(coloured.length).toBe(5);
+		// Five, and the AI access switch while the organization's relay
+		// address is not valid (DEC-238): its track and its knob.
+		expect(coloured.length).toBe(7);
 		const named = forced.flatMap((r) => selectors(r.selector));
 		for (const s of coloured) expect(named).toContain(s);
 		// The glow (DEC-225): the switch is on, its track Highlight, so the

@@ -16,6 +16,16 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Added
 
+- **The relay address by policy** (DEC-238). An organization that runs its own relay can
+  set the extension's relay address with the browser's extension policy (`relay`, in the
+  managed storage the new `managed-schema.json` describes; Chrome and Edge from
+  `3rdparty` in the registry or a configuration profile, Firefox from its `3rdparty`
+  policy). It replaces the user's address, and Settings shows it fixed with "Set by your
+  organization."; the worker refuses a change. An address that is not valid keeps AI
+  access off, to any relay, and the panel says why, with the address as set. A changed or
+  removed policy changes the relay as the user's change does (AI access off, pair again).
+  The README's "For administrators" section has the extension ids and where each browser
+  reads the policy.
 - **Pin a tab** (DEC-230). With nothing pinned, calls go to the tab in front, as before;
   with a tab pinned, they go there wherever you are, and switching tabs moves nothing
   (and does not read the pinned tab's tools again). A pinned tab that was closed makes
