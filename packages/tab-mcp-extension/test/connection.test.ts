@@ -30,6 +30,7 @@ import {
 	SignIn,
 } from "../src/worker/signin.ts";
 import { PINNED_ELSEWHERE } from "../src/worker/targets.ts";
+import { INSTRUCTIONS } from "../src/worker/tools.ts";
 
 const ID = "abcdefghijklmnopabcdefghijklmnop";
 const SITE = "https://shop.example";
@@ -2914,5 +2915,30 @@ describe("the relay address the organization sets (DEC-238)", () => {
 		} finally {
 			warn.mockRestore();
 		}
+	});
+});
+
+// Browser control (iteration 57) adds nothing an AI app sees while every
+// site is off: the tools and the server's instructions are those of the
+// tag extension-v0.5.1 (test/fixtures/tools-0.5.1.json, taken from that
+// tag, not from main), and no setting is written.
+describe("with browser control off everywhere, the AI app sees 0.5.1 (iteration 57)", () => {
+	test("tools/list and instructions equal extension-v0.5.1's; nothing of browser control is stored", async () => {
+		const fixture = (await Bun.file(
+			new URL("./fixtures/tools-0.5.1.json", import.meta.url),
+		).json()) as { instructions: string; tools: unknown[] };
+		const before = registered.mock.calls.length;
+		const { kv } = await connection({ aiOn: true });
+		await until(
+			() => registered.mock.calls.length - before >= fixture.tools.length,
+			"the extension's own tools",
+		);
+		const tools = registered.mock.calls.slice(before).map(([tool]) => {
+			const { execute: _, ...definition } = tool as ModelContextTool;
+			return JSON.parse(JSON.stringify(definition)) as unknown;
+		});
+		expect(tools).toEqual(fixture.tools);
+		expect(INSTRUCTIONS).toBe(fixture.instructions);
+		expect(kv.data.has("browserControlSites")).toBe(false);
 	});
 });

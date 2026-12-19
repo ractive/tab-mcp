@@ -1,7 +1,7 @@
 ---
 type: iteration
 title: "Iteration 57: browser control"
-status: planned
+status: in-progress
 description: >-
   A second, clearly marked mode of the tab-mcp browser extension beside the WebMCP
   bridge: on sites the user switches it on for, a connected AI app reads the page as a
@@ -434,8 +434,10 @@ targets that host, sets the selection in it and waits for the next `selectioncha
 (at most 100 ms) before inserting, as Lexical reads the selection only then (the spike
 waited a fixed 50 ms; PR 4's tests check the event wait). Where it inserts nothing, the
 native `value` setter and `input` and `change` events. `submit: true` then submits the field's
-form (`requestSubmit()`), with the risk check of a form submission. Refused for the
-fields the snapshot hides (above): "The user must type into this field themselves."
+form (`requestSubmit()`), with the risk check of a form submission. Refused for
+password and payment card fields (with PIN and IBAN): "The user must type into this
+field themselves." A one-time code field, whose value the snapshot hides too, asks
+instead (rule 6).
 
 ### `browser_select`
 
@@ -587,11 +589,11 @@ An action asks when any of these holds:
    after a click is not caught here; the page it leads to has browser control off
    unless switched on.
 3. **Its words say so.** The accessible name, value and `title` of what the action
-   activates, the chosen options' labels, and for a link its address are matched
-   against a list per kind (whole words and phrases, case and accents ignored), in
-   English, German, French and Italian, the languages of the owner's users. One
-   exception: the name of a **link that navigates** counts only when it has at most
-   three words (below). The lists:
+   activates, the chosen options' labels, and for a link its address (below) are
+   matched against a list per kind (whole words and phrases, case and accents
+   ignored), in English, German, French and Italian, the languages of the owner's
+   users. One exception: the name of a **link that navigates** counts only when it has
+   at most three words (below). The lists:
    - pay, buy, order now, place order, purchase, checkout, subscribe, donate, book now,
      transfer, send money; kaufen, bestellen, bezahlen, zahlen, buchen, überweisen,
      abonnieren; acheter, commander, payer, réserver, virement, s'abonner; acquistare,
@@ -616,7 +618,10 @@ An action asks when any of these holds:
    that is not the same document with another fragment, and with no role but `link`.
    Its name counts only when it has at most three words ("Delete", "Unsubscribe",
    "Jetzt kaufen": such links act through GET on many sites); a longer name is a
-   title, an article's or a product's. Its address always counts. Every other element
+   title, an article's or a product's. Its address counts by its acting words only:
+   a whole path segment or query key or value that is one of the delete or consent
+   words, or confirm, authorize, allow (`/unsubscribe`, `/account/delete`,
+   `?action=remove`), not a word inside a slug. Every other element
    is matched whatever its name: buttons and other controls, anchors without an
    address or with `href="#"` or `javascript:`, a link with `role=button`, and a `div`
    or `span` with a click handler and no role.
@@ -624,15 +629,17 @@ An action asks when any of these holds:
    Why (PR 0): on seven logged-out landing pages every match on a link's name was a
    link to another page, most of them headlines ("Wir kaufen einen Bauernhof"). Short
    names matched too ("Amazon Pay", "Verträge kündigen", "submit"); they keep asking,
-   as a short name can be an action. The three-word cut-off is a guess; PR 2 measures
-   it, how often addresses match, and buttons on pages where actions happen. Buttons
-   matched once on those landing pages (a cookie banner's "Alle Anbieter
-   akzeptieren"), which says nothing about their false positives, so the list stays
-   as it is until then.
+   as a short name can be an action. PR 2 measured the engine on the same pages and
+   on three where actions happen (a cart, an issue, a discussion): the three-word
+   cut-off holds (every long name was a title; at most three short ones ask a page),
+   whole addresses brought the headlines back through their slugs ("…-military-
+   commander", `post-Roman`), hence the acting words only; the buttons that asked were
+   cookie banners and submit buttons. The list stays as it is
+   (`kb/research/browser-control-spike-2026-12.md`, "PR 2").
 4. **The page is a checkout or an account's settings**: the address's path has `cart`,
    `checkout`, `payment`, `pay`, `billing`, `order`, `kasse`, `warenkorb`, `panier`,
    `carrello`, `account/delete`, `settings/security`; then every click on a button (not
-   on a plain link to the same origin) asks.
+   on a plain link to the same origin or within the page, `#main`) asks.
 5. **It downloads**: a link with `download`, or to an address ending in a file type
    that browsers download (`.exe`, `.dmg`, `.pkg`, `.msi`, `.zip`, `.apk`, …).
 6. **It types into a one-time code field** (`autocomplete=one-time-code`, or a label
@@ -970,16 +977,30 @@ throwaway build:
 
 Nothing visible; releasable as is.
 
-- [ ] `control.ts` (content script `control.js`, built by `scripts/build.ts`): snapshot,
-      references, actions, the risk check, the hidden fields.
-- [ ] `worker/blocked.ts`, `worker/control-sites.ts` (the setting), the gate.
-- [ ] `dom-accessibility-api` pinned, licence in `LICENCES` and the notice file.
-- [ ] Unit tests above; the copy of `extension-v0.5.1`'s `tools/list`.
-- [ ] The snapshot with `dom-accessibility-api` on PR 0's seven pages, against 300 ms
-      and 100,000 characters (the research note's table).
-- [ ] The word check on those pages and on pages where actions happen (a shop's cart,
-      GitHub issue and settings pages): the three-word cut-off for links, how often
-      addresses match, buttons' false positives; trim the list from that.
+- [x] `control.ts` (content script `control.js`, built by `scripts/build.ts`) and
+      `control/` (`outline.ts`, `risk.ts`, `fields.ts`, `words.ts`, `engine.ts`,
+      `protocol.ts`): snapshot, references, actions, the risk check, the hidden fields.
+      One run takes any number of steps and may end with a snapshot (`RunRequest`), so
+      a batch tool needs no other engine; a step that asks stops the run there, and
+      after an Allow the rest runs in the same document (the question's token, the
+      page's state kept in the page).
+- [x] `worker/blocked.ts`, `worker/control-sites.ts` (the setting), the gate
+      (`worker/control.ts`, steps 1-7 with its dependencies passed in) and the call into
+      the page (`worker/control-tab.ts`: one `executeScript` of a function that calls
+      the engine, `control.js` put in first if missing).
+- [x] `dom-accessibility-api` 0.7.1 pinned, licence in `LICENCES` and the extension's
+      `THIRD-PARTY-NOTICES.txt` (browser tests may not read Markdown files).
+- [x] Unit tests above (`control.test.ts`, `control-worker.test.ts`); the copy of
+      `extension-v0.5.1`'s `tools/list` (`test/fixtures/tools-0.5.1.json`,
+      `connection.test.ts`).
+- [x] The snapshot with `dom-accessibility-api` on PR 0's seven pages: 23-91 ms,
+      Wikipedia's article cut at 100,000 characters (the research note's "PR 2").
+- [x] The word check on those pages and on pages where actions happen (a cart, a
+      GitHub issue, a discussion): the cut-off holds; addresses by their acting words
+      only; the list stays. (GitHub's settings: a blocked site.)
+- [x] Browser tests ahead of the tools, through the test build's `tabMcpControlTest`
+      (the gate with the real browser): `extension-control.browser.test.ts` (Chrome)
+      and `firefox-control-smoke.browser.test.ts`, on `test/pages/control.html`.
 
 ### PR 3: extension, reading (snapshot and picture) and the switch
 

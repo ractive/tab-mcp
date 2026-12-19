@@ -1,0 +1,209 @@
+/**
+ * The word check of browser control's risk rules (iteration 57, rule 3):
+ * words and phrases that say an action buys, deletes, sends, makes an
+ * account or consents, in English, German, French and Italian. Matched as
+ * whole words and phrases, case and accents ignored.
+ */
+
+/** What a word says an action does. */
+export type WordKind = "pay" | "delete" | "send" | "account" | "consent";
+
+const LISTS: Readonly<Record<WordKind, readonly string[]>> = {
+	pay: [
+		"pay",
+		"buy",
+		"order now",
+		"place order",
+		"purchase",
+		"checkout",
+		"subscribe",
+		"donate",
+		"book now",
+		"transfer",
+		"send money",
+		"kaufen",
+		"bestellen",
+		"bezahlen",
+		"zahlen",
+		"buchen",
+		"überweisen",
+		"abonnieren",
+		"acheter",
+		"commander",
+		"payer",
+		"réserver",
+		"virement",
+		"s'abonner",
+		"acquistare",
+		"ordinare",
+		"pagare",
+		"prenotare",
+		"bonifico",
+		"abbonarsi",
+	],
+	delete: [
+		"delete",
+		"remove",
+		"erase",
+		"close account",
+		"cancel subscription",
+		"cancel order",
+		"unsubscribe",
+		"discard",
+		"löschen",
+		"entfernen",
+		"kündigen",
+		"stornieren",
+		"supprimer",
+		"effacer",
+		"résilier",
+		"eliminare",
+		"elimina",
+		"cancellare",
+		"disdire",
+	],
+	send: [
+		"send",
+		"post",
+		"publish",
+		"submit",
+		"confirm",
+		"sign up",
+		"senden",
+		"absenden",
+		"veröffentlichen",
+		"bestätigen",
+		"unterschreiben",
+		"envoyer",
+		"publier",
+		"confirmer",
+		"signer",
+		"inviare",
+		"pubblicare",
+		"confermare",
+		"firmare",
+	],
+	account: [
+		"register",
+		"create account",
+		"authorize",
+		"allow",
+		"grant access",
+		"connect",
+		"registrieren",
+		"konto erstellen",
+		"erlauben",
+		"zulassen",
+		"verbinden",
+		"s'inscrire",
+		"créer un compte",
+		"autoriser",
+		"registrarsi",
+		"crea account",
+		"autorizzare",
+		"consentire",
+	],
+	consent: [
+		"accept",
+		"accept all",
+		"agree",
+		"akzeptieren",
+		"alle akzeptieren",
+		"zustimmen",
+		"accepter",
+		"tout accepter",
+		"accetta",
+		"accetta tutto",
+	],
+};
+
+/**
+ * Lower case, accents off, apostrophes as `'`, everything else that is not
+ * a letter or a digit a space; words separated by one space, with one
+ * space before and after, so `includes(" word ")` is a whole-word match.
+ */
+export function normalize(text: string): string {
+	const words = text
+		.normalize("NFD")
+		.replace(/\p{M}/gu, "")
+		.toLowerCase()
+		.replace(/[’‘`´]/g, "'")
+		.replace(/[^\p{L}\p{N}']+/gu, " ")
+		.trim();
+	return ` ${words} `;
+}
+
+const NORMALIZED: readonly (readonly [WordKind, string, string])[] = (
+	Object.entries(LISTS) as [WordKind, readonly string[]][]
+).flatMap(([kind, words]) =>
+	words.map((word) => [kind, word, normalize(word)] as const),
+);
+
+/** A word of the lists found in a text: its kind and the word as listed. */
+export interface WordMatch {
+	kind: WordKind;
+	word: string;
+}
+
+/** The listed words in `text`, at most one per kind (the longest). */
+export function wordMatches(text: string): WordMatch[] {
+	if (text.trim() === "") return [];
+	const haystack = normalize(text);
+	const best = new Map<WordKind, string>();
+	for (const [kind, word, needle] of NORMALIZED)
+		if (
+			haystack.includes(needle) &&
+			(best.get(kind)?.length ?? 0) < word.length
+		)
+			best.set(kind, word);
+	return [...best].map(([kind, word]) => ({ kind, word }));
+}
+
+/**
+ * Words that act when a link to them is followed (a GET that unsubscribes,
+ * deletes, confirms, accepts): the delete and consent words, and confirm,
+ * authorize, allow. Only these count in a link's address.
+ */
+const ADDRESS_WORDS: ReadonlyMap<string, WordMatch> = new Map(
+	[
+		...LISTS.delete.map((word) => ({ kind: "delete" as const, word })),
+		...LISTS.consent.map((word) => ({ kind: "consent" as const, word })),
+		...["confirm", "bestätigen", "confirmer", "confermare"].map((word) => ({
+			kind: "send" as const,
+			word,
+		})),
+		...["authorize", "autoriser", "autorizzare", "allow"].map((word) => ({
+			kind: "account" as const,
+			word,
+		})),
+	].map((match) => [normalize(match.word), match]),
+);
+
+/**
+ * The acting words in a link's address: a whole path segment or query key
+ * or value that is one of them (`/unsubscribe`, `/account/delete`,
+ * `?action=remove`), not a word inside a longer one, as an article's slug
+ * is ("…-military-commander").
+ */
+export function addressMatches(url: URL): WordMatch[] {
+	const pieces = url.pathname.split("/").map((segment) => {
+		try {
+			return decodeURIComponent(segment);
+		} catch {
+			return segment;
+		}
+	});
+	for (const [key, value] of url.searchParams) pieces.push(key, value);
+	const found = new Map<WordKind, WordMatch>();
+	for (const piece of pieces) {
+		const match = ADDRESS_WORDS.get(normalize(piece.replace(/[-_+.]+/g, " ")));
+		if (match && !found.has(match.kind)) found.set(match.kind, match);
+	}
+	return [...found.values()];
+}
+
+/** How many words `text` has (letters or digits between spaces). */
+export function wordCount(text: string): number {
+	const words = normalize(text).trim();
+	return words === "" ? 0 : words.split(" ").length;
+}

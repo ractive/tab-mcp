@@ -211,6 +211,53 @@ editing host as a `textbox` and the `selectionchange` wait; the new tab a
 the checks moved to PR 3 (windows, the real Firefox click, the AI apps' image blocks)
 and PR 4 (Firefox's new tabs and popups, the rest of the hidden-tab sequence).
 
+## PR 2: the real engine on the same pages
+
+Measured 2026-12-19 with the engine of PR 2 (`src/control/engine.ts`: the outline with
+`dom-accessibility-api`'s roles and names, references, the risk check), bundled and run
+in the main world of the pages in Chrome for Testing 156, 3 s after load. "Again" is a
+second snapshot right after (the references kept, the same outline each time). The
+risk check ran `clickRisk` on every element with a reference but text fields.
+
+| Page | Snapshot | Again | Characters | Interactive (refs) | Elements visited |
+| --- | --- | --- | --- | --- | --- |
+| srf.ch/news | 48 ms | 26 ms | 45,399 | 208 | 2,545 |
+| nzz.ch | 29 ms | 18 ms | 59,668 | 504 | 3,434 |
+| theguardian.com/international | 36 ms | 26 ms | 74,071 | 376 | 4,496 |
+| amazon.de | 29 ms | 13 ms | 26,546 | 217 | 1,423 |
+| github.com/microsoft/playwright | 28 ms | 14 ms | 36,605 | 269 | 2,326 |
+| en.wikipedia.org/wiki/Switzerland | 91 ms | 81 ms | 100,032 (cut: 4,473 more lines) | 3,031 | 10,098 |
+| news.ycombinator.com | 23 ms | 14 ms | 28,677 | 199 | 775 |
+| amazon.de cart (logged out) | 18 ms | 10 ms | 11,493 | 128 | 591 |
+| github.com/oven-sh/bun/issues/1 | 16 ms | 10 ms | 20,478 | 221 | 1,564 |
+| news.ycombinator.com/item?id=1 | 16 ms | 6 ms | 6,360 | 43 | 174 |
+
+Every page is well under the 300 ms target, the longest article too, which the cap cuts
+at 100,000 characters. The real outline is longer than the prototype's on most pages
+(text lines, structure, values): the Guardian's 74,000 against 32,000.
+
+**The word check.** With the plan's first rule (a link's whole address word-checked),
+the addresses brought headlines back: "Ukraine … military commander" ("commander" in
+the slug), "The wastefulness of tech" ("buy"), "Gitlab … post-quantum SSH keys",
+Wikipedia's "patricians" (`Patrician_(post-Roman_Europe)`), and on the Guardian seven
+newsletter links. So a link's address now counts only by a whole path segment or
+query key or value that acts when followed: the delete and consent words, confirm,
+authorize, allow (`/unsubscribe`, `/account/delete`, `?action=remove`). With that, what
+asks on these pages:
+
+- buttons: the cookie banners ("Alle Anbieter akzeptieren" on nzz.ch; "Akzeptieren" and
+  "Ablehnen" on amazon.de, both POST forms), two "Submit" buttons on the cart;
+- links, all with names of at most three words: "NZZ Connect", "Amazon Pay",
+  "Verträge kündigen", "Vodafone-Verträge kündigen", "Sign up" (GitHub, twice),
+  "Donate", "Create account", "submit" (Hacker News, twice), "Jetzt registrieren";
+- no headline, no article link.
+
+The three-word cut-off holds on these pages: every long name was a title, and the
+short ones that ask are few (at most three a page) and plausible. On the cart page the
+checkout rule asked for 48 of 128 controls (every button, as planned); in-page links
+(`#main`) no longer count as checkout actions. The list stays as it is. Not measured: a
+logged-in account's settings (GitHub's are a blocked site anyway) and web mail.
+
 # Citations
 
 - [Iteration 57: browser control](/iterations/iteration-57-browser-control.md)
