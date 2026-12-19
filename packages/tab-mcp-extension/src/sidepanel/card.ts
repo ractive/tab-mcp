@@ -9,6 +9,7 @@
 import { BROWSER, FIREFOX, STORE_TEXT } from "../browser.ts";
 import type { PanelState, TabView } from "../protocol.ts";
 import type { NoAccessReason } from "../tabs.ts";
+import { TEST_BUILD } from "../test-build.ts";
 
 const STATUS_TEXT: Record<PanelState["status"], string> = {
 	off: "AI access is off",
@@ -227,10 +228,27 @@ export function libraryNotes(
 
 /** A confirming click this soon after the first one (a double click) counts as nothing. */
 export const CONFIRM_DELAY_MS = 750;
+/** The test build's delay (`TEST_BUILD`): its tests need not sit it out. */
+export const TEST_CONFIRM_DELAY_MS = 100;
+/** The delay of this build. */
+export const confirmDelayMs = TEST_BUILD
+	? TEST_CONFIRM_DELAY_MS
+	: CONFIRM_DELAY_MS;
+
+/**
+ * How long the panel must be visible and focused, with a question shown,
+ * before Allow counts; and how long a control waits after the layout moved
+ * under the pointer (EQ 11).
+ */
+export const ALLOW_DELAY_MS = 750;
+/** The test build's wait (`TEST_BUILD`): its tests need not sit it out. */
+export const TEST_ALLOW_DELAY_MS = 100;
+/** The wait of this build. */
+export const allowDelayMs = TEST_BUILD ? TEST_ALLOW_DELAY_MS : ALLOW_DELAY_MS;
 
 /** Whether a second click, `now`, confirms a first one at `armedAt`. */
 export function confirms(armedAt: number, now: number): boolean {
-	return now - armedAt >= CONFIRM_DELAY_MS;
+	return now - armedAt >= confirmDelayMs;
 }
 
 /** How long the switch shows the user's flip while waiting for the worker. */

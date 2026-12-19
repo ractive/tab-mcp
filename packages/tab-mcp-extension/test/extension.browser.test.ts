@@ -40,7 +40,9 @@ import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
 import { build } from "../scripts/build.ts";
+import { TEST_CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
 import { LOAD_TIMEOUT_MS } from "../src/worker/navigation.ts";
+import { TEST_NOTIFICATION_GUARD_MS } from "../src/worker/questions.ts";
 import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
 import {
 	Browser,
@@ -151,6 +153,14 @@ interface Stack {
 
 const panelUrl = (browser: Browser) =>
 	`chrome-extension://${browser.extensionId}/sidepanel/index.html`;
+
+/**
+ * The test build's delays against a click that comes too soon, and a
+ * margin (iteration 56): past the notification's guard, and past
+ * Disconnect's arming. The store package has the shipped ones.
+ */
+const PAST_GUARD_MS = TEST_NOTIFICATION_GUARD_MS * 2;
+const PAST_ARMING_MS = TEST_CONFIRM_DELAY_MS + 50;
 
 /** At most `ms` for a diagnostic: a worker gone since (a reload) never answers. */
 const within = <T>(promise: Promise<T>, ms = 3_000): Promise<T> =>
@@ -1665,7 +1675,7 @@ describe.skipIf(chrome === undefined)(
 						),
 					).toContain("user gesture");
 					// After the guard against an Allow that came too soon.
-					await Bun.sleep(600);
+					await Bun.sleep(PAST_GUARD_MS);
 					await clickNotification(stack, id, 0);
 					const result = await asked;
 					expect(result.isError).toBeFalsy();
@@ -1743,13 +1753,13 @@ describe.skipIf(chrome === undefined)(
 			await browser.clickIcon(stack.tab, other);
 			await stack.panel.waitFor(`document.visibilityState === "hidden"`);
 			const handed = await newNotification(stack);
-			await Bun.sleep(600);
+			await Bun.sleep(PAST_GUARD_MS);
 			await clickNotification(stack, handed, 0);
 			expect((await first).content[0]?.text).toContain("covered");
 			// Asked while covered: a notification at once.
 			const second = call(stack, "page_place_order", { item: "hidden" });
 			const asked = await newNotification(stack, [handed]);
-			await Bun.sleep(600);
+			await Bun.sleep(PAST_GUARD_MS);
 			await clickNotification(stack, asked, 0);
 			expect((await second).content[0]?.text).toContain("hidden");
 			// Ours in front again.
@@ -1906,7 +1916,7 @@ describe.skipIf(chrome === undefined)(
 					return [button.hasAttribute("data-armed"), getComputedStyle(button).borderTopColor === danger];
 				})()`),
 			).toEqual([true, true]);
-			await Bun.sleep(800);
+			await Bun.sleep(PAST_ARMING_MS);
 			for (const type of ["keyDown", "keyUp"])
 				await stack.panel.send("Input.dispatchKeyEvent", {
 					type,
@@ -1949,15 +1959,38 @@ describe.skipIf(chrome === undefined)(
 				await stack.browser.send("Extensions.loadUnpacked", {
 					path: stack.extension,
 				});
-				await Bun.sleep(1000);
 				stack.worker = await stack.browser.readyWorker(
 					stack.browser.extensionId as string,
+					10_000,
+					stack.worker,
 				);
-				// The alarm comes: still nothing taken back.
+				// The worker's start has run to its end: AI access is still on,
+				// so it set its periodic alarm again (a reload clears alarms).
+				// Before that, the start could replace the test's alarm below.
+				const alarm = (until: string, what: string) =>
+					(async () => {
+						for (const end = Date.now() + 10_000; ; await Bun.sleep(50)) {
+							if (
+								await stack.worker.eval<boolean>(
+									`chrome.alarms.get("tab-mcp-keepup").then((a) => ${until})`,
+								)
+							)
+								return;
+							if (Date.now() > end) throw new Error(what);
+						}
+					})();
+				await alarm(
+					"a?.periodInMinutes === 1",
+					"the start set no periodic alarm",
+				);
+				// The alarm comes: still nothing taken back. Once it fired (a
+				// one-time alarm is gone then), the worker had the time a
+				// connection takes to start.
 				await stack.worker.eval(
 					`chrome.alarms.create("tab-mcp-keepup", { when: Date.now() + 50 })`,
 				);
-				await Bun.sleep(1500);
+				await alarm("a === undefined", "the alarm never came");
+				await Bun.sleep(500);
 				expect(impostor.state).toBe("connected");
 				expect(await notifications(stack)).toEqual([]);
 				// The panel shows the notice from what was kept.
@@ -2007,10 +2040,11 @@ describe.skipIf(chrome === undefined)(
 			await stack.browser.send("Extensions.loadUnpacked", {
 				path: stack.extension,
 			});
-			await Bun.sleep(1000);
 			// The new worker, once its script has run: a click before would be lost.
 			stack.worker = await stack.browser.readyWorker(
 				stack.browser.extensionId as string,
+				10_000,
+				stack.worker,
 			);
 		}
 
@@ -2536,8 +2570,9 @@ describe.skipIf(chrome === undefined)(
 			await readsSettled(stack.tab);
 			await toolReads(stack.tab);
 			await registerLater(stack.tab, "later_two");
-			// The content script tells the worker after 250 ms; nobody reads.
-			await Bun.sleep(1500);
+			// The content script tells the worker after 250 ms; nobody reads
+			// (500 ms past it).
+			await Bun.sleep(750);
 			expect(await toolReads(stack.tab)).toBe(0);
 			// The panel shows the page's tools as they are now.
 			stack.panel = await openPanel(stack.browser, stack.tab);
@@ -2980,7 +3015,7 @@ describe.skipIf(chrome === undefined)(
 					// Disconnect asks first: a click arms it, a second one after a
 					// moment disconnects.
 					await stack.panel.click("#grants button");
-					await Bun.sleep(800);
+					await Bun.sleep(PAST_ARMING_MS);
 					await stack.panel.click("#grants button");
 					await tab.waitFor(
 						"window.tabMcpPage.mcp.extension?.apps.length === 0",
@@ -3100,6 +3135,43 @@ describe.skipIf(chrome === undefined)(
 
 /** The page has the extension's WebMCP, and the library has joined the handshake. */
 const libraryMirrors = `"modelContext" in document && document.documentElement.hasAttribute("data-tab-mcp-handshake")`;
+
+/** The extension's content script is in `page`, put there by a click (`injectInto`). */
+async function byClick(page: Page): Promise<void> {
+	const world = await page.isolatedWorld("tab-mcp browser extension");
+	const end = Date.now() + 10_000;
+	while (
+		!(await page.eval<boolean>(
+			"globalThis.tabMcpContentScript === true && globalThis.tabMcpByClick === true",
+			world,
+		))
+	) {
+		if (Date.now() > end) throw new Error("not there after 10 s");
+		await Bun.sleep(50);
+	}
+}
+
+/**
+ * For a wait that failed in the DEC-223 tests: the panel's tab card, the
+ * tabs and the tab in front as the worker sees them, and what the worker
+ * and the panel logged.
+ */
+async function whatTheySaw(stack: Stack, page: Page): Promise<string> {
+	const panel = await within(
+		stack.panel.eval<string>(
+			`JSON.stringify(["tab-title", "tab-host", "tab-access", "tab-badges", "no-webmcp", "late-webmcp", "no-tools", "own-site"].map((id) => { const e = document.getElementById(id); return id + ": " + (e.hidden ? "(hidden) " : "") + e.textContent.trim().slice(0, 80); }).concat(["state: " + document.getElementById("state").dataset.state]))`,
+		),
+	).catch((error: unknown) => `(no answer: ${error})`);
+	const tabs = await within(
+		stack.worker.eval<string>(
+			`Promise.all([chrome.tabs.query({}), chrome.windows.getLastFocused()]).then(([t, w]) => JSON.stringify({ tabs: t.map((x) => [x.id, x.windowId, x.active, x.url, x.status]), lastFocused: w.id }))`,
+		),
+	).catch((error: unknown) => `(no answer: ${error})`);
+	const url = await within(page.eval<string>("location.href")).catch(
+		(error: unknown) => `(no answer: ${error})`,
+	);
+	return `the page ${url}; the panel shows ${panel}; the worker sees ${tabs}; it said: ${stack.worker.console.slice(-8).join(" | ") || "nothing"}; the panel said: ${stack.panel.console.slice(-8).join(" | ") || "nothing"}`;
+}
 
 /** AI access off or on, as the panel's switch does it; on: once connected. */
 async function aiAccess(stack: Stack, on: boolean): Promise<void> {
@@ -3279,10 +3351,23 @@ describe.skipIf(chrome === undefined)(
 						return true;
 					})()`);
 					await stack.browser.clickIcon(other);
-					await stack.panel.waitFor(
-						`!document.getElementById("no-webmcp").hidden`,
-						15_000,
-					);
+					// The click's own event first: its content script in the page,
+					// told it came by a click. Then the panel's read of the page,
+					// which the click asks for once the script is in. (This wait
+					// hung to the test's timeout in three CI runs, 2026-11-25 to
+					// 2026-12-15, and not in 218 runs made to find why: a failure
+					// says which of the two did not come, and what the panel and
+					// the worker saw.)
+					await byClick(other).catch(async (error: unknown) => {
+						throw new Error(
+							`the click put no content script in: ${error}; ${await whatTheySaw(stack, other)}`,
+						);
+					});
+					await stack.panel
+						.waitFor(`!document.getElementById("no-webmcp").hidden`, 10_000)
+						.catch(async (error: unknown) => {
+							throw new Error(`${error}; ${await whatTheySaw(stack, other)}`);
+						});
 					expect(
 						await stack.panel.eval(
 							`document.getElementById("no-webmcp").textContent`,

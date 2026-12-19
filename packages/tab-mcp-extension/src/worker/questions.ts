@@ -21,6 +21,7 @@ import {
 	QUESTION_TIMEOUT_MS,
 	type QuestionView,
 } from "../protocol.ts";
+import { TEST_BUILD } from "../test-build.ts";
 import { allowable } from "./allowed.ts";
 
 export { QUESTION_TIMEOUT_MS };
@@ -34,6 +35,12 @@ export const EXPIRED_KEEP_MS = 10_000;
 export const MAX_QUESTIONS_PER_APP = 5;
 /** An Allow this soon after a notification showed does not count. */
 export const NOTIFICATION_GUARD_MS = 500;
+/** The test build's guard (`TEST_BUILD`): its tests need not sit it out. */
+export const TEST_NOTIFICATION_GUARD_MS = 50;
+/** The guard of this build. */
+export const notificationGuardMs = TEST_BUILD
+	? TEST_NOTIFICATION_GUARD_MS
+	: NOTIFICATION_GUARD_MS;
 /**
  * The arguments in a notification are cut to this; the side panel shows
  * them in full (the relay caps a request at 1 MiB).
@@ -463,7 +470,7 @@ export class Questions {
 		if (pending === undefined) return; // settled, or an older notification
 		if (index !== 0) return;
 		const answer: Answer = "allow";
-		if (this.#host.now() - pending.shownAt < NOTIFICATION_GUARD_MS) {
+		if (this.#host.now() - pending.shownAt < notificationGuardMs) {
 			// Too soon to be read: show it again rather than take it.
 			delete pending.notification;
 			this.#clear(id);

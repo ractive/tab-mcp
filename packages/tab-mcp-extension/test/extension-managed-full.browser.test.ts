@@ -86,7 +86,8 @@ describe.skipIf(chrome === undefined)(
 			expect(await panel.eval(STORED("relay"))).toBe(user.url);
 			// The address is not the user's to change while the policy sets it.
 			await panel.eval(SEND({ type: "set-relay", relay: user.url }));
-			await Bun.sleep(1000);
+			// Run by now (`SEND`); a moment for what it would have started.
+			await Bun.sleep(200);
 			expect(await side.view()).toMatchObject({
 				relay: org.url,
 				readOnly: true,
@@ -117,7 +118,8 @@ describe.skipIf(chrome === undefined)(
 			// The panel takes no click; the worker refuses the command itself.
 			await panel.click("#connect");
 			await panel.eval(SEND({ type: "connect" }));
-			await Bun.sleep(1500);
+			// Run by now (`SEND`); a moment for what it would have started.
+			await Bun.sleep(200);
 			expect(await side.view()).toMatchObject({
 				on: false,
 				address: "",

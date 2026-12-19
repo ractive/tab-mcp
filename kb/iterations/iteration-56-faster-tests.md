@@ -332,8 +332,12 @@ measurement as above.
   test jobs; `test:browser` selects a browser's files
 - [x] 3. `test:browser --changed` with its mapping and tests; the one-time proofs on
   change; the inner-loop rule in CLAUDE.md (the owner approves its text)
-- [ ] 4. The browser files' fixed waits: the test build's delay settings, one test per
-  shipped value, restarts and negative waits; one Firefox in `firefox-smoke`
+- [x] 4. The browser files' fixed waits: the test build's delay settings, one test per
+  shipped value, restarts and negative waits; one Firefox in `firefox-smoke`.
+  The hang of `:3145` (the panel's "no WebMCP" after a click with AI access off)
+  did not come back in 218 runs made to find it (168 on CI's runners, 50 here
+  under load): its wait now waits for the click's content script first and, if
+  either does not come, says which and what the panel and the worker saw
 - [x] 5. Chrome and Firefox files at once in a local run (only with the owner's yes, a
   new DEC amending DEC-219)
 - [ ] 6. The unit suite's small items: the idle-timeout twins merged, fake timers for

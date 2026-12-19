@@ -24,6 +24,7 @@ import {
 import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
 import { FIREFOX_ID } from "../scripts/build.ts";
+import { TEST_NOTIFICATION_GUARD_MS } from "../src/worker/questions.ts";
 import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
 import { findFirefox } from "./firefox.ts";
 import {
@@ -37,6 +38,7 @@ import {
 	OWN_TOOLS,
 	PAGE_TOOLS,
 	recorded,
+	SharedFirefox,
 	type Stack,
 	start,
 	UUID,
@@ -51,11 +53,15 @@ setDefaultTimeout(30_000);
 
 const firefoxOk = useFirefox(browserTests ? findFirefox() : undefined);
 
+/** One Firefox for the file; each block installs the add-on anew in it. */
+const firefox = new SharedFirefox();
+afterAll(() => firefox.close());
+
 describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 	let stack: Stack;
 
 	beforeAll(async () => {
-		stack = await start("webmcp.html");
+		stack = await start("webmcp.html", {}, firefox);
 	}, 90_000);
 
 	afterAll(async () => {
@@ -263,7 +269,7 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 		expect(shown.buttons).toBeUndefined();
 		expect(shown.requireInteraction).toBeUndefined();
 		// Past the guard against an Allow that comes too soon.
-		await Bun.sleep(1_000);
+		await Bun.sleep(TEST_NOTIFICATION_GUARD_MS * 2);
 		await inBackground(
 			stack,
 			`bg.tabMcpNotificationButton(${JSON.stringify(id)}, 0)`,
@@ -282,7 +288,7 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 		// The options of a real question, as the worker passed them.
 		const allowed = call(stack, "page_place_order", { item: "real" });
 		const [id, shown] = await notificationFor(stack, "real");
-		await Bun.sleep(1_000);
+		await Bun.sleep(TEST_NOTIFICATION_GUARD_MS * 2);
 		// Button 0 is Allow; Firefox's notifications have no other.
 		await inBackground(
 			stack,
@@ -440,9 +446,8 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 	let stack: Stack;
 
 	beforeAll(async () => {
-		stack = await start("webmcp.html", {
-			"extensions.webextensions.keepUuidOnUninstall": true,
-		});
+		// The shared Firefox keeps the UUID across the test's uninstall.
+		stack = await start("webmcp.html", {}, firefox);
 	}, 90_000);
 
 	afterAll(async () => {
@@ -525,7 +530,7 @@ describe.skipIf(!firefoxOk)(
 		let stack: Stack;
 
 		beforeAll(async () => {
-			stack = await start("library.html");
+			stack = await start("library.html", {}, firefox);
 			// Off and on again: the relay lists the test's AI app (a token
 			// written into its store is not announced to a running session).
 			await stack.panel.eval(`(async () => {
@@ -655,7 +660,7 @@ describe.skipIf(!firefoxOk)(
 		let stack: Stack;
 
 		beforeAll(async () => {
-			stack = await start("plain.html");
+			stack = await start("plain.html", {}, firefox);
 		}, 90_000);
 
 		afterAll(async () => {

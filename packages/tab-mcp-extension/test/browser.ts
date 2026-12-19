@@ -677,8 +677,12 @@ export class Browser {
 		this.#workerSessions.clear();
 	}
 
-	/** The service worker of extension `id`, to call `chrome.*` from. */
-	async serviceWorker(id: string): Promise<Worker> {
+	/**
+	 * The service worker of extension `id`, to call `chrome.*` from; not
+	 * `replaced`, the worker before a reload, which can still be listed for
+	 * a moment after `Extensions.loadUnpacked` has returned.
+	 */
+	async serviceWorker(id: string, replaced?: Worker): Promise<Worker> {
 		const prefix = `chrome-extension://${id}/`;
 		let last: unknown;
 		for (let attempt = 0; attempt < 50; attempt++) {
@@ -686,7 +690,10 @@ export class Browser {
 				targetInfos: { targetId: string; type: string; url: string }[];
 			};
 			const target = targetInfos.find(
-				(t) => t.type === "service_worker" && t.url.startsWith(prefix),
+				(t) =>
+					t.type === "service_worker" &&
+					t.url.startsWith(prefix) &&
+					t.targetId !== replaced?.targetId,
 			);
 			if (target) {
 				// A worker that went between the list and the attach (a reload,
@@ -702,7 +709,7 @@ export class Browser {
 				}
 				if (attached !== undefined) {
 					this.#workerSessions.add(attached.sessionId);
-					const worker = new Worker(this, attached.sessionId);
+					const worker = new Worker(this, attached.sessionId, target.targetId);
 					await worker.send("Runtime.enable");
 					return worker;
 				}
@@ -722,10 +729,15 @@ export class Browser {
 	 * the side panel never opened (a few starts in a thousand, CI and local).
 	 * An extension without an action is ready once `chrome` is there. For
 	 * the extension loaded at launch it becomes `extensionWorker` too (a
-	 * reload replaces the worker).
+	 * reload replaces the worker). `replaced`: the worker before a reload,
+	 * which is not the one wanted.
 	 */
-	async readyWorker(id: string, timeoutMs = 10_000): Promise<Worker> {
-		const worker = await this.serviceWorker(id);
+	async readyWorker(
+		id: string,
+		timeoutMs = 10_000,
+		replaced?: Worker,
+	): Promise<Worker> {
+		const worker = await this.serviceWorker(id, replaced);
 		const end = Date.now() + timeoutMs;
 		for (;;) {
 			const ready = await worker
@@ -822,8 +834,12 @@ export class Worker extends Target {
 	/** What the worker logged (and threw) since it was attached, the last 50. */
 	readonly console: string[] = [];
 
-	constructor(browser: Browser, sessionId: string) {
+	/** Its DevTools target: a worker after a reload has another one. */
+	readonly targetId: string;
+
+	constructor(browser: Browser, sessionId: string, targetId: string) {
 		super(browser, sessionId);
+		this.targetId = targetId;
 		browser.on((method, params, s) => {
 			if (s !== sessionId) return;
 			if (method === "Runtime.consoleAPICalled") {
