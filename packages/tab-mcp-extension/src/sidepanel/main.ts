@@ -9,10 +9,12 @@
 
 import {
 	allSitesButton,
+	askBeforeSignIn,
 	FIREFOX,
 	FIREFOX_PANEL_TEXTS,
 	PANEL,
 	PRODUCT,
+	type RequestDataCollection,
 } from "../browser.ts";
 import {
 	PANEL_PORT,
@@ -1115,6 +1117,20 @@ function showTarget(s: PanelState): void {
 	setAvailable(instead, now >= Math.max(movedUntil, insteadUntil));
 }
 
+/**
+ * What the sign-in's buttons send: in Firefox, a sign-in asks for the data
+ * it sends first (`askBeforeSignIn`).
+ */
+const sendSignIn = FIREFOX
+	? askBeforeSignIn(send, (permissions) =>
+			(
+				globalThis as unknown as {
+					browser: { permissions: { request: RequestDataCollection } };
+				}
+			).browser.permissions.request(permissions),
+		)
+	: send;
+
 /** The sign-in under "Connect your AI app", and "Your browsers" (DEC-233). */
 const account = accountPanel(
 	{
@@ -1146,7 +1162,7 @@ const account = accountPanel(
 		off: $("account-off"),
 		signOut: $("sign-out"),
 	},
-	(command) => send(command),
+	(command) => sendSignIn(command),
 	{
 		quiet,
 		waitMs: ALLOW_DELAY_MS,
@@ -1179,7 +1195,7 @@ const autoConnect = autoConnectPanel(
 		pending: $("trust-pending"),
 		problem: $("trust-problem"),
 	},
-	(command) => send(command),
+	(command) => sendSignIn(command),
 	{ quiet, waitMs: ALLOW_DELAY_MS, resized: () => checkPositions() },
 );
 

@@ -179,8 +179,10 @@ privacy policy applies.
 ## Signing in at the relay
 
 Only where the relay offers it, and only after the user clicks "Sign in with Google",
-"Microsoft" or "GitHub" in the panel. The extension opens a normal tab at the relay's
-own address, which sends the tab on to the provider (the extension reads no account of
+"Microsoft" or "GitHub" in the panel. In Firefox, the first sign-in asks the user's
+permission to share personal and sign-in data (the e-mail address and the sign-in's
+code, below); without it, the extension does not sign in. The extension opens a normal
+tab at the relay's own address, which sends the tab on to the provider (the extension reads no account of
 the browser). What the user does there is between
 the user and the provider, under the provider's privacy policy, as for any site's
 "Sign in with …"; the extension sees none of it. The relay asks the provider only for

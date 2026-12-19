@@ -12,6 +12,18 @@ Edge Add-ons and addons.mozilla.org. Each release attaches its store package,
 from 0.3.3 also the Firefox package `tab-mcp-browser-extension-firefox-<version>-store.zip`
 and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
+## Unreleased
+
+### Changed
+
+- **Firefox asks before a sign-in.** The Firefox manifest declares what a sign-in at the
+  relay sends as optional data collection permissions (`personallyIdentifyingInfo`,
+  `authenticationInfo`, as addons.mozilla.org expects), and "Sign in with …" asks for
+  them first, in the click; Firefox does not ask again once they are allowed. Declined,
+  nothing starts and the panel says "Not signed in: signing in needs your permission to
+  share your e-mail address with the relay." Without a sign-in nothing is asked, and the
+  Chrome and Edge builds are unchanged.
+
 ## [0.5.0][extension-0.5.0] - 2026-12-19
 
 ### Added

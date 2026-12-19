@@ -5,6 +5,8 @@
  * without it (the unit tests) it is Chrome.
  */
 
+import type { PanelCommand } from "./protocol.ts";
+
 declare const TAB_MCP_FIREFOX: boolean | undefined;
 
 /** `true` in the Firefox build only. */
@@ -51,6 +53,55 @@ export const allSitesButton: string = [
 export const STORE_TEXT: string = FIREFOX
 	? "Firefox does not let extensions read addons.mozilla.org and Mozilla's account and support sites."
 	: "Chrome does not let extensions read the Chrome Web Store.";
+
+/**
+ * What a sign-in at the relay sends besides what the extension always does:
+ * the e-mail address the provider gives, and the sign-in itself. Firefox's
+ * optional data collection permissions (Firefox 140), asked for when the
+ * user starts a sign-in (`askBeforeSignIn`); Chrome has none.
+ */
+export const SIGN_IN_DATA = [
+	"personallyIdentifyingInfo",
+	"authenticationInfo",
+] as const;
+
+/** What the panel says when the user did not allow `SIGN_IN_DATA`. */
+export const SIGN_IN_DECLINED =
+	"Not signed in: signing in needs your permission to share your e-mail address with the relay.";
+
+/** Firefox's `permissions.request`, the part used here. */
+export type RequestDataCollection = (permissions: {
+	data_collection: string[];
+}) => Promise<boolean>;
+
+/**
+ * The panel's `send`, in Firefox: "Sign in with …" asks for `SIGN_IN_DATA`
+ * first, at once in the click (it needs the user's gesture). Firefox
+ * answers without asking when the user allowed it before. Allowed, the
+ * sign-in starts; not, or not asked (Firefox refused the request), the
+ * worker says why (`sign-in-declined`). Every other command goes as it is.
+ */
+export function askBeforeSignIn(
+	send: (command: PanelCommand) => void,
+	request: RequestDataCollection,
+): (command: PanelCommand) => void {
+	return (command) => {
+		if (command.type !== "sign-in") {
+			send(command);
+			return;
+		}
+		let asked: Promise<boolean>;
+		try {
+			asked = request({ data_collection: [...SIGN_IN_DATA] });
+		} catch (error) {
+			asked = Promise.reject(error);
+		}
+		asked.then(
+			(given) => send(given ? command : { type: "sign-in-declined" }),
+			() => send({ type: "sign-in-declined" }),
+		);
+	};
+}
 
 /** Firefox's `browser.sidebarAction`, the part used here. */
 export interface SidebarAction {
