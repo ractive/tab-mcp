@@ -520,9 +520,19 @@ itself once, for "Signed in as <address> with <provider>".
   browser removed by another one, or whose 90 days passed, while it was off finds no
   sign-in at its next connect: it forgets its own and says "This browser was signed
   out: …". Only when the relay could not read it (`signIn.unknown`) is it kept. When
-  the relay signed out every browser (`signin.ended` `rekeyed`: it moved to groups by
-  address, or its key changed), the panel says "The tab-mcp server signed out all
-  browsers. Sign in again to use this one with your other browsers."
+  the relay signed out every browser (`signin.ended` `rekeyed`: its hash key changed),
+  the panel says "The tab-mcp server signed out all browsers. Sign in again to use
+  this one with your other browsers."
+- **A sign-in of before groups were e-mail addresses** (an extension that named only
+  `signin.v1`, whose group is its account's): the relay keeps it and says so
+  (`legacy: true` in `session.signIn` and `group`). The panel shows it signed in, with
+  the name it kept from then ("Signed in as <name> with <provider>"), "This browser
+  signed in before tab-mcp knew you by your e-mail address. Sign in again to join the
+  group of your e-mail address: …" and a button "Sign in again with <provider>" (it
+  waits 750 ms as the sign-in buttons do). That sign-in, or any other with the same
+  account from any browser, moves the account's group into the address's; the first
+  `group` without `legacy` says so and the line goes. Moved by another browser, this
+  one was never told the address: the panel then says "Signed in with <provider>".
 - **The group**: every browser signed in with the same e-mail address, up to 16, each with a dot
   (online), its name, "this browser" for this one, the provider it signed in with
   ("with GitHub"), Rename and, for the others, Remove

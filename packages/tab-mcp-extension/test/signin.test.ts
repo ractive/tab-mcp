@@ -336,6 +336,69 @@ describe("a browser that joined the group", () => {
 		);
 	});
 
+	test("a sign-in of before groups were e-mail addresses: shown with the name it had and a way to sign in again, until a group without legacy comes (DEC-239)", async () => {
+		const kv = memoryKv();
+		// What an extension that named only signin.v1 kept: a login, no address.
+		await kv.set({
+			signInAccount: {
+				provider: "github",
+				providerName: "GitHub",
+				displayName: "ada",
+				kind: "work",
+			},
+		});
+		const { h, sent } = host();
+		const signIn = new SignIn(kv, h, await SignIn.stored(kv));
+		const providers = [
+			{ id: "google", name: "Google" },
+			{ id: "github", name: "GitHub" },
+		];
+		signIn.receive({
+			type: "session",
+			signIn: { providers, member: SELF, legacy: true },
+		});
+		// Before its group came: legacy already.
+		expect(signIn.view()?.legacy).toEqual({ provider: "github" });
+		signIn.receive({ ...group([SELF, B]), legacy: true });
+		await settle();
+		expect(signIn.view()).toMatchObject({
+			account: { providerName: "GitHub", displayName: "ada" },
+			legacy: { provider: "github" },
+			providers: [],
+		});
+		expect(signIn.view()?.account).not.toHaveProperty("address");
+		expect(signIn.view()?.account).not.toHaveProperty("kind");
+		// Signing in again is allowed while legacy.
+		await signIn.start("github");
+		expect(sent.filter((m) => m["type"] === "signin.start")).toHaveLength(1);
+		// Another browser signed in with the account: the group moved.
+		signIn.receive(group([SELF, B]));
+		await settle();
+		expect(signIn.view()?.legacy).toBeUndefined();
+		expect(signIn.view()?.account?.displayName).toBe("ada");
+		// Signed in by address: no second sign-in from the panel.
+		await signIn.start("google");
+		expect(sent.filter((m) => m["type"] === "signin.start")).toHaveLength(1);
+	});
+
+	test("session.signIn and group: legacy only as true, and in session.signIn only with a member", () => {
+		expect(
+			parseSessionSignIn({ providers: [], member: SELF, legacy: true }),
+		).toEqual({ providers: [], member: SELF, legacy: true });
+		expect(
+			parseSessionSignIn({ providers: [], member: SELF, legacy: 1 }),
+		).toEqual({ providers: [], member: SELF });
+		expect(parseSessionSignIn({ providers: [], legacy: true })).toEqual({
+			providers: [],
+		});
+		expect(parseGroup({ self: SELF, members: [], legacy: true })?.legacy).toBe(
+			true,
+		);
+		expect(
+			parseGroup({ self: SELF, members: [], legacy: "yes" }),
+		).not.toHaveProperty("legacy");
+	});
+
 	test("a group of another member id than the session's is not this browser's", async () => {
 		const kv = memoryKv();
 		const { h, notified } = host();
@@ -750,6 +813,7 @@ describe("the sign-in's tab (DEC-233)", () => {
 			expect(signIn.view()?.account).toEqual({
 				providerName: "GitHub",
 				displayName: "ada@example.ch",
+				address: true,
 			});
 		});
 

@@ -1440,6 +1440,13 @@ button.pin[data-pinned="true"] .pin-slash {
 	overflow-wrap: anywhere;
 }
 
+/* Signed in before groups were e-mail addresses (DEC-239): why, and "Sign in again". */
+.legacy {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+}
+
 /* A browser joined, or this one's sign-in ended: the warning's tint, until OK. */
 .notice {
 	display: flex;

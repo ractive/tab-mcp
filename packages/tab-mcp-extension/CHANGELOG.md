@@ -76,7 +76,9 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   that joins is announced with a notice (kept until OK) and a notification (a click opens
   the panel). A browser removed or expired while it was off forgets its sign-in at its
   next connect and says so, as does one the relay signed out with all others ("The
-  tab-mcp server signed out all browsers. …"); "Disconnect all AI apps" ends the sign-in too. A Microsoft work account
+  tab-mcp server signed out all browsers. …"). A sign-in of before groups were e-mail
+  addresses stays signed in, with "Sign in again with <provider>" to join the group
+  of its e-mail address; "Disconnect all AI apps" ends the sign-in too. A Microsoft work account
   whose company has to approve the app first says so ("Your organisation's administrator
   has to approve the app “tab-mcp relay” first"). A new member's name is "<browser> on <system>"
   ("Chrome on macOS"). The sign-in buttons wait 750 ms after they came or moved, as the

@@ -237,7 +237,11 @@ const pairingOpen = (more: Partial<PanelState> = {}): PanelState =>
 const signedIn = (more: Partial<SignInView> = {}): SignInView => ({
 	providers: [],
 	connected: true,
-	account: { providerName: "Google", displayName: "ada.lovelace@gmail.com" },
+	account: {
+		providerName: "Google",
+		displayName: "ada.lovelace@gmail.com",
+		address: true,
+	},
 	members: [
 		{
 			id: SELF,
@@ -392,6 +396,17 @@ const SHOTS: Shot[] = [
 		name: "signed-out-rekeyed",
 		state: pairingOpen({
 			signIn: { providers: PROVIDERS, connected: true, notice: REKEYED },
+		}),
+	},
+	{
+		name: "signed-in-legacy",
+		state: base({
+			signIn: signedIn({
+				account: { providerName: "GitHub", displayName: "adalovelace" },
+				legacy: { provider: "github" },
+				grants: [],
+			}),
+			target: { browser: { label: "Chrome on macOS", self: true } },
 		}),
 	},
 	{

@@ -212,6 +212,8 @@ export const ACCOUNT_VIEW = `(() => {
 		pending: shown("sign-in-pending"),
 		signedIn: shown("signed-in"),
 		addressNote: shown("address-note"),
+		legacy: shown("legacy") === null ? null : document.getElementById("legacy-note").textContent,
+		signInAgain: shown("legacy") === null ? null : shown("sign-in-again"),
 		// A sign-in's problem by its buttons (under Connect your AI app), the group's in Your browsers.
 		problem: shown("sign-in-problem") ?? shown("account-problem"),
 		notice: shown("account-notice-box") === null ? null : document.getElementById("account-notice").textContent,
@@ -229,6 +231,9 @@ export interface AccountView {
 	pending: string | null;
 	signedIn: string | null;
 	addressNote: string | null;
+	/** A sign-in of before (DEC-239): why to sign in again, and its button. */
+	legacy: string | null;
+	signInAgain: string | null;
 	problem: string | null;
 	notice: string | null;
 	members: string[];

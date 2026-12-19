@@ -33,7 +33,9 @@ import { join } from "node:path";
 import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
+import { legacyAccountKey } from "../../tab-mcp/src/signin/providers.ts";
 import { LIST_TABS_HINT } from "../../tab-mcp/src/signin/route.ts";
+import { testGroupKey } from "../../tab-mcp/test/signin-fixture.ts";
 import { build } from "../scripts/build.ts";
 import { CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
 import { TAB_CLOSED } from "../src/worker/signin.ts";
@@ -596,6 +598,77 @@ describe.skipIf(chrome === undefined)(
 			} finally {
 				await app.close();
 			}
+		}, 90_000);
+
+		test("a sign-in of before groups were e-mail addresses: signed in, with a line to sign in again; Sign in again moves it into the address's group (DEC-239)", async () => {
+			const [page] = relay.relay.pagesOf("tab-mcp-extension");
+			if (page === undefined)
+				throw new Error("the first Chrome is not connected");
+			const bound = await relay.store.getBinding(page, Date.now());
+			if (bound === undefined)
+				throw new Error("the first Chrome is not signed in");
+			await step(
+				"its binding made one of before, while AI access is off",
+				async () => {
+					await a.panel.waitFor(READY("#ai-switch"));
+					await a.panel.click("#ai-switch");
+					await a.panel.waitFor(
+						`document.getElementById("state").dataset.state === "off"`,
+					);
+					await relay.store.putBinding(
+						{
+							...bound,
+							group: legacyAccountKey("google", [
+								relay.fakes.endpoints.googleIssuer ?? "",
+								relay.fakes.google.sub,
+							]),
+							legacy: true,
+						},
+						16,
+						Date.now(),
+					);
+					await a.panel.click("#connect");
+				},
+			);
+			await step(
+				"connected: signed in as before, and asked to sign in again",
+				async () => {
+					const shown = await untilView(a, relay, (v) => v.legacy !== null);
+					expect(shown).toMatchObject({
+						signedIn: SIGNED_IN,
+						addressNote: null,
+						legacy:
+							"This browser signed in before tab-mcp knew you by your e-mail address. Sign in again to join the group of your e-mail address: all your browsers signed in with that address, with Google or GitHub, then work together.",
+						signInAgain: "Sign in again with Google",
+						signOut: true,
+					});
+					expect(shown.members).toHaveLength(1);
+				},
+			);
+			await step(
+				"Sign in again: the group moves into the address's, the member stays",
+				async () => {
+					await a.panel.waitFor(READY("#sign-in-again"));
+					await a.panel.click("#sign-in-again");
+					const shown = await untilView(
+						a,
+						relay,
+						(v) => v.legacy === null && v.addressNote !== null,
+					);
+					expect(shown).toMatchObject({
+						signedIn: SIGNED_IN,
+						addressNote: ADDRESS_NOTE,
+						signInAgain: null,
+					});
+					await noOtherTabs(a);
+					const moved = await relay.store.getBinding(page, Date.now());
+					expect(moved).toMatchObject({
+						group: testGroupKey("alice@gmail.example"),
+						memberId: bound.memberId,
+					});
+					expect(moved?.legacy).toBeUndefined();
+				},
+			);
 		}, 90_000);
 	},
 );

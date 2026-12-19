@@ -26,11 +26,27 @@ import type { PanelCommand, PanelState, SignInView } from "../protocol.ts";
 import { confirms } from "./card.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
 
-/** "Signed in as <address> with <provider>" (DEC-239). */
+/**
+ * "Signed in as <address> with <provider>" (DEC-239). A sign-in of before
+ * (an older extension's) shows the account's name it kept while its group
+ * is the account's; once moved into the address's group, whose address it
+ * was never told, only the provider.
+ */
 export function signedInText(view: SignInView): string {
 	const account = view.account;
 	if (account === undefined) return "Signed in.";
+	if (account.address !== true && view.legacy === undefined)
+		return `Signed in with ${account.providerName}`;
 	return `Signed in as ${account.displayName} with ${account.providerName}`;
+}
+
+/**
+ * A sign-in of before groups were e-mail addresses (DEC-239): why to sign
+ * in again, above "Sign in again with <provider>".
+ */
+export function legacyText(view: SignInView): string {
+	const ways = waysText(view);
+	return `This browser signed in before tab-mcp knew you by your e-mail address. Sign in again to join the group of your e-mail address: all your browsers signed in with that address${ways === "" ? "" : `, with ${ways},`} then work together.`;
 }
 
 /** "Google, Microsoft or GitHub": the providers that sign in with the same address. */
@@ -62,6 +78,11 @@ export function pairingGroupText(view: SignInView | undefined): string {
 	const account = view?.account;
 	if (view === undefined || account === undefined || view.members === undefined)
 		return "";
+	// A sign-in of before: its account, which also moves its group (DEC-239).
+	if (view.legacy !== undefined)
+		return `On the sign-in page your AI app opens, choose ${account.providerName} and sign in as ${account.displayName}.`;
+	if (account.address !== true)
+		return `On the sign-in page your AI app opens, choose ${waysText(view)} and sign in with your e-mail address.`;
 	return `On the sign-in page your AI app opens, choose ${waysText(view)} and sign in as ${account.displayName}.`;
 }
 
@@ -93,6 +114,11 @@ export interface AccountElements {
 	signedIn: HTMLElement;
 	/** Under it: the address connects the browsers. */
 	addressNote: HTMLElement;
+	/** A sign-in of before (DEC-239): why to sign in again, its button, its sign-in under way. */
+	legacy: HTMLElement;
+	legacyNote: HTMLElement;
+	signInAgain: HTMLButtonElement;
+	legacyPending: HTMLElement;
 	noticeBox: HTMLElement;
 	notice: HTMLElement;
 	noticeOk: HTMLElement;
@@ -347,9 +373,26 @@ export function accountPanel(
 		);
 		el.signedIn.hidden = !signedIn;
 		setText(el.signedIn, signedIn ? signedInText(v) : "");
-		const note = signedIn && v.account !== undefined;
+		const legacy = signedIn && v.legacy !== undefined;
+		const note = signedIn && v.account !== undefined && !legacy;
 		el.addressNote.hidden = !note;
 		setText(el.addressNote, note ? addressNoteText(v) : "");
+		el.legacy.hidden = !legacy;
+		setText(el.legacyNote, legacy ? legacyText(v) : "");
+		const again = legacy && v.pending === undefined;
+		el.signInAgain.hidden = !again;
+		setAvailable(el.signInAgain, Date.now() >= until);
+		setText(
+			el.signInAgain,
+			again ? `Sign in again with ${v.account?.providerName ?? ""}` : "",
+		);
+		el.legacyPending.hidden = !legacy || v.pending === undefined;
+		setText(
+			el.legacyPending,
+			legacy && v.pending !== undefined
+				? `Signing in with ${v.pending}… Finish it in the tab that opened.`
+				: "",
+		);
 		el.noticeBox.hidden = v.notice === undefined;
 		setText(el.notice, v.notice ?? "");
 		el.problem.hidden = !problemInCard;
@@ -423,6 +466,17 @@ export function accountPanel(
 		}
 	}
 
+	// Signs in, as the sign-in buttons do: it waits after it came or moved (ES 5).
+	el.signInAgain.addEventListener("click", () => {
+		const provider = view?.legacy?.provider;
+		if (
+			provider === undefined ||
+			isUnavailable(el.signInAgain) ||
+			options.quiet()
+		)
+			return;
+		send({ type: "sign-in", provider });
+	});
 	el.noticeOk.addEventListener("click", () =>
 		send({ type: "dismiss-sign-in-notice" }),
 	);
@@ -447,15 +501,21 @@ export function accountPanel(
 			const at = JSON.stringify([
 				el.signIn.hidden ? "" : el.signIn.dataset["shown"],
 				el.signIn.offsetTop,
+				el.signInAgain.hidden,
+				el.signInAgain.offsetTop,
 			]);
 			if (at !== shownAs) {
 				shownAs = at;
-				if (!el.signIn.hidden) until = Date.now() + options.waitMs;
+				if (!el.signIn.hidden || !el.signInAgain.hidden)
+					until = Date.now() + options.waitMs;
 			}
 		},
 		/** The sign-in buttons ready or not, from `now`; the panel's other waits in `movedUntil`. */
 		arm(now: number, movedUntil: number): void {
-			for (const b of el.signIn.querySelectorAll<HTMLElement>("button"))
+			for (const b of [
+				...el.signIn.querySelectorAll<HTMLElement>("button"),
+				el.signInAgain,
+			])
 				setAvailable(b, now >= Math.max(movedUntil, until));
 			setAvailable(el.signOut, now >= signOutUntil);
 		},

@@ -1616,6 +1616,7 @@ describe("where AI apps work (DEC-230)", () => {
 				account: {
 					providerName: "Microsoft",
 					displayName: "ada@example.ch",
+					address: true,
 				},
 				grants: [{ grantId: "g2", name: "ChatGPT", host: "chatgpt.com" }],
 			},
@@ -1979,6 +1980,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			account: {
 				providerName: "Microsoft",
 				displayName: "ada@example.ch",
+				address: true,
 			},
 			members: [
 				{
@@ -2159,7 +2161,11 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		// A relay that offers fewer providers: those.
 		panel.show(
 			signedIn({
-				account: { providerName: "GitHub", displayName: "ada@example.ch" },
+				account: {
+					providerName: "GitHub",
+					displayName: "ada@example.ch",
+					address: true,
+				},
 				ways: ["Google", "GitHub"],
 			}),
 		);
@@ -2214,6 +2220,55 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(disabled(panel.$("#sign-out"))).toBeNull();
 		panel.$<HTMLButtonElement>("#sign-out")?.click();
 		expect(panel.take()).toEqual([{ type: "sign-out" }]);
+	});
+
+	test("a sign-in of before groups were e-mail addresses: the name it had, why to sign in again and its button; once moved, the provider alone (DEC-239)", async () => {
+		const panel = await openPanel();
+		const before = {
+			account: { providerName: "GitHub", displayName: "ada" },
+			legacy: { provider: "github" },
+		};
+		panel.show(signedIn(before));
+		expect(panel.$("#signed-in")?.textContent).toBe(
+			"Signed in as ada with GitHub",
+		);
+		expect(panel.$("#address-note")?.hidden).toBe(true);
+		expect(panel.$("#legacy")?.hidden).toBe(false);
+		expect(panel.$("#legacy-note")?.textContent).toBe(
+			"This browser signed in before tab-mcp knew you by your e-mail address. Sign in again to join the group of your e-mail address: all your browsers signed in with that address, with Google, Microsoft or GitHub, then work together.",
+		);
+		const again = () => panel.$<HTMLButtonElement>("#sign-in-again");
+		expect(again()?.hidden).toBe(false);
+		expect(again()?.textContent).toBe("Sign in again with GitHub");
+		expect(panel.$("#pairing-group")?.textContent).toBe(
+			"On the sign-in page your AI app opens, choose GitHub and sign in as ada.",
+		);
+		// It signs in: it waits a moment after it came (ES 5).
+		panel.take();
+		expect(disabled(again())).toBe("true");
+		again()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		expect(disabled(again())).toBeNull();
+		again()?.click();
+		expect(panel.take()).toEqual([{ type: "sign-in", provider: "github" }]);
+		// Under way: said there, no button.
+		panel.show(signedIn({ ...before, pending: "GitHub" }));
+		expect(again()?.hidden).toBe(true);
+		expect(panel.$("#legacy-pending")?.textContent).toBe(
+			"Signing in with GitHub… Finish it in the tab that opened.",
+		);
+		// Moved into the address's group by another browser's sign-in: the
+		// address was never sent here, so only the provider.
+		panel.show(
+			signedIn({ account: { providerName: "GitHub", displayName: "ada" } }),
+		);
+		expect(panel.$("#legacy")?.hidden).toBe(true);
+		expect(panel.$("#signed-in")?.textContent).toBe("Signed in with GitHub");
+		expect(panel.$("#address-note")?.hidden).toBe(false);
+		expect(panel.$("#pairing-group")?.textContent).toBe(
+			"On the sign-in page your AI app opens, choose Google, Microsoft or GitHub and sign in with your e-mail address.",
+		);
 	});
 
 	test("Rename: a field in the row, Save sends the new name; Cancel sends nothing", async () => {
@@ -2301,7 +2356,11 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			withSignIn({
 				providers: [],
 				connected: false,
-				account: { providerName: "Google", displayName: "ada@example.com" },
+				account: {
+					providerName: "Google",
+					displayName: "ada@example.com",
+					address: true,
+				},
 			}),
 		);
 		expect(panel.$("#signed-in")?.textContent).toBe(
@@ -2529,7 +2588,11 @@ describe("your browsers: a rename while states come (review 2, DEC-233)", () => 
 		signIn: {
 			providers: [],
 			connected: true,
-			account: { providerName: "Google", displayName: "ada@example.com" },
+			account: {
+				providerName: "Google",
+				displayName: "ada@example.com",
+				address: true,
+			},
 			members: [
 				{ id: SELF, label: "Chrome on macOS", online: true, self: true },
 				{ id: OTHER, label: "work Chrome", online, self: false },

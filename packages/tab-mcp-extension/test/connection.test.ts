@@ -1299,6 +1299,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			account: {
 				providerName: "Microsoft",
 				displayName: "ada@example.ch",
+				address: true,
 			},
 			members: [
 				{
@@ -1345,6 +1346,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			provider: "microsoft",
 			providerName: "Microsoft",
 			displayName: "ada@example.ch",
+			address: true,
 		});
 		// The name goes nowhere but the panel: not to the relay, not to pages.
 		expect(JSON.stringify(socket.sent)).not.toContain("ada@example.ch");
@@ -1414,6 +1416,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		expect(panel.state()?.signIn?.account).toEqual({
 			providerName: "GitHub",
 			displayName: "ada@example.ch",
+			address: true,
 		});
 		await stop();
 	});

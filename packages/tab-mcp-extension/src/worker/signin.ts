@@ -54,8 +54,14 @@ export interface Provider {
 export interface Account {
 	provider: string;
 	providerName: string;
-	/** The verified e-mail address the group is keyed by: "Signed in as <address> with <provider>". */
+	/**
+	 * What "Signed in as …" shows: the verified e-mail address the group is
+	 * keyed by (`address`), or, for a sign-in of before (an extension that
+	 * named only `signin.v1`), the account's name the relay sent then.
+	 */
 	displayName: string;
+	/** `displayName` is the verified e-mail address (a `signin.v2` sign-in). */
+	address?: true;
 }
 
 /** A member of the group, as the relay lists it. */
@@ -79,6 +85,8 @@ export interface GroupRecord {
 	focus?: string;
 	/** The AI apps connected to the whole group. */
 	grants: GrantView[];
+	/** An account's group of before groups were e-mail addresses (DEC-239). */
+	legacy?: true;
 }
 
 /** What the panel shows of it. */
@@ -98,6 +106,13 @@ export interface SignInView {
 	maxMembers?: number;
 	/** The AI apps connected to every browser of the group. */
 	grants?: GrantView[];
+	/**
+	 * Signed in before groups were e-mail addresses (DEC-239): the browser
+	 * is in its account's group of before until it signs in again, with
+	 * `provider` (the account's, its id), which moves that group into the
+	 * address's.
+	 */
+	legacy?: { provider: string };
 	/** A sign-in with this provider (its name) is under way. */
 	pending?: string;
 	problem?: string;
@@ -237,8 +252,8 @@ export const NO_LONGER_SIGNED_IN =
 	"This browser was signed out: one of your other browsers removed it, or 90 days passed. Sign in again to use it with your other browsers.";
 
 /**
- * `signin.ended` `rekeyed`: the relay ended every sign-in (it now knows
- * browsers by their e-mail address, or its key changed, DEC-239).
+ * `signin.ended` `rekeyed`: the relay ended every sign-in (its hash key
+ * changed, DEC-239).
  */
 export const REKEYED =
 	"The tab-mcp server signed out all browsers. Sign in again to use this one with your other browsers.";
@@ -268,7 +283,9 @@ const text = (v: string, max: number) =>
 /** `session.signIn`, checked: the providers and this browser's member id. */
 export function parseSessionSignIn(
 	v: unknown,
-): { providers: Provider[]; member?: string; unknown?: true } | undefined {
+):
+	| { providers: Provider[]; member?: string; unknown?: true; legacy?: true }
+	| undefined {
 	if (!isObject(v) || !Array.isArray(v["providers"])) return undefined;
 	const providers = v["providers"]
 		.filter(
@@ -277,7 +294,10 @@ export function parseSessionSignIn(
 		)
 		.slice(0, 8)
 		.map((p) => ({ id: p.id, name: text(p.name, 32) || p.id }));
-	if (isId(v["member"])) return { providers, member: v["member"] };
+	if (isId(v["member"]))
+		return v["legacy"] === true
+			? { providers, member: v["member"], legacy: true }
+			: { providers, member: v["member"] };
 	// The relay could not read this browser's sign-in (a store failure).
 	return v["unknown"] === true ? { providers, unknown: true } : { providers };
 }
@@ -337,6 +357,7 @@ export function parseGroup(m: Json): GroupRecord | undefined {
 	)
 		record.pin = { member: pin["member"], tab: pin["tab"] };
 	if (record.pin === undefined && isId(focus)) record.focus = focus;
+	if (m["legacy"] === true) record.legacy = true;
 	return record;
 }
 
@@ -349,11 +370,13 @@ function parseAccount(v: unknown): Account | undefined {
 		!str(v["displayName"])
 	)
 		return undefined;
-	return {
+	const account: Account = {
 		provider: v["provider"],
 		providerName: v["providerName"],
 		displayName: v["displayName"],
 	};
+	if (v["address"] === true) account.address = true;
+	return account;
 }
 
 /** `signin.choose`'s addresses, checked: strings of 1-254 characters, at most 100, each once. */
@@ -478,6 +501,8 @@ export class SignIn {
 	#providers: Provider[] | undefined;
 	/** This session's member id: signed in. */
 	#member: string | undefined;
+	/** This session's sign-in is one of before groups were e-mail addresses (DEC-239). */
+	#legacy = false;
 	#group: GroupRecord | undefined;
 	#connected = false;
 	#pending: Provider | undefined;
@@ -663,6 +688,7 @@ export class SignIn {
 		this.#problem = undefined;
 		this.#providers = signIn?.providers;
 		this.#member = signIn?.member;
+		this.#legacy = signIn?.legacy === true;
 		this.#group = undefined;
 		if (this.#member !== undefined) {
 			let resolve = () => {};
@@ -699,7 +725,9 @@ export class SignIn {
 	 */
 	async start(provider: string, windowId?: number): Promise<void> {
 		const offered = this.#providers?.find((p) => p.id === provider);
-		if (offered === undefined || this.#member !== undefined) return;
+		// Signed in, only a sign-in of before signs in again (DEC-239).
+		if (offered === undefined || (this.#member !== undefined && !this.#legacy))
+			return;
 		this.#problem = undefined;
 		this.#notice = undefined;
 		void this.#kv.remove(NOTICE).catch(() => {});
@@ -950,9 +978,12 @@ export class SignIn {
 			provider,
 			providerName: this.#nameOf(provider),
 			displayName: text(displayName, 256),
+			address: true,
 		};
 		this.#account = account;
 		this.#member = member;
+		// Signed in by address now; the group that follows says so too.
+		this.#legacy = false;
 		this.#pending = undefined;
 		this.#problem = undefined;
 		// The tab it ran in closes, and the user is back where it started.
@@ -977,6 +1008,7 @@ export class SignIn {
 	async #ended(reason: string): Promise<void> {
 		const was = this.active;
 		this.#member = undefined;
+		this.#legacy = false;
 		await this.#forget();
 		this.#notice =
 			reason === "removed"
@@ -1094,6 +1126,8 @@ export class SignIn {
 		if (record.self !== this.#member) return;
 		const before = this.#group;
 		this.#group = record;
+		// A group without `legacy`: moved into the address's group (DEC-239).
+		this.#legacy = record.legacy === true;
 		this.#groupWait?.resolve();
 		this.#groupWait = undefined;
 		const where = (g: GroupRecord | undefined) =>
@@ -1243,6 +1277,13 @@ export class SignIn {
 				connected && this.#member === undefined ? (this.#providers ?? []) : [],
 			connected,
 		};
+		if (
+			connected &&
+			this.#member !== undefined &&
+			this.#legacy &&
+			account !== undefined
+		)
+			view.legacy = { provider: account.provider };
 		// Kept but not signed in at this session: not shown.
 		if (account !== undefined && this.active) {
 			const { provider: _, ...shown } = account;

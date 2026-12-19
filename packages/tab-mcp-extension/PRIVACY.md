@@ -115,7 +115,9 @@ pinned tab's id alone in the browser's session storage, as said below):
   most the last 3 per host, for the limit of 3 in 10 minutes); forgotten when the
   setting goes off or the relay changes;
 - while the browser is signed in at the relay (below): the provider (Google, Microsoft
-  or GitHub) and the verified e-mail address the panel shows after "Signed in as", and
+  or GitHub) and the verified e-mail address the panel shows after "Signed in as" (for
+  a sign-in made before tab-mcp knew users by their address, the account's name it
+  was given then), and
   the relay's random ids of the browsers of the address's group it has seen (so that a
   browser that joined while this one was off is announced), and the notice that names
   browsers that joined, until it is dismissed;
