@@ -1015,7 +1015,7 @@ describe("browser control tools take tab (iteration 57)", () => {
 		expect(b.calls).toEqual([]);
 	});
 
-	test("another sign-in app's browser_x keeps its tab, byte for byte; its eight tab tools still take tab", async () => {
+	test("at another sign-in app's address browser_x keeps its tab, byte for byte, also to an extension's member; the eight tab tools still take tab", async () => {
 		const ctx = start({
 			signIn: {
 				apps: [APP, OTHER_APP],
@@ -1026,7 +1026,8 @@ describe("browser control tools take tab (iteration 57)", () => {
 			sse: false,
 			app: OTHER_APP,
 		});
-		const b = await member(ctx, "Firefox", [], { app: OTHER_APP });
+		// The group mixes the apps: b serves the extension's.
+		const b = await member(ctx, "Firefox");
 		const token = await groupToken(
 			ctx,
 			await groupOf(ctx, a),
@@ -1083,7 +1084,7 @@ describe("browser control tools take tab (iteration 57)", () => {
 		const list = (await callAt(ctx, APP, token, "list_tabs"))
 			.structuredContent as { note: string };
 		expect(list.note).toContain(
-			"Pass it as tab to page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward, reload or a browser_ tool to work in that tab without moving the pin, or call use_tab to pin it.",
+			"Pass it as tab to page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward, reload or a browser_ tool where the browser offers one to work in that tab without moving the pin, or call use_tab to pin it.",
 		);
 	});
 });

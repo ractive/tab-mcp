@@ -85,14 +85,16 @@ export const EXTENSION_APPS: ReadonlySet<string> = new Set([
 
 /**
  * The names of the extension's browser control tools (iteration 57) start
- * with this. They take `tab` as `TAB_TOOLS` do, but only for the extension's
- * own apps (`EXTENSION_APPS`): another sign-in app's tool of such a name
- * keeps its arguments. A page's tool never has such a name: the extension
- * calls them `page_<name>`.
+ * with this. They take `tab` as `TAB_TOOLS` do, but only at the extension's
+ * own addresses (`EXTENSION_APPS`, the app of the grant's request): at
+ * another sign-in app's address a tool of such a name keeps its arguments,
+ * whichever app the member that answers serves (a group may mix sign-in
+ * apps). A page's tool never has such a name: the extension calls them
+ * `page_<name>`.
  */
 export const BROWSER_TOOL_PREFIX = "browser_";
 
-/** Whether a tool of an app takes the extension's `tab` argument. */
+/** Whether a tool called at an app's address takes the extension's `tab` argument. */
 export function takesTab(app: string, name: string): boolean {
 	return (
 		TAB_TOOLS.has(name) ||
@@ -734,7 +736,7 @@ export function joinTabLists(
 		...(left > 0 ? { more: left } : {}),
 		note: [
 			where,
-			`These are the tabs of every browser signed in with the user's account in the tab-mcp browser extension: a tab id names the browser and the tab (<member>:<id>). Pass it as tab to ${EXTENSION_APPS.has(app) ? "page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward, reload or a browser_ tool" : "page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward or reload"} to work in that tab without moving the pin, or call use_tab to pin it. When the user names a tab or browser to work in, pass that tab's id as tab with every call. After list_tabs, pass tab with every call: another conversation may pin another tab.`,
+			`These are the tabs of every browser signed in with the user's account in the tab-mcp browser extension: a tab id names the browser and the tab (<member>:<id>). Pass it as tab to ${EXTENSION_APPS.has(app) ? "page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward, reload or a browser_ tool where the browser offers one" : "page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward or reload"} to work in that tab without moving the pin, or call use_tab to pin it. When the user names a tab or browser to work in, pass that tab's id as tab with every call. After list_tabs, pass tab with every call: another conversation may pin another tab.`,
 			left > 0
 				? `${left} more tab${left === 1 ? " is" : "s are"} not listed: the list is full.`
 				: "",
