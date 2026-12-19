@@ -352,14 +352,18 @@ Per browser (decision 3):
 | API | `tabs.captureVisibleTab(windowId)` | `tabs.captureVisibleTab(windowId)` (`captureTab` needs `<all_urls>`) |
 | Permission | `activeTab`: the user clicked the tab-mcp icon on this tab; kept across same-origin navigations in that tab | `activeTab`: a click on this page, lost at the next navigation (Firefox 126+; `strict_min_version` is 140) |
 | Which tab | only the tab in front of its window | the same |
-| Rate | at most 2 a second (`MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND`; a second capture within about 500 ms fails, PR 0); the extension waits until 500 ms have passed since the last one | no documented limit; spaced the same |
+| Rate | at most 2 a second (`MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND`; the spike hit it with captures back to back); the extension waits until 500 ms have passed since the last one | no documented limit; spaced the same |
 | Window | a minimized or covered window may fail ("view is invisible"); headless cannot show it, so checked by hand in PR 3 before the release | the same |
 
 Without the click: "To let AI apps take pictures of this tab, the user clicks the
-tab-mcp icon on it. Use browser_snapshot to read the page meanwhile." Another tab than
-the one in front: "The browser can take a picture only of the tab in front of its
+tab-mcp icon on it. Use browser_snapshot to read the page meanwhile." In Firefox the
+click counts for one page (PR 0): "… the user clicks the tab-mcp icon on this page;
+Firefox asks again after every new page." After an action that went to another page,
+Firefox's result adds "Pictures need another click on the tab-mcp icon." Another tab
+than the one in front: "The browser can take a picture only of the tab in front of its
 window. Ask the user to switch to it, or use browser_snapshot." The panel shows "Click
-the tab-mcp icon on a tab to let AI apps take pictures of it." under the switch. The
+the tab-mcp icon on a tab to let AI apps take pictures of it." under the switch (in
+Firefox: "… on a page …, again after it changes."). The
 image is scaled and encoded with `OffscreenCanvas` and `convertToBlob({ type:
 "image/jpeg" })`, which a Chrome service worker and a Firefox event page both have.
 
@@ -398,20 +402,24 @@ The risk check looks at what the click **activates**, not only the element hit: 
 and a submit button its form with the button's own `form`, `formaction` and
 `formmethod`.
 
-A link with `target="_blank"` opens a new tab even from a synthetic click (PR 0). The
-result says so ("It opened a new tab: <address>."), with the new tab's id from
+A link with `target="_blank"` opens a new tab even from a synthetic click (PR 0, in
+Chrome; PR 4's browser tests check Firefox). The result says so ("It opened a new tab: <address>."), with the new tab's id from
 `tabs.onCreated` with that `openerTabId`; the new tab is under the per-site rule like
 any other. `window.open` from a synthetic click is blocked by the browser (no user
-activation), so a page's own popups do not open.
+activation; seen in Chrome, Firefox in PR 4's tests), so a page's own popups do not
+open.
 
 Output (every action): a text block "Done. Tab 1234 · Address … · Title …" (and
 "It went to another page." or "It went to `https://other.example`, where browser control
 is off."), then the new snapshot as a second text block (Playwright MCP's actions
 answer with the page's state too; it saves the AI app a call), after the gate's steps
 2-4 ran again for the page now in the tab. The page counts as settled after no DOM
-change for 300 ms, at most 3 s by the worker's clock (a background tab's timers run
-on a one-second beat, so there it takes about 1 s, PR 0; the result says "The page was still changing after 3 s." when it timed
-out); a navigation waits for the load as `navigate` does (`waitForLoad`, 30 s).
+change for 300 ms, at most 3 s by the worker's clock; the result says "The page was
+still changing after 3 s." when it timed out. In a hidden tab the quiet wait takes
+about 1 s (timers run once a second; PR 0). `control.js` waits with one timer re-armed
+by a `MutationObserver`, never with chained timeouts: in a tab hidden for over 5
+minutes, chained timers run once a minute. A navigation waits for the load as
+`navigate` does (`waitForLoad`, 30 s).
 
 ### `browser_type`
 
@@ -420,12 +428,12 @@ submit?: boolean, tab? }`.
 
 Into an `input`, `textarea` or editable element: focus, select all if `clear`, then
 `document.execCommand("insertText")`, which fires `beforeinput` and `input` as typing
-does and works with React 19, Vue 3, Svelte 5, ProseMirror and Lexical (PR 0). In an
-editable element it targets the editing host (`isContentEditable`, the closest
-`contenteditable`), sets the selection there and waits for the next `selectionchange`
-(at most 100 ms) before inserting: Lexical reads the selection only then. Where it
-inserts nothing, the native
-`value` setter and `input` and `change` events. `submit: true` then submits the field's
+does and works with React 19, Vue 3, Svelte 5, ProseMirror and Lexical (PR 0). An
+editing host (`contenteditable`) is a `textbox` with a ref in the snapshot; typing
+targets that host, sets the selection in it and waits for the next `selectionchange`
+(at most 100 ms) before inserting, as Lexical reads the selection only then (the spike
+waited a fixed 50 ms; PR 4's tests check the event wait). Where it inserts nothing, the
+native `value` setter and `input` and `change` events. `submit: true` then submits the field's
 form (`requestSubmit()`), with the risk check of a form submission. Refused for the
 fields the snapshot hides (above): "The user must type into this field themselves."
 
@@ -579,15 +587,11 @@ An action asks when any of these holds:
    after a click is not caught here; the page it leads to has browser control off
    unless switched on.
 3. **Its words say so.** The accessible name, value and `title` of what the action
-   activates, if it is a button or another control (`button`, `input` buttons,
-   `summary`, roles `button`, `menuitem`, `option`, `tab`, `switch`, `checkbox`), or a
-   link whose name has at most three words; and the chosen options' labels. A link
-   with a longer name is a title (an article's, a product's) and its address is not
-   word-checked: on seven real pages nearly every match on a link was a headline,
-   every match on a button a real one (PR 0); rules 2, 4 and 5 cover where links lead.
-   Matched (whole
-   words and phrases, case and accents ignored) against a list per kind, in English,
-   German, French and Italian, the languages of the owner's users:
+   activates, the chosen options' labels, and for a link its address are matched
+   against a list per kind (whole words and phrases, case and accents ignored), in
+   English, German, French and Italian, the languages of the owner's users. One
+   exception: the name of a **link that navigates** counts only when it has at most
+   three words (below). The lists:
    - pay, buy, order now, place order, purchase, checkout, subscribe, donate, book now,
      transfer, send money; kaufen, bestellen, bezahlen, zahlen, buchen, überweisen,
      abonnieren; acheter, commander, payer, réserver, virement, s'abonner; acquistare,
@@ -607,9 +611,24 @@ An action asks when any of these holds:
      the element is in one (an element named or labelled cookie, consent, Datenschutz).
    Left out on purpose, as they ask on nearly every page and train the user to click
    Allow: bare cancel, close, back, sign in, reply, share, "order by" and sort controls.
-   PR 0 measured it on seven pages: with the scope above, the cookie banner's "Alle
-   Anbieter akzeptieren", "Donate", "Create account" and "Jetzt kaufen" ask; the
-   headlines do not. The list stays as it is.
+
+   A link that navigates is an `a[href]` or `area[href]` with an `http(s)` address
+   that is not the same document with another fragment, and with no role but `link`.
+   Its name counts only when it has at most three words ("Delete", "Unsubscribe",
+   "Jetzt kaufen": such links act through GET on many sites); a longer name is a
+   title, an article's or a product's. Its address always counts. Every other element
+   is matched whatever its name: buttons and other controls, anchors without an
+   address or with `href="#"` or `javascript:`, a link with `role=button`, and a `div`
+   or `span` with a click handler and no role.
+
+   Why (PR 0): on seven logged-out landing pages every match on a link's name was a
+   link to another page, most of them headlines ("Wir kaufen einen Bauernhof"). Short
+   names matched too ("Amazon Pay", "Verträge kündigen", "submit"); they keep asking,
+   as a short name can be an action. The three-word cut-off is a guess; PR 2 measures
+   it, how often addresses match, and buttons on pages where actions happen. Buttons
+   matched once on those landing pages (a cookie banner's "Alle Anbieter
+   akzeptieren"), which says nothing about their false positives, so the list stays
+   as it is until then.
 4. **The page is a checkout or an account's settings**: the address's path has `cart`,
    `checkout`, `payment`, `pay`, `billing`, `order`, `kasse`, `warenkorb`, `panier`,
    `carrello`, `account/delete`, `settings/security`; then every click on a button (not
@@ -747,6 +766,9 @@ What remains, said in the threat model's "Risks that remain":
 - The word lists miss languages and wordings; the checkout rule misses addresses
   without those words; a key handler on an element that is not a field is caught only
   as "a shortcut".
+- A link that navigates with a name of more than three words is matched by its address
+  only: a long-named same-origin link that acts through GET without a risky word in its
+  address runs without a question, as `navigate` to it would (DEC-121).
 - A picture shows other origins' frames that the snapshot leaves out, card digits as
   typed included.
 - Invisible text in names and by styling (above).
@@ -820,7 +842,11 @@ Kept short; each text changes in the PR that brings the behaviour.
   `formmethod`/`formaction` override its form, a `label` for a submit, a `span` inside
   a "Place order" button, a link to another origin, "Bestellen", "Supprimer le
   compte", "Elimina", "Alle akzeptieren" in a cookie banner, bare "Cancel" and "Sign
-  in" (no question), a `select` whose option says "Delete selected", an icon-only
+  in" (no question), a short link "Delete" (asks), a headline link "Wir kaufen einen
+  Bauernhof" to the same origin (no question), a long-named link to
+  `/account/delete` (asks, by its address), an `<a href="#">` and a role-less `div`
+  with a click handler, both named "Delete this conversation now" (ask), a `select`
+  whose option says "Delete selected", an icon-only
   button (no question: documents the miss), a download link, a checkout path,
   one-time code; keys: Tab (no question), Enter in a comment box and in a search field,
   `e` with the focus on the page body, Backspace in a password field (refused).
@@ -908,16 +934,20 @@ throwaway build:
 - [x] Synthetic click, `execCommand("insertText")` and the value setter on React 19,
       Vue 3, Svelte 5 and plain forms, and in ProseMirror and Lexical editors (the
       frameworks from the repo's examples or a copy in `test/vendor/`); `requestSubmit`
-      on each; all of it also with the window not focused and in a background tab
-      hidden for more than 5 minutes (Chrome's intensive timer throttling), measuring
-      the settle wait by the worker's clock. (A window not focused: headless cannot;
-      with the hidden tab, by hand in PR 3.)
+      on each. Chrome and Firefox.
+- [x] Click and typing in a Chrome tab hidden for 5.5 minutes, the settle wait by the
+      worker's clock. (Fresh timers only, so Chrome's intensive throttling of chained
+      timers was not exercised.)
+- [ ] The rest in a hidden tab (Enter, submit, select), Firefox's hidden tab, and a
+      window not focused: moved to PR 4's browser tests (hidden tab) and PR 3's check
+      by hand (window).
 - [x] Snapshot time and size on three heavy pages (a news site, a web shop, a webmail's
       public demo): target under 300 ms and 100,000 characters for the visible outline.
       On the same pages and three more: how many controls the word list asks for, to
-      trim it before PR 2. (News sites, a shop, GitHub, Wikipedia and Hacker News; no
-      webmail demo, which needs an account. Wikipedia's article is 243,000 characters:
-      the cut is needed.)
+      trim it before PR 2. (News sites, a shop, GitHub, Wikipedia and Hacker News,
+      with a prototype outline: 15-53 ms. No webmail demo, which needs an account.
+      Wikipedia's article is 243,000 characters: the cut is needed. The real outline
+      with `dom-accessibility-api` is measured in PR 2.)
 - [ ] Whether claude.ai, Claude Code, ChatGPT and Codex show a text-only result with an
       image block as expected (the picture), using a page tool that returns one today.
       Not run (needs the owner's accounts): moved to PR 3, where `browser_screenshot`
@@ -945,6 +975,11 @@ Nothing visible; releasable as is.
 - [ ] `worker/blocked.ts`, `worker/control-sites.ts` (the setting), the gate.
 - [ ] `dom-accessibility-api` pinned, licence in `LICENCES` and the notice file.
 - [ ] Unit tests above; the copy of `extension-v0.5.1`'s `tools/list`.
+- [ ] The snapshot with `dom-accessibility-api` on PR 0's seven pages, against 300 ms
+      and 100,000 characters (the research note's table).
+- [ ] The word check on those pages and on pages where actions happen (a shop's cart,
+      GitHub issue and settings pages): the three-word cut-off for links, how often
+      addresses match, buttons' false positives; trim the list from that.
 
 ### PR 3: extension, reading (snapshot and picture) and the switch
 
@@ -958,6 +993,12 @@ Releasable as "read-only browser control".
       `kb/operations/chrome-web-store.md` (listing, justifications, form), the threat
       model's A19 (reading part), CHANGELOG.
 - [ ] Browser tests for these, Chrome and Firefox; the old-relay test.
+- [ ] By hand, before the release, in Chrome, Edge and Firefox: pictures with the window
+      minimized, covered by another app's window, and not focused; pictures after a
+      single-page app's route change (`pushState`); in Firefox, the real toolbar click
+      (which also opens the sidebar) grants the picture.
+- [ ] By hand: claude.ai, Claude Code, ChatGPT and Codex show `browser_screenshot`'s
+      image block.
 - [ ] `ractive/ractive.ch`: the privacy page's section (its own PR, merged with the
       release).
 
@@ -969,7 +1010,9 @@ Releasable as "read-only browser control".
       page frame and its Stop.
 - [ ] PRIVACY.md and the store texts (actions), A19 complete, the store description
       paragraph, AMO notes.
-- [ ] Browser tests for the actions, Chrome and Firefox.
+- [ ] Browser tests for the actions, Chrome and Firefox; in Firefox also a
+      `target="_blank"` link (new tab reported) and `window.open` (blocked); in both, a
+      tab hidden while acting (Enter, submit, select, the settle wait).
 
 Release: the extension (0.6.0) after PR 4, or 0.6.0 after PR 3 and 0.7.0 after PR 4 if
 reading alone is worth having early. The owner updates the Chrome privacy form and the
