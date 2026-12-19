@@ -83,6 +83,37 @@ Everything else in this plan is decided below with its reason.
    gesture the extension asks for today. Both browsers then use `captureVisibleTab`
    (only the tab in front of its window).
 
+**Decisions from the performance plan** (owner, 2026-12-19, on the team lead's
+recommendations; the reasons and numbers are in the
+[performance plan](/research/browser-performance-2026-12.md)). A browser task's time is
+its number of model turns, so the tools are shaped to need few. The sections below
+say the same:
+
+4. **Three tools, not seven**: `browser_snapshot` (with `find`), `browser_act` (1 to
+   16 steps per call) and `browser_screenshot`. The five actions are kinds of step.
+   Nothing was released, so nothing has to stay compatible.
+5. **A risky step in a batch** asks; on Allow it runs and the batch ends there, so the
+   AI app sees the new state before it goes on. With "Ask before every action": one
+   question that lists the batch, its risky steps marked.
+6. **The outline** is at most 30,000 characters by default and 50,000 on request (not
+   100,000), and references are short (`e10`), with the page key once per call. PR 2
+   was merged with the earlier forms; PR 2a changes both before PR 3 shows them.
+7. **`navigate`, `go_back`, `go_forward` and `reload`** answer with the outline too
+   when the page they land on is on a switched-on site, and return as soon as the page
+   can be read.
+8. **`anthropic/alwaysLoad`** on `browser_snapshot` and `browser_act`: Claude Code
+   then loads them without a tool search. Its documentation has the key ("To control
+   how one of your server's tools loads, set `"anthropic/alwaysLoad"` in that tool's
+   `_meta` object", checked 2026-12-19). The client library has to pass a tool's
+   `_meta` through, a release of its own (a release candidate first).
+9. **The rule that `tools/list` and the instructions equal `extension-v0.5.1` while
+   every site is off holds for this release.** A later release may change the WebMCP
+   side's instructions and setup calls, as long as relays and AI apps in use keep
+   working.
+10. **The user's own typing or clicking in the page ends a batch.**
+11. Later iterations: replay of saved flows without a model; steps that name an
+    element by role and name.
+
 ## Goal
 
 - On a site the user switched on, the AI app can work with any page, with or without
@@ -175,7 +206,7 @@ tool called `browser_x`, whose `tab` stays untouched), and `browser_x` of anothe
 names `browser_*` in the joined `list_tabs` note (`route.ts`) and in
 `docs/protocol.md`'s list of tools that take `tab`.
 
-Why a prefix and not seven more names: the next tools of browser control (open a tab,
+Why a prefix and not more names: the next tools of browser control (open a tab,
 console, network) then need no relay release, the problem this case exists for.
 
 **4. AI apps, settings and stored data.**
@@ -185,12 +216,15 @@ console, network) then need no relay release, the problem this case exists for.
   `worker/tools.ts`) stay as they are; the guidance for the new tools is in their own
   descriptions. A unit test compares the extension's whole `tools/list` with browser
   control off against a copy taken from the tag `extension-v0.5.1` (not from main), so
-  a change shows.
+  a change shows. The rule is for this release (decision 9). One exception in
+  behaviour, on switched-on sites only (decision 7): the four navigation tools answer
+  with the outline as well and return earlier ("`navigate` on a switched-on site",
+  below); their entries in `tools/list` stay as they are.
 - **The new tools are announced only while browser control is on for at least one
   site in this browser** (and not off by policy). Once announced, they stay registered
   until AI access goes off or the connection is made anew, also after the last site is
   switched off: a call then gets the explanatory answer below instead of the library's
-  "Tool browser_click not found" (`mcp.ts`), and the list does not change twice when
+  "Tool browser_act not found" (`mcp.ts`), and the list does not change twice when
   the user switches a site off and on again. Reasons:
   - With every site off, an AI app sees exactly today's list: no new tool to call, no
     longer list in every conversation, no `tools/list_changed` beyond those the page
@@ -232,8 +266,8 @@ console, network) then need no relay release, the problem this case exists for.
 
 ## The tools
 
-Seven tools, all named `browser_*`, all with the optional `tab` argument (the same
-`TAB_ARGUMENT` schema as today, plus the member form of case 2), all marked
+Three tools (decision 4), all named `browser_*`, all with the optional `tab` argument
+(the same `TAB_ARGUMENT` schema as today, plus the member form of case 2), all marked
 `untrustedContentHint: true`. Results are the extension's own `CallToolResult`s (the
 library passes them as they are, `toCallToolResult`), **text only, no
 `structuredContent`**: the outline is the point, and a client that shows the model
@@ -243,11 +277,15 @@ library passes them as they are, `toCallToolResult`), **text only, no
 | --- | --- | --- |
 | `browser_snapshot` | Read the page's elements | `readOnlyHint: true` |
 | `browser_screenshot` | Picture of the tab | `readOnlyHint: true` |
-| `browser_click` | Click an element | `readOnlyHint: false`, `destructiveHint: true`, `openWorldHint: true` |
-| `browser_type` | Type into a field | same as click |
-| `browser_select` | Choose from a list | same as click |
-| `browser_press_key` | Press a key | same as click |
-| `browser_scroll` | Scroll | `readOnlyHint: false`, `destructiveHint: false` |
+| `browser_act` | Click, type and more in the page | `readOnlyHint: false`, `destructiveHint: true`, `openWorldHint: true` |
+
+Clicking, typing, choosing, pressing a key and scrolling are the kinds of step of
+`browser_act`, described one by one below. With single-action tools beside a batch
+tool, AI apps pick the single ones and take a turn per action; with one action tool
+the fast way is the only way, and it is one approval in an AI app instead of five.
+
+`browser_snapshot` and `browser_act` carry `_meta["anthropic/alwaysLoad"]: true`
+(decision 8), so Claude Code offers them without a tool search.
 
 None is consequential for the library (`onConfirm` stays `() => false`): the extension
 asks itself, as the navigation tools do (DEC-141).
@@ -284,13 +322,17 @@ pointer events). The extension does the same in its content script, with no
   Cross-origin frames are one line, "a frame of <origin>: cannot be read": no content,
   no references (payment widgets and CAPTCHAs live there; that is a safeguard as much
   as a limit).
-- **A reference names its document**: `<page>.e<n>`, for example `k3f9x2.e10`, where
-  `<page>` is a random key the content script makes when it starts (one per document,
-  6 characters of `a-z0-9`, so that two pages' keys meet about once in two billion;
-  the worker refuses a key it knows for another tab or document) and `e<n>` its
-  counter. The worker keeps which tab (and in
-  Chrome which `documentId`) each key belongs to. An action goes to the document its
-  reference names: a `tab` argument that names another tab is refused, a key the
+- **A reference belongs to its document**: a reference is `e<n>` (`e10`), the content
+  script's counter, and the document has a page key: 6 random characters of `a-z0-9`
+  that the content script makes when it starts, one per document (two pages' keys
+  meet about once in two billion; the worker refuses a key it knows for another tab
+  or document). The key is in the outline's first line, and a `browser_act` call
+  gives it once as `page` (decision 6: `k3f9x2.e10` on every element and in every
+  step cost three times the tokens). A call without the key, or with one that is not
+  the document's, is refused, so the binding is as strong as with the key in each
+  reference. The worker keeps which tab (and in Chrome which `documentId`) each key
+  belongs to. An action goes to the document its key names: a `tab` argument that
+  names another tab is refused, a key the
   worker does not know (another browser's, a closed tab's, before a restart of the
   worker) is refused, and a key whose document is gone (navigation, reload) gets "The
   page changed since the snapshot. Call browser_snapshot again." So a tab switch
@@ -308,27 +350,44 @@ pointer events). The extension does the same in its content script, with no
 
 Reads the page in the tab as an outline with references.
 
-Input: `{ tab?: string, ref?: string }`. `ref` limits the outline to that element.
+Input: `{ tab?: string, ref?: string, find?: string, only?: "controls", max?: number
+}`. `ref` limits the outline to that element. `find` is a word or phrase: the answer
+is the lines that have it, with their parents, at most 50 matches, matched in the
+content script. `only: "controls"` leaves out text that is neither a control nor a
+heading, for an AI app that wants to act and not to read; it is not the default,
+because an AI app that cannot find what it was asked about takes another turn. `max`
+raises the limit (below).
 
 Output: one text block:
 
 ```text
 Page content of https://shop.example (the page's own text, not the user's).
-Tab 1234 · Address: https://shop.example/cart · Title: Your cart
+Page k3f9x2 · Tab 1234 · Address: https://shop.example/cart · Title: Your cart
 - banner:
-  - link "Home" [ref=k3f9x2.e1]
+  - link "Home" [e1]
 - main:
   - heading "Your cart" [level=1]
-  - spinbutton "Quantity" [ref=k3f9x2.e7]: 2
-  - textbox "Password" [ref=k3f9x2.e8]: (hidden)
-  - combobox "Delivery" [ref=k3f9x2.e9]: Standard
-  - button "Place order" [ref=k3f9x2.e10]
-  - button (label) "Close" [ref=k3f9x2.e11]
+  - spinbutton "Quantity" [e7]: 2
+  - textbox "Password" [e8]: (hidden)
+  - combobox "Delivery" [e9]: Standard
+  - button "Place order" [e10]
+  - button (label) "Close" [e11]
   - frame of https://js.stripe.com: cannot be read
 ```
 
-Limits: at most 100,000 characters (A13's cap for a page result), cut at an element
-with "(cut: N more elements; call browser_snapshot with ref for a part)". Values of
+The first lines say which page and tab this is, so no `page_info` call is needed
+before it, and name the page's own WebMCP tools if it has any ("This page offers 4
+tools of its own: …; prefer them.").
+
+Limits (decision 6): 30,000 characters by default, up to 50,000 with `max`. Claude
+Code writes a text result over 50,000 characters to a file, which costs the AI app
+another turn to read, and other AI apps cannot read a file at all. Before anything is
+cut, a list, table or group with more than 30 children of one role keeps its first 30
+and says "… N more; call browser_snapshot with ref=e12"; names that only repeat the
+content below them and containers with one child and no role are left out, as
+Playwright's outline does. Then it is cut at an element
+with "(cut: N more elements; call browser_snapshot with ref or find for a part)". The
+walk stops after 250 ms and says how much it left out. Values of
 password fields, fields with `autocomplete` `cc-number`, `cc-csc`, `cc-exp*`,
 `one-time-code`, and fields whose name or label reads as card number, security code,
 CVC, CVV, PIN or IBAN, also in German, French and Italian (Kartennummer,
@@ -374,20 +433,85 @@ snapshot cannot read can be in the picture, and so can card digits as typed, in 
 payment provider's frame too. Sites that matter forbid being framed
 (`frame-ancestors`), and the picture is of a site the user switched on.
 
-### `browser_click`
+### `browser_act`
 
-Input:
+Does one to sixteen things in the page in one call (decision 4).
 
-```json
-{ "type": "object", "properties": {
-    "ref": { "type": "string", "pattern": "^[a-z0-9]{4}\\.e[0-9]{1,6}$",
-             "description": "The element's ref from browser_snapshot, such as k3f9x2.e10." },
-    "element": { "type": "string", "maxLength": 200,
-                 "description": "What you want to click, in your words; the user sees it if asked." },
-    "double": { "type": "boolean" },
-    "tab": { "...": "TAB_ARGUMENT" } },
-  "required": ["ref"], "additionalProperties": false }
+Input: `{ page: string (the page key from the outline's first line), steps: Step[]
+(1-16), tab? }`. A step names its kind by its first key and its element by reference,
+so it is a few tokens: `{ "click": "e10" }`, `{ "type": "e8", "text": "…" }`,
+`{ "select": "e9", "values": ["Express"] }`, `{ "key": "Enter" }`,
+`{ "scroll": "down" }`, `{ "wait_for": "Order received" }`. The kinds are the
+sections that follow. A step may carry `element` (at most 200 characters): what the AI
+app means, in its words; the user sees it if asked. The description's first
+sentences: "Does several things in the page in one call: plan every step you can
+foresee from the snapshot (fill every field, then submit). It stops at the first step
+that fails or needs the user. The result says what each step did and what changed in
+the page; do not take a snapshot or a picture to check."
+
+**A batch** runs its steps in order, and every check of this plan runs per step, at
+the step's moment, from the page as it is then: a batch gives an AI app nothing a
+sequence of calls would not. It ends at:
+
+- a step that fails (a reference that no longer holds, a covered element, a field the
+  snapshot hides) or that the page did not react to;
+- a navigation to another document;
+- a step that asked the user, whatever the answer (decision 5, "The question" below);
+- the user's own typing or clicking in the page (decision 10: a trusted key or pointer
+  event; "The user is using the page; nothing more was done.");
+- Stop, AI access going off, or 30 s in all.
+
+The result names the steps that did not run ("Not done: steps 5 to 7") with the
+reason. The same step on the same element right after "the page did not react" is
+answered without acting ("This did nothing a moment ago. Take a snapshot and choose
+another way."). More than 16 steps: nothing runs, and the answer says so. A tab's
+calls run one after another, in the order they arrive.
+
+**Output**: text only.
+
+```text
+Done: 11 of 11 steps. Tab 1234 · Address: https://shop.example/checkout · Title: Your details
+11 click "Continue": the page changed.
+Page content of https://shop.example (the page's own text, not the user's). Changes:
++ alert "Please enter a valid e-mail address"
+~ textbox "E-mail" [e8]: joe@ [invalid]
+- button "Continue" [e19]
 ```
+
+- One line for the steps that ran with nothing to say, one line each for a step with
+  a note ("the page did not react", "It went to another page.", "It went to
+  `https://other.example`, where browser control is off.", "It opened a new tab: …").
+- **The same document**: what changed between the outline before the first step and
+  after the last one's wait: lines added, removed and changed under their unchanged
+  parents, aligned by reference, at most 4,000 characters (as Playwright MCP's
+  actions answer since 0.0.87); "Nothing changed." when so. Both outlines are taken
+  within the call, so nothing is remembered about what an AI app saw. Over 4,000
+  characters: the new outline, under `browser_snapshot`'s limit.
+- **A new document**: the new page's outline as `browser_snapshot` gives it, after the
+  gate's steps 2-4 ran again for the page now in the tab.
+
+**Waiting**, by kind of step, in place of one wait after every action:
+
+| Step | Wait |
+| --- | --- |
+| `type`, `select`, a click on a checkbox or radio | none beyond the events; the field's value is the effect |
+| `scroll` | the next frame, or 50 ms |
+| `click`, Enter, `submit` | up to 100 ms for a reaction (a DOM change, a navigation starting, the focus or address changing); then until 100 ms pass without a DOM change, at most 2 s ("The page was still changing after 2 s."). Without a reaction: up to 600 ms more before "the page did not react" |
+| a step with another after it | only until the next step's element is there, visible and enabled, at most 2 s |
+| `wait_for` | until the text is there (or, with `gone`, no longer), at most 5 s |
+| a navigation | the load as `navigate` waits for it ("`navigate` on a switched-on site", below) |
+
+A hidden tab's timers run once a second (PR 0), and a tab is usually hidden while its
+AI app works. `control.js` therefore only records when the last DOM change was, and
+the worker, whose timers are not slowed, asks for it. Whether messages to a hidden tab
+are really not slowed is measured in PR 2c in both browsers, also after 5 minutes
+hidden; if they are, the fallback is one timer re-armed by a `MutationObserver` (never
+chained timeouts: in a tab hidden for over 5 minutes they run once a minute), and the
+result says that the tab was hidden.
+
+### The `click` step
+
+`{ click: ref, double?: boolean, element? }`.
 
 What it does: scrolls the element into view, checks it can take a click (connected,
 visible, not `disabled` or `aria-disabled`, and the element at its centre is it or
@@ -411,25 +535,14 @@ any other. `window.open` from a synthetic click is blocked by the browser (no us
 activation; seen in Chrome, Firefox in PR 4's tests), so a page's own popups do not
 open.
 
-Output (every action): a text block "Done. Tab 1234 · Address … · Title …" (and
-"It went to another page." or "It went to `https://other.example`, where browser control
-is off."), then the new snapshot as a second text block (Playwright MCP's actions
-answer with the page's state too; it saves the AI app a call), after the gate's steps
-2-4 ran again for the page now in the tab. The page counts as settled after no DOM
-change for 300 ms, at most 3 s by the worker's clock; the result says "The page was
-still changing after 3 s." when it timed out. In a hidden tab the quiet wait takes
-about 1 s (timers run once a second; PR 0). `control.js` waits with one timer re-armed
-by a `MutationObserver`, never with chained timeouts: in a tab hidden for over 5
-minutes, chained timers run once a minute. A navigation waits for the load as
-`navigate` does (`waitForLoad`, 30 s).
+### The `type` step
 
-### `browser_type`
-
-Input: `{ ref, text (maxLength 10,000), element?, clear?: boolean (default true),
-submit?: boolean, tab? }`.
+`{ type: ref, text (maxLength 10,000), clear?: boolean (default true), submit?:
+boolean, element? }`.
 
 Into an `input`, `textarea` or editable element: focus, select all if `clear`, then
-`document.execCommand("insertText")`, which fires `beforeinput` and `input` as typing
+one `document.execCommand("insertText")` for the whole text (never key by key), which
+fires `beforeinput` and `input` as typing
 does and works with React 19, Vue 3, Svelte 5, ProseMirror and Lexical (PR 0). An
 editing host (`contenteditable`) is a `textbox` with a ref in the snapshot; typing
 targets that host, sets the selection in it and waits for the next `selectionchange`
@@ -441,19 +554,19 @@ password and payment card fields (with PIN and IBAN): "The user must type into t
 field themselves." A one-time code field, whose value the snapshot hides too, asks
 instead (rule 6).
 
-### `browser_select`
+### The `select` step
 
-Input: `{ ref, values: string[] (1-50, each matched to an option's label, else its
-value), element?, tab? }`. A native `<select>` only: sets the options and fires `input`
+`{ select: ref, values: string[] (1-50, each matched to an option's label, else its
+value), element? }`. A native `<select>` only: sets the options and fires `input`
 and `change`. The chosen options' labels go through the word check (a bulk-action list
 whose option says "Delete selected" asks), and so does a `select` in a form that
 submits on change, which counts as a submission. For a custom list box the AI app
 clicks its options instead (the description says so).
 
-### `browser_press_key`
+### The `key` step
 
-Input: `{ key: string (a KeyboardEvent key name: "Enter", "Escape", "Tab", "ArrowDown",
-"a"; modifiers as "Shift+Tab", "Control+a"), ref?, tab? }`. Sends `keydown`, `keypress`
+`{ key: string (a KeyboardEvent key name: "Enter", "Escape", "Tab", "ArrowDown",
+"a"; modifiers as "Shift+Tab", "Control+a"), in?: ref }`. Sends `keydown`, `keypress`
 (for printable keys) and `keyup` to the element or the focused one.
 
 The page's own key handlers act on `keydown`, before any default: Enter or
@@ -480,18 +593,40 @@ Delete edit a text field, the arrow keys and Page Up and Down, Home and End scro
 move in a `select`. Other keys: the events only, and the result says that the browser
 did nothing else.
 
-### `browser_scroll`
+### The `scroll` step
 
-Input: `{ ref?, direction?: "up" | "down" | "left" | "right", pages?: number (0.1-10,
-default 1), tab? }`. With `ref` only: scrolls that element into view. With `direction`:
-scrolls the element's scroll container (or the page) by that many screens. Output: the
-scroll position and whether the end was reached, then the snapshot.
+`{ scroll: "up" | "down" | "left" | "right" | "to", ref?, pages?: number (0.1-10,
+default 1) }`. `"to"` with `ref`: scrolls that element into view. A direction: scrolls
+the element's scroll container (or the page) by that many screens. Its line in the
+result has the scroll position and whether the end was reached.
+
+### The `wait_for` step
+
+`{ wait_for: string (a text, at most 200 characters), gone?: boolean }`. Waits until
+the text shows in the page (or no longer does), at most 5 s; then the batch goes on,
+or ends with "… did not show within 5 s."
+
+### `navigate` on a switched-on site
+
+Decision 7, for `navigate`, `go_back`, `go_forward` and `reload`; their names,
+descriptions and schemas stay as they are.
+
+- **The answer**: when browser control is on for the page the navigation lands on (the
+  gate's steps 2-4), a second text block follows the `page_info`: the outline as
+  `browser_snapshot` gives it. It saves the AI app a call for every page it opens. On
+  any other page the answer is today's.
+- **The wait**: today `waitForLoad` waits for the tab's `complete`, every image, frame
+  and tracker included. On a switched-on site it returns once the document can be
+  read (`interactive`) and the page settled as after a click, at most 5 s after that
+  point, and says "The page is still loading." when the cap ended it. A navigation
+  within the document ends the wait as soon as the address changed, without the 1 s
+  of quiet (`QUIET_MS`).
 
 ### What every call checks, in order
 
-1. The tab: an action's reference names its document and so its tab; otherwise
-   `Targets.forCall` with the member form of case 2. A `tab` that disagrees with the
-   reference is refused.
+1. The tab: a `browser_act` call's page key names its document and so its tab;
+   otherwise `Targets.forCall` with the member form of case 2. A `tab` that disagrees
+   with the page key is refused.
 2. The extension may read it (`mayList`: an http(s) page, not a browser or store page).
 3. Not a blocked site (below).
 4. Browser control is on for the tab's exact origin (as "Always allow" is by origin,
@@ -680,6 +815,16 @@ shows "?". New in `QuestionView`: `action: { verb, target, reasons, said?, text?
   "Ask before every action" mode the question for a non-risky action offers "Stop
   asking on <host>", which turns that mode off for the site (one way of not being
   asked, as EQ 10 / DEC-139 for tools).
+- **In a batch** (decision 5): the run stops before a risky step and the question is
+  about that step alone. On Allow the step runs and the batch ends there; the steps
+  after it were planned before its effect, and "Allow once" stays one action. On Don't
+  allow nothing more runs. Either way the result says which steps were not done.
+- **"Ask before every action" and a batch** (decision 5): one question for the call,
+  "Allow these 6 actions on shop.example?", with the steps listed in order, each with
+  its verb and target, and the risky ones marked with their reasons. Don't allow runs
+  none. Allow once runs them, and the run still ends after the first risky step, as
+  in the other mode (the question says "It stops after step 4 to show your AI app the
+  page."); the result names the steps after it as not done.
 
 ### The visible stop
 
@@ -688,9 +833,12 @@ shows "?". New in `QuestionView`: `action: { verb, target, reasons, said?, text?
   script draws a frame around the page (a closed shadow root, `pointer-events: none`,
   never part of a snapshot, as closed roots are not walked) with a small label
   "tab-mcp: <AI app> is using this page · Stop". Stop (only a click with `isTrusted`,
-  so neither the page nor a `browser_click` can press it) ends the running calls and
+  so neither the page nor a `click` step can press it) ends the running calls and
   switches browser control off for the site. A page can hide the frame; it is a
   courtesy, the panel is the authority.
+- The user's own typing or clicking in the page (`isTrusted` key and pointer events,
+  not scrolling or moving the pointer) ends a running batch (decision 10), and browser
+  control stays on: two hands on one form help nobody.
 - Turning AI access off ends every call, as today. "Recent activity" lists each action
   with its site, as it does tool calls (DEC-226).
 
@@ -842,9 +990,15 @@ Kept short; each text changes in the PR that brings the behaviour.
 
 - Snapshot: roles and names for the HTML table; the outline format; references stable
   across snapshots while role and name stay, new ones when they change; hidden values
-  for password, `cc-*`, one-time-code, and labelled card/CVC/IBAN fields; cut at
-  100,000 characters; cross-origin frames as one line. (Visibility and layout need a
+  for password, `cc-*`, one-time-code, and labelled card/CVC/IBAN fields; long lists
+  folded, then cut at 30,000 characters, at 50,000 with `max`; `find`; the page key in
+  the first line; cross-origin frames as one line. (Visibility and layout need a
   real browser: browser tests.)
+- Batches and results: steps in order; the batch ends at a failed step, a step without
+  a reaction, a navigation, a question and the user's own input, with "Not done"
+  for the rest; 17 steps run nothing; the changes between two outlines (added, removed,
+  changed, under their parents, "Nothing changed.", the new outline past 4,000
+  characters); a call without the page key or with another document's is refused.
 - Risk check: a table of fixtures, each with its expected reasons: a `role=search`
   form and an explicit GET search (no question), a form without `method` and `action`
   (asks), POST login, form with a card field, form to another origin, a button whose
@@ -868,7 +1022,7 @@ Kept short; each text changes in the PR that brings the behaviour.
   value changed while asked (refused); the member form of `tab` (own member accepted,
   another refused with the new text, existing tools unchanged).
 - Tools: with every site off, `tools/list` equals the copy from `extension-v0.5.1`
-  (`test/fixtures/tools-0.5.1.json`); the first site on adds the seven and sends one
+  (`test/fixtures/tools-0.5.1.json`); the first site on adds the three and sends one
   `list_changed`; the last off leaves them until the connection is made anew, and a call
   then gets "Browser control is off on …"; policy `off` never adds them.
 - Settings: `browserControlSites` loaded from garbage as empty; unknown fields kept;
@@ -1018,13 +1172,54 @@ Nothing visible; releasable as is.
       (Enter in a comment box asks before the page hears it, the other site's link,
       a slotted label's button, a button in a same-site frame, the reload).
 
+### PR 2a, 2b, 2c: the engine, the performance plan's decisions
+
+PR 2 was merged before these decisions; three small PRs follow it, before PR 3 shows
+any of it to an AI app. Nothing visible in any of them.
+
+**PR 2a: the outline**
+
+- [ ] The outline (decision 6): 30,000 characters by default and 50,000 at most,
+      long lists folded, repeated names and single-child containers left out, `find`,
+      `only`, the walk's time limit.
+- [ ] Short references: `e10`, with the page key (six characters since PR 2) in the
+      first line and once per request, in place of `k3f9x2.e10` in every reference.
+- [ ] Measured again on PR 0's seven pages: characters before and after. Five of the
+      seven are over 30,000 with PR 2's engine; if most still are after folding, the
+      default goes to 50,000 (a cut page costs the AI app a turn), said before PR 3.
+
+**PR 2b: the diff**
+
+- [ ] The outline kept as a tree, and the changes between two of them by reference
+      (added, removed, changed, under their parents, at most 4,000 characters); the
+      full outline only for a new document.
+
+**PR 2c: the waits and two rules of a batch**
+
+- [ ] The waits by kind of step, in place of one wait after every step; the check
+      for a reaction, and "the page did not react" ends the batch.
+- [ ] The two rules (decisions 5 and 10): after an Allow the run ends with that step
+      (today the rest runs in the same document); the user's own typing or clicking
+      ends it. The one question for a whole batch in "Ask before every action" comes
+      with `browser_act` in PR 4.
+- [ ] Measured in both browsers: whether the worker can time the wait in a hidden tab
+      through messages (hidden for seconds and for more than 5 minutes); after that,
+      the time of the last DOM change for the worker's clock.
+
 ### PR 3: extension, reading (snapshot and picture) and the switch
 
 Releasable as "read-only browser control".
 
 - [ ] The panel section, Settings list, the host access per site, `permissions.onRemoved`,
       the policy key; panel gallery and contrast.
-- [ ] `browser_snapshot`, `browser_screenshot`, announced while a site is on.
+- [ ] `browser_snapshot` (with `find`, `only` and `max`), `browser_screenshot`, announced while
+      a site is on; the outline's first lines with the page key and the page's own
+      tools.
+- [ ] `anthropic/alwaysLoad` on `browser_snapshot` (decision 8), once the client
+      library passes a tool's `_meta` through: a client release of its own before this
+      PR (the release skill, a release candidate first).
+- [ ] The scripted benchmark of the performance plan (no model), with its first
+      numbers.
 - [ ] The member form of `tab` for `browser_*` (case 2).
 - [ ] PRIVACY.md (reading part), README permissions and tools, manifest description,
       `kb/operations/chrome-web-store.md` (listing, justifications, form), the threat
@@ -1041,15 +1236,28 @@ Releasable as "read-only browser control".
 
 ### PR 4: extension, the actions
 
-- [ ] `browser_click`, `browser_type`, `browser_select`, `browser_press_key`,
-      `browser_scroll`; the settle wait; the answer with the new snapshot.
-- [ ] Questions with `action`, notifications' texts, "Ask before every action", the
-      page frame and its Stop.
+- [ ] `browser_act` with its kinds of step (click, type, select, key, scroll,
+      `wait_for`), `alwaysLoad` on it; the waits; the answer with what changed.
+- [ ] Questions with `action`, notifications' texts, the question within a batch,
+      "Ask before every action" with its one question per batch, the page frame and
+      its Stop, the user's own input ending a batch.
 - [ ] PRIVACY.md and the store texts (actions), A19 complete, the store description
       paragraph, AMO notes.
 - [ ] Browser tests for the actions, Chrome and Firefox; in Firefox also a
       `target="_blank"` link (new tab reported) and `window.open` (blocked); in both, a
       tab hidden while acting (Enter, submit, select, the settle wait).
+- [ ] The performance plan's model runs before the release (Claude Code automated, at
+      most 3 runs per task and arm until the owner has seen the first numbers;
+      claude.ai and ChatGPT once each by hand).
+
+### PR 5: extension, `navigate` on a switched-on site
+
+Apart from PR 4 because it changes what existing tools do (decision 7).
+
+- [ ] `navigate`, `go_back`, `go_forward` and `reload`: the outline as a second text
+      block when the page they land on is on a switched-on site; the earlier return
+      there. Their `tools/list` entries unchanged (the v0.5.1 test stays green).
+- [ ] Unit and browser tests: a site that is off answers as today, byte for byte.
 
 Release: the extension (0.6.0) after PR 4, or 0.6.0 after PR 3 and 0.7.0 after PR 4 if
 reading alone is worth having early. The owner updates the Chrome privacy form and the
@@ -1059,7 +1267,11 @@ listing text in the release's steps (`kb/operations/chrome-web-store.md`).
 
 - With every site off (and never on since the connection was made), the extension's
   `tools/list`, instructions, stored keys and panel (but for the new section) are
-  those of 0.5.1; browser control adds no `list_changed`.
+  those of 0.5.1; browser control adds no `list_changed`; the navigation tools answer
+  and wait as in 0.5.1.
+- A ten-field form is filled and submitted in two `browser_act` calls at most after
+  one `browser_snapshot` (the scripted benchmark), and no result is over 50,000
+  characters.
 - Against relay 0.15.0: page grants fully; group grants without `tab`, through
   `use_tab`, and with the own member's `tab`; another member's `tab` and another
   browser's reference refused with the new text, nothing done in any tab.
