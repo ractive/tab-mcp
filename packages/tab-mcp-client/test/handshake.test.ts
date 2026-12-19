@@ -129,7 +129,7 @@ function tell(message: unknown): void {
 }
 
 /** The mirror's chunk loads a moment after the `TabMcp` is made. */
-const settle = () => Bun.sleep(5);
+const settle = () => Bun.sleep(30); // the page's message events, with room on a loaded machine
 
 const CLAUDE = { name: "Claude", host: "claude.ai" };
 const ON = {

@@ -158,7 +158,7 @@ test("a test file that can launch a browser is named *.browser.test.ts, and only
 		if (await launchesBrowser(join(ROOT, file))) launching.push(file);
 	expect(launching.length).toBeGreaterThan(0);
 	expect(launching).toEqual(await browserTestFiles(ROOT));
-});
+}, 30_000); // reads every test file: over 5 s on a machine under load
 
 test("a test of a harness's pure helper launches nothing and stays in the fast suite", async () => {
 	const cdp = join(ROOT, "packages/tab-mcp-client/test/cdp.test.ts");
