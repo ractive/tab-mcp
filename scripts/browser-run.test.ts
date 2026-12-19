@@ -243,22 +243,22 @@ ciOnly(
 	30_000,
 );
 
+test("owner.json must have its shape (parseOwner)", async () => {
+	for (const bad of [
+		"",
+		"null",
+		"{}",
+		'{"id":"x"}',
+		'{"pid":1,"id":"1-2"}',
+		"[1]",
+	])
+		expect({ bad, owner: parseOwner(bad) }).toEqual({ bad, owner: undefined });
+	expect(parseOwner(await goneOwner())).toBeDefined();
+});
+
 ciOnly(
-	"owner.json must have its shape; a bad one is taken over after the grace time",
+	"a bad owner.json is taken over after the grace time",
 	async () => {
-		for (const bad of [
-			"",
-			"null",
-			"{}",
-			'{"id":"x"}',
-			'{"pid":1,"id":"1-2"}',
-			"[1]",
-		])
-			expect({ bad, owner: parseOwner(bad) }).toEqual({
-				bad,
-				owner: undefined,
-			});
-		expect(parseOwner(await goneOwner())).toBeDefined();
 		// Fresh: being made, perhaps; a run with --no-wait gives up after a short while.
 		await staleLock("null");
 		const fresh = holder("fresh", 0, { TAB_MCP_BROWSER_NO_WAIT: "1" });
