@@ -28,15 +28,16 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { TIMED_OUT } from "./browser-full-issue.ts";
 import {
-	ALL,
 	browserTestFiles,
-	CHANGED,
 	changedPaths,
 	chooseChanged,
 	fullOnly,
+	HIDDEN,
+	importGraph,
 	needs,
 	PROOFS,
 	passedPerFile,
+	repoFiles,
 } from "./test-browser.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -485,88 +486,137 @@ test("test:browser fails before any run when a browser is missing", () => {
 	expect(run.stdout.toString()).not.toContain("browser tests:");
 });
 
-test("--changed's mapping reaches every browser file and names only real ones; the proofs only by name", async () => {
-	const all = await browserTestFiles(ROOT);
-	const named = new Set(CHANGED.flatMap((r) => r.files));
-	for (const file of named)
-		expect({ file, real: file === ALL || all.includes(file) }).toEqual({
-			file,
-			real: true,
-		});
-	for (const file of all)
+const ALL_FILES = await browserTestFiles(ROOT);
+const GRAPH = await importGraph(ROOT, ALL_FILES, repoFiles(ROOT));
+
+test("--changed's hand rules name real paths; each browser file reaches itself and the gate", () => {
+	const files = repoFiles(ROOT);
+	const some = (glob: string) => files.some((f) => new Bun.Glob(glob).match(f));
+	for (const { from, also } of HIDDEN)
+		for (const glob of [from, ...also])
+			expect({ glob, real: some(glob) }).toEqual({ glob, real: true });
+	for (const [proof, own] of Object.entries(PROOFS)) {
+		expect(ALL_FILES).toContain(proof);
+		for (const glob of own)
+			expect({ glob, real: some(glob) }).toEqual({ glob, real: true });
+	}
+	for (const file of ALL_FILES) {
+		expect(GRAPH.get(file)?.has(file)).toBe(true);
 		expect({
 			file,
-			reached: named.has(file) || (named.has(ALL) && !PROOFS.includes(file)),
-		}).toEqual({ file, reached: true });
-	for (const proof of PROOFS) expect(all).toContain(proof);
+			gate: GRAPH.get(file)?.has("test/browser-gate.ts"),
+		}).toEqual({ file, gate: true });
+	}
 });
 
-test("--changed picks the files a change reaches, and says why", async () => {
-	const all = await browserTestFiles(ROOT);
+test("--changed picks the browser files whose imports reach a change, and says why", () => {
 	const pick = (...paths: string[]) => [
-		...chooseChanged(paths, all).chosen.keys(),
+		...chooseChanged(paths, GRAPH).chosen.keys(),
 	];
 	const X = "packages/tab-mcp-extension/test";
-	// Knowledge, docs and unit tests reach nothing.
-	expect(
-		pick(
+	const EXTENSION = ALL_FILES.filter(
+		(f) =>
+			f.startsWith(`${X}/`) &&
+			!f.endsWith("/harness.browser.test.ts") &&
+			!f.endsWith("/notifications.browser.test.ts"),
+	);
+	const proofs = Object.keys(PROOFS);
+	// Knowledge, docs, unit tests, workflows: nothing.
+	const none = chooseChanged(
+		[
 			"kb/iterations/x.md",
 			"README.md",
 			"docs/protocol.md",
 			"packages/tab-mcp/test/relay.test.ts",
-			"scripts/bump-version.ts",
 			".github/workflows/ci.yml",
-		),
-	).toEqual([]);
-	// A path no rule names runs everything but the one-time proofs.
-	const unknown = chooseChanged(["somewhere/new.ts"], all);
+		],
+		GRAPH,
+	);
+	expect(none.chosen.size).toBe(0);
+	expect([...none.reasons.keys()]).toEqual(["no browser test runs it"]);
+	// Code no browser file imports: nothing, and it says so.
+	expect(
+		chooseChanged(["packages/tab-mcp/src/main.ts"], GRAPH).reasons,
+	).toEqual(
+		new Map([["no browser file imports it", ["packages/tab-mcp/src/main.ts"]]]),
+	);
+	// Neither code nor named: every file but the proofs.
+	const unknown = chooseChanged(["somewhere/new.css"], GRAPH);
 	expect([...unknown.chosen.keys()].sort()).toEqual(
-		all.filter((f) => !PROOFS.includes(f)),
+		ALL_FILES.filter((f) => !proofs.includes(f)),
 	);
-	expect(unknown.reasons).toEqual(
-		new Map([["no rule names it", ["somewhere/new.ts"]]]),
-	);
-	// The extension's code: its Chrome and Firefox files, not the proofs.
-	const extension = pick("packages/tab-mcp-extension/src/worker/bridge.ts");
-	expect(extension.length).toBe(13);
-	expect(extension.every((f) => f.startsWith(`${X}/`))).toBe(true);
-	expect(extension).not.toContain(`${X}/harness.browser.test.ts`);
-	expect(extension).not.toContain(`${X}/notifications.browser.test.ts`);
-	// The relay: its pages and the examples; its sign-in also sign-in and fill.
-	expect(pick("packages/tab-mcp/src/relay.ts").sort()).toEqual([
-		"examples/react-todo/test/react-todo.browser.test.ts",
-		"packages/tab-mcp-client/test/page.browser.test.ts",
-		"packages/tab-mcp/test/code-field.browser.test.ts",
+	// Through imports (the review of PR 291): the calculator's Chrome comes
+	// from cdp.ts by way of stack.ts; the relay's test helpers start the
+	// extension files' relay; the managed files load both harnesses.
+	expect(pick("packages/tab-mcp-client/test/cdp.ts")).toContain(
 		"test/e2e/test/calculator.browser.test.ts",
-	]);
-	const signin = pick("packages/tab-mcp/src/signin/route.ts");
-	expect(signin).toContain(`${X}/extension-signin.browser.test.ts`);
-	expect(signin).toContain(`${X}/firefox-fill-smoke.browser.test.ts`);
-	expect(signin).not.toContain(`${X}/extension.browser.test.ts`);
-	// The client: the extension bundles it.
-	const client = pick("packages/tab-mcp-client/src/tunnel.ts");
-	expect(client).toContain(
-		"packages/tab-mcp-client/test/serve.browser.test.ts",
 	);
-	expect(client).toContain(`${X}/extension.browser.test.ts`);
-	expect(client).not.toContain(
+	const testing = pick("packages/tab-mcp/src/testing.ts");
+	expect(testing).toContain(`${X}/extension.browser.test.ts`);
+	expect(testing).toContain(`${X}/firefox-smoke.browser.test.ts`);
+	expect(pick(`${X}/firefox-e2e.ts`)).toContain(
+		`${X}/extension-managed.browser.test.ts`,
+	);
+	// The extension's build bundles its source, which imports the client.
+	expect(
+		pick("packages/tab-mcp-extension/src/worker/bridge.ts").sort(),
+	).toEqual(EXTENSION);
+	expect(pick("packages/tab-mcp-client/src/connection.ts")).toEqual(
+		expect.arrayContaining([
+			`${X}/extension.browser.test.ts`,
+			"packages/tab-mcp-client/test/page.browser.test.ts",
+			"examples/react-todo/test/react-todo.browser.test.ts",
+		]),
+	);
+	// Test pages by URL, an HTML import's folder, the generated code field.
+	expect(pick(`${X}/pages/plain.html`).sort()).toEqual(EXTENSION);
+	expect(pick("examples/react-todo/src/style.css")).toEqual([
+		"examples/react-todo/test/react-todo.browser.test.ts",
+	]);
+	expect(pick("packages/tab-mcp/src/oauth/code-field-page.ts")).toContain(
 		"packages/tab-mcp/test/code-field.browser.test.ts",
 	);
-	// The proofs, by their own code only.
-	expect(pick("test/webmcp-spike/pages/x.html")).toEqual([
-		"test/webmcp-spike/webmcp-canary-smoke.browser.test.ts",
-	]);
+	// The proofs by their own code only, never by imports alone.
 	expect(pick(`${X}/browser.ts`)).toContain(`${X}/harness.browser.test.ts`);
-	expect(pick("test/browser-sweep.ts")).toContain(
+	expect(pick("test/browser-dirs.ts")).toContain(
 		"scripts/sweep.browser.test.ts",
 	);
-	expect(pick("test/browsers.ts").sort()).toEqual(all);
-	// A browser file reaches itself; one removed reaches nothing.
-	const self = chooseChanged([`${X}/fill.browser.test.ts`], all);
-	expect(self.chosen).toEqual(
-		new Map([[`${X}/fill.browser.test.ts`, new Set(["changed itself"])]]),
+	expect(pick("test/webmcp-spike/pages/page.html")).toContain(
+		"test/webmcp-spike/webmcp-canary-smoke.browser.test.ts",
 	);
-	expect(pick(`${X}/gone.browser.test.ts`)).toEqual([]);
+	expect(pick("test/step.ts").filter((f) => proofs.includes(f))).toEqual([]);
+	expect(pick("test/browsers.ts").sort()).toEqual(ALL_FILES);
+	expect(pick("scripts/test-browser.ts").sort()).toEqual(
+		ALL_FILES.filter((f) => !proofs.includes(f)),
+	);
+	// A browser file reaches itself; one removed reaches nothing.
+	expect(chooseChanged([`${X}/fill.browser.test.ts`], GRAPH).chosen).toEqual(
+		new Map([
+			[
+				`${X}/fill.browser.test.ts`,
+				new Map([["changed itself", [`${X}/fill.browser.test.ts`]]]),
+			],
+		]),
+	);
+	expect(chooseChanged([`${X}/gone.browser.test.ts`], GRAPH).reasons).toEqual(
+		new Map([["a browser file removed", [`${X}/gone.browser.test.ts`]]]),
+	);
+});
+
+test("--changed with a filter that matches no file fails, as without it", () => {
+	const run = Bun.spawnSync(
+		[
+			process.execPath,
+			join(ROOT, "scripts/test-browser.ts"),
+			"--changed",
+			"extenion",
+		],
+		{ cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+	);
+	expect(run.exitCode).toBe(1);
+	expect(run.stderr.toString()).toContain(
+		"no browser test file matches extenion",
+	);
 });
 
 test("--changed reads the changes since the merge base with origin/main, the working tree and untracked files included", () => {
@@ -607,7 +657,16 @@ test("--changed reads the changes since the merge base with origin/main, the wor
 		git("commit", "-q", "-am", "committed");
 		git("mv", "b.ts", "c.ts");
 		write("d.ts", "untracked");
-		expect(changedPaths(dir).paths).toEqual(["a.ts", "b.ts", "c.ts", "d.ts"]);
+		// Unquoted, though git would quote it without -z.
+		write("ü.ts", "untracked");
+		expect(changedPaths(dir).paths).toEqual([
+			"a.ts",
+			"b.ts",
+			"c.ts",
+			"d.ts",
+			"ü.ts",
+		]);
+		expect(repoFiles(dir)).toEqual(["a.ts", "c.ts", "d.ts", "ü.ts"]);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

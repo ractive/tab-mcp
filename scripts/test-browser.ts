@@ -9,10 +9,13 @@
  *
  * `--changed` picks the files the changes reach: the paths changed since the
  * merge base with origin/main, the working tree and untracked files included,
- * each matched against CHANGED (the first rule that matches), and prints
- * which files it chose and why. A path no rule names runs every file but the
- * one-time proofs (PROOFS), which run only when their own code changes.
- * Nothing reached is not a failure. Filters narrow the choice further.
+ * and the browser files that reach one through their imports, at any depth
+ * (importGraph), or through what they build, serve or start (HIDDEN); it
+ * prints which files it chose and why. When in doubt, more: the runner and
+ * the dependencies (EVERYTHING) and a path that is neither code nor named
+ * (NOTHING) run every file but the one-time proofs (PROOFS), which run only
+ * when their own code changes. Nothing reached is not a failure. Filters
+ * narrow the choice further.
  *
  * It does not pass without having tested. Before the run it finds the
  * browsers the chosen files need, with the harnesses' own lookup, and prints
@@ -35,9 +38,9 @@
  * `--sweep --dry-run` only
  * says what it would stop and remove.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { holdBrowserLock } from "../test/browser-lock.ts";
 import { sweep } from "../test/browser-sweep.ts";
 import { INSTALL } from "../test/browsers.ts";
@@ -71,217 +74,290 @@ export const fullOnly = (file: string): boolean =>
 	/-full\.browser\.test\.tsx?$/.test(basename(file));
 
 const X = "packages/tab-mcp-extension/test";
-const C = "packages/tab-mcp-client/test";
-const EXTENSION_CHROME = [
-	`${X}/extension.browser.test.ts`,
-	`${X}/extension-managed.browser.test.ts`,
-	`${X}/extension-managed-full.browser.test.ts`,
-	`${X}/extension-signin.browser.test.ts`,
-	`${X}/fill.browser.test.ts`,
-];
-const EXTENSION_FIREFOX = [
-	`${X}/firefox-smoke.browser.test.ts`,
-	`${X}/firefox-full.browser.test.ts`,
-	`${X}/firefox-fill-smoke.browser.test.ts`,
-	`${X}/firefox-fill-full.browser.test.ts`,
-	`${X}/firefox-signin-smoke.browser.test.ts`,
-	`${X}/firefox-signin-full.browser.test.ts`,
-	`${X}/firefox-managed-smoke.browser.test.ts`,
-	`${X}/firefox-managed-full.browser.test.ts`,
-];
-const EXTENSION = [...EXTENSION_CHROME, ...EXTENSION_FIREFOX];
-const SIGN_IN_AND_FILL = [
-	`${X}/extension-signin.browser.test.ts`,
-	`${X}/firefox-signin-smoke.browser.test.ts`,
-	`${X}/firefox-signin-full.browser.test.ts`,
-	`${X}/fill.browser.test.ts`,
-	`${X}/firefox-fill-smoke.browser.test.ts`,
-	`${X}/firefox-fill-full.browser.test.ts`,
-];
-const CLIENT = [
-	`${C}/page.browser.test.ts`,
-	`${C}/serve.browser.test.ts`,
-	`${C}/webmcp.browser.test.ts`,
-];
-const REACT_TODO = "examples/react-todo/test/react-todo.browser.test.ts";
-const CALCULATOR = "test/e2e/test/calculator.browser.test.ts";
-const CODE_FIELD = "packages/tab-mcp/test/code-field.browser.test.ts";
-const RELAY = [CODE_FIELD, CALCULATOR, `${C}/page.browser.test.ts`, REACT_TODO];
-const HARNESS = `${X}/harness.browser.test.ts`;
-const NOTIFICATIONS = `${X}/notifications.browser.test.ts`;
-const SPIKE_HARNESS = "test/webmcp-spike/harness.browser.test.ts";
-const CANARY = "test/webmcp-spike/webmcp-canary-smoke.browser.test.ts";
-const SWEEP = "scripts/sweep.browser.test.ts";
 
 /**
  * The one-time proofs (iteration 56): settled code, proved once. `--changed`
- * runs them only when a rule names them, for their own code; the full run
- * and CI run them always.
+ * runs one only when its own code changes, the paths here, not by its
+ * imports; the full run and CI run them always.
  */
-export const PROOFS = [HARNESS, NOTIFICATIONS, SPIKE_HARNESS, CANARY, SWEEP];
+export const PROOFS: Readonly<Record<string, readonly string[]>> = {
+	[`${X}/harness.browser.test.ts`]: [`${X}/browser.ts`, "test/browsers.ts"],
+	[`${X}/notifications.browser.test.ts`]: [
+		`${X}/browser.ts`,
+		"test/browsers.ts",
+	],
+	"test/webmcp-spike/harness.browser.test.ts": [
+		"test/webmcp-spike/browser.ts",
+		"test/browsers.ts",
+	],
+	"test/webmcp-spike/webmcp-canary-smoke.browser.test.ts": [
+		"test/webmcp-spike/**",
+		"test/browsers.ts",
+	],
+	"scripts/sweep.browser.test.ts": [
+		"test/browser-sweep.ts",
+		"test/browser-dirs.ts",
+		"scripts/hold-chrome.ts",
+		"packages/tab-mcp-client/test/cdp.ts",
+		"test/browsers.ts",
+	],
+};
 
-/** In a rule's files: every browser file but the one-time proofs. */
-export const ALL = "*";
-
-/** A rule of `--changed`: the paths it matches (globs) and the files they reach. */
-export type Rule = { why: string; paths: string[]; files: string[] };
-
-/**
- * `--changed`'s mapping, the first rule that matches a path wins; a browser
- * file reaches itself before any rule. A path none matches runs ALL.
- */
-export const CHANGED: readonly Rule[] = [
-	{ why: "this runner", paths: ["scripts/test-browser.ts"], files: [ALL] },
-	{
-		why: "the sweep of killed runs",
-		paths: ["test/browser-sweep.ts", "scripts/hold-chrome.ts"],
-		files: [ALL, SWEEP],
-	},
-	{
-		why: "no browser test runs it",
-		paths: [
-			"kb/**",
-			"docs/**",
-			"**/*.md",
-			"**/*.test.{ts,tsx}",
-			".github/**",
-			".claude/**",
-			".agents/**",
-			".claude-plugin/**",
-			"plugins/**",
-			"tools/**",
-			"scripts/**",
-			"**/THIRD-PARTY-NOTICES.txt",
-			"{LICENSE,AI_NOTICE,Dockerfile,.dockerignore,.gitignore,.gitattributes,.hyalo.toml,biome.json}",
-		],
-		files: [],
-	},
+/** Paths that reach every browser file but the proofs. */
+export const EVERYTHING: readonly { why: string; paths: string[] }[] = [
+	{ why: "this runner", paths: ["scripts/test-browser.ts"] },
 	{
 		why: "the dependencies and the build settings",
 		paths: ["**/package.json", "bun.lock", "**/tsconfig*.json"],
-		files: [ALL],
 	},
-	{
-		why: "the browser pins and launch",
-		paths: ["test/browsers.ts"],
-		files: [ALL, ...PROOFS],
-	},
-	{
-		why: "the extension's Chrome harness",
-		paths: [`${X}/browser.ts`],
-		files: [...EXTENSION_CHROME, HARNESS, NOTIFICATIONS],
-	},
-	{
-		why: "the WebMCP spike's harness",
-		paths: ["test/webmcp-spike/browser.ts"],
-		files: [SPIKE_HARNESS, CANARY, ...CLIENT],
-	},
-	{
-		why: "the WebMCP spike",
-		paths: ["test/webmcp-spike/**"],
-		files: [CANARY],
-	},
-	{
-		why: "the client's Chrome harness",
-		paths: [`${C}/cdp.ts`],
-		files: [`${C}/page.browser.test.ts`, REACT_TODO, CODE_FIELD, SWEEP],
-	},
-	{ why: "the test page", paths: ["test/e2e/**"], files: [CALCULATOR] },
-	{ why: "the browser tests' shared code", paths: ["test/**"], files: [ALL] },
-	{
-		why: "the React example",
-		paths: ["examples/react-todo/**"],
-		files: [REACT_TODO],
-	},
-	{
-		why: "the extension's Firefox harness",
-		paths: [`${X}/firefox*.ts`],
-		files: EXTENSION_FIREFOX,
-	},
-	{
-		why: "the extension",
-		paths: ["packages/tab-mcp-extension/**"],
-		files: EXTENSION,
-	},
-	{
-		why: "the client's test helpers",
-		paths: [`${C}/**`],
-		files: [...CLIENT, REACT_TODO],
-	},
-	{
-		// The extension bundles the client: its source imports it.
-		why: "the client library",
-		paths: ["packages/tab-mcp-client/**"],
-		files: [...CLIENT, ...EXTENSION, REACT_TODO, CALCULATOR],
-	},
-	{
-		why: "the relay's sign-in and OAuth",
-		paths: [
-			"packages/tab-mcp/src/{oauth,signin}/**",
-			"packages/tab-mcp/test/**",
-		],
-		files: [...RELAY, ...SIGN_IN_AND_FILL],
-	},
-	{ why: "the relay", paths: ["packages/tab-mcp/**"], files: RELAY },
 ];
 
-/** The files `paths` reach among `all` (every browser file), each with why; and the paths per reason. */
-export function chooseChanged(
-	paths: readonly string[],
-	all: readonly string[],
-	rules: readonly Rule[] = CHANGED,
-): { chosen: Map<string, Set<string>>; reasons: Map<string, string[]> } {
-	const chosen = new Map<string, Set<string>>();
-	const reasons = new Map<string, string[]>();
-	const add = (file: string, why: string) => {
-		if (!chosen.has(file)) chosen.set(file, new Set());
-		chosen.get(file)?.add(why);
-	};
-	const globs = rules.map((r) => r.paths.map((p) => new Bun.Glob(p)));
-	for (const path of paths) {
-		let why: string;
-		let files: string[];
-		if (all.includes(path)) {
-			why = "changed itself";
-			files = [path];
-		} else {
-			const i = globs.findIndex((g) => g.some((glob) => glob.match(path)));
-			const rule = rules[i];
-			why = rule?.why ?? "no rule names it";
-			files = rule?.files ?? [ALL];
-			// A browser file that is gone reaches nothing.
-			if (rule === undefined && /\.browser\.test\.tsx?$/.test(path)) {
-				why = "a browser file removed";
-				files = [];
+/** Paths no browser test runs (unless a file's imports reach one). */
+export const NOTHING = [
+	"kb/**",
+	"docs/**",
+	"**/*.md",
+	"**/*.test.{ts,tsx}",
+	".github/**",
+	".claude/**",
+	".agents/**",
+	".claude-plugin/**",
+	"plugins/**",
+	"tools/**",
+	"**/THIRD-PARTY-NOTICES.txt",
+	"{LICENSE,AI_NOTICE,Dockerfile,.dockerignore,.gitignore,.gitattributes,.hyalo.toml,biome.json}",
+];
+
+/**
+ * What a file reaches besides its imports: what it builds, serves or starts
+ * by path. An imported `.html` reaches its whole folder (Bun bundles what it
+ * names).
+ */
+export const HIDDEN: readonly { from: string; also: string[] }[] = [
+	{
+		// The extension's build bundles its source.
+		from: "packages/tab-mcp-extension/scripts/build.ts",
+		also: [
+			"packages/tab-mcp-extension/{src,assets}/**",
+			"packages/tab-mcp-extension/manifest-key.txt",
+		],
+	},
+	{
+		// Test pages, the library page script, the other extension.
+		from: `${X}/*.ts`,
+		also: [`${X}/{pages,other-extension}/**`],
+	},
+	{
+		// They build the client library for their pages.
+		from: "packages/tab-mcp-client/test/*.browser.test.ts",
+		also: [
+			"packages/tab-mcp-client/src/**",
+			"packages/tab-mcp-client/test/vendor/**",
+		],
+	},
+	{
+		from: "test/webmcp-spike/*.ts",
+		also: ["test/webmcp-spike/{pages,extension}/**"],
+	},
+	{ from: "scripts/sweep.browser.test.ts", also: ["scripts/hold-chrome.ts"] },
+	{
+		// Generated from the page script by scripts/code-field.ts.
+		from: "packages/tab-mcp/src/oauth/code-field-script.ts",
+		also: [
+			"packages/tab-mcp/src/oauth/code-field-page.ts",
+			"packages/tab-mcp/scripts/code-field.ts",
+		],
+	},
+];
+
+const CODE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const transpilers = {
+	ts: new Bun.Transpiler({ loader: "ts" }),
+	tsx: new Bun.Transpiler({ loader: "tsx" }),
+	js: new Bun.Transpiler({ loader: "js" }),
+};
+
+/**
+ * For each of `browserFiles`, every file of `repoFiles` it reaches: its
+ * imports at any depth (relative, workspace packages, dynamic with a string),
+ * and HIDDEN's paths. Paths relative to `root`.
+ */
+export async function importGraph(
+	root: string,
+	browserFiles: readonly string[],
+	repoFiles: readonly string[],
+): Promise<Map<string, Set<string>>> {
+	const real = realpathSync(root);
+	const hidden = HIDDEN.map((h) => ({
+		from: new Bun.Glob(h.from),
+		also: h.also.map((g) => new Bun.Glob(g)),
+	}));
+	const edges = new Map<string, string[]>();
+	const reach = async (file: string): Promise<string[]> => {
+		const known = edges.get(file);
+		if (known !== undefined) return known;
+		const out: string[] = [];
+		edges.set(file, out);
+		const path = join(root, file);
+		if (CODE.test(file) && existsSync(path)) {
+			const transpiler = /x$/.test(file)
+				? transpilers.tsx
+				: /\.[mc]?ts$/.test(file)
+					? transpilers.ts
+					: transpilers.js;
+			let imports: { path: string }[] = [];
+			try {
+				imports = transpiler.scanImports(await Bun.file(path).text());
+			} catch {
+				// Unparsable: its HIDDEN paths still count.
+			}
+			for (const { path: specifier } of imports) {
+				let resolved: string;
+				try {
+					resolved = relative(
+						real,
+						realpathSync(Bun.resolveSync(specifier, dirname(path))),
+					);
+				} catch {
+					continue; // a built-in, a URL in a page, or nothing there
+				}
+				if (
+					!resolved.startsWith("..") &&
+					!resolved.split("/").includes("node_modules")
+				)
+					out.push(resolved);
 			}
 		}
+		if (file.endsWith(".html")) {
+			const folder = `${dirname(file)}/`;
+			out.push(...repoFiles.filter((f) => f.startsWith(folder)));
+		}
+		for (const h of hidden)
+			if (h.from.match(file))
+				out.push(...repoFiles.filter((f) => h.also.some((g) => g.match(f))));
+		return out;
+	};
+	const graph = new Map<string, Set<string>>();
+	for (const start of browserFiles) {
+		const seen = new Set<string>([start]);
+		const queue = [start];
+		for (let file = queue.pop(); file !== undefined; file = queue.pop())
+			for (const next of await reach(file))
+				if (!seen.has(next)) {
+					seen.add(next);
+					queue.push(next);
+				}
+		graph.set(start, seen);
+	}
+	return graph;
+}
+
+/** How `--changed` sorted the changed paths, and why each file was chosen. */
+export type Choice = {
+	/** Each chosen browser file, with the changed paths that reached it per reason. */
+	chosen: Map<string, Map<string, string[]>>;
+	/** The changed paths per reason. */
+	reasons: Map<string, string[]>;
+};
+
+/**
+ * The browser files `paths` reach, `graph` holding what each browser file
+ * reaches (importGraph). When in doubt, more files: a path that no rule
+ * names and no file imports runs every file but the proofs.
+ */
+export function chooseChanged(
+	paths: readonly string[],
+	graph: ReadonlyMap<string, ReadonlySet<string>>,
+): Choice {
+	const all = [...graph.keys()];
+	const proofs = Object.keys(PROOFS);
+	const chosen = new Map<string, Map<string, string[]>>();
+	const reasons = new Map<string, string[]>();
+	const add = (file: string, why: string, path: string) => {
+		const whys = chosen.get(file) ?? new Map<string, string[]>();
+		chosen.set(file, whys);
+		const list = whys.get(why) ?? [];
+		if (!list.includes(path)) list.push(path);
+		whys.set(why, list);
+	};
+	const note = (why: string, path: string) =>
 		reasons.set(why, [...(reasons.get(why) ?? []), path]);
-		for (const file of files)
-			if (file === ALL) {
-				for (const f of all) if (!PROOFS.includes(f)) add(f, why);
-			} else if (all.includes(file)) add(file, why);
+	const matches = (globs: readonly string[], path: string) =>
+		globs.some((g) => new Bun.Glob(g).match(path));
+	for (const path of paths) {
+		let proofHit = false;
+		for (const proof of proofs)
+			if (matches(PROOFS[proof] ?? [], path) && all.includes(proof)) {
+				add(proof, "its own code", path);
+				if (!proofHit) note("a one-time proof's own code", path);
+				proofHit = true;
+			}
+		if (all.includes(path)) {
+			add(path, "changed itself", path);
+			note("browser files", path);
+			continue;
+		}
+		if (/\.browser\.test\.tsx?$/.test(path)) {
+			note("a browser file removed", path);
+			continue;
+		}
+		const everything = EVERYTHING.find((e) => matches(e.paths, path));
+		if (everything !== undefined) {
+			for (const f of all)
+				if (!proofs.includes(f)) add(f, everything.why, path);
+			note(everything.why, path);
+			continue;
+		}
+		const importers = all.filter(
+			(f) => !proofs.includes(f) && graph.get(f)?.has(path),
+		);
+		if (importers.length > 0) {
+			for (const f of importers) add(f, "imports", path);
+			note("reached through imports", path);
+			continue;
+		}
+		if (matches(NOTHING, path)) note("no browser test runs it", path);
+		else if (proofHit) continue;
+		else if ([...graph.values()].some((s) => s.has(path)))
+			note("only the one-time proofs import it", path);
+		else if (CODE.test(path)) note("no browser file imports it", path);
+		else {
+			for (const f of all)
+				if (!proofs.includes(f)) add(f, "no rule names", path);
+			note("no rule names it: every file", path);
+		}
 	}
 	return { chosen, reasons };
 }
 
+function git(root: string, ...args: string[]): string {
+	const run = Bun.spawnSync(["git", ...args], { cwd: root, stderr: "pipe" });
+	if (!run.success)
+		throw new Error(
+			`git ${args.join(" ")}: ${run.stderr.toString().trim() || `exit ${run.exitCode}`}`,
+		);
+	return run.stdout.toString();
+}
+
+/** NUL-separated (`-z`): no quoting of unusual names. */
+const nulList = (out: string) => out.split("\0").filter((l) => l !== "");
+
 /** The paths changed since the merge base with origin/main, the working tree and untracked files included. */
 export function changedPaths(root: string): { base: string; paths: string[] } {
-	const git = (...args: string[]) => {
-		const run = Bun.spawnSync(["git", ...args], { cwd: root, stderr: "pipe" });
-		if (!run.success)
-			throw new Error(
-				`git ${args.join(" ")}: ${run.stderr.toString().trim() || `exit ${run.exitCode}`}`,
-			);
-		return run.stdout.toString();
-	};
-	const base = git("merge-base", "origin/main", "HEAD").trim();
-	const lines = (out: string) => out.split("\n").filter((l) => l !== "");
+	const base = git(root, "merge-base", "origin/main", "HEAD").trim();
 	const paths = new Set([
 		// Both sides of a rename.
-		...lines(git("diff", "--name-only", "--no-renames", base)),
-		...lines(git("ls-files", "--others", "--exclude-standard")),
+		...nulList(git(root, "diff", "-z", "--name-only", "--no-renames", base)),
+		...nulList(git(root, "ls-files", "-z", "--others", "--exclude-standard")),
 	]);
 	return { base, paths: [...paths].sort() };
+}
+
+/** The repository's files, tracked and untracked (not ignored). */
+export function repoFiles(root: string): string[] {
+	return nulList(
+		git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"),
+	).sort();
 }
 
 const some = (paths: readonly string[]) =>
@@ -398,17 +474,23 @@ async function main(): Promise<number> {
 	const filters = args.filter((a) => !a.startsWith("--"));
 	const changed = args.includes("--changed");
 	let chosen = await browserTestFiles(ROOT, filters);
+	if (chosen.length === 0) {
+		console.error(`no browser test file matches ${filters.join(" ")}`);
+		return 1;
+	}
 	if (changed) {
-		let base: string;
-		let paths: string[];
+		let found: ReturnType<typeof changedPaths>;
+		let tracked: string[];
 		try {
-			({ base, paths } = changedPaths(ROOT));
+			found = changedPaths(ROOT);
+			tracked = repoFiles(ROOT);
 		} catch (error) {
 			console.error(`--changed: ${(error as Error).message}`);
 			return 1;
 		}
+		const { base, paths } = found;
 		const all = await browserTestFiles(ROOT);
-		const picked = chooseChanged(paths, all);
+		const picked = chooseChanged(paths, await importGraph(ROOT, all, tracked));
 		console.log(
 			`--changed: ${paths.length} path${paths.length === 1 ? "" : "s"} changed since origin/main (merge base ${base.slice(0, 7)}), the working tree included`,
 		);
@@ -419,8 +501,10 @@ async function main(): Promise<number> {
 			`chosen: ${chosen.length} of ${all.length} browser files${filters.length > 0 ? ` (filtered by ${filters.join(" ")})` : ""}`,
 		);
 		for (const f of chosen)
-			console.log(`  ${f}: ${[...(picked.chosen.get(f) ?? [])].join("; ")}`);
-		const proofs = PROOFS.filter((f) => !picked.chosen.has(f));
+			console.log(
+				`  ${f}: ${[...(picked.chosen.get(f) ?? [])].map(([why, p]) => `${why} (${some(p)})`).join("; ")}`,
+			);
+		const proofs = Object.keys(PROOFS).filter((f) => !picked.chosen.has(f));
 		if (proofs.length > 0)
 			console.log(
 				`not chosen, the one-time proofs (their own code unchanged): ${proofs.join(", ")}`,
@@ -429,9 +513,6 @@ async function main(): Promise<number> {
 			console.log("no browser test file to run");
 			return 0;
 		}
-	} else if (chosen.length === 0) {
-		console.error(`no browser test file matches ${filters.join(" ")}`);
-		return 1;
 	}
 
 	const fileNeeds = new Map<string, Need[]>();
