@@ -375,7 +375,7 @@ signed in with that address, if one of them allowed that issuer. It needs browse
 sign-in above.
 
 ```sh
-# Issuers a user may allow in the extension (the hosted relay sets these two):
+# Issuers a user may allow in the extension (the hosted relay sets neither of these, so it offers no auto-connect):
 TAB_MCP_ID_JAG_USER_ISSUERS='[
   {"pattern": "https://identity.anthropic.com/issuers/*", "name": "Claude"},
   {"pattern": "https://auth.openai.com/issuers/*", "name": "ChatGPT"}]'
