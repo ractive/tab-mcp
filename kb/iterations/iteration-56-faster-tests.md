@@ -1,7 +1,7 @@
 ---
 type: iteration
 title: "Iteration 56: faster tests"
-status: planned
+status: completed
 description: >-
   An agent's cycle (`bun run verify`, then `bun run test:browser` for the part touched)
   takes about 4.4 minutes for a change to the extension, and CI 3 minutes. Measured
@@ -9,7 +9,7 @@ description: >-
   `bun test --parallel` runs it in 10 s with every test green. The browser run is the
   rest: the extension's Chrome file alone is a third of it, much of that fixed waits for
   product delays. A value audit of every slow unit test and every browser test, and a
-  plan in seven pull requests, the biggest saving first. Plan only.
+  plan in seven pull requests, the biggest saving first; all built but A3.
 timestamp: 2026-12-19T14:00:00+01:00
 tags: [iteration, tests, browser, ci]
 ---
@@ -322,8 +322,9 @@ measurement as above.
 
 ## Tasks
 
-- [ ] 1. `verify` with `bun test --parallel`; ten local and five CI runs green, also
+- [x] 1. `verify` with `bun test --parallel`; ten local and five CI runs green, also
   randomized; deadlines for the idle-timeout probes of `request-path.test.ts`
+  (pull request 287: 12 local and 3 CI runs green, not randomized, see below)
   - Open (2026-12-19): `bun test --parallel --randomize` fails 2 to 3 tests that
     change from run to run (seen: the Firefox recorder and test-hooks build tests,
     the GitHub sign-in PKCE test); the same seed fails them without `--parallel`, so
@@ -340,10 +341,46 @@ measurement as above.
   either does not come, says which and what the panel and the worker saw
 - [x] 5. Chrome and Firefox files at once in a local run (only with the owner's yes, a
   new DEC amending DEC-219)
-- [ ] 6. The unit suite's small items: the idle-timeout twins merged, fake timers for
+- [x] 6. The unit suite's small items: the idle-timeout twins merged, fake timers for
   the late hello, the `/healthz` deadline, `ui.test.ts:417`; `ciOnly` with its count
-- [ ] 7. The owner's decisions on A2 (docs-only pull requests without browser jobs) and
-  A3 (Chrome tiers)
+  (pull request 289: the relay's idle-timeout test kept, it streams and the hardening
+  test does not; the `/healthz` deadline and the `ciOnly` count left out)
+- [x] 7. The owner's decisions on A2 (docs-only pull requests without browser jobs) and
+  A3 (Chrome tiers): A2 built (pull request 292, DEC-240); A3 not built, see below
+
+## Outcome, 2026-12-19
+
+All in main: pull requests 287 (`--parallel`), 289 (unit items), 290 (CI's browser job in
+three legs), 291 (`test:browser --changed`), 292 (docs-only without browser jobs), 294
+(Chrome and Firefox at once locally, DEC-242) and 296 (the browser files' waits).
+
+| | Before | After |
+|---|---|---|
+| `bun run verify`, local | 79 s | 11 to 15 s |
+| CI's fast job | 1 min 36 s | 35 to 41 s |
+| CI, a whole pull request | about 3 min 10 s | about 1 min 40 s; docs only about 45 s |
+| `test:browser extension fill firefox`, quiet machine | 184 s | 98 s (parallel; `--serial` 185 s) |
+
+The parallel run's cost on the M1 Pro, quiet: peak load 19.2 against 14.7, CPU 47 % against
+34 % on average, the test browsers' memory 8.6 GB against 6.2 GB (summed per process), no
+memory pressure. With several agents running at once the machine sat at a load of 90 to 140
+whichever mode; that load comes from the agents, not from the parallel browsers.
+
+Open:
+
+- `bun test --parallel --randomize` fails 2 to 3 tests that vary per seed (order
+  dependence in the tests, task 1's note).
+- Two handshake unit tests wait a fixed 30 ms (raised from 5 ms and `sleep(0)` in pull
+  request 287 after failing once under load): `packages/tab-mcp-client/test/handshake.test.ts`
+  ("a page that mirrors … says hello") and `packages/tab-mcp-extension/test/handshake.test.ts`
+  ("the extension's state reaches TabMcp.extension; …"). They should wait for their event.
+- The DEC-223 hang (`extension.browser.test.ts`, "the library's tools come after the click")
+  did not come back in 218 runs; its cause is unknown, and its wait now reports which step
+  failed and what the panel and the worker saw.
+- A3 (Chrome smoke and full tiers) would take about 19 s of extension tests out of the
+  required check to save 7 to 12 s per pull request: not built. Measure again before
+  reconsidering.
+- The nightly `*-full` Firefox files still start one Firefox per test.
 
 # Citations
 
