@@ -20,6 +20,7 @@ import type { AllowedTools } from "../src/worker/allowed.ts";
 import { Connection, clearNotifications } from "../src/worker/connection.ts";
 import { FillSetting } from "../src/worker/fill.ts";
 import { memoryKv } from "../src/worker/kv.ts";
+import type { ManagedRelay } from "../src/worker/managed.ts";
 import { ARGS_CUT_NOTE } from "../src/worker/questions.ts";
 import { CachedSecretStorage } from "../src/worker/secret.ts";
 import {
@@ -49,6 +50,11 @@ interface Fake {
 	pageCalls: string[];
 	/** `chrome.storage.session`: the pinned tab (DEC-230). */
 	session: Map<string, unknown>;
+	/**
+	 * `chrome.storage.managed`: the organization's policy (DEC-238), none
+	 * by default; an error is what its `get` rejects with.
+	 */
+	managed?: Record<string, unknown> | Error;
 	/** Tabs closed: `tabs.get` finds no tab of these ids. */
 	closed?: Set<number>;
 	/** The tab in front, if not the one of `SITE` (one of `moreTabs`). */
@@ -205,10 +211,18 @@ function fakeChrome(fake: Fake) {
 				},
 				remove: async (key: string) => void fake.session.delete(key),
 			},
+			managed: {
+				get: async () => {
+					if (fake.managed instanceof Error) throw fake.managed;
+					return { ...fake.managed };
+				},
+			},
 		},
 		// A function's injection (the probe for Chrome's id of the page that
 		// was read) finds the content script of "doc-1" in "chrome-doc-1".
 		scripting: {
+			// None registered (the relay's pairing page, DEC-203).
+			getRegisteredContentScripts: async () => [],
 			executeScript: async (details: { func?: unknown }) => {
 				fake.calls.push(`scripting.executeScript ${JSON.stringify([details])}`);
 				return details.func === undefined
@@ -459,6 +473,11 @@ async function connection(
 		stored?: Record<string, unknown>;
 		/** Notifications there when the worker starts. */
 		shown?: string[];
+		/**
+		 * The organization's relay address as the worker last saw it
+		 * (DEC-238); valid, it is the relay the connection starts with.
+		 */
+		seen?: ManagedRelay;
 	} = {},
 ) {
 	const fake: Fake = {
@@ -494,13 +513,16 @@ async function connection(
 		await CachedSecretStorage.load(kv),
 		[],
 		options.allowed ?? {},
-		RELAY,
+		options.seen?.problem === undefined && options.seen !== undefined
+			? options.seen.relay
+			: RELAY,
 		undefined,
 		kv,
 		options.aiOn ?? false,
 		[],
 		await FillSetting.load(kv, async () => true),
 		await SignIn.stored(kv),
+		options.seen,
 	);
 	return { c, kv, fake };
 }
@@ -2402,5 +2424,425 @@ describe("a question's notification (no panel)", () => {
 		c.notificationDismissed(fake.notifications[1] as string);
 		await until(() => page.closed, "the page's port closed");
 		expect(page.sent).toEqual([]);
+	});
+});
+
+describe("the relay address the organization sets (DEC-238)", () => {
+	const COMPANY = "https://tab-mcp.company.example";
+
+	afterEach(() => {
+		FakeSocket.relay = undefined;
+	});
+
+	/** A connection with AI access on, connected to `RELAY`, and its panel. */
+	async function connectedToRelay() {
+		FakeSocket.relay = {};
+		const made = await connection({ aiOn: true });
+		const panel = fakePanel();
+		const receive = made.c.addPanel(panel.port);
+		receive({ type: "connect" });
+		await until(
+			() => ["waiting", "on"].includes(panel.state()?.status ?? ""),
+			"connected",
+		);
+		return { ...made, panel, receive };
+	}
+
+	test("a valid one replaces the user's: AI access goes off for the relay before, the panel shows it fixed, and the user turns AI access on for it", async () => {
+		const { c, kv, fake, panel, receive } = await connectedToRelay();
+		fake.managed = { relay: `  ${COMPANY}  ` };
+		c.managedChanged();
+		await until(() => panel.state()?.relay === COMPANY, "the new relay");
+		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+		expect(panel.state()?.status).toBe("off");
+		expect(panel.state()?.problem).toBeUndefined();
+		expect(kv.data.get("aiOn")).toBe(false);
+		// The user's own address stays stored, for when the policy goes.
+		expect(kv.data.get("relay")).toBe(RELAY);
+		expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
+		expect(kv.data.get("relayInUse")).toBe(COMPANY);
+		// The user's change of the address is refused by the worker.
+		receive({ type: "set-relay", relay: "https://mine.example" });
+		await Bun.sleep(20);
+		expect(panel.state()?.relay).toBe(COMPANY);
+		expect(kv.data.get("relay")).toBe(RELAY);
+		// A click on the switch connects to the organization's relay.
+		receive({ type: "connect" });
+		await until(
+			() => ["waiting", "on"].includes(panel.state()?.status ?? ""),
+			"connected to the organization's relay",
+		);
+		expect(
+			FakeSocket.last?.url.startsWith("wss://tab-mcp.company.example/"),
+		).toBe(true);
+		receive({ type: "stop" });
+		await until(() => panel.state()?.status === "off", "off");
+	});
+
+	test("one that is not valid ends the connection, keeps AI access off with the reason in the panel, and is no fallback to the user's", async () => {
+		const { c, kv, fake, panel, receive } = await connectedToRelay();
+		fake.managed = { relay: "http://tab-mcp.company.example" };
+		c.managedChanged();
+		await until(
+			() => panel.state()?.managedRelay !== undefined,
+			"the organization's address",
+		);
+		await until(() => panel.state()?.status === "off", "disconnected");
+		const state = panel.state();
+		expect(state?.managedRelay).toEqual({
+			relay: "http://tab-mcp.company.example",
+			problem:
+				"Plain http: works only for localhost; use https: for other hosts.",
+		});
+		expect(state?.problem).toBe(
+			"The server address set by your organization does not work: “http://tab-mcp.company.example”. Plain http: works only for localhost; use https: for other hosts. AI access stays off until your organization corrects it.",
+		);
+		expect(kv.data.get("aiOn")).toBe(false);
+		// Neither the panel's switch, the alarm nor Disconnect all AI apps
+		// connects, to any relay; nor may the user set another address.
+		const connects = connected.mock.calls.length;
+		const sockets = FakeSocket.made.length;
+		receive({ type: "connect" });
+		receive({ type: "disconnect-all" });
+		receive({ type: "set-relay", relay: "https://mine.example" });
+		c.keepUp();
+		await Bun.sleep(30);
+		expect(connected.mock.calls.length).toBe(connects);
+		expect(FakeSocket.made.length).toBe(sockets);
+		expect(panel.state()?.status).toBe("off");
+		expect(panel.state()?.problem).toContain("does not work");
+		expect(kv.data.get("relay")).toBe(RELAY);
+		// Corrected: the organization's relay, AI access for the user to turn on.
+		fake.managed = { relay: COMPANY };
+		c.managedChanged();
+		await until(() => panel.state()?.relay === COMPANY, "the corrected relay");
+		expect(panel.state()?.problem).toBeUndefined();
+		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+	});
+
+	test("taken away: the user's own address again, AI access off", async () => {
+		const { c, kv, fake } = await connection({
+			aiOn: true,
+			seen: { relay: COMPANY },
+		});
+		const panel = fakePanel();
+		c.addPanel(panel.port);
+		expect(panel.state()?.relay).toBe(COMPANY);
+		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+		fake.managed = {};
+		c.managedChanged();
+		await until(() => panel.state()?.relay === RELAY, "the user's relay");
+		expect(panel.state()?.managedRelay).toBeUndefined();
+		expect(kv.data.has("managedRelay")).toBe(false);
+		expect(kv.data.get("aiOn")).toBe(false);
+	});
+
+	test("the same address again, or managed storage that cannot be read with none set before, changes nothing", async () => {
+		const { c, kv, fake } = await connection({
+			aiOn: true,
+			seen: { relay: COMPANY },
+		});
+		const panel = fakePanel();
+		c.addPanel(panel.port);
+		fake.managed = { relay: COMPANY };
+		c.managedChanged();
+		await Bun.sleep(20);
+		expect(panel.state()?.relay).toBe(COMPANY);
+		expect(kv.data.has("aiOn")).toBe(false);
+
+		const other = await connection({ aiOn: true });
+		const otherPanel = fakePanel();
+		other.c.addPanel(otherPanel.port);
+		other.fake.managed = new Error("Managed storage manifest not found");
+		other.c.managedChanged();
+		await Bun.sleep(20);
+		expect(otherPanel.state()?.relay).toBe(RELAY);
+		expect(otherPanel.state()?.managedRelay).toBeUndefined();
+		expect(other.kv.data.has("aiOn")).toBe(false);
+	});
+
+	/** A fake Chrome of its own, whose managed storage holds `managed`. */
+	function chromeWith(managed: Fake["managed"]): Fake {
+		const fake: Fake = {
+			tools: [],
+			focused: true,
+			calls: [],
+			notifications: [],
+			notificationOptions: [],
+			pageCalls: [],
+			session: new Map(),
+			...(managed !== undefined ? { managed } : {}),
+		};
+		g.chrome = fakeChrome(fake);
+		return fake;
+	}
+
+	/** A worker start on `kv`, as the browser makes one, and its panel. */
+	async function start(kv: ReturnType<typeof memoryKv>) {
+		const c = await Connection.start(kv);
+		const panel = fakePanel();
+		c.addPanel(panel.port);
+		return { c, panel };
+	}
+
+	const CLAUDE = { grantId: "g1", name: "Claude", host: "claude.ai" };
+	const BAD = "http://tab-mcp.company.example";
+
+	test("valid, then not valid, a restart, then taken away: the organization's relay's apps are dropped for the user's relay (review of PR 276)", async () => {
+		const fake = chromeWith({ relay: COMPANY });
+		const kv = memoryKv({ relay: RELAY });
+		const first = await start(kv);
+		expect(first.panel.state()?.relay).toBe(COMPANY);
+		expect(kv.data.get("relayInUse")).toBe(COMPANY);
+		// An AI app paired through the organization's relay.
+		await kv.set({ grants: [CLAUDE] });
+		fake.managed = { relay: BAD };
+		first.c.managedChanged();
+		await until(
+			() => first.panel.state()?.managedRelay?.problem !== undefined,
+			"not valid",
+		);
+		// The relay in use and its settings stay, for a correction.
+		expect(kv.data.get("relayInUse")).toBe(COMPANY);
+		expect(kv.data.get("grants")).toEqual([CLAUDE]);
+
+		const second = await start(kv);
+		expect(second.panel.state()?.relay).toBe(COMPANY);
+		expect(second.panel.state()?.grants).toEqual([CLAUDE]);
+		expect(second.panel.state()?.problem).toContain("does not work");
+		fake.managed = {};
+		second.c.managedChanged();
+		await until(
+			() => second.panel.state()?.relay === RELAY,
+			"the user's relay",
+		);
+		expect(second.panel.state()?.grants).toEqual([]);
+		expect(kv.data.get("grants")).toEqual([]);
+		expect(kv.data.get("relayInUse")).toBe(RELAY);
+		expect(kv.data.has("managedRelay")).toBe(false);
+	});
+
+	test("not valid, a restart, then corrected to the same relay: its apps stay", async () => {
+		const fake = chromeWith({ relay: COMPANY });
+		const kv = memoryKv({ relay: RELAY });
+		const first = await start(kv);
+		await kv.set({ grants: [CLAUDE] });
+		fake.managed = { relay: BAD };
+		first.c.managedChanged();
+		await until(
+			() => first.panel.state()?.managedRelay?.problem !== undefined,
+			"not valid",
+		);
+		const second = await start(kv);
+		fake.managed = { relay: COMPANY };
+		second.c.managedChanged();
+		await until(
+			() => second.panel.state()?.managedRelay?.problem === undefined,
+			"corrected",
+		);
+		expect(second.panel.state()?.relay).toBe(COMPANY);
+		expect(second.panel.state()?.grants).toEqual([CLAUDE]);
+		expect(kv.data.get("grants")).toEqual([CLAUDE]);
+	});
+
+	test("a policy that cannot be read keeps the organization's relay, at a start and while running; Firefox's 'no policy' is none (review of PR 276)", async () => {
+		const warn = spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const fake = chromeWith({ relay: COMPANY });
+			const kv = memoryKv({ relay: RELAY });
+			const first = await start(kv);
+			await kv.set({ grants: [CLAUDE] });
+			fake.managed = new Error("An unexpected error occurred");
+			first.c.managedChanged();
+			await Bun.sleep(20);
+			expect(first.panel.state()?.relay).toBe(COMPANY);
+			expect(first.panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+			const second = await start(kv);
+			expect(second.panel.state()?.relay).toBe(COMPANY);
+			expect(second.panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+			expect(second.panel.state()?.grants).toEqual([CLAUDE]);
+			expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
+			// Firefox where no policy gives the extension managed storage.
+			fake.managed = new Error("Managed storage manifest not found");
+			const third = await start(kv);
+			expect(third.panel.state()?.relay).toBe(RELAY);
+			expect(third.panel.state()?.managedRelay).toBeUndefined();
+			expect(third.panel.state()?.grants).toEqual([]);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	test("a value that is not text stays not valid after a restart, also one whose text is an address (review of PR 276)", async () => {
+		chromeWith({ relay: [COMPANY] });
+		const kv = memoryKv({ relay: RELAY });
+		const first = await start(kv);
+		expect(first.panel.state()?.managedRelay).toEqual({
+			relay: COMPANY,
+			problem: "Not an address.",
+		});
+		expect(kv.data.get("managedRelay")).toEqual({
+			relay: COMPANY,
+			problem: "Not an address.",
+		});
+		const second = await start(kv);
+		expect(second.panel.state()?.relay).toBe(RELAY);
+		expect(second.panel.state()?.managedRelay?.problem).toBe("Not an address.");
+		expect(second.panel.state()?.status).toBe("off");
+	});
+
+	test("a switch that fails halfway leaves the policy unapplied, and the next change applies it (review of PR 276)", async () => {
+		const { c, kv, fake } = await connection({ aiOn: true });
+		const panel = fakePanel();
+		c.addPanel(panel.port);
+		const set = kv.set.bind(kv);
+		let fail = true;
+		kv.set = async (entries) => {
+			if (fail && "aiOn" in entries) throw new Error("the disk is full");
+			return set(entries);
+		};
+		fake.managed = { relay: COMPANY };
+		c.managedChanged();
+		await until(() => panel.state()?.problem !== undefined, "the failure");
+		expect(panel.state()?.problem).toContain("the disk is full");
+		expect(panel.state()?.relay).toBe(RELAY);
+		expect(panel.state()?.managedRelay).toBeUndefined();
+		expect(kv.data.has("managedRelay")).toBe(false);
+		fail = false;
+		c.managedChanged();
+		await until(() => panel.state()?.relay === COMPANY, "applied");
+		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+		expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
+	});
+
+	/** `kv` whose writes of `key` fail while `failing.on`. */
+	function failWrites(kv: ReturnType<typeof memoryKv>, key: string) {
+		const failing = { on: true };
+		const set = kv.set.bind(kv);
+		kv.set = async (entries) => {
+			if (failing.on && key in entries) throw new Error(`no write of ${key}`);
+			return set(entries);
+		};
+		return failing;
+	}
+
+	const sockets = () => FakeSocket.made.length;
+
+	test("a policy for another relay whose switch fails: the old relay's connection ends first, nothing connects, and the alarm does it again (second review of PR 276)", async () => {
+		const { c, kv, fake, panel, receive } = await connectedToRelay();
+		const old = FakeSocket.last;
+		const failing = failWrites(kv, "grants");
+		fake.managed = { relay: COMPANY };
+		c.managedChanged();
+		await until(
+			() => panel.state()?.problem === "no write of grants",
+			"the failure",
+		);
+		expect(old?.readyState).toBe(FakeSocket.CLOSED);
+		expect(panel.state()?.status).toBe("off");
+		expect(panel.state()?.relay).toBe(RELAY);
+		expect(panel.state()?.managedRelay).toBeUndefined();
+		// The stored settings stay the relay before's (finding 2).
+		expect(kv.data.has("relayInUse")).toBe(false);
+		expect(fake.calls.some((call) => call.startsWith("alarms.create"))).toBe(
+			true,
+		);
+		// Neither the switch, the alarm nor another address connects meanwhile.
+		const connects = connected.mock.calls.length;
+		const made = sockets();
+		receive({ type: "connect" });
+		receive({ type: "set-relay", relay: "https://mine.example" });
+		receive({ type: "disconnect-all" });
+		c.keepUp();
+		await Bun.sleep(30);
+		expect(connected.mock.calls.length).toBe(connects);
+		expect(sockets()).toBe(made);
+		expect(kv.data.get("relay")).toBe(RELAY);
+		// The disk works again: the alarm finishes the switch.
+		failing.on = false;
+		c.keepUp();
+		await until(() => panel.state()?.relay === COMPANY, "switched");
+		expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+		expect(kv.data.get("relayInUse")).toBe(COMPANY);
+		expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
+		expect(panel.state()?.problem).toBeUndefined();
+		// And the user connects to it.
+		receive({ type: "connect" });
+		await until(
+			() => ["waiting", "on"].includes(panel.state()?.status ?? ""),
+			"connected to the organization's relay",
+		);
+		expect(
+			FakeSocket.last?.url.startsWith("wss://tab-mcp.company.example/"),
+		).toBe(true);
+		receive({ type: "stop" });
+		await until(() => panel.state()?.status === "off", "off");
+	});
+
+	test("a policy that is not valid while the write of AI access fails: disconnected all the same, and connecting is refused (second review of PR 276)", async () => {
+		const { c, kv, fake, panel, receive } = await connectedToRelay();
+		const old = FakeSocket.last;
+		const failing = failWrites(kv, "aiOn");
+		fake.managed = { relay: BAD };
+		c.managedChanged();
+		await until(
+			() => panel.state()?.problem === "no write of aiOn",
+			"the failure",
+		);
+		expect(old?.readyState).toBe(FakeSocket.CLOSED);
+		expect(panel.state()?.status).toBe("off");
+		const connects = connected.mock.calls.length;
+		receive({ type: "connect" });
+		c.keepUp();
+		await Bun.sleep(30);
+		expect(connected.mock.calls.length).toBe(connects);
+		failing.on = false;
+		c.keepUp();
+		await until(
+			() => panel.state()?.managedRelay?.problem !== undefined,
+			"applied",
+		);
+		expect(kv.data.get("aiOn")).toBe(false);
+		expect(panel.state()?.problem).toContain("does not work");
+	});
+
+	test("a switch at a start that fails halfway leaves the relay before in relayInUse, and the next start does it again (second review of PR 276)", async () => {
+		chromeWith({ relay: COMPANY });
+		const kv = memoryKv({ relay: RELAY, grants: [CLAUDE] });
+		const failing = failWrites(kv, "grants");
+		const first = await start(kv);
+		expect(first.panel.state()?.problem).toBe("no write of grants");
+		expect(first.panel.state()?.status).toBe("off");
+		expect(kv.data.has("relayInUse")).toBe(false);
+		expect(kv.data.get("grants")).toEqual([CLAUDE]);
+		failing.on = false;
+		const second = await start(kv);
+		expect(second.panel.state()?.relay).toBe(COMPANY);
+		expect(second.panel.state()?.grants).toEqual([]);
+		expect(kv.data.get("grants")).toEqual([]);
+		expect(kv.data.get("relayInUse")).toBe(COMPANY);
+	});
+
+	test("a policy that cannot be read at the first start is read again by the alarm, and applied (second review of PR 276)", async () => {
+		const warn = spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const fake = chromeWith(new Error("An unexpected error occurred"));
+			const kv = memoryKv({ relay: RELAY });
+			const { c, panel } = await start(kv);
+			expect(panel.state()?.relay).toBe(RELAY);
+			expect(fake.calls.some((call) => call.startsWith("alarms.create"))).toBe(
+				true,
+			);
+			c.keepUp();
+			await Bun.sleep(20);
+			expect(panel.state()?.relay).toBe(RELAY);
+			fake.managed = { relay: COMPANY };
+			c.keepUp();
+			await until(() => panel.state()?.relay === COMPANY, "read and applied");
+			expect(panel.state()?.managedRelay).toEqual({ relay: COMPANY });
+			expect(kv.data.get("managedRelay")).toEqual({ relay: COMPANY });
+		} finally {
+			warn.mockRestore();
+		}
 	});
 });

@@ -306,7 +306,12 @@ function showConnection(s: PanelState): void {
 	setText($("state-text"), view.stateText);
 	$("state").classList.toggle("visually-hidden", !view.stateShown);
 	$("intro").hidden = !view.intro;
-	setText($("intro"), view.intro ? introText(s.relay) : "");
+	// The organization's address, also one that is not valid (DEC-238): not
+	// the relay used before it.
+	setText(
+		$("intro"),
+		view.intro ? introText(s.managedRelay?.relay ?? s.relay) : "",
+	);
 	$("grants-note").hidden = view.grantsNote === "";
 	setText($("grants-note"), view.grantsNote);
 	// Also while connecting or retrying, so the user can stop it.
@@ -317,7 +322,9 @@ function showConnection(s: PanelState): void {
 	$("connect").hidden = !view.turnOn;
 	$("problem").hidden = s.problem === undefined;
 	setText($("problem"), s.problem ?? "");
-	$("replaced").hidden = s.replaced === undefined;
+	// Not while the organization's address is not valid: its "Disconnect
+	// all AI apps" would need the connection that is refused (DEC-238).
+	$("replaced").hidden = s.replaced === undefined || isBlocked(s);
 	setText(
 		$("replaced-text"),
 		s.replaced?.sibling
@@ -1183,10 +1190,54 @@ function showFillNotice(s: PanelState): void {
 	setText(notice, s.fillNotice?.text ?? "");
 }
 
+/**
+ * The relay address in the settings: the user's, to change; or the one the
+ * organization set (DEC-238), fixed, valid or not, with a note that says so.
+ */
+function showRelay(s: PanelState, before: PanelState | undefined): void {
+	const shown = s.managedRelay?.relay ?? s.relay;
+	const input = $("relay") as HTMLInputElement;
+	const managed = s.managedRelay !== undefined;
+	// Set by the organization: always its address, never a draft of the
+	// user's left in the field (also one equal to the address before).
+	if (managed || shown !== (before?.managedRelay?.relay ?? before?.relay))
+		input.value = shown;
+	input.readOnly = managed;
+	toggleDescribed(input, "relay-managed", managed);
+	$("relay-save").hidden = managed;
+	$("relay-managed").hidden = !managed;
+	if (managed) $("relay-problem").hidden = true;
+	// No AI access while the organization's address is not valid: the
+	// controls that would connect take no click and point to the problem
+	// line, which says why. `aria-disabled`, not `disabled`: they keep
+	// their place in the keyboard's order, so the reason can be heard.
+	const blocked = isBlocked(s);
+	for (const id of ["ai-switch", "connect", "disconnect-all"]) {
+		const control = $(id);
+		if (blocked) control.setAttribute("aria-disabled", "true");
+		else control.removeAttribute("aria-disabled");
+		toggleDescribed(control, "problem", blocked);
+	}
+}
+
+/** The organization's relay address is not valid: nothing connects. */
+const isBlocked = (s: PanelState | undefined) =>
+	s?.managedRelay?.problem !== undefined;
+
+/** Add or take away `id` in `element`'s `aria-describedby`, keeping the rest. */
+function toggleDescribed(element: HTMLElement, id: string, on: boolean): void {
+	const ids = (element.getAttribute("aria-describedby") ?? "")
+		.split(/\s+/)
+		.filter((one) => one !== "" && one !== id);
+	if (on) ids.push(id);
+	if (ids.length > 0) element.setAttribute("aria-describedby", ids.join(" "));
+	else element.removeAttribute("aria-describedby");
+}
+
 function show(s: PanelState): void {
-	const relayChanged = state?.relay !== s.relay;
+	const before = state;
 	state = s;
-	if (relayChanged) ($("relay") as HTMLInputElement).value = s.relay;
+	showRelay(s, before);
 	showing = true;
 	try {
 		showConnection(s);
@@ -1308,7 +1359,15 @@ function addApp(on: boolean): void {
 	checkPositions();
 }
 
-$("connect").addEventListener("click", () => send({ type: "connect" }));
+$("connect").addEventListener("click", () => {
+	if (!isBlocked(state)) send({ type: "connect" });
+});
+
+// While the organization's address is not valid the switch does not flip
+// (`aria-disabled`; the worker refuses "connect" too).
+$("ai-switch").addEventListener("click", (event) => {
+	if (isBlocked(state)) event.preventDefault();
+});
 
 $("ai-switch").addEventListener("change", () => {
 	const intent: SwitchIntent = {
@@ -1340,6 +1399,9 @@ $("add-app").addEventListener("click", () => addApp(true));
 $("pair-done").addEventListener("click", () => addApp(false));
 
 $("disconnect-all").addEventListener("click", () => {
+	// It connects to the relay: not while the organization's address is not
+	// valid (the worker refuses it too).
+	if (isBlocked(state)) return;
 	if (
 		state !== undefined &&
 		disconnectAllNote(state) !== "" &&
@@ -1448,6 +1510,8 @@ $("disallow-all").addEventListener("click", () => {
 
 $("relay-form").addEventListener("submit", (event) => {
 	event.preventDefault();
+	// The organization's address is fixed (the worker refuses it too).
+	if (state?.managedRelay !== undefined) return;
 	const value = ($("relay") as HTMLInputElement).value.trim();
 	const why = relayProblem(value);
 	$("relay-problem").hidden = why === undefined;

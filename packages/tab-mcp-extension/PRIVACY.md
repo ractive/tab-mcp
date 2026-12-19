@@ -91,6 +91,9 @@ In the extension's own IndexedDB in the browser, used by its service worker only
 pinned tab's id alone in the browser's session storage, as said below):
 
 - the address of the relay the user chose (by default `https://tab-mcp.ractive.ch`);
+- where an organization set the relay's address by policy, that address, which the
+  extension reads from the browser's managed storage (`storage.managed`) and uses
+  instead of the user's, so that it notices when the policy changes;
 - whether AI access is on, and whether another tab or program took its place at the
   relay;
 - for each relay it connected to, a random secret that identifies this installation to

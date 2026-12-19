@@ -385,6 +385,26 @@ input:is([type="text"], [type="url"]) {
 	background: var(--ink-2);
 }
 
+/* AI access while the organization's relay address is not valid (DEC-238): flat, no click. */
+.switch:has(input[aria-disabled="true"]) {
+	cursor: default;
+}
+
+.switch input[aria-disabled="true"] {
+	background: var(--wash);
+	box-shadow: inset 0 0 0 1px var(--rule);
+	cursor: default;
+}
+
+.switch input[aria-disabled="true"]::after {
+	background: var(--ink-2);
+}
+
+/* The relay address the organization set (DEC-238): shown, not to be changed. */
+.field input:read-only {
+	background: var(--wash);
+}
+
 /*
  * An AI app is calling (DEC-225): while its call runs and 5 s after the
  * last, the AI access switch wears the many-coloured ring of Sitegloss's AI
@@ -1656,6 +1676,15 @@ html [hidden] {
 	}
 
 	.allow-switch input[aria-disabled="true"]::after {
+		background: GrayText;
+	}
+
+	.switch input[aria-disabled="true"] {
+		border-color: GrayText;
+		box-shadow: none;
+	}
+
+	.switch input[aria-disabled="true"]::after {
 		background: GrayText;
 	}
 

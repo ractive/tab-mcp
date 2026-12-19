@@ -29,6 +29,13 @@ export interface FirefoxOptions {
 	prefs?: Record<string, string | number | boolean>;
 	/** Print Firefox's output (`FIREFOX_LOG=1` does too). */
 	log?: boolean;
+	/** More environment variables for Firefox. */
+	env?: Record<string, string>;
+	/**
+	 * The profile to use and keep (a restart of the same browser, its
+	 * `user.js` written anew); by default a new one, removed on `close()`.
+	 */
+	profile?: string;
 }
 
 type Pending = {
@@ -57,15 +64,23 @@ export class Firefox {
 	readonly #process: Subprocess;
 	readonly #socket: WebSocket;
 	readonly #profile: string;
+	/** The caller's profile (`FirefoxOptions.profile`): not removed. */
+	readonly #keep: boolean;
 	readonly #pending = new Map<number, Pending>();
 	readonly #listeners = new Set<(method: string, params: unknown) => void>();
 	#id = 0;
 	#closed = false;
 
-	private constructor(process: Subprocess, socket: WebSocket, profile: string) {
+	private constructor(
+		process: Subprocess,
+		socket: WebSocket,
+		profile: string,
+		keep: boolean,
+	) {
 		this.#process = process;
 		this.#socket = socket;
 		this.#profile = profile;
+		this.#keep = keep;
 		socket.addEventListener("message", (event) => {
 			const message = JSON.parse(String(event.data)) as {
 				id?: number;
@@ -100,7 +115,8 @@ export class Firefox {
 	 * Start `binary` with a fresh profile and open a BiDi session. The first
 	 * start on a fresh machine (a CI runner) is slow: 10 to 25 s in green runs,
 	 * over 30 s now and then, where a later one takes 2 s. A start that names
-	 * no BiDi address in 30 s is ended and made once more, with a new profile.
+	 * no BiDi address in 30 s is ended and made once more, with a new profile
+	 * (the same one if `options.profile` names it).
 	 */
 	static async launch(
 		binary: string,
@@ -121,7 +137,8 @@ export class Firefox {
 		binary: string,
 		options: FirefoxOptions,
 	): Promise<Firefox> {
-		const profile = browserTempDir("firefox-");
+		const keep = options.profile !== undefined;
+		const profile = options.profile ?? browserTempDir("firefox-");
 		const log = options.log ?? Boolean(process.env["FIREFOX_LOG"]);
 		const prefs = {
 			...BASE_PREFS,
@@ -161,6 +178,7 @@ export class Firefox {
 					MOZ_CRASHREPORTER_DISABLE: "1",
 					// BiDi evaluates in extension pages (the panel) only with it.
 					MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: "1",
+					...options.env,
 				},
 			},
 		);
@@ -177,13 +195,13 @@ export class Firefox {
 					},
 				);
 			});
-			const firefox = new Firefox(proc, socket, profile);
+			const firefox = new Firefox(proc, socket, profile, keep);
 			await firefox.send("session.new", { capabilities: {} });
 			return firefox;
 		} catch (error) {
 			proc.kill();
 			await proc.exited;
-			rmSync(profile, { recursive: true, force: true });
+			if (!keep) rmSync(profile, { recursive: true, force: true });
 			throw error;
 		}
 	}
@@ -249,7 +267,7 @@ export class Firefox {
 			this.#process.kill("SIGKILL");
 			await this.#process.exited;
 		}
-		rmSync(this.#profile, { recursive: true, force: true });
+		if (!this.#keep) rmSync(this.#profile, { recursive: true, force: true });
 	}
 }
 

@@ -5,7 +5,15 @@
  * real extension: `packages/tab-mcp-extension/test/extension.browser.test.ts`
  * (Chrome) and `packages/tab-mcp-extension/test/firefox-smoke.browser.test.ts`.
  */
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+	afterAll,
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	spyOn,
+	test,
+} from "bun:test";
 import { Window } from "happy-dom";
 import { showConnectDialog } from "../src/connect.ts";
 import { canonical, VOUCH_MS } from "../src/handshake.ts";
@@ -53,6 +61,8 @@ let native: FakeModelContext;
 const g = globalThis as Record<string, unknown>;
 const saved = { Document: g["Document"], document: g["document"] };
 const warn = spyOn(console, "warn").mockImplementation(() => {});
+// One process runs every test file: the next file's console.warn is its own.
+afterAll(() => warn.mockRestore());
 const tabs: TabMcp[] = [];
 let scope = new AbortController();
 /** What the page told the extension, parsed. */

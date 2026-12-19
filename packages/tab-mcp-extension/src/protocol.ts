@@ -307,6 +307,12 @@ export interface ToolDetails {
 /** Everything the panel shows. */
 export interface PanelState {
 	relay: string;
+	/**
+	 * The relay address the organization set by policy (DEC-238): the panel
+	 * shows it fixed. With `problem`, it is not valid: the extension does
+	 * not connect (`relay` is then the one it used before).
+	 */
+	managedRelay?: { relay: string; problem?: string };
 	/** off, connecting, retrying, waiting (on, no app yet), on. */
 	status: "off" | "connecting" | "retrying" | "waiting" | "on";
 	address?: string;
