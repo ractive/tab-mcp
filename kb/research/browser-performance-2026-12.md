@@ -676,6 +676,31 @@ and B, hidden.
   on the Form task, and noted with their turns and time.
 - The result as a note in this folder, with the raw runs kept out of the repository.
 
+**The harness** (2026-12-20): `packages/tab-mcp-extension/test/agent-bench/`, run
+with `bun run bench:agent`; its header has the exact command lines. Three arms, not
+the six above: `control` (browser control, the page's tools left out), `webmcp` (the
+page's own tools through tab-mcp, browser control left out; only where the extension
+sees page tools) and `chrome` (Claude in Chrome, driven by hand from a Claude Code
+session that has its tools: the harness prints each task's prompt and check and
+records the filled-in result). The tasks are the WebMCP site survey's, not the
+synthetic pages above: two local pages on `127.0.0.1` (a todo list with WebMCP tools,
+an order form), ractive.ch's todo and diagram, the pizza maker, the kanban and store
+demos, allbirds.com up to the cart (opt-in), and without WebMCP httpbin's form,
+TodoMVC, Wikipedia at a fixed revision, MDN, books.toscrape and angular.dev. Each has
+a page check (an expression run in the tab at the end) or answer patterns, or both.
+Sonnet at Claude Code's default effort, as this plan names no other; MCP tool
+schemas loaded up front in both arms (`ENABLE_TOOL_SEARCH=false`), and the variables
+that would change model, effort or endpoint unseen left out of the child's
+environment. Per run a new token, the browser's cache and the site's data cleared,
+the panel's questions answered "Allow" once each (so every run sees the same ones).
+The control arm starts no model without `browser_act` (PR 4); a task an arm cannot
+run is noted, not counted. `--dry-run` does the whole setup without a model and runs
+each check on its start page: in Chrome for Testing 156 the kanban and store demos
+show the extension no page tools (they register through a `navigator.modelContext`
+polyfill), so their WebMCP arm is skipped. The rule above holds for the `chrome` arm:
+it prints only the local tasks unless `--allow-public` is given, which is the owner's
+call.
+
 **What would count as the goal reached** (proposed): B's median under half of C's on
 Form and SPA, under two thirds on the others, as many right answers, and no task
 slower than D.

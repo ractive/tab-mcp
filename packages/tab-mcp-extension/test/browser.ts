@@ -118,6 +118,12 @@ export interface LaunchOptions {
 	 */
 	serve?: Serve;
 	/**
+	 * The requests `serve` answers, as a Fetch domain URL pattern
+	 * (`http://127.0.0.1:8765/*`); the others go to the network. By default
+	 * every request.
+	 */
+	serveOnly?: string;
+	/**
 	 * The profile to use and keep (a restart of the same browser); by
 	 * default a new one, removed on `close()`.
 	 */
@@ -269,6 +275,8 @@ export class Browser {
 	readonly #pending = new Map<number, Pending>();
 	readonly #listeners = new Set<Listener>();
 	readonly serve: Serve | undefined;
+	/** The Fetch domain pattern of the requests `serve` answers. */
+	readonly servePattern: string;
 	/** The extension loaded at launch, if one was. */
 	extensionId: string | undefined;
 	/**
@@ -286,10 +294,12 @@ export class Browser {
 		toChrome: number,
 		fromChrome: number,
 		serve: Serve | undefined,
+		servePattern = "*",
 	) {
 		this.#proc = proc;
 		this.#profile = profile;
 		this.serve = serve;
+		this.servePattern = servePattern;
 		this.#transport = pipe(
 			toChrome,
 			fromChrome,
@@ -408,6 +418,7 @@ export class Browser {
 				toChrome as number,
 				fromChrome as number,
 				options.serve,
+				options.serveOnly,
 			);
 			browser.#keepLog(output);
 			await Promise.race([
@@ -934,7 +945,9 @@ export class Page extends Target {
 		const send = (method: string, params: Record<string, unknown> = {}) =>
 			this.browser.send(method, params, sessionId);
 		if (this.#served && this.browser.serve)
-			await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+			await send("Fetch.enable", {
+				patterns: [{ urlPattern: this.browser.servePattern }],
+			});
 		await send("Runtime.enable");
 		// Frames attach as they come, never held: a held target the page waits
 		// on (released a moment late, or not at all) stalls its load.
