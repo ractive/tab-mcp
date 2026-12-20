@@ -788,6 +788,167 @@ describe("only the native object", () => {
 	});
 });
 
+describe("window.toolManager (webmcp#416, DEC-243)", () => {
+	/** A tool as `toolManager.registerTool()` takes it. */
+	interface ManagerTool {
+		name: string;
+		naturalLanguageProperties: Omit<NativeTool, "name" | "execute">;
+		execute: NativeTool["execute"];
+	}
+
+	/** The draft's `ToolManager`, as far as the library uses it. */
+	class FakeToolManager {
+		readonly tools = new Map<string, ManagerTool>();
+		readonly options: { signal?: AbortSignal; exposedTo?: string[] }[] = [];
+
+		registerTool(
+			tool: ManagerTool,
+			options: { signal?: AbortSignal; exposedTo?: string[] } = {},
+		) {
+			this.options.push(options);
+			if (this.tools.has(tool.name))
+				return Promise.reject(new DOMException("taken", "InvalidStateError"));
+			this.tools.set(tool.name, tool);
+			options.signal?.addEventListener("abort", () =>
+				this.tools.delete(tool.name),
+			);
+			return Promise.resolve();
+		}
+
+		/** An agent's call: what `Tool.execute()` does with the page's `execute`. */
+		call(name: string, input: unknown) {
+			const tool = this.tools.get(name);
+			if (tool === undefined) throw new Error(`no tool ${name}`);
+			const signal = new AbortController().signal;
+			return Promise.resolve().then(() => tool.execute(input, { signal }));
+		}
+	}
+
+	let manager: FakeToolManager;
+	/**
+	 * `window.toolManager` as WebIDL puts a `Window` attribute: an accessor on
+	 * the window itself; `native`: its getter is the browser's (a bound
+	 * function prints as native code), else a page's own.
+	 */
+	const give = (native: boolean) => {
+		manager = new FakeToolManager();
+		const get = native ? (() => manager).bind(null) : () => manager;
+		Object.defineProperty(globalThis, "toolManager", {
+			get,
+			configurable: true,
+		});
+	};
+	afterEach(() => {
+		delete (globalThis as { toolManager?: unknown }).toolManager;
+	});
+
+	test("the browser's own toolManager is used before document.modelContext: each tool in the nested shape, unregistered by its signal", async () => {
+		give(true);
+		const t = tab();
+		const outputSchema = {
+			type: "object",
+			properties: { sum: { type: "number" } },
+		};
+		const unmirror = new AbortController();
+		await t.registerTool(
+			{ ...add, outputSchema },
+			{ exposedTo: ["https://embedder.example"] },
+		);
+		await t.registerTool(wipe, { signal: unmirror.signal });
+		await until(() => manager.tools.size === 2, "both tools to be mirrored");
+		expect(native.registrations).toBe(0);
+		const mirrored = manager.tools.get("add") as ManagerTool;
+		expect({ ...mirrored, execute: typeof mirrored.execute }).toEqual({
+			name: "add",
+			naturalLanguageProperties: {
+				title: "Add",
+				description: "Adds two numbers",
+				inputSchema: add.inputSchema,
+				outputSchema,
+				annotations: {
+					readOnlyHint: true,
+					untrustedContentHint: false,
+					debugging: false,
+					consequentialHint: false,
+				},
+			},
+			execute: "function",
+		});
+		expect(manager.options[0]?.exposedTo).toEqual(["https://embedder.example"]);
+		// The draft needs an output schema: `{}` for a tool without one.
+		expect(manager.tools.get("wipe")?.naturalLanguageProperties).toMatchObject({
+			description: "Wipes the memory",
+			inputSchema: { type: "object" },
+			outputSchema: {},
+			annotations: { consequentialHint: true },
+		});
+		unmirror.abort();
+		await until(() => !manager.tools.has("wipe"), "wipe to be unmirrored");
+		expect([...manager.tools.keys()]).toEqual(["add"]);
+	});
+
+	test("a call through the toolManager's execute runs the tool, as through document.modelContext", async () => {
+		give(true);
+		const t = tab();
+		await t.registerTool(add);
+		await until(() => manager.tools.size === 1, "the tool to be mirrored");
+		await expect(manager.call("add", { a: 2, b: 3 })).resolves.toEqual({
+			sum: 5,
+		});
+	});
+
+	test("a toolManager the page made itself is passed by: the tools go to document.modelContext, flat", async () => {
+		give(false);
+		const t = tab();
+		await t.registerTool(add);
+		await until(() => native.tools.size === 1, "the tool to be mirrored");
+		expect(manager.tools.size).toBe(0);
+		expect(native.tools.get("add")?.description).toBe("Adds two numbers");
+	});
+
+	describe("navigator.modelContext, the earlier drafts'", () => {
+		const before = { Navigator: g["Navigator"], navigator: g["navigator"] };
+		let older: FakeModelContext;
+		beforeEach(() => {
+			delete (window.Document.prototype as { modelContext?: unknown })
+				.modelContext;
+			older = new FakeModelContext();
+			g["Navigator"] = window.Navigator;
+			g["navigator"] = window.navigator;
+		});
+		afterEach(() => {
+			Object.assign(g, before);
+		});
+
+		test("without document.modelContext the prototype's getter of navigator.modelContext counts: flat", async () => {
+			Object.defineProperty(window.Navigator.prototype, "modelContext", {
+				get: () => older,
+				configurable: true,
+			});
+			try {
+				const t = tab();
+				await t.registerTool(add);
+				await until(() => older.tools.size === 1, "the tool to be mirrored");
+				expect(older.tools.get("add")?.title).toBe("Add");
+			} finally {
+				delete (window.Navigator.prototype as { modelContext?: unknown })
+					.modelContext;
+			}
+		});
+
+		test("an own navigator.modelContext (a polyfill's) is not used", async () => {
+			Object.defineProperty(window.navigator, "modelContext", {
+				value: older,
+				configurable: true,
+			});
+			const t = tab();
+			await t.registerTool(add);
+			await settle();
+			expect(older.registrations).toBe(0);
+		});
+	});
+});
+
 describe("calls", () => {
 	function watched(t: TabMcp) {
 		const events: { start: ToolCallStart[]; end: ToolCallEnd[] } = {

@@ -32,6 +32,8 @@ export interface Entry {
 	tool: PageObject;
 	/** The page's `execute`. */
 	execute: PageObject;
+	/** Registered with `toolManager` (`naturalLanguageProperties`, `readTool`). */
+	nested?: true;
 	/** The registration's signal, if it had one. */
 	signal?: SignalLike;
 	/** Stops listening to its signal; `undefined` without one. */
@@ -44,6 +46,8 @@ export interface ToolRecord {
 	signal?: SignalLike;
 	/** Given with `provideContext`, not `registerTool`. */
 	provided: boolean;
+	/** Registered with `toolManager`: its shape is the nested one. */
+	nested?: boolean;
 }
 
 /** The part of an `AbortSignal` a registration uses. */
@@ -96,8 +100,27 @@ export function resultText(value: unknown): string | null {
 	return text === undefined ? null : text;
 }
 
-/** Read the page's tool `raw` into an entry, or throw a `PageError`. */
-export function readTool(raw: PageObject): Entry {
+/** The draft's rule for a tool's name (`registerTool` refuses others). */
+export const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+
+/** The members `naturalLanguageProperties` must have (WebIDL `required`). */
+const REQUIRED = ["description", "inputSchema", "outputSchema"] as const;
+
+const isObject = (value: unknown): boolean =>
+	value !== null && (typeof value === "object" || typeof value === "function");
+
+/**
+ * The page's tool `raw` read into an entry, or a `PageError`. `nested`: a
+ * tool of `window.toolManager.registerTool()` (webmcp#416), whose title,
+ * description, schemas and annotations are in `naturalLanguageProperties`,
+ * checked as that draft does: the dictionary's `required` members and its
+ * schemas' objects (`TypeError`), a valid name and a description that is
+ * not empty (`InvalidStateError`). A tool without them is refused: the
+ * draft registers it without exposing it to an agent, and tab-mcp is that
+ * agent's stand-in (the iteration's decision 4). The older, flat shape is
+ * read as before.
+ */
+export function readTool(raw: PageObject, nested = false): Entry {
 	if (raw === null || typeof raw !== "object")
 		throw new PageError("TypeError", "a tool must be an object");
 	const name = raw.name;
@@ -106,15 +129,22 @@ export function readTool(raw: PageObject): Entry {
 	const execute = raw.execute;
 	if (typeof execute !== "function")
 		throw new PageError("TypeError", `the tool ${name} has no execute`);
+	const about: PageObject = nested ? propertiesOf(raw, name) : raw;
 	const info: ToolInfo = {
 		name,
-		description: raw.description === undefined ? "" : String(raw.description),
+		description:
+			about.description === undefined ? "" : String(about.description),
 	};
-	if (raw.title !== undefined) info.title = String(raw.title);
+	if (nested && (!TOOL_NAME.test(name) || info.description === ""))
+		throw new PageError(
+			"InvalidStateError",
+			`the tool ${name} has an invalid name or no description`,
+		);
+	if (about.title !== undefined) info.title = String(about.title);
 	try {
-		const inputSchema = copyJson(raw.inputSchema);
+		const inputSchema = copyJson(about.inputSchema);
 		if (inputSchema !== undefined) info.inputSchema = inputSchema;
-		const outputSchema = copyJson(raw.outputSchema);
+		const outputSchema = copyJson(about.outputSchema);
 		if (outputSchema !== undefined) info.outputSchema = outputSchema;
 	} catch (error) {
 		throw new PageError(
@@ -122,9 +152,44 @@ export function readTool(raw: PageObject): Entry {
 			`the tool ${name} has a schema that is no JSON: ${messageOf(error)}`,
 		);
 	}
-	const annotations = annotationsOf(name, raw.annotations);
+	// The draft's schemas are JSON objects, after their `toJSON` too (webmcp#410).
+	if (nested && !(isObject(info.inputSchema) && isObject(info.outputSchema)))
+		throw new PageError(
+			"TypeError",
+			`the tool ${name} has a schema that is no JSON object`,
+		);
+	const annotations = annotationsOf(name, about.annotations);
 	if (annotations !== undefined) info.annotations = annotations;
-	return { info, tool: raw, execute };
+	return { info, tool: raw, execute, ...(nested ? { nested: true } : {}) };
+}
+
+/** `raw`'s `naturalLanguageProperties`, with its required members, or a `PageError`. */
+function propertiesOf(raw: PageObject, name: string): PageObject {
+	const about = raw.naturalLanguageProperties;
+	if (about === undefined || about === null)
+		throw new PageError(
+			"TypeError",
+			`the tool ${name} has no naturalLanguageProperties: tab-mcp offers only tools an agent can read`,
+		);
+	if (!isObject(about))
+		throw new PageError(
+			"TypeError",
+			`the naturalLanguageProperties of the tool ${name} are not an object`,
+		);
+	for (const member of REQUIRED) {
+		const value = about[member];
+		if (value === undefined)
+			throw new PageError(
+				"TypeError",
+				`the naturalLanguageProperties of the tool ${name} have no ${member}`,
+			);
+		if (member !== "description" && !isObject(value))
+			throw new PageError(
+				"TypeError",
+				`the ${member} of the tool ${name} is not an object`,
+			);
+	}
+	return about;
 }
 
 /** WebMCP's hints, in the order Chrome lists them. */
@@ -183,14 +248,21 @@ export class ToolRegistry {
 		this.#changed = changed;
 	}
 
-	/** `registerTool(tool, { signal })`: throws a `PageError`. */
-	register(raw: PageObject, signal?: SignalLike | null): void {
-		this.#add(raw, signal);
+	/**
+	 * `registerTool(tool, { signal })`: throws a `PageError`. `nested`: by
+	 * `toolManager`, in its shape (`readTool`).
+	 */
+	register(raw: PageObject, signal?: SignalLike | null, nested = false): void {
+		this.#add(raw, signal, nested);
 	}
 
 	/** `register`, giving the name it added (none for an aborted signal). */
-	#add(raw: PageObject, signal?: SignalLike | null): string | undefined {
-		const entry = readTool(raw);
+	#add(
+		raw: PageObject,
+		signal?: SignalLike | null,
+		nested = false,
+	): string | undefined {
+		const entry = readTool(raw, nested);
 		const name = entry.info.name;
 		if (this.#tools.has(name))
 			throw new PageError("InvalidStateError", `Duplicate tool name: ${name}`);
@@ -257,6 +329,7 @@ export class ToolRegistry {
 			tool: entry.tool,
 			...(entry.signal ? { signal: entry.signal } : {}),
 			provided: this.#provided.has(entry),
+			...(entry.nested ? { nested: true } : {}),
 		}));
 	}
 
@@ -273,6 +346,7 @@ export class ToolRegistry {
 					const name = this.#add(
 						record.tool,
 						record.provided ? undefined : record.signal,
+						record.nested === true,
 					);
 					const entry = name === undefined ? undefined : this.#tools.get(name);
 					if (record.provided && entry !== undefined) this.#provided.add(entry);

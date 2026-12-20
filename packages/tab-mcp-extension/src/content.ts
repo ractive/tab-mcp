@@ -29,11 +29,15 @@ import type {
 } from "./messages.ts";
 import { PageHandshake } from "./page-handshake.ts";
 import { shrunk } from "./result.ts";
+import { resultText } from "./webmcp/registry.ts";
 
-/** The part of WebMCP the content script uses. */
+/**
+ * The part of WebMCP the content script uses. `executeTool` is the older
+ * drafts' (Chrome 159); the draft since webmcp#420 has `Tool.execute()`.
+ */
 interface ModelContext extends EventTarget {
 	getTools(): Promise<RegisteredTool[]>;
-	executeTool(
+	executeTool?(
 		tool: RegisteredTool,
 		input: unknown,
 		options?: { signal?: AbortSignal },
@@ -47,6 +51,11 @@ interface RegisteredTool {
 	inputSchema?: unknown;
 	outputSchema?: unknown;
 	annotations?: Record<string, unknown>;
+	/** The draft's `Tool.execute()` (webmcp#420), where the browser has it. */
+	execute?(
+		input: unknown,
+		options?: { signal?: AbortSignal },
+	): Promise<unknown>;
 }
 
 /**
@@ -109,11 +118,39 @@ export const LATE_WAIT_MS = 1_000;
 /** The handshake with a page that has the client library (DEC-207). */
 let handshake: PageHandshake | undefined;
 
-const contextOf = (doc: Document) =>
-	(doc as Document & { modelContext?: ModelContext }).modelContext ??
-	(ownContext !== undefined && doc === globalThis.document
+/**
+ * Where `doc`'s tools are read: the browser's own `document.modelContext`
+ * while it has `getTools()` (the draft keeps it there for now, webmcp#416;
+ * where it moves next, the explainer's `ToolObserver`, goes here), else the
+ * extension's own.
+ */
+const contextOf = (doc: Document): ModelContext | undefined => {
+	const native = (doc as Document & { modelContext?: ModelContext })
+		.modelContext;
+	if (typeof native?.getTools === "function") return native;
+	return ownContext !== undefined && doc === globalThis.document
 		? ownContext
-		: undefined);
+		: undefined;
+};
+
+/**
+ * Run `tool` from `context`: the draft's `Tool.execute()` where the tool
+ * has it (webmcp#420), else the older `executeTool()`. Its value as
+ * `executeTool()` gives it (`resultText`): the drafts differ on whether
+ * `execute()` resolves to that string or the value itself (webmcp#426).
+ */
+export async function execute(
+	context: ModelContext,
+	tool: RegisteredTool,
+	input: unknown,
+	signal: AbortSignal,
+): Promise<string | null> {
+	if (typeof tool.execute === "function")
+		return resultText(await tool.execute(input, { signal }));
+	if (typeof context.executeTool !== "function")
+		throw new Error("This page's WebMCP has no way to run a tool.");
+	return resultText(await context.executeTool(tool, input, { signal }));
+}
 
 const message = (error: unknown) =>
 	error instanceof Error ? error.message : String(error);
@@ -427,7 +464,7 @@ export async function callTool(
 	const args = input ?? {};
 	try {
 		vouch?.send(args);
-		value = await context.executeTool(tool, args, { signal });
+		value = await execute(context, tool, args, signal);
 	} catch (error) {
 		return { ok: false, error: message(error) };
 	} finally {

@@ -76,6 +76,8 @@ export interface ExtensionContext {
 
 /** The events the page's object has `on…` handlers for. */
 const EVENTS = ["toolchange", "toolactivated", "toolcancel"] as const;
+/** The events the page's `toolManager` has `on…` handlers for (webmcp#416). */
+const MANAGER_EVENTS = ["toolactivated", "toolcancel"] as const;
 
 /** A page's object as it is, past the Xray. */
 const waive = (value: unknown): PageObject =>
@@ -86,6 +88,8 @@ const STATE = "tab-mcp:webmcp";
 const TOOLS = "tab-mcp:tools";
 const HANDLER = "tab-mcp:on";
 const LISTENER = "tab-mcp:listener:";
+/** The key of the page's `toolManager` object, and the prefix of its handlers. */
+const MANAGER = "tab-mcp:manager";
 
 /**
  * The state an earlier content script of this extension left in the page
@@ -116,7 +120,8 @@ function keptState(
 
 /**
  * Define `document.modelContext` (and `navigator.modelContext`, which older
- * pages use) in `win`'s page for its own scripts. `undefined` where Firefox
+ * pages use) in `win`'s page for its own scripts, and `window.toolManager`
+ * (webmcp#416) where the window has none. `undefined` where Firefox
  * has WebMCP of its own (a native attribute is visible through the Xrays,
  * a page's getter is not), where the page set up its own already, in an
  * insecure context, or without the export helpers: `content.ts` then reads
@@ -159,6 +164,7 @@ export function installWebMCP(win: Window): ExtensionContext | undefined {
 			kept.tool = record.tool;
 			kept.signal = record.signal ?? null;
 			kept.provided = record.provided;
+			kept.nested = record.nested === true;
 			list.push(kept);
 		}
 		state.set(TOOLS, list);
@@ -312,34 +318,101 @@ export function installWebMCP(win: Window): ExtensionContext | undefined {
 	);
 	exportFunction(() => tools.clear(), context, { defineAs: "clearContext" });
 
-	// `ontoolchange` and the others, kept in the map, called by one listener
-	// per type for every event on the object, as WebIDL's handlers are (only
-	// `toolchange` is dispatched here; a page or its polyfill may dispatch
-	// the others). The listener is in the map too: the next content script
-	// takes the dead one off.
-	for (const type of EVENTS) {
-		const dead = state.get(`${LISTENER}${type}`);
-		if (typeof dead === "function") context.removeEventListener(type, dead);
-		const listener = exportFunction((event: Event) => {
-			const handler = state.get(`${HANDLER}${type}`);
-			if (typeof handler !== "function") return;
-			try {
-				handler.call(pageContext, waive(event));
-			} catch {
-				// The page's handler threw: its own affair.
-			}
-		}, win);
-		context.addEventListener(type, listener);
-		state.set(`${LISTENER}${type}`, listener);
-		Reflect.defineProperty(pageContext, `on${type}`, {
-			get: exportFunction(() => state.get(`${HANDLER}${type}`) ?? null, win),
-			set: exportFunction((value: unknown) => {
-				const raw = waive(value);
-				state.set(`${HANDLER}${type}`, typeof raw === "function" ? raw : null);
-			}, win),
+	/**
+	 * `on…` handlers of `types` on `target`, kept in the map under `prefix`,
+	 * called by one listener per type for every event on the object, as
+	 * WebIDL's handlers are (only `toolchange` is dispatched here; a page or
+	 * its polyfill may dispatch the others). The listener is in the map too:
+	 * the next content script takes the dead one off.
+	 */
+	const handlersOn = (
+		target: EventTarget,
+		types: readonly string[],
+		prefix: string,
+	) => {
+		const pageTarget = waive(target);
+		for (const type of types) {
+			const dead = state.get(`${prefix}${LISTENER}${type}`);
+			if (typeof dead === "function") target.removeEventListener(type, dead);
+			const listener = exportFunction((event: Event) => {
+				const handler = state.get(`${prefix}${HANDLER}${type}`);
+				if (typeof handler !== "function") return;
+				try {
+					handler.call(pageTarget, waive(event));
+				} catch {
+					// The page's handler threw: its own affair.
+				}
+			}, win);
+			target.addEventListener(type, listener);
+			state.set(`${prefix}${LISTENER}${type}`, listener);
+			Reflect.defineProperty(pageTarget, `on${type}`, {
+				get: exportFunction(
+					() => state.get(`${prefix}${HANDLER}${type}`) ?? null,
+					win,
+				),
+				set: exportFunction((value: unknown) => {
+					const raw = waive(value);
+					state.set(
+						`${prefix}${HANDLER}${type}`,
+						typeof raw === "function" ? raw : null,
+					);
+				}, win),
+				configurable: true,
+				enumerable: true,
+			});
+		}
+	};
+	handlersOn(context, EVENTS, "");
+
+	// The newer registration, `window.toolManager` (webmcp#416, iteration
+	// 58), into the same registry, unless the window has one: Firefox's own
+	// (seen through the Xray) or the page's. Kept in the map as the
+	// `modelContext` object is; the getter on `Window.prototype` (Firefox's
+	// own would be on the window itself and shadow it) is the map's `get`
+	// bound to its key. A takeover finds it there; one an older content
+	// script left without it gets it now.
+	let manager: EventTarget | undefined;
+	const keptManager = state.get(MANAGER);
+	if (keptManager !== null && typeof keptManager === "object")
+		manager = XPCNativeWrapper(keptManager as EventTarget);
+	else if (!("toolManager" in win) && !("toolManager" in page)) {
+		manager = new (pageWindow.EventTarget as typeof EventTarget)();
+		state.set(MANAGER, waive(manager));
+		Reflect.defineProperty(page.Window.prototype, "toolManager", {
+			get: page.Map.prototype.get.bind(state, MANAGER),
 			configurable: true,
 			enumerable: true,
 		});
+	}
+	if (manager !== undefined) {
+		exportFunction(
+			(tool: unknown, options?: unknown) =>
+				pagePromise(() => {
+					// The page's signal, read through the Xray (a `TypeError` if it
+					// is no AbortSignal); one aborted already rejects with its
+					// reason, as the draft says.
+					const given = (options as PageObject)?.signal;
+					let signal: AbortSignal | undefined;
+					if (given !== undefined && given !== null) {
+						const one = new page.Array();
+						one.push(waive(given));
+						try {
+							signal = PageAbortSignal.any(one);
+						} catch {
+							throw new PageError("TypeError", "signal is not an AbortSignal");
+						}
+						if (signal.aborted) throw signal.reason;
+					}
+					tools.register(waive(tool), signal as SignalLike | undefined, true);
+				}),
+			manager,
+			{ defineAs: "registerTool" },
+		);
+		// Tools are read when asked for: nothing to hold back.
+		exportFunction(() => undefined, manager, {
+			defineAs: "waitForToolsUntil",
+		});
+		handlersOn(manager, MANAGER_EVENTS, `${MANAGER}:`);
 	}
 
 	if (kept) {
@@ -353,6 +426,7 @@ export function installWebMCP(win: Window): ExtensionContext | undefined {
 					tool: record.tool,
 					...(record.signal ? { signal: XPCNativeWrapper(record.signal) } : {}),
 					provided: record.provided === true,
+					nested: record.nested === true,
 				});
 			}
 			tools.restore(records);

@@ -492,6 +492,67 @@ describe("calls in the content script", () => {
 		expect(executed).toEqual(["save"]);
 	});
 
+	test("a tool with the draft's execute() (webmcp#420) runs through it, not executeTool; its value as executeTool gives it", async () => {
+		const { doc, executed, registered } = toolDocument([
+			{ name: "sum", readOnly: true },
+			{ name: "nothing", readOnly: true },
+			{ name: "words", readOnly: true },
+		]);
+		const ran: { input: unknown; signal: unknown }[] = [];
+		// What `execute()` resolves to: the string of the older drafts, or the
+		// value itself (webmcp#426, open).
+		const values: Record<string, unknown> = {
+			sum: { sum: 3 },
+			nothing: undefined,
+			words: "three",
+		};
+		for (const tool of registered)
+			tool["execute"] = async (
+				input: unknown,
+				options: { signal: unknown },
+			) => {
+				ran.push({ input, signal: options.signal });
+				return values[String(tool["name"])];
+			};
+		const results = [];
+		for (const name of ["sum", "nothing", "words"])
+			results.push(
+				await callTool(
+					await target(doc, name, true),
+					{ a: 1 },
+					signal,
+					doc,
+					"doc-A",
+				),
+			);
+		expect(results).toEqual([
+			{ ok: true, value: '{"sum":3}' },
+			{ ok: true, value: null },
+			{ ok: true, value: "three" },
+		]);
+		expect(executed).toEqual([]);
+		expect(ran[0]).toEqual({ input: { a: 1 }, signal });
+	});
+
+	test("a page whose WebMCP has neither execute() nor executeTool(): the call fails with a reason", async () => {
+		const { doc } = toolDocument([{ name: "buy", readOnly: false }]);
+		delete (doc as unknown as { modelContext: Record<string, unknown> })
+			.modelContext["executeTool"];
+		expect(
+			await callTool(await target(doc, "buy", false), {}, signal, doc, "doc-A"),
+		).toEqual({
+			ok: false,
+			error: "This page's WebMCP has no way to run a tool.",
+		});
+	});
+
+	test("a document.modelContext without getTools() is no place to read tools from", async () => {
+		const { doc } = toolDocument([{ name: "buy", readOnly: false }]);
+		delete (doc as unknown as { modelContext: Record<string, unknown> })
+			.modelContext["getTools"];
+		expect((await pageInfo(doc)).webmcp).toMatchObject({ available: false });
+	});
+
 	test("a call listed from this page, with the same claim, runs", async () => {
 		const { doc, executed } = toolDocument([{ name: "buy", readOnly: false }]);
 		const listed = await pageTools(doc, "doc-A");
@@ -1201,6 +1262,90 @@ describe("the polyfill's registry: taken over by the next content script (Firefo
 		expect(next.list().map((t) => t.name)).toEqual(["ok", "given"]);
 		next.provide([]);
 		expect(next.list().map((t) => t.name)).toEqual(["ok"]);
+	});
+
+	describe("toolManager's shape (webmcp#416, iteration 58)", () => {
+		const nested = (name: string, about: Record<string, unknown> = {}) => ({
+			name,
+			naturalLanguageProperties: {
+				title: "Sum",
+				description: `${name}.`,
+				inputSchema: { type: "object" },
+				outputSchema: { type: "object" },
+				annotations: { readOnlyHint: true },
+				...about,
+			},
+			execute: () => name,
+		});
+
+		test("both shapes go into one registry and are listed alike", () => {
+			const registry = new ToolRegistry(() => {});
+			registry.register(tool("flat"));
+			registry.register(nested("deep"), undefined, true);
+			expect(registry.list()).toEqual([
+				{ name: "flat", description: "flat" },
+				{
+					name: "deep",
+					title: "Sum",
+					description: "deep.",
+					inputSchema: { type: "object" },
+					outputSchema: { type: "object" },
+					annotations: {
+						consequentialHint: false,
+						debugging: false,
+						readOnlyHint: true,
+						untrustedContentHint: false,
+					},
+				},
+			]);
+			// One name, whichever shape took it first.
+			expect(
+				kindOf(() => registry.register(nested("flat"), undefined, true)),
+			).toBe("InvalidStateError");
+			expect(kindOf(() => registry.register(tool("deep")))).toBe(
+				"InvalidStateError",
+			);
+			expect(registry.get("deep")?.execute()).toBe("deep");
+		});
+
+		test("checked as the draft checks it: required members and object schemas (TypeError), the name and an empty description (InvalidStateError)", () => {
+			const read = (raw: unknown) => kindOf(() => readTool(raw, true));
+			const { naturalLanguageProperties: _, ...bare } = nested("bare");
+			expect(read(bare)).toBe("TypeError");
+			expect(read({ ...bare, naturalLanguageProperties: "words" })).toBe(
+				"TypeError",
+			);
+			for (const member of ["description", "inputSchema", "outputSchema"])
+				expect(read(nested("t", { [member]: undefined }))).toBe("TypeError");
+			expect(read(nested("t", { inputSchema: "object" }))).toBe("TypeError");
+			expect(read(nested("t", { outputSchema: { toJSON: () => 1 } }))).toBe(
+				"TypeError",
+			);
+			expect(read(nested("a b"))).toBe("InvalidStateError");
+			expect(read(nested("t", { description: "" }))).toBe("InvalidStateError");
+			expect(read(nested("t", { annotations: "consequential" }))).toBe(
+				"TypeError",
+			);
+			expect(
+				read(nested("t", { title: undefined, annotations: undefined })),
+			).toBe("none");
+			// The flat shape is read as before: its members, not the nested ones.
+			expect(readTool(nested("t")).info).toEqual({
+				name: "t",
+				description: "",
+			});
+		});
+
+		test("records and restore keep a tool's shape", () => {
+			const first = new ToolRegistry(() => {});
+			first.register(nested("deep"), undefined, true);
+			first.register(tool("flat"));
+			const records = first.records();
+			expect(records.map((r) => r.nested === true)).toEqual([true, false]);
+			const next = new ToolRegistry(() => {});
+			next.restore(records);
+			expect(next.list()).toEqual(first.list());
+		});
 	});
 
 	test("annotations are listed as Chrome lists them (DEC-214)", () => {
