@@ -482,6 +482,44 @@ describe("ToolRegistry (WebMCP rules)", () => {
 		).toThrow("registerTool: the outputSchema of cyclic must be JSON");
 	});
 
+	test("_meta: an object, copied as JSON; anything else is refused", () => {
+		const r = new ToolRegistry();
+		const meta = { "anthropic/alwaysLoad": true, nested: { a: [1] } };
+		r.register({ ...tool(), _meta: meta });
+		const registered = r.get("add");
+		expect(registered?.meta).toEqual(meta);
+		expect(registered?.meta).not.toBe(meta);
+		meta.nested.a.push(2);
+		expect(registered?.meta).toEqual({
+			"anthropic/alwaysLoad": true,
+			nested: { a: [1] },
+		});
+		r.register({ ...tool(), name: "none" });
+		expect(r.get("none")?.meta).toBeUndefined();
+		for (const bad of [[], "x", null])
+			expect(() =>
+				r.register({
+					...tool(),
+					name: "bad",
+					_meta: bad as unknown as Record<string, unknown>,
+				}),
+			).toThrow("registerTool: the _meta of bad must be an object");
+		const cyclic: Record<string, unknown> = {};
+		cyclic["self"] = cyclic;
+		expect(() =>
+			r.register({ ...tool(), name: "cyclic", _meta: cyclic }),
+		).toThrow("registerTool: the _meta of cyclic must be JSON");
+		// The copy is checked: a toJSON that gives no object is refused.
+		for (const made of [["x", "y"], "ab"])
+			expect(() =>
+				r.register({
+					...tool(),
+					name: "made",
+					_meta: { toJSON: () => made },
+				}),
+			).toThrow("registerTool: the _meta of made must be an object");
+	});
+
 	test("exposedTo is kept as origins for the native registration", () => {
 		const r = new ToolRegistry();
 		const exposedTo = [
