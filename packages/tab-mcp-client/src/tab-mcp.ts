@@ -44,7 +44,8 @@ import type { ModelContext } from "./webmcp.ts";
  * it on the window itself, with a native getter), `true` for its nested
  * shape; else `document.modelContext` through `Document.prototype`'s getter,
  * else the earlier drafts' `navigator.modelContext` through
- * `Navigator.prototype`'s, both registered with flat. Never an own
+ * `Navigator.prototype`'s native getter (no polyfill's), both registered
+ * with flat. Never an own
  * `document.modelContext` (a polyfill such as `@mcp-b/global`, or any page
  * script; DEC-115). `undefined` without WebMCP or a document. In the core;
  * the mirror itself is a chunk of its own (DEC-171).
@@ -53,15 +54,19 @@ function nativeContext(): [ModelContext, boolean] | undefined {
 	try {
 		const getter = (on: object, name: string) =>
 			Object.getOwnPropertyDescriptor(on, name)?.get;
-		const own = getter(globalThis, "toolManager");
-		const manager =
-			own &&
-			Function.prototype.toString.call(own).includes("[native code]") &&
-			own.call(globalThis);
+		/** `on[name]` through its getter, only if that is the browser's own. */
+		const native = (on: object, name: string, self: object) => {
+			const get = getter(on, name);
+			return get &&
+				Function.prototype.toString.call(get).includes("[native code]")
+				? get.call(self)
+				: undefined;
+		};
+		const manager = native(globalThis, "toolManager", globalThis);
 		if (manager) return [manager, true];
 		const context =
 			getter(Document.prototype, "modelContext")?.call(document) ??
-			getter(Navigator.prototype, "modelContext")?.call(navigator);
+			native(Navigator.prototype, "modelContext", navigator);
 		return context ? [context, false] : undefined;
 	} catch {
 		return undefined; // no document

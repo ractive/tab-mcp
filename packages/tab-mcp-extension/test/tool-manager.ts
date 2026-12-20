@@ -40,12 +40,17 @@ const IN_PAGE = `(async () => {
 	const aborted = new AbortController();
 	aborted.abort();
 	const early = await kind(manager.registerTool(nested("early"), { signal: aborted.signal }));
+	const stale = new AbortController();
+	stale.abort("stale");
+	const reason = await manager.registerTool(nested("stale"), { signal: stale.signal }).then(() => "none", (e) => e);
+	const fake = { aborted: false, addEventListener() {}, removeEventListener() {} };
+	const fakeSignal = await kind(manager.registerTool(nested("fake"), { signal: fake }));
 	const wait = manager.waitForToolsUntil(Promise.resolve()) === undefined;
 	const handler = () => {};
 	manager.ontoolactivated = handler;
 	const handlerKept = manager.ontoolactivated === handler;
 	manager.ontoolactivated = null;
-	return { first, ours, bare, noOutput, badName, taken, flatTaken, withSignal, afterAbort, early, wait, handlerKept, end: await names() };
+	return { first, ours, bare, noOutput, badName, taken, flatTaken, withSignal, afterAbort, early, reason, fakeSignal, wait, handlerKept, end: await names() };
 })()`;
 
 /**
@@ -73,6 +78,9 @@ export async function toolManagerPage(
 		withSignal: ["new_greeting", "signalled"],
 		afterAbort: ["new_greeting"],
 		early: "AbortError",
+		// The reason as it is, a primitive too; no AbortSignal, a TypeError (review of PR 331).
+		reason: "stale",
+		fakeSignal: "TypeError",
 		wait: true,
 		handlerKept: true,
 		end: ["new_greeting"],

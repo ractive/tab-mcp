@@ -192,6 +192,12 @@ export function installWebMCP(win: Window): ExtensionContext | undefined {
 				? new PageTypeError(error.message)
 				: new PageDOMException(error.message, error.kind);
 		if ((error as PageObject)?.wrappedJSObject !== undefined) return error;
+		// A primitive (an abort reason such as "stale") reaches the page as it is.
+		if (
+			error === null ||
+			(typeof error !== "object" && typeof error !== "function")
+		)
+			return error;
 		return new PageDOMException(messageOf(error), "OperationError");
 	};
 

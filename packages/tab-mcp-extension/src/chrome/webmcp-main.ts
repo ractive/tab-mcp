@@ -468,7 +468,14 @@ function install(): void {
 	defineMethods(manager, {
 		registerTool: (tool, options) =>
 			settle(() => {
-				const signal = options?.signal ?? undefined;
+				// The browser's own signal over the page's (`AbortSignal.any`,
+				// taken at document_start): a `TypeError` for anything else, as
+				// WebIDL's `AbortSignal` member refuses it.
+				const given = options?.signal;
+				const signal =
+					given === undefined || given === null
+						? undefined
+						: anySignal([given]);
 				if (signal?.aborted === true) throw signal.reason;
 				tools.register(tool, signal, true);
 			}),

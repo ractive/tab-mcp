@@ -920,9 +920,10 @@ describe("window.toolManager (webmcp#416, DEC-243)", () => {
 			Object.assign(g, before);
 		});
 
-		test("without document.modelContext the prototype's getter of navigator.modelContext counts: flat", async () => {
+		test("without document.modelContext the browser's getter of navigator.modelContext counts: flat", async () => {
 			Object.defineProperty(window.Navigator.prototype, "modelContext", {
-				get: () => older,
+				// A bound function prints as native code.
+				get: (() => older).bind(null),
 				configurable: true,
 			});
 			try {
@@ -930,6 +931,22 @@ describe("window.toolManager (webmcp#416, DEC-243)", () => {
 				await t.registerTool(add);
 				await until(() => older.tools.size === 1, "the tool to be mirrored");
 				expect(older.tools.get("add")?.title).toBe("Add");
+			} finally {
+				delete (window.Navigator.prototype as { modelContext?: unknown })
+					.modelContext;
+			}
+		});
+
+		test("a polyfill's getter on Navigator.prototype is not used (review of PR 331)", async () => {
+			Object.defineProperty(window.Navigator.prototype, "modelContext", {
+				get: () => older,
+				configurable: true,
+			});
+			try {
+				const t = tab();
+				await t.registerTool(add);
+				await settle();
+				expect(older.registrations).toBe(0);
 			} finally {
 				delete (window.Navigator.prototype as { modelContext?: unknown })
 					.modelContext;
