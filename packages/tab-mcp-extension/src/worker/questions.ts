@@ -15,8 +15,16 @@
 
 import type { ConfirmRequest, RelayClient } from "@ractive-ch/tab-mcp-client";
 import { escapeInvisible } from "@ractive-ch/tab-mcp-client/visible";
+import {
+	actionAsk,
+	actionTitle,
+	reasonsLine,
+	stepPhrase,
+} from "../action-text.ts";
 import { PRODUCT } from "../browser.ts";
 import {
+	type ActionStepView,
+	type ActionView,
 	type Answer,
 	QUESTION_TIMEOUT_MS,
 	type QuestionView,
@@ -154,6 +162,33 @@ function pairingText(view: QuestionView): NotificationText {
 }
 
 /**
+ * An action's notification (iteration 57): the step (or the batch's count)
+ * and why, cut; the whole question, typed text and every step, is in the
+ * panel. The site stays whole, in the context line.
+ */
+function actionText(view: QuestionView, action: ActionView): NotificationText {
+	const host = hostOf(view.origin) ?? "";
+	const other = view.inTab === undefined ? "" : " In another tab.";
+	let details: string;
+	if (action.steps) {
+		const risky = action.steps.some((s) => s.reasons.length > 0);
+		details = ` ${action.steps.map((s) => stepPhrase(s)).join("; ")}.${risky ? " Some look risky." : ""}`;
+	} else {
+		const why =
+			action.reasons.length > 0 ? ` ${reasonsLine(action.reasons)}` : "";
+		const text =
+			action.text === undefined ? "" : ` Text: “${cut(action.text, 60)}”`;
+		details = `${why}${text}`;
+	}
+	return {
+		title: cut(actionTitle(action, host), 100),
+		message: cut(`${actionAsk(view.app, action, host)}${details}${other}`, 300),
+		contextMessage: `On ${host} · ${CLOSE_NOTE}`,
+		buttons: [...NOTIFICATION_BUTTONS],
+	};
+}
+
+/**
  * A notification's text for a question. The page's title is cut on its own,
  * so that however long it is, the site (the part that is verified) stays
  * whole, in the context line.
@@ -164,6 +199,7 @@ export function notificationText(
 	argsCut = false,
 ): NotificationText {
 	if (view.pairing) return pairingText(view);
+	if (view.action) return actionText(view, view.action);
 	const what = cut(view.title ?? view.tool, MAX_NOTIFICATION_TITLE);
 	const site = hostOf(view.origin);
 	// The note stays whole, however long the rest.
@@ -339,6 +375,65 @@ export class Questions {
 		};
 		return this.#open(view, {
 			key: PAIRING_KEY,
+			summary: "",
+			argsCut: false,
+			tabId: where.tabId,
+			signal,
+		});
+	}
+
+	/**
+	 * Ask whether browser control may do `action` in tab `tabId` on `origin`
+	 * for the AI app `client` (iteration 57, "The question"). Allow once or
+	 * Don't allow, and "Stop asking on <host>" (answer `site`) where
+	 * `action.stopAsking`; never "Always allow" (a risky action asks every
+	 * time). The page's and the AI app's text through `visible()` here.
+	 */
+	askAction(
+		client: RelayClient,
+		where: {
+			tabId: number;
+			origin: string;
+			inTab?: { title: string; pinned: boolean };
+		},
+		action: ActionView,
+		signal: AbortSignal,
+	): Promise<Answer | "timeout" | "busy"> {
+		const clean = (step: ActionStepView): ActionStepView => ({
+			verb: visible(step.verb),
+			target: visible(step.target),
+			reasons: step.reasons.map(visible),
+			...(step.said === undefined ? {} : { said: visible(step.said) }),
+			...(step.text === undefined ? {} : { text: visible(step.text) }),
+		});
+		const view: QuestionView = {
+			id: crypto.randomUUID(),
+			app: appName(client),
+			host: client.host,
+			tool: "browser_act",
+			origin: where.origin,
+			action: {
+				...clean(action),
+				...(action.steps ? { steps: action.steps.map(clean) } : {}),
+				...(action.stopsAfter === undefined
+					? {}
+					: { stopsAfter: action.stopsAfter }),
+				stopAsking: action.stopAsking,
+			},
+			...(where.inTab
+				? {
+						inTab: {
+							title: cut(visible(where.inTab.title), MAX_TAB_TITLE),
+							pinned: where.inTab.pinned,
+						},
+					}
+				: {}),
+			args: "",
+			site: false,
+			expiresAt: this.#host.now() + this.#timeoutMs,
+		};
+		return this.#open(view, {
+			key: client.grantId,
 			summary: "",
 			argsCut: false,
 			tabId: where.tabId,

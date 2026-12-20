@@ -775,6 +775,19 @@ html:has(#questions[open]) {
 	overflow-wrap: anywhere;
 }
 
+/* Browser control's question about a batch: its steps, in order (iteration 57). */
+.question .action-steps {
+	margin: 0;
+	padding-inline-start: 1.5em;
+	max-height: 12em;
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+
+.question .action-steps li + li {
+	margin-top: 2px;
+}
+
 /*
  * A pairing question: the AI app's verified host stands out over its own
  * name for itself (DEC-203).

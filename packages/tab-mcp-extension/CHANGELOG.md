@@ -30,6 +30,18 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   pages and password manager vaults cannot be switched on. The managed policy key
   `browserControl: "off"` turns it off. No new permission. `PRIVACY.md` has a "Browser
   control" section. Existing tools are unchanged.
+- **Browser control, the actions (iteration 57).** A third tool, `browser_act`
+  (`anthropic/alwaysLoad`, destructive): up to 16 steps in one call (`click`, `type`,
+  `select`, `key`, `scroll`, `wait_for`), each naming its element by a reference
+  from `browser_snapshot`; it stops at the first step that fails, that the page did not
+  react to, that left the page, or that asked the user, and answers with what each step
+  did, the steps not done and why, the tabs opened, "The page now offers: …" when the
+  page's own WebMCP tools changed, and what changed in the page. A risky step asks the
+  user (Allow once, Don't allow; never "Always allow"), with why and the AI app's own
+  words for the element; "Ask before every action" in the panel asks once per call, with
+  "Stop asking on <host>" where no step looks risky. A frame in the page names the AI app
+  while it works there; its Stop switches browser control off for the site. The panel
+  speaks of clicking and typing, and warns on a page that looks like a checkout or a bank.
 
 ### Fixed
 

@@ -37,7 +37,7 @@ export interface Reading {
 	page<T = unknown>(expression: string): Promise<T>;
 }
 
-const BROWSER_TOOLS = ["browser_screenshot", "browser_snapshot"];
+const BROWSER_TOOLS = ["browser_act", "browser_screenshot", "browser_snapshot"];
 
 const textOf = (result: ReadingResult) =>
 	result.content.map((c) => c.text ?? "").join("\n");
@@ -82,7 +82,7 @@ export async function offByDefault(h: Reading): Promise<void> {
 
 /**
  * Switched on in the panel (the test build has host access: no prompt): the
- * two tools come to the AI app; the panel says some AI apps need a new
+ * three tools come to the AI app; the panel says some AI apps need a new
  * conversation, and Settings lists the site.
  */
 export async function switchOn(h: Reading): Promise<void> {
@@ -226,12 +226,44 @@ export async function pictures(
  */
 export async function removeInSettings(h: Reading): Promise<void> {
 	await h.panel(`document.querySelector("details.settings").open = true`);
-	await h.click("#control-sites-list button");
-	await until(
-		"switched off",
-		() => h.panel<boolean>(`document.getElementById("control-switch").checked`),
-		(on) => !on,
+	// The panel's window in front first: after a scenario that brought the
+	// page's window forward, Firefox takes the first click into another
+	// window for its focus.
+	await h.panel(
+		"chrome.windows.getCurrent().then((w) => chrome.windows.update(w.id, { focused: true })).then(() => true)",
 	);
+	// Clicked once the button is in view, has stopped moving and is what a
+	// click at its centre hits (the opened Settings lay the panel out anew).
+	const where = `(() => { const b = document.querySelector("#control-sites-list button"); if (!b) return "none"; b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return JSON.stringify([Math.round(r.x), Math.round(r.y), hit === b || b.contains(hit) ? "button" : (hit?.id || hit?.className || hit?.tagName || "nothing")]); })()`;
+	let last = "";
+	await until(
+		"the Remove button still",
+		async () => {
+			const now = await h.panel<string>(where);
+			const still = now === last && now.endsWith(',"button"]');
+			last = now;
+			return still;
+		},
+		(still) => still,
+	);
+	const state = () =>
+		h.panel<string>(
+			`JSON.stringify({ on: document.getElementById("control-switch").checked, sites: document.getElementById("control-sites-list").textContent })`,
+		);
+	const off = (seen: string) =>
+		(JSON.parse(seen) as { on: boolean }).on === false;
+	await h.click("#control-sites-list button");
+	try {
+		await until("switched off", state, off, 3_000);
+	} catch {
+		// Remove only removes: a second click is safe. Said in the output, so
+		// a click the panel lost is seen and not hidden.
+		console.log(
+			`Remove in Settings: the first click did nothing (${await state()}, ${await h.panel<string>(where)}); clicked again`,
+		);
+		await h.click("#control-sites-list button");
+		await until("switched off", state, off);
+	}
 	const names = await h.toolNames();
 	expect(BROWSER_TOOLS.every((n) => names.includes(n))).toBe(true);
 	const result = await h.call("browser_snapshot");

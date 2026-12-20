@@ -36,6 +36,8 @@ import { alwaysAllowable, fillAccess } from "../fill.ts";
 import { BADGE_LOOK } from "../look.ts";
 import type { ContentRequest, ExtensionState } from "../messages.ts";
 import {
+	type ActionView,
+	type Answer,
 	APP_ID,
 	type CallView,
 	type GrantView,
@@ -79,6 +81,7 @@ import {
 } from "./allowed.ts";
 import { type LookedUp, PageToolBridge } from "./bridge.ts";
 import { RunningCalls } from "./calls.ts";
+import type { ControlQuestion } from "./control.ts";
 import { ControlHost } from "./control-host.ts";
 import { type ControlSites, loadControlSites } from "./control-sites.ts";
 import { controlTools, type OwnTools } from "./control-tools.ts";
@@ -112,7 +115,7 @@ import { notificationApi } from "./notifications.ts";
 import { PanelWindows } from "./panel-window.ts";
 import { camera } from "./picture.ts";
 import { argsToSend, Questions, type QuestionsHost } from "./questions.ts";
-import { RecentCalls } from "./recent.ts";
+import { type CallFact, RecentCalls } from "./recent.ts";
 import { CachedSecretStorage } from "./secret.ts";
 import {
 	loadAiOn,
@@ -321,7 +324,7 @@ function withSite(
  * the tools offered to AI apps.
  */
 function ownToolsOf(
-	bridge: PageToolBridge,
+	bridge: Pick<PageToolBridge, "state">,
 	tab: TargetTab,
 ): OwnTools | undefined {
 	let origin: string;
@@ -338,6 +341,39 @@ function ownToolsOf(
 		names: offered.map((t) => t.tool ?? t.name),
 		byCall: offered.every((t) => t.tool === undefined),
 	};
+}
+
+/**
+ * The names of the page's own WebMCP tools in `tab`, as the AI app calls
+ * them, for browser control's "The page now offers": known only while the
+ * bridge holds that tab's page (its tab and origin); none: `[]`.
+ */
+export function pageToolNames(
+	bridge: Pick<PageToolBridge, "state">,
+	tab: TargetTab,
+): string[] | undefined {
+	let origin: string;
+	try {
+		origin = new URL(tab.url).origin;
+	} catch {
+		return undefined;
+	}
+	const { state } = bridge;
+	if (state.tabId !== tab.id || state.origin !== origin) return undefined;
+	return ownToolsOf(bridge, tab)?.names ?? [];
+}
+
+/**
+ * What "Recent activity" notes of an action's question: nothing when the
+ * call ended meanwhile (Stop, AI access off: the call's end says why), and
+ * "Stop asking on <host>" as an Allow (an action is never always allowed).
+ */
+export function actionAnswerFact(
+	answer: Answer | "timeout" | "busy",
+	aborted: boolean,
+): CallFact | undefined {
+	if (aborted) return undefined;
+	return { answer: answer === "site" ? "allow" : answer };
 }
 
 export class Connection {
@@ -524,6 +560,9 @@ export class Connection {
 				void this.#readTab();
 				this.#changed();
 			},
+			askAction: (question, action, signal) =>
+				this.#askAction(question, action, signal),
+			pageTools: async (tab) => pageToolNames(this.#bridge, tab),
 		});
 		[this.#mcp, this.#bridge] = this.#create(relay);
 		this.#watch(this.#mcp);
@@ -763,6 +802,31 @@ export class Connection {
 			...(inTab !== undefined ? { inTab } : {}),
 		});
 		this.#recent.note(request.signal, { answer });
+		return answer;
+	}
+
+	/**
+	 * A question of browser control about a step (iteration 57); "Recent
+	 * activity" shows its call waiting, then the answer. Without the AI app
+	 * that called (no relay call), Don't allow.
+	 */
+	async #askAction(
+		question: ControlQuestion,
+		action: ActionView,
+		signal: AbortSignal,
+	): Promise<Answer | "timeout" | "busy"> {
+		const { client, call, tab, origin } = question;
+		if (client === undefined) return "deny";
+		this.#recent.note(call, { waiting: true });
+		const inTab = await this.#otherTab(tab.id);
+		const answer = await this.#questions.askAction(
+			client,
+			{ tabId: tab.id, origin, ...(inTab !== undefined ? { inTab } : {}) },
+			action,
+			signal,
+		);
+		const fact = actionAnswerFact(answer, signal.aborted);
+		if (fact) this.#recent.note(call, fact);
 		return answer;
 	}
 
@@ -2248,6 +2312,14 @@ export class Connection {
 	/** A permission changed: browser control goes off where its access went (iteration 57). */
 	controlAccessChanged(): void {
 		this.#queue(() => this.#control.accessChanged()).catch(() => {});
+	}
+
+	/**
+	 * The user pressed Stop in browser control's frame in tab `tabId`, a page
+	 * of `origin`: its calls end and browser control goes off for the site.
+	 */
+	controlStop(tabId: number, origin: string): void {
+		this.#control.control.stop(tabId, origin).catch(() => {});
 	}
 
 	/**

@@ -59,6 +59,9 @@ export const MIN_OUTLINE = 1_000;
 /** The changes after an action: at most this many characters, else the outline. */
 export const MAX_CHANGES = 4_000;
 
+/** An AI app's name at most this long in the page's frame (code points). */
+export const MAX_FRAME_APP = 40;
+
 /** Steps in one call at most (decision 4); more and nothing runs. */
 export const MAX_STEPS = 16;
 /** A `wait_for` text at most. */

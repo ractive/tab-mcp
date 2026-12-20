@@ -592,6 +592,74 @@ const SHOTS: Shot[] = [
 		}),
 	},
 	{
+		// Browser control's question about a risky step (iteration 57).
+		name: "question-action",
+		args: [{ id: "q3", args: "" }],
+		state: base({
+			calling: true,
+			questions: [
+				summary(
+					question({
+						id: "q3",
+						tool: "browser_act",
+						title: "",
+						site: false,
+						args: "",
+						action: {
+							verb: "click",
+							target: "button “Place order”",
+							reasons: [
+								"it submits a form sent with POST",
+								"its words say “order”",
+							],
+							said: "the order button",
+							stopAsking: false,
+						},
+					}),
+				),
+			],
+		}),
+	},
+	{
+		// "Ask before every action": one question for the batch.
+		name: "question-action-batch",
+		args: [{ id: "q4", args: "" }],
+		state: base({
+			calling: true,
+			questions: [
+				summary(
+					question({
+						id: "q4",
+						tool: "browser_act",
+						title: "",
+						site: false,
+						args: "",
+						action: {
+							verb: "do",
+							target: "3 actions",
+							reasons: [],
+							steps: [
+								{
+									verb: "type into",
+									target: "textbox “E-mail”",
+									reasons: [],
+									text: "joe@example.com",
+								},
+								{
+									verb: "choose in",
+									target: "combobox “Delivery”",
+									reasons: [],
+								},
+								{ verb: "click", target: "button “Continue”", reasons: [] },
+							],
+							stopAsking: true,
+						},
+					}),
+				),
+			],
+		}),
+	},
+	{
 		name: "question-fill-in",
 		args: [{ id: "q2", args: "{}" }],
 		state: pairingOpen({

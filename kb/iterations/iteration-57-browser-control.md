@@ -1423,10 +1423,10 @@ panel switch), 4c the texts and the model runs.
 
 **PR 4b: the tool, the question, the frame**
 
-- [ ] `browser_act` with its kinds of step (click, type, select, key, scroll,
+- [x] `browser_act` with its kinds of step (click, type, select, key, scroll,
       `wait_for`), `alwaysLoad` on it; the answer with what changed, "Not done: steps
       5 to 7", "It opened a new tab: …".
-- [ ] The page's own WebMCP tools changed during the batch (a single-page app adds or
+- [x] The page's own WebMCP tools changed during the batch (a single-page app adds or
       removes tools after a sign-in): one line in the answer, "The page now offers:
       …" (and the ones it no longer offers, if any), in the header's form (owner,
       2026-12-20). `tools/list_changed` reaches the AI app, not the model, and not
@@ -1439,11 +1439,28 @@ panel switch), 4c the texts and the model runs.
       the tab's call (`BrowserControl.stop`) and switches the site off (`switchOff`).
       The test build's gate hears Stop; browser tests in Chrome and Firefox press it
       with a real click.
-- [ ] Questions with `action` (one step, and the batch's list), notifications' texts,
+- [x] Questions with `action` (one step, and the batch's list), notifications' texts,
       "Stop asking on <host>"; the tools pass the AI app's name, and Stop reaches the
       worker's browser control (`ControlHost.switchOff`, the panel told).
-- [ ] Browser tests for the actions, Chrome and Firefox; in both, a tab hidden while
+- [x] Browser tests for the actions, Chrome and Firefox; in both, a tab hidden while
       acting (Enter, submit, select, the settle wait).
+
+As built (4b): the steps are read in the worker (`worker/act.ts`), a step that is not
+one refuses the whole call before anything runs, and the AI app's `element` stays in
+the worker (only the question shows it, never the page). The answer's first line is
+"Done: N of M steps." with the page line of `browser_snapshot`'s header (its page key,
+left out after the page left without a reading of the new one); the changes come
+under "Page content of …. Changes:". The frame names the AI app as the panel does
+("Claude (claude.ai)"), for `browser_snapshot` too. "Stop asking on <host>" is offered
+only in "Ask before every action" and only when no step of the question looks risky;
+its answer allows the steps and turns that mode off (Recent activity notes it as an
+Allow). A question needs the relay's AI app (its grant counts the cap of 5): without one,
+or with 5 waiting, the call ends with an error, not as the user's no. The frame cuts only
+the AI app's name, never its verified host. Site writes run one after the other, so Stop
+wins over a "Stop asking" at the same moment. Stop in a
+page reaches the connection's browser control from `background.ts`
+(`Connection.controlStop`), and the test build's gate as before. The test page's
+search now shows its results, so its submit is a reaction the engine sees.
 
 **PR 4c: texts and measurements**
 

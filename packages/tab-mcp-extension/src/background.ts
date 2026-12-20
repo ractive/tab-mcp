@@ -247,8 +247,8 @@ chrome.runtime.onMessage.addListener(
 			);
 			return true; // answers asynchronously
 		}
-		// The user pressed Stop in browser control's frame (iteration 57). Until the
-		// tools do it (PR 4b), only the test build's gate hears it.
+		// The user pressed Stop in browser control's frame (iteration 57): the
+		// connection's browser control, and the test build's gate.
 		if (
 			isControlStopMessage(message) &&
 			sender.id === chrome.runtime.id &&
@@ -256,12 +256,13 @@ chrome.runtime.onMessage.addListener(
 			sender.frameId === 0 &&
 			sender.url !== undefined
 		) {
+			const tabId = sender.tab.id;
+			const origin = new URL(sender.url).origin;
+			withConnection((c) => c.controlStop(tabId, origin));
 			const { control } =
 				(globalThis as { tabMcpControlTest?: ControlForTests })
 					.tabMcpControlTest ?? {};
-			void control
-				?.stop(sender.tab.id, new URL(sender.url).origin)
-				.catch(() => {});
+			void control?.stop(tabId, origin).catch(() => {});
 			return false;
 		}
 		const signInTab = signInPageTab(

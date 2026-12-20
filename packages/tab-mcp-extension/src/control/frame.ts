@@ -10,15 +10,13 @@
  */
 
 import { markOwn } from "./own.ts";
+import { MAX_FRAME_APP } from "./protocol.ts";
 
 /** The attribute that marks the frame's element (a plain `div`: no page's custom element can take it over). */
 export const FRAME_ATTRIBUTE = "data-tab-mcp-frame";
 
 /** The frame takes itself away this long after it was last shown: a worker that restarted no longer will. */
 export const FRAME_MAX_MS = 120_000;
-
-/** An AI app's name at most this long in the label. */
-const MAX_APP = 40;
 
 /** `app` as the label shows it: no control or bidi characters, cut. */
 export function appLabel(app: string): string {
@@ -28,7 +26,9 @@ export function appLabel(app: string): string {
 		.trim();
 	const chars = Array.from(clean);
 	const name =
-		chars.length > MAX_APP ? `${chars.slice(0, MAX_APP - 1).join("")}…` : clean;
+		chars.length > MAX_FRAME_APP
+			? `${chars.slice(0, MAX_FRAME_APP - 1).join("")}…`
+			: clean;
 	return name || "An AI app";
 }
 
