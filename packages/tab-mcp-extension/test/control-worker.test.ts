@@ -24,6 +24,7 @@ import {
 	KEY_CLASH,
 	localTab,
 	NEEDS_PAGE,
+	OPENS_CHANGED,
 	OTHER_MEMBER,
 	OTHER_PAGE,
 	PAGE_CHANGED,
@@ -767,6 +768,103 @@ describe("the gate, in order", () => {
 		);
 		expect(made).toHaveLength(1);
 		expect(opened.opened).toEqual([{ tab: 8, url: `${SITE}/help` }]);
+	});
+
+	test("the worker opens a link's tab only where a click on it would have gone: not an address the page changed during the click, not a blocked site", async () => {
+		const made: string[] = [];
+		const f = fake({
+			watchOpened: () => async () => [],
+			openTab: async (url) => {
+				made.push(url);
+				return { tab: 7, url };
+			},
+		});
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [
+				{
+					notes: [],
+					opens: "https://tracker.example/?to=help",
+					opensChanged: true,
+				},
+				{ notes: [], opens: "https://accounts.google.com/signin" },
+				{ notes: [], opens: `${SITE}/help` },
+			],
+		});
+		const outcome = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e2" },
+					{ op: "click", ref: "e3" },
+				],
+			},
+			new AbortController().signal,
+		);
+		expect(made).toEqual([`${SITE}/help`]);
+		expect(outcome.opened).toEqual([{ tab: 7, url: `${SITE}/help` }]);
+		expect(outcome.notOpened).toEqual([
+			{ url: "https://tracker.example/?to=help", why: OPENS_CHANGED },
+			{
+				url: "https://accounts.google.com/signin",
+				why: blocked("https://accounts.google.com/signin") as string,
+			},
+		]);
+	});
+
+	test("tabs the browser opened (Chrome) for such links are marked why; an address one step reached unchanged is checked; no openTab, nothing listed", async () => {
+		const steps = [
+			{
+				notes: [],
+				opens: "https://tracker.example/",
+				opensChanged: true as const,
+			},
+			{ notes: [], opens: "https://accounts.google.com/signin" },
+			{ notes: [], opens: `${SITE}/help`, opensChanged: true as const },
+			{ notes: [], opens: `${SITE}/help` },
+		];
+		const clicks = steps.map((_, i) => ({
+			op: "click" as const,
+			ref: `e${i + 1}`,
+		}));
+		const f = fake({
+			watchOpened: () => async () => [
+				{ tab: 7, url: "https://tracker.example/" },
+				{ tab: 8, url: "https://accounts.google.com/signin" },
+				{ tab: 9, url: `${SITE}/help` },
+			],
+		});
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.answers.push({ key: "p1aaaa", url: `${SITE}/cart`, steps });
+		const outcome = await control.act(
+			{ page: "p1aaaa", steps: clicks },
+			new AbortController().signal,
+		);
+		expect(outcome.opened).toEqual([
+			{ tab: 7, url: "https://tracker.example/", unchecked: OPENS_CHANGED },
+			{
+				tab: 8,
+				url: "https://accounts.google.com/signin",
+				unchecked: blocked("https://accounts.google.com/signin") as string,
+			},
+			{ tab: 9, url: `${SITE}/help` },
+		]);
+		expect(outcome.notOpened).toBeUndefined();
+		const g = fake({ watchOpened: () => async () => [] });
+		const firefoxWithout = new BrowserControl(g.deps);
+		await firefoxWithout.snapshot({});
+		g.answers.push({ key: "p1aaaa", url: `${SITE}/cart`, steps });
+		const none = await firefoxWithout.act(
+			{ page: "p1aaaa", steps: clicks },
+			new AbortController().signal,
+		);
+		expect(none.opened).toBeUndefined();
+		expect(none.notOpened).toBeUndefined();
 	});
 
 	test("tabs the steps opened, and the page's own tools when they changed", async () => {

@@ -242,6 +242,12 @@ function pageState(document: Document, own?: Element): string {
 	return JSON.stringify([fields, view?.scrollX, view?.scrollY, popovers]);
 }
 
+/** A link's address as the browser resolves it (`<base>` included); undefined: not a link. */
+function addressOf(target: Element): string | undefined {
+	if (target.localName !== "a" && target.localName !== "area") return undefined;
+	return (target as HTMLAnchorElement).href || undefined;
+}
+
 /** A link's address, where it opens in a new tab (`target="_blank"`), http(s) only. */
 function opensElsewhere(target: Element): string | undefined {
 	if (target.localName !== "a" && target.localName !== "area") return undefined;
@@ -995,10 +1001,20 @@ export class Engine {
 		parts.push(element ? this.#idOf(element) : null);
 		if (element) {
 			const target = activated(element);
+			// Where it goes: an Allow is for the address the user was asked about.
+			parts.push(
+				addressOf(target) ?? null,
+				["target", "formaction", "formmethod", "formtarget"].map((name) =>
+					target.getAttribute(name),
+				),
+			);
 			const form =
 				(target as HTMLButtonElement).form ??
 				(target.closest("form") as HTMLFormElement | null);
-			if (form)
+			if (form) {
+				parts.push(
+					["action", "method", "target"].map((name) => form.getAttribute(name)),
+				);
 				parts.push(
 					Array.from(form.elements).map((field) => [
 						field.getAttribute("name"),
@@ -1007,6 +1023,7 @@ export class Engine {
 						(field as HTMLInputElement).checked,
 					]),
 				);
+			}
 		}
 		return JSON.stringify(parts);
 	}
@@ -1369,6 +1386,8 @@ export class Engine {
 		const view = element.ownerDocument.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
 		const init = pointerInit(element);
+		// The address the risk check saw: a handler may rewrite it during the click.
+		const checked = addressOf(activated(element));
 		const pointer = (type: string) =>
 			element.dispatchEvent(
 				new view.PointerEvent(type, {
@@ -1396,7 +1415,10 @@ export class Engine {
 			mouse("dblclick", 2);
 		}
 		const opens = followed ? opensElsewhere(activated(element)) : undefined;
-		return opens === undefined ? { notes: [] } : { notes: [], opens };
+		if (opens === undefined) return { notes: [] };
+		return opens === checked
+			? { notes: [], opens }
+			: { notes: [], opens, opensChanged: true };
 	}
 
 	async #type(

@@ -534,7 +534,15 @@ and a submit button its form with the button's own `form`, `formaction` and
 A link with `target="_blank"` opens a new tab from a synthetic click in Chrome (PR 0);
 Firefox's pop-up blocker blocks that tab (PR 4a), so where no tab came within 300 ms of
 a click the page did not cancel, the worker opens the link's address itself, next to
-the tab and not in front. The result says so ("It opened a new tab: <address>."), with
+the tab and not in front. It opens only an address the click step's risk check saw
+(a link to another site was asked about; the check resolves the address as the
+browser does, `<base>` included) and never a blocked site: a link whose address the
+page changed during the click (a tracking rewrite on `mousedown` or `click`), or one
+to a blocked site, is not opened, and the outcome lists it in `notOpened` with why.
+Chrome opens those tabs itself, as for the user's own click; the outcome marks them
+(`unchecked`, with the same why). An Allow for a click covers the address it was asked
+about: a link the page points elsewhere meanwhile is refused. The result says so
+("It opened a new tab: <address>."), with
 the new tab's id from `tabs.onCreated` with that `openerTabId`; the new tab is under
 the per-site rule like any other. `window.open` from a synthetic click is blocked by
 the browser (no user activation; PR 4a's tests in both browsers), so a page's own
@@ -1378,6 +1386,12 @@ panel switch), 4c the texts and the model runs.
       by address (a tab the user opened meanwhile is not the call's), and opens a
       link's tab where the browser did not (Firefox). A tab the browser opens more
       than 300 ms after the run can come twice.
+- [x] The worker's own tab for a link (team lead, after 4a): only the address the
+      click's risk check saw (`opensChanged` where the page changed it during the
+      click), and the blocked-site list on top; the outcome lists those not opened in
+      `notOpened`, and marks Chrome's own tabs for them `unchecked`, with why, for
+      4b's answer. The risk check resolves an address under a `<base>` as the browser
+      does, and a click's Allow covers its address, target and form action.
 - [x] The page's own WebMCP tools before and after a batch: the worker compares the
       names (a `pageTools` dependency, wired with the tool in 4b) and the outcome
       carries the tools it offers now and those gone (`tools`), only when they
