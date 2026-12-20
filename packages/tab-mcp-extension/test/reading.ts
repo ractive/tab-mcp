@@ -37,7 +37,7 @@ export interface Reading {
 	page<T = unknown>(expression: string): Promise<T>;
 }
 
-const BROWSER_TOOLS = ["browser_screenshot", "browser_snapshot"];
+const BROWSER_TOOLS = ["browser_act", "browser_screenshot", "browser_snapshot"];
 
 const textOf = (result: ReadingResult) =>
 	result.content.map((c) => c.text ?? "").join("\n");
@@ -82,7 +82,7 @@ export async function offByDefault(h: Reading): Promise<void> {
 
 /**
  * Switched on in the panel (the test build has host access: no prompt): the
- * two tools come to the AI app; the panel says some AI apps need a new
+ * three tools come to the AI app; the panel says some AI apps need a new
  * conversation, and Settings lists the site.
  */
 export async function switchOn(h: Reading): Promise<void> {

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { Window } from "happy-dom";
 import type { ControlView, PanelState } from "../src/protocol.ts";
 import {
-	ACTIONS,
 	type ControlCommand,
 	type ControlElements,
 	type ControlPermissions,
@@ -199,8 +198,7 @@ describe("browser control in the panel", () => {
 		);
 	});
 
-	test("until the actions come (PR 4): reading only, no money line, no Ask before every action", async () => {
-		expect(ACTIONS).toBe(false);
+	test("the actions: reading, pictures, clicking and typing; the money line; Ask before every action", async () => {
 		const p = await open();
 		p.show(
 			state(view({ on: true, granted: true, money: true }), {
@@ -208,11 +206,16 @@ describe("browser control in the panel", () => {
 			}),
 		);
 		expect(p.el.text.textContent).toBe(
-			"Let AI apps read this site's pages and take pictures of them. What they read goes through the relay to your AI app.",
+			"Let AI apps read this site's pages, take pictures of them, click, type and scroll. What they read goes through the relay to your AI app. tab-mcp asks you before actions that look risky. It cannot recognise all of them.",
+		);
+		expect(p.el.money.hidden).toBe(false);
+		expect(p.el.money.textContent).toBe(MONEY_LINE);
+		expect(p.el.every.closest("label")?.hidden).toBe(false);
+		// A site that does not look like money: no warning.
+		p.show(
+			state(view({ on: true, granted: true }), { controlSites: [ORIGIN] }),
 		);
 		expect(p.el.money.hidden).toBe(true);
-		expect(p.el.money.textContent).toBe(MONEY_LINE);
-		expect(p.el.every.closest("label")?.hidden).toBe(true);
 	});
 
 	test("a site switched on before it was blocked: on, with the reason", async () => {
@@ -227,7 +230,7 @@ describe("browser control in the panel", () => {
 		expect(p.el.blocked.hidden).toBe(false);
 	});
 
-	test("Ask before every action sends the choice (hidden until PR 4)", async () => {
+	test("Ask before every action sends the choice", async () => {
 		const p = await open();
 		p.show(
 			state(view({ on: true, granted: true }), { controlSites: [ORIGIN] }),

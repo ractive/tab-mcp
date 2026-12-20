@@ -2,8 +2,8 @@
  * Browser control's gate in the worker (iteration 57, "What every call
  * checks, in order"): which tab and document a call acts on, whether
  * browser control may work there, the question for a risky step, and the
- * run in the page (`control.js`, `control/engine.ts`). No tools yet: the
- * `browser_*` tools (PR 3 and 4) call `snapshot` and `act`.
+ * run in the page (`control.js`, `control/engine.ts`). The `browser_*`
+ * tools (`control-tools.ts`) call `snapshot`, `act` and `inTab`.
  *
  * One `act` runs up to 16 steps and may end with a snapshot, so an AI
  * app's several actions cost one call; a step that asks stops the run
@@ -15,6 +15,7 @@
  * the address it moved to is checked before anything more is read or done.
  */
 
+import type { RelayClient } from "@ractive-ch/tab-mcp-client";
 import { PANEL } from "../browser.ts";
 import {
 	ACT_BUDGET_MS,
@@ -128,11 +129,20 @@ export interface Ran<T> {
 	documentId?: string;
 }
 
-/** A question for the user about one step. */
+/** A question for the user about one step (or, with `steps`, the batch from it). */
 export interface ControlQuestion extends Omit<AskAnswer, "token" | "index"> {
 	tab: TargetTab;
 	origin: string;
 	step: Step;
+	/** The AI app that called (`act`'s `client`). */
+	client?: RelayClient;
+	/**
+	 * The AI app's own words for each step's element from the asked one on
+	 * (`act`'s `element`): the first is the asked step's.
+	 */
+	said: (string | undefined)[];
+	/** The signal `act` was called with: the AI app's call ("Recent activity" knows it by it). */
+	call: AbortSignal;
 }
 
 export interface SnapshotOutcome {
@@ -142,6 +152,8 @@ export interface SnapshotOutcome {
 
 export interface ActOutcome {
 	tab: TargetTab;
+	/** The page key of the document the last run answered from (a new page's: `snapshot`'s). */
+	key?: string;
 	/** What each step that ran did. */
 	steps: StepResult[];
 	/** The user said no to the step after the last one that ran. */
@@ -171,6 +183,21 @@ export interface ActOutcome {
 	 * adds some): the tools it offers now, and those it no longer offers.
 	 */
 	tools?: { now: string[]; gone: string[] };
+}
+
+/** What `act` is asked to do. */
+export interface ActOptions {
+	tab?: string;
+	page?: string;
+	steps: Step[];
+	snapshot?: boolean;
+	changes?: boolean;
+	/** The AI app's name, for the page's frame. */
+	app?: string;
+	/** The AI app that called, for its questions. */
+	client?: RelayClient;
+	/** The AI app's own words for a step's element (its `element`), for its questions. */
+	element?: (step: Step) => string | undefined;
 }
 
 /** `<member>:<id>` as this browser's own `<id>`; another member's refused. */
@@ -501,18 +528,7 @@ export class BrowserControl {
 	 * changed in it since the first step (the outline if too many changed,
 	 * or for a new page).
 	 */
-	async act(
-		options: {
-			tab?: string;
-			page?: string;
-			steps: Step[];
-			snapshot?: boolean;
-			changes?: boolean;
-			/** The AI app's name, for the page's frame. */
-			app?: string;
-		},
-		signal: AbortSignal,
-	): Promise<ActOutcome> {
+	async act(options: ActOptions, signal: AbortSignal): Promise<ActOutcome> {
 		if (options.steps.length === 0) throw new ControlError("No steps to do.");
 		if (options.steps.length > MAX_STEPS)
 			throw new ControlError(
@@ -534,6 +550,7 @@ export class BrowserControl {
 					target.key,
 					options,
 					AbortSignal.any([signal, stopped]),
+					signal,
 				);
 			} catch (error) {
 				await stop?.();
@@ -616,8 +633,9 @@ export class BrowserControl {
 		tab: TargetTab,
 		page: PageTarget | undefined,
 		key: string | undefined,
-		options: { steps: Step[]; snapshot?: boolean; changes?: boolean },
+		options: ActOptions,
 		signal: AbortSignal,
+		call: AbortSignal,
 	): Promise<ActOutcome> {
 		const deps = this.#deps;
 		const outcome: ActOutcome = { tab, steps: [] };
@@ -695,6 +713,7 @@ export class BrowserControl {
 			const result = ran.result;
 			first = false;
 			key = result.key;
+			outcome.key = result.key;
 			page = ran.page;
 			outcome.steps.push(...result.steps);
 			if (result.changes !== undefined) outcome.changes = result.changes;
@@ -710,10 +729,28 @@ export class BrowserControl {
 				const index = result.ask.index;
 				const step = pending[index] as Step;
 				const { token: _, index: __, ...question } = result.ask;
+				const asked = pending.slice(
+					index,
+					index + (result.ask.steps?.length ?? 1),
+				);
+				const said = asked.map((s) => options.element?.(s));
 				this.#asking.add(tab.id);
 				let yes: boolean;
 				try {
-					yes = await deps.ask({ ...question, tab, origin, step }, signal);
+					yes = await deps.ask(
+						{
+							...question,
+							tab,
+							origin,
+							step,
+							said,
+							call,
+							...(options.client === undefined
+								? {}
+								: { client: options.client }),
+						},
+						signal,
+					);
 				} finally {
 					this.#asking.delete(tab.id);
 				}
@@ -797,6 +834,7 @@ export class BrowserControl {
 				outcome.tab = read.tab;
 				outcome.wentTo = read.tab.url;
 				outcome.snapshot = read.snapshot;
+				outcome.key = read.snapshot.key;
 			} else await this.check(tab);
 		} catch (error) {
 			if (!(error instanceof ControlError)) throw error;

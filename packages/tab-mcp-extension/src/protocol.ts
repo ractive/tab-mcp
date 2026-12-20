@@ -192,6 +192,35 @@ export interface GrantView {
 	autoConnect?: { issuer: string; name: string };
 }
 
+/** One action in a question of browser control. */
+export interface ActionStepView {
+	/** "click", "type into", "choose in", "press Enter in", "scroll", "wait for". */
+	verb: string;
+	/** The element's role and name, as the outline shows it (the page's text). */
+	target: string;
+	/** Why it looks risky; empty: it does not. */
+	reasons: string[];
+	/** What the AI app calls the element (`element`), if it said. */
+	said?: string;
+	/** For typing: the text, in full. */
+	text?: string;
+}
+
+/**
+ * A question of browser control: one step (`verb`, `target`, ...), or in
+ * "Ask before every action" one for the batch (`verb` "do", `steps`).
+ */
+export interface ActionView extends ActionStepView {
+	steps?: ActionStepView[];
+	/** With `steps`: the run stops after this step (counted from 0) to show the AI app the page. */
+	stopsAfter?: number;
+	/**
+	 * "Stop asking on <host>" is offered (answer `site`): "Ask before every
+	 * action" is on and nothing asked about looks risky.
+	 */
+	stopAsking: boolean;
+}
+
 /** A question waiting for the user (a tool that asks first). */
 export interface QuestionView {
 	id: string;
@@ -221,6 +250,11 @@ export interface QuestionView {
 	 * itself ("" if none); `host` above is the one the relay verified.
 	 */
 	pairing?: { name: string };
+	/**
+	 * Not a tool: an action of browser control in the page (iteration 57,
+	 * "The question"). All its text through `visible()`; `args` is "".
+	 */
+	action?: ActionView;
 	/** The arguments as JSON, invisible characters written as `\uXXXX`. */
 	args: string;
 	/**

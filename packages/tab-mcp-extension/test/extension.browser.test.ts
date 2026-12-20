@@ -51,6 +51,13 @@ import { LOAD_TIMEOUT_MS } from "../src/worker/navigation.ts";
 import { TEST_NOTIFICATION_GUARD_MS } from "../src/worker/questions.ts";
 import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
 import {
+	type Acting,
+	actsInAHiddenTab,
+	actsInThePage,
+	asksInThePanel,
+	stopInTheFrame,
+} from "./acting.ts";
+import {
 	BENCH_CALLS,
 	type BenchRow,
 	median,
@@ -3455,10 +3462,10 @@ describe.skipIf(chrome === undefined)(
 );
 
 describe.skipIf(chrome === undefined)(
-	"browser control, reading (iteration 57, PR 3)",
+	"browser control, reading (iteration 57, PR 3) and acting (PR 4b)",
 	() => {
 		let stack: Stack;
-		const h = (): Reading => ({
+		const h = (): Acting => ({
 			site: SITE,
 			other: CONTROL_OTHER,
 			firefox: false,
@@ -3467,6 +3474,18 @@ describe.skipIf(chrome === undefined)(
 			panel: (expression) => stack.panel.eval(expression),
 			click: (selector) => stack.panel.click(selector),
 			page: (expression) => stack.tab.eval(expression),
+			answer: (answer) => answerInPanel(stack, answer),
+			hide: async () => {
+				const other = await stack.browser.newPage(
+					`${CONTROL_OTHER}/frame.html`,
+				);
+				await other.activate();
+				return async () => {
+					await other.close();
+					await stack.tab.activate();
+				};
+			},
+			clickPageAt: (x, y) => stack.tab.clickAt(x, y, 150),
 		});
 		/** The tab id the snapshot's header names. */
 		const tabIdOf = async (args: Record<string, unknown> = {}) =>
@@ -3485,7 +3504,7 @@ describe.skipIf(chrome === undefined)(
 		test("off by default: no browser_* tool, the panel's switch off", () =>
 			offByDefault(h()));
 
-		test("switched on in the panel: the two tools come; Settings lists the site", () =>
+		test("switched on in the panel: the three tools come; Settings lists the site", () =>
 			switchOn(h()));
 
 		test("browser_snapshot: the header, references, what is left out, find, only, ref, max, another browser's tab", () =>
@@ -3553,12 +3572,26 @@ describe.skipIf(chrome === undefined)(
 			}
 		});
 
+		test("browser_act: several steps in one call, what changed; a bad step refused", async () => {
+			await stack.tab.activate();
+			await actsInThePage(h());
+		});
+
+		test("a risky step asks in the panel: Don't allow does nothing, Allow once runs it", () =>
+			asksInThePanel(h()));
+
+		test("in a tab not in front: a submit, Enter, a choice, a click and its settle wait", () =>
+			actsInAHiddenTab(h()));
+
 		test("Remove in Settings: off for the site; a call hears why", async () => {
 			await stack.panel.waitFor(
 				`document.getElementById("control-switch").checked`,
 			);
 			await removeInSettings(h());
 		});
+
+		test("Stop in the page's frame (a real click) ends the call and switches the site off", () =>
+			stopInTheFrame(h()));
 	},
 );
 

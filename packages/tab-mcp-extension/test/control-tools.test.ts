@@ -63,6 +63,9 @@ function deps(over: Partial<ControlToolsDeps> = {}) {
 				asked.push(o as Record<string, unknown>);
 				return { tab: TAB, snapshot: snapshot() };
 			},
+			act: async () => {
+				throw new Error("unused");
+			},
 			inTab: async (_tab, work) => work(TAB, "https://shop.example"),
 		},
 		ownTools: async () => undefined,
@@ -76,8 +79,8 @@ function deps(over: Partial<ControlToolsDeps> = {}) {
 		firefox: false,
 		...over,
 	};
-	const [snap, shot] = controlTools(d);
-	if (!snap || !shot) throw new Error("two tools");
+	const [snap, , shot] = controlTools(d);
+	if (!snap || !shot) throw new Error("three tools");
 	return { snap, shot, asked };
 }
 
@@ -229,10 +232,16 @@ describe("browser_snapshot's text", () => {
 		await snap.execute({}, options);
 		await snap.execute({ max: 20_000, find: "order", tab: "m1:12" }, options);
 		await snap.execute({ max: 1_000, ref: "e3", page: "k3f9x2" }, options);
+		// The AI app's name for the page's frame: the host the relay verified.
 		expect(asked).toEqual([
-			{ max: 50_000 - HEADER_ROOM },
-			{ tab: "m1:12", find: "order", max: 20_000 - HEADER_ROOM },
-			{ page: "k3f9x2", ref: "e3", max: 1_000 },
+			{ app: "claude.ai", max: 50_000 - HEADER_ROOM },
+			{
+				app: "claude.ai",
+				tab: "m1:12",
+				find: "order",
+				max: 20_000 - HEADER_ROOM,
+			},
+			{ app: "claude.ai", page: "k3f9x2", ref: "e3", max: 1_000 },
 		]);
 		expect(HEADER_ROOM).toBeLessThan(3_000);
 	});
@@ -242,6 +251,9 @@ describe("browser_snapshot's text", () => {
 			control: {
 				snapshot: async () => {
 					throw new ControlError("Browser control is off on shop.example.");
+				},
+				act: async () => {
+					throw new Error("unused");
 				},
 				inTab: async () => {
 					throw new Error("unused");

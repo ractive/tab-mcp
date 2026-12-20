@@ -36,6 +36,8 @@ import { alwaysAllowable, fillAccess } from "../fill.ts";
 import { BADGE_LOOK } from "../look.ts";
 import type { ContentRequest, ExtensionState } from "../messages.ts";
 import {
+	type ActionView,
+	type Answer,
 	APP_ID,
 	type CallView,
 	type GrantView,
@@ -79,6 +81,7 @@ import {
 } from "./allowed.ts";
 import { type LookedUp, PageToolBridge } from "./bridge.ts";
 import { RunningCalls } from "./calls.ts";
+import type { ControlQuestion } from "./control.ts";
 import { ControlHost } from "./control-host.ts";
 import { type ControlSites, loadControlSites } from "./control-sites.ts";
 import { controlTools, type OwnTools } from "./control-tools.ts";
@@ -509,6 +512,13 @@ export class Connection {
 				void this.#readTab();
 				this.#changed();
 			},
+			askAction: (question, action, signal) =>
+				this.#askAction(question, action, signal),
+			// Known only for the tab AI apps work in (the bridge's).
+			pageTools: async (tab) =>
+				this.#bridge.state.tabId === tab.id
+					? (ownToolsOf(this.#bridge, tab)?.names ?? [])
+					: undefined,
 		});
 		[this.#mcp, this.#bridge] = this.#create(relay);
 		this.#watch(this.#mcp);
@@ -748,6 +758,30 @@ export class Connection {
 			...(inTab !== undefined ? { inTab } : {}),
 		});
 		this.#recent.note(request.signal, { answer });
+		return answer;
+	}
+
+	/**
+	 * A question of browser control about a step (iteration 57); "Recent
+	 * activity" shows its call waiting, then the answer. Without the AI app
+	 * that called (no relay call), Don't allow.
+	 */
+	async #askAction(
+		question: ControlQuestion,
+		action: ActionView,
+		signal: AbortSignal,
+	): Promise<Answer | "timeout" | "busy"> {
+		const { client, call, tab, origin } = question;
+		if (client === undefined) return "deny";
+		this.#recent.note(call, { waiting: true });
+		const inTab = await this.#otherTab(tab.id);
+		const answer = await this.#questions.askAction(
+			client,
+			{ tabId: tab.id, origin, ...(inTab !== undefined ? { inTab } : {}) },
+			action,
+			signal,
+		);
+		this.#recent.note(call, { answer });
 		return answer;
 	}
 
@@ -2210,6 +2244,14 @@ export class Connection {
 	/** A permission changed: browser control goes off where its access went (iteration 57). */
 	controlAccessChanged(): void {
 		this.#queue(() => this.#control.accessChanged()).catch(() => {});
+	}
+
+	/**
+	 * The user pressed Stop in browser control's frame in tab `tabId`, a page
+	 * of `origin`: its calls end and browser control goes off for the site.
+	 */
+	controlStop(tabId: number, origin: string): void {
+		this.#control.control.stop(tabId, origin).catch(() => {});
 	}
 
 	/**

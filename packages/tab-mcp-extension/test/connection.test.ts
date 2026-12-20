@@ -2967,7 +2967,7 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 				signal: (options as { signal?: AbortSignal } | undefined)?.signal,
 			}));
 
-	test("the first site switched on adds browser_snapshot and browser_screenshot, once; alwaysLoad on the snapshot", async () => {
+	test("the first site switched on adds browser_snapshot, browser_act and browser_screenshot, once; alwaysLoad on the snapshot and act", async () => {
 		const before = registered.mock.calls.length;
 		const { c, kv } = await connection({ aiOn: true });
 		const panel = fakePanel();
@@ -2975,12 +2975,22 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		await Bun.sleep(10);
 		expect(controlRegistered(before)).toEqual([]);
 		receive({ type: "set-control", origin: SITE, on: true, requested: true });
-		await until(() => controlRegistered(before).length === 2, "the tools");
-		const [snapshot, screenshot] = controlRegistered(before).map((r) => r.tool);
+		await until(() => controlRegistered(before).length === 3, "the tools");
+		const [snapshot, act, screenshot] = controlRegistered(before).map(
+			(r) => r.tool,
+		);
 		expect(snapshot?.name).toBe("browser_snapshot");
 		expect(snapshot?._meta).toEqual({ "anthropic/alwaysLoad": true });
 		expect(snapshot?.annotations).toEqual({
 			readOnlyHint: true,
+			untrustedContentHint: true,
+		});
+		expect(act?.name).toBe("browser_act");
+		expect(act?._meta).toEqual({ "anthropic/alwaysLoad": true });
+		expect(act?.annotations).toEqual({
+			readOnlyHint: false,
+			destructiveHint: true,
+			openWorldHint: true,
 			untrustedContentHint: true,
 		});
 		expect(screenshot?.name).toBe("browser_screenshot");
@@ -3002,7 +3012,7 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 			() => panel.state()?.controlSites?.length === 2,
 			"the second site",
 		);
-		expect(controlRegistered(before)).toHaveLength(2);
+		expect(controlRegistered(before)).toHaveLength(3);
 	});
 
 	test("the last site off leaves them until a connection is made anew; a call meanwhile hears why", async () => {
@@ -3013,7 +3023,7 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		});
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
-		await until(() => controlRegistered(before).length === 2, "the tools");
+		await until(() => controlRegistered(before).length === 3, "the tools");
 		receive({ type: "set-control", origin: SITE, on: false });
 		await until(
 			() => panel.state()?.controlSites?.length === 0,
@@ -3065,7 +3075,7 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		const { c, fake } = await connection({ aiOn: true, controlSites: sites });
 		const panel = fakePanel();
 		c.addPanel(panel.port);
-		await until(() => controlRegistered(before).length === 2, "the tools");
+		await until(() => controlRegistered(before).length === 3, "the tools");
 		const first = controlRegistered(before);
 		fake.managed = { browserControl: "off" };
 		c.managedChanged();
@@ -3076,7 +3086,7 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		await until(() => panel.state()?.controlOff === true, "the panel");
 		fake.managed = {};
 		c.managedChanged();
-		await until(() => controlRegistered(before).length === 4, "back again");
+		await until(() => controlRegistered(before).length === 6, "back again");
 		expect(panel.state()?.controlSites).toEqual([SITE]);
 	});
 

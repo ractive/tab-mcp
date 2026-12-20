@@ -12,18 +12,27 @@
 
 import type { AskMode } from "../control/protocol.ts";
 import { checkoutPage } from "../control/risk.ts";
-import type { TabView } from "../protocol.ts";
+import type {
+	ActionStepView,
+	ActionView,
+	Answer,
+	TabView,
+} from "../protocol.ts";
 import { getTab, type TargetTab } from "../tabs.ts";
 import { allowable } from "./allowed.ts";
 import { type BlockedContext, blockedKind } from "./blocked.ts";
-import { BrowserControl } from "./control.ts";
+import {
+	BrowserControl,
+	type ControlDeps,
+	type ControlQuestion,
+} from "./control.ts";
 import {
 	type ControlSites,
 	controlOn,
 	removeControlSite,
 	setControlSite,
 } from "./control-sites.ts";
-import { runInTab } from "./control-tab.ts";
+import { hideFrame, openTab, runInTab, watchOpened } from "./control-tab.ts";
 import type { Kv } from "./kv.ts";
 
 /** The browser's permissions, as browser control uses them (the tests give their own). */
@@ -44,8 +53,64 @@ export interface ControlHostDeps {
 	usesPattern(pattern: string): boolean;
 	/** The sites or the policy changed: the tools and the panels follow. */
 	changed(): void;
+	/** Put an action's question to the user (`Questions.askAction`). */
+	askAction(
+		question: ControlQuestion,
+		action: ActionView,
+		signal: AbortSignal,
+	): Promise<Answer | "timeout" | "busy">;
+	/** The names of the WebMCP tools the page in `tab` offers, if known. */
+	pageTools?(tab: TargetTab): Promise<string[] | undefined>;
 	permissions?: ControlPermissions;
 	getTab?: (tabId: number) => Promise<TargetTab | undefined>;
+	/** The browser under the gate (the tests give their own). */
+	browser?: Partial<
+		Pick<
+			ControlDeps,
+			"run" | "waitForLoad" | "watchOpened" | "openTab" | "hideFrame"
+		>
+	>;
+}
+
+/** Whether a question's step, or any of its batch's steps, looks risky. */
+const risky = (question: ControlQuestion) =>
+	question.reasons.length > 0 ||
+	(question.steps ?? []).some((step) => step.reasons.length > 0);
+
+/**
+ * A question of the gate as the side panel and a notification show it:
+ * one step, or the batch's steps each with the AI app's words for its
+ * element; `stopAsking`: offer "Stop asking on <host>".
+ */
+export function actionView(
+	question: ControlQuestion,
+	stopAsking: boolean,
+): ActionView {
+	const said = (index: number) => {
+		const words = question.said[index];
+		return words === undefined || words === "" ? {} : { said: words };
+	};
+	const base: ActionStepView = {
+		verb: question.verb,
+		target: question.target,
+		reasons: question.reasons,
+		...(question.text === undefined ? {} : { text: question.text }),
+	};
+	if (question.steps === undefined) return { ...base, ...said(0), stopAsking };
+	return {
+		...base,
+		steps: question.steps.map((step, index) => ({
+			verb: step.verb,
+			target: step.target,
+			reasons: step.reasons,
+			...(step.text === undefined ? {} : { text: step.text }),
+			...said(index),
+		})),
+		...(question.stopsAfter === undefined
+			? {}
+			: { stopsAfter: question.stopsAfter }),
+		stopAsking,
+	};
 }
 
 /** The host pattern of `origin`'s access. */
@@ -73,7 +138,7 @@ export function looksLikeMoney(url: string): boolean {
 	}
 }
 
-/** Waits until the tab's page has loaded (for `act`, which no tool calls yet). */
+/** Waits until the tab's page has loaded, after a step went to another page. */
 async function loaded(tabId: number, signal: AbortSignal): Promise<void> {
 	for (let i = 0; i < 300 && !signal.aborted; i++) {
 		const tab = await chrome.tabs.get(tabId).catch(() => undefined);
@@ -104,6 +169,7 @@ export class ControlHost {
 		this.#deps = deps;
 		this.#permissions = deps.permissions ?? chrome.permissions;
 		const permissions = this.#permissions;
+		const browser = deps.browser ?? {};
 		this.control = new BrowserControl({
 			forCall: (tab) => deps.forCall(tab),
 			getTab: deps.getTab ?? getTab,
@@ -113,11 +179,36 @@ export class ControlHost {
 			granted: (origin) =>
 				permissions.contains({ origins: [patternOf(origin)] }),
 			policyOff: () => this.#policyOff,
-			run: runInTab,
-			// No tool acts yet (PR 4), so nothing asks.
-			ask: async () => false,
-			waitForLoad: loaded,
+			run: browser.run ?? runInTab,
+			ask: (question, signal) => this.#ask(question, signal),
+			waitForLoad: browser.waitForLoad ?? loaded,
+			watchOpened: browser.watchOpened ?? watchOpened,
+			openTab: browser.openTab ?? openTab,
+			hideFrame: browser.hideFrame ?? hideFrame,
+			...(deps.pageTools ? { pageTools: deps.pageTools } : {}),
+			// Stop in a page's frame: off for the site, and the panel told.
+			switchOff: (origin) => this.switchOff(origin),
 		});
+	}
+
+	/**
+	 * The user's answer to a step's question; true: it may run. "Stop asking
+	 * on <host>" is offered only in "Ask before every action" for steps none
+	 * of which looks risky: it allows them and turns that mode off for the site.
+	 */
+	async #ask(question: ControlQuestion, signal: AbortSignal): Promise<boolean> {
+		const stopAsking =
+			this.#sites[question.origin]?.ask === "every" && !risky(question);
+		const answer = await this.#deps.askAction(
+			question,
+			actionView(question, stopAsking),
+			signal,
+		);
+		if (answer === "site" && stopAsking) {
+			await this.setAsk(question.origin, "risky");
+			return true;
+		}
+		return answer === "allow";
 	}
 
 	/** The origins browser control is on for. */

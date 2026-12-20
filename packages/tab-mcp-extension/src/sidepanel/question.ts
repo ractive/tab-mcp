@@ -10,8 +10,19 @@
  * enough (`setReady`).
  */
 
+import {
+	actionAsk,
+	actionTitle,
+	batchLine,
+	reasonsLine,
+	saidLine,
+	stepPhrase,
+	stopAskingNote,
+	stopsAfterLine,
+} from "../action-text.ts";
 import { PRODUCT } from "../browser.ts";
 import {
+	type ActionView,
 	type Answer,
 	QUESTION_TIMEOUT_MS,
 	type QuestionView,
@@ -80,10 +91,20 @@ export function setReady(root: ParentNode, ready: boolean): void {
 
 /** What a screen reader is told when a question comes (EQ 11). */
 export function questionAnnouncement(
-	q: Pick<QuestionView, "app" | "tool" | "navigation" | "pairing" | "inTab">,
+	q: Pick<
+		QuestionView,
+		"app" | "tool" | "navigation" | "pairing" | "inTab" | "action" | "origin"
+	>,
 ): string {
 	if (q.pairing) return `${q.app} asks to connect.`;
 	const where = q.inTab === undefined ? "" : " in another tab";
+	if (q.action) {
+		const what =
+			q.action.steps === undefined
+				? stepPhrase(q.action)
+				: `do ${q.action.target}`;
+		return `${q.app} asks to ${what} on ${hostOf(q.origin ?? "")}${where}.`;
+	}
 	return q.navigation
 		? `${q.app} asks to take ${q.inTab === undefined ? "the tab" : "another tab"} to another site.`
 		: `${q.app} asks to run ${q.tool}${where}.`;
@@ -96,10 +117,57 @@ export function inTabText(inTab: { title: string; pinned: boolean }): string {
 }
 
 /** What a question nobody answered in time leaves behind (EQ 13). */
-export function expiredText(q: Pick<QuestionView, "tool" | "pairing">): string {
-	return q.pairing
-		? "Not answered in time: the code was not filled in."
-		: `Not answered in time: ${q.tool} did not run.`;
+export function expiredText(
+	q: Pick<QuestionView, "tool" | "pairing" | "action">,
+): string {
+	if (q.pairing) return "Not answered in time: the code was not filled in.";
+	if (q.action) return "Not answered in time: nothing was done.";
+	return `Not answered in time: ${q.tool} did not run.`;
+}
+
+/**
+ * A question of browser control (iteration 57, "The question"): what the
+ * AI app wants to do and where, the site on a line of its own, why it
+ * asks, the AI app's own words for the element (a mismatch is the user's
+ * hint), the text to type in full, and for a batch every step in order.
+ */
+function actionLines(q: QuestionView, action: ActionView): HTMLElement[] {
+	const host = hostOf(q.origin ?? "");
+	const lines = [
+		paragraph(actionTitle(action, host), "ask"),
+		paragraph(actionAsk(q.app, action, host), "action-ask"),
+	];
+	if (action.steps !== undefined) {
+		const list = document.createElement("ol");
+		list.className = "action-steps small";
+		for (const step of action.steps) {
+			const item = document.createElement("li");
+			// Isolated: a page's right-to-left text cannot reorder the line.
+			const text = document.createElement("bdi");
+			text.textContent = batchLine(step);
+			item.append(text);
+			list.append(item);
+		}
+		lines.push(list);
+		if (action.stopsAfter !== undefined)
+			lines.push(paragraph(stopsAfterLine(action.stopsAfter), "muted small"));
+	} else {
+		if (action.reasons.length > 0)
+			lines.push(paragraph(reasonsLine(action.reasons), "reasons small"));
+		if (action.said !== undefined)
+			lines.push(paragraph(saidLine(action.said), "said muted small"));
+	}
+	if (q.origin)
+		lines.push(line("Site (verified)", q.origin, "site muted small"));
+	if (action.steps === undefined && action.text !== undefined) {
+		lines.push(paragraph("The text to type (from the AI app):", "muted small"));
+		const text = document.createElement("pre");
+		text.textContent = action.text;
+		text.tabIndex = 0;
+		text.setAttribute("aria-label", "The text to type");
+		lines.push(text);
+	}
+	return lines;
 }
 
 /** A sentence of the card's own, in a paragraph. */
@@ -151,6 +219,8 @@ export function questionCard(
 	ask.className = "ask";
 	if (q.pairing) {
 		card.append(...pairingLines(q));
+	} else if (q.action) {
+		card.append(...actionLines(q, q.action));
 	} else if (q.navigation) {
 		// A navigation to another site (iteration 27): from where, to where.
 		// The title is the extension's, not the page's: not shown.
@@ -171,9 +241,9 @@ export function questionCard(
 	// site are not taken for each other. The tab's title is the page's text.
 	if (q.inTab !== undefined && !q.pairing)
 		card.append(line("In another tab", inTabText(q.inTab), "in-tab small"));
-	// A pairing question has no arguments to show.
+	// A pairing question has no arguments to show; an action's are its lines.
 	const details: HTMLElement[] = [];
-	if (!q.pairing) {
+	if (!q.pairing && !q.action) {
 		const tool = document.createElement("p");
 		tool.className = "muted small";
 		tool.textContent = "With this input from the AI app:";
@@ -222,6 +292,16 @@ export function questionCard(
 		button(q.pairing && !q.site ? "Allow" : "Allow once", "allow"),
 	);
 	card.append(...details, left, buttons);
+	// "Ask before every action" on a step that does not look risky: one way
+	// of not being asked again there. Never "Always allow" for an action.
+	if (q.action) {
+		if (q.action.stopAsking && q.origin) {
+			const host = hostOf(q.origin);
+			buttons.append(button(`Stop asking on ${host}`, "site"));
+			card.append(paragraph(stopAskingNote(host), "muted small"));
+		}
+		return card;
+	}
 	if (q.pairing && q.site) {
 		buttons.append(button("Always allow", "site"));
 		const note = document.createElement("p");

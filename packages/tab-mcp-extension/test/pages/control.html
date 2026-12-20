@@ -21,7 +21,7 @@
 
 <label>Size <select id="size"><option>S</option><option>M</option><option>L</option></select></label>
 
-<search><form id="search" method="get" action="/control.html"><input id="q" aria-label="Search"><button type="submit">Go</button></form></search>
+<search><form id="search" method="get" action="/control.html"><input id="q" aria-label="Search"><button type="submit">Go</button></form></search> <p id="results"></p>
 
 <form id="login" method="post" action="/login"><label>User <input name="user"></label><label>Password <input id="pw" type="password" name="pw" value="hunter2"></label><button type="submit">Log in</button></form>
 
@@ -67,7 +67,8 @@
 	// A framework's value tracker: sees the native setter and input events.
 	document.getElementById("name").addEventListener("input", (e) => state.names.push(e.target.value));
 	document.getElementById("size").addEventListener("change", (e) => (state.size = e.target.value));
-	document.getElementById("search").addEventListener("submit", (e) => { e.preventDefault(); state.searches++; });
+	// A search shows its results in the page: a reaction the engine sees.
+	document.getElementById("search").addEventListener("submit", (e) => { e.preventDefault(); state.searches++; document.getElementById("results").textContent = `Results for ${document.getElementById("q").value} (${state.searches})`; });
 	document.getElementById("login").addEventListener("submit", (e) => { e.preventDefault(); state.logins++; });
 	document.getElementById("order").addEventListener("click", () => state.orders++);
 	// A page's own pop-up: the browser blocks it without the user's click.
