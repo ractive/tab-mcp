@@ -13,7 +13,7 @@ tags: [research, extension, browser-control, performance, benchmark]
 ---
 # Browser control: the scripted benchmark's numbers
 
-Layer 1 of the benchmark in [the performance plan](/research/browser-performance-2026-12.md):
+Layer 1 of the benchmark in [the performance plan](/research/browser-performance-2026-12.md) (layer 2, with a model: [tab-mcp against Claude in Chrome](/research/agent-benchmark-2026-12.md)):
 the tools called as an ideal AI app would, on fixed pages, without a model. The code:
 `packages/tab-mcp-extension/test/bench/` (pages, calls and budgets) and the describe
 "the scripted benchmark" in `extension.browser.test.ts`, which fails when a result
