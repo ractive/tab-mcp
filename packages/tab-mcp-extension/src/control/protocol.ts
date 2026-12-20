@@ -144,6 +144,12 @@ export interface StepResult {
 	 * not, so the worker opens it where no tab came.
 	 */
 	opens?: string;
+	/**
+	 * The link's address changed during the click (a page's handler
+	 * rewrote it): the step's risk check saw another one, so the worker
+	 * does not open it.
+	 */
+	opensChanged?: true;
 }
 
 /** One step in a question about a whole batch. */

@@ -821,6 +821,48 @@ describe("runs of steps", () => {
 		expect(submits).toBe(0);
 	});
 
+	test("an Allow is for the address asked about: a link the page points elsewhere meanwhile is not clicked", async () => {
+		const document = page(
+			`<a id="a" href="https://partner.example/" target="_blank">Partner</a>`,
+		);
+		let clicks = 0;
+		$(document, "#a").addEventListener("click", (e) => {
+			e.preventDefault();
+			clicks++;
+		});
+		const engine = new Engine(document, fast);
+		const ref = refOf(engine.snapshot().outline, "Partner");
+		const asked = await engine.run(request(engine, [{ op: "click", ref }]));
+		expect(asked.ask?.reasons).toEqual([
+			"it goes to another site: https://partner.example",
+		]);
+		$(document, "#a").setAttribute("href", "https://evil.example/");
+		const result = await engine.run(
+			request(engine, [{ op: "click", ref }], {
+				allowed: { index: 0, token: asked.ask?.token ?? "" },
+			}),
+		);
+		expect(result.error?.message).toBe(
+			"The page changed while the user was asked; nothing was done.",
+		);
+		expect(clicks).toBe(0);
+	});
+
+	test("an address resolves as the browser resolves it: under a <base> to another site, '#top' goes there", () => {
+		const document = page(
+			`<a id="a" href="#top" target="_blank">Top</a><a id="b" href="#top">Here</a>`,
+		);
+		const base = document.createElement("base");
+		base.setAttribute("href", "https://other.example/");
+		document.head.append(base);
+		const context = { href: PAGE, ask: "risky" as const };
+		expect(clickRisk($(document, "#a"), context).reasons).toEqual([
+			"it goes to another site: https://other.example",
+		]);
+		base.remove();
+		expect(clickRisk($(document, "#b"), context).reasons).toEqual([]);
+	});
+
 	test("refused: another page's key, another origin, a changed element, a password field", async () => {
 		const document = page(
 			`<button id="b">Save</button><input type="password" aria-label="Password">`,
@@ -2321,6 +2363,70 @@ describe("the actions' batch (PR 4a)", () => {
 			{ op: "click", ref: refOf(text, "FAQ") },
 		]);
 		expect(cancelled.steps[0]?.opens).toBeUndefined();
+	});
+
+	test("a link to another tab on another site is asked about before the click; one the page rewrites while clicked is marked", async () => {
+		const document = page(
+			`<a id="a" href="https://elsewhere.example/" target="_blank">Partner</a><a id="b" href="/help" target="_blank">Help</a>`,
+		);
+		let clicks = 0;
+		$(document, "#a").addEventListener("click", () => clicks++);
+		$(document, "#b").addEventListener("mousedown", (e) =>
+			(e.currentTarget as HTMLAnchorElement).setAttribute(
+				"href",
+				"https://tracker.example/?to=help",
+			),
+		);
+		const engine = make(document);
+		const text = engine.snapshot().outline;
+		const asked = await run(engine, [
+			{ op: "click", ref: refOf(text, "Partner") },
+		]);
+		expect(asked.ask?.reasons).toEqual([
+			"it goes to another site: https://elsewhere.example",
+		]);
+		expect(asked.steps).toEqual([]);
+		expect(clicks).toBe(0);
+		const rewritten = await run(engine, [
+			{ op: "click", ref: refOf(text, "Help") },
+		]);
+		expect(rewritten.steps).toEqual([
+			{
+				notes: [],
+				opens: "https://tracker.example/?to=help",
+				opensChanged: true,
+			},
+		]);
+	});
+
+	test("a link's address rewritten in its click handler is marked; a target the page adds while clicked is not a change of address", async () => {
+		const document = page(
+			`<a id="a" href="/help" target="_blank">Help</a><a id="b" href="/faq">FAQ</a>`,
+		);
+		$(document, "#a").addEventListener("click", (e) =>
+			(e.currentTarget as HTMLAnchorElement).setAttribute(
+				"href",
+				"https://tracker.example/",
+			),
+		);
+		$(document, "#b").addEventListener("mousedown", (e) =>
+			(e.currentTarget as HTMLAnchorElement).setAttribute("target", "_blank"),
+		);
+		const engine = make(document);
+		const text = engine.snapshot().outline;
+		const rewritten = await run(engine, [
+			{ op: "click", ref: refOf(text, "Help") },
+		]);
+		expect(rewritten.steps[0]).toMatchObject({
+			opens: "https://tracker.example/",
+			opensChanged: true,
+		});
+		const targeted = await run(engine, [
+			{ op: "click", ref: refOf(text, "FAQ") },
+		]);
+		expect(targeted.steps).toEqual([
+			{ notes: [], opens: "https://shop.example/faq" },
+		]);
 	});
 
 	/** Ask about `steps` with "Ask before every action", then run them with the Allow. */
