@@ -1624,7 +1624,40 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					const afterProvide = await names();
 					await context.registerTool(tool("kept", "x"));
 					context.clearContext();
-					return { afterHandle, duplicate, afterDuplicate, afterUnregister, afterProvide, afterClear: await names() };
+					const afterClear = await names();
+					// In one tick: a registration counts from the call on.
+					const ticked = context.registerTool(tool("tick", "x"));
+					context.unregisterTool("tick");
+					await ticked.catch(() => {});
+					const pending = context.provideContext({ tools: [tool("pc_one", "x")] });
+					context.clearContext();
+					await pending.catch(() => {});
+					const afterTicks = await names();
+					await context.provideContext({ tools: [tool("pc_two", "x")] });
+					const afterProvideAgain = await names();
+					// The page's own signal ends its registration.
+					const page = new AbortController();
+					await context.registerTool(tool("signalled", "x"), { signal: page.signal });
+					page.abort();
+					const afterSignal = await names();
+					const badSignal = await context.registerTool(tool("bad", "x"), { signal: {} }).then(() => "none", (e) => e.name);
+					// provideContext as the polyfill's: a registerTool name keeps its
+					// tool, a name twice gives the first, an invalid tool changes nothing.
+					await context.registerTool(tool("mine", "own"));
+					const overOwn = await context.provideContext({ tools: [tool("mine", "provided"), tool("pc_three", "a"), tool("pc_three", "b")] }).then(() => "resolved", (e) => e.name);
+					const afterOverOwn = await names();
+					const invalid = await context.provideContext({ tools: [tool("pc_four", "x"), { name: "broken" }] }).then(() => "none", (e) => e.name);
+					const afterInvalid = await names();
+					// A handle ends its own registration, not a later one of the same tool.
+					const same = tool("same_object", "x");
+					const stale = context.registerTool(same);
+					await stale;
+					context.unregisterTool("same_object");
+					await context.registerTool(same);
+					stale.unregister();
+					const afterStale = await names();
+					context.clearContext();
+					return { afterHandle, duplicate, afterDuplicate, afterUnregister, afterProvide, afterClear, afterTicks, afterProvideAgain, afterSignal, badSignal, overOwn, afterOverOwn, invalid, afterInvalid, afterStale, end: await names() };
 				})()`);
 				expect(seen).toEqual({
 					afterHandle: ["old_provided"],
@@ -1633,6 +1666,16 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					afterUnregister: ["old_provided"],
 					afterProvide: ["new_provided"],
 					afterClear: [],
+					afterTicks: [],
+					afterProvideAgain: ["pc_two"],
+					afterSignal: ["pc_two"],
+					badSignal: "TypeError",
+					overOwn: "resolved",
+					afterOverOwn: ["mine", "pc_three"],
+					invalid: "TypeError",
+					afterInvalid: ["mine", "pc_three"],
+					afterStale: ["mine", "pc_three", "same_object"],
+					end: [],
 				});
 				await waitForTools(
 					stack,
@@ -2986,12 +3029,23 @@ describe.skipIf(chrome === undefined)(
 						second.unregister();
 						const afterDuplicate = await names();
 						first.unregister();
-						return { duplicate, afterDuplicate, afterFirst: await names(), resolved: String(await first) };
+						const afterFirst = await names();
+			// A handle ends its own registration, not a later one of the same tool.
+			const same = tool("handle_same");
+			const stale = context.registerTool(same);
+			await stale;
+			context.unregisterTool("handle_same");
+			await context.registerTool(same);
+			stale.unregister();
+			const afterStale = await names();
+			context.unregisterTool("handle_same");
+			return { duplicate, afterDuplicate, afterFirst, afterStale, resolved: String(await first) };
 					})()`);
 					expect(seen).toEqual({
 						duplicate: "InvalidStateError",
 						afterDuplicate: ["handle_one"],
 						afterFirst: [],
+						afterStale: ["handle_same"],
 						resolved: "undefined",
 					});
 				},

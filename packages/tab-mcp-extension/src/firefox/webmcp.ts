@@ -249,22 +249,30 @@ export function installWebMCP(win: Window): ExtensionContext | undefined {
 	exportFunction(
 		// A DOM object: the signal's Xray gives the native `aborted` and listeners.
 		(tool: unknown, options?: unknown) => {
-			const raw = waive(tool);
-			let name: string | undefined;
+			// Each registration has a controller of the page's realm; its signal,
+			// with the page's own if it gave one (a `TypeError` of the page's if
+			// that is no AbortSignal, as in Chrome), is the registration's.
+			const controller = waive(new PageAbortController());
 			const done = pagePromise(() => {
-				name = tools.register(
-					raw,
-					(options as PageObject)?.signal as SignalLike | undefined,
-				);
+				const given = (options as PageObject)?.signal;
+				let signal = controller.signal;
+				if (given !== undefined && given !== null) {
+					const both = new page.Array();
+					both.push(waive(given), controller.signal);
+					signal = page.AbortSignal.any(both);
+				}
+				tools.register(waive(tool), XPCNativeWrapper(signal) as SignalLike);
 			});
 			// With `unregister()`, the MCP-B polyfill's older handle, whose
 			// React hook calls it when its effect ends (and throws, taking the
-			// page down, without it). It removes this registration only. After
-			// an extension update it is a dead object, as every exported
-			// function of the script that ended is.
-			waive(done).unregister = exportFunction(() => {
-				if (name !== undefined) tools.drop(name, raw);
-			}, win);
+			// page down, without it): the controller's `abort` bound with the
+			// page's own `bind`, a function of the page's realm that outlives
+			// this script (DEC-188); the next one listens to the signal again.
+			Reflect.defineProperty(waive(done), "unregister", {
+				value: controller.abort.bind(controller),
+				configurable: true,
+				writable: true,
+			});
 			return done;
 		},
 		context,

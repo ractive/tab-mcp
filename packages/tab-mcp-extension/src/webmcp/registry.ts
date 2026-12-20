@@ -183,22 +183,9 @@ export class ToolRegistry {
 		this.#changed = changed;
 	}
 
-	/**
-	 * `registerTool(tool, { signal })`: throws a `PageError`. Gives the name
-	 * it added, none for an aborted signal.
-	 */
-	register(raw: PageObject, signal?: SignalLike | null): string | undefined {
-		return this.#add(raw, signal);
-	}
-
-	/**
-	 * The `unregister()` of what `registerTool` gave (the MCP-B polyfill's
-	 * older shape): `tool`'s registration under `name` goes, not another tool
-	 * registered later under that name.
-	 */
-	drop(name: string, tool: PageObject): void {
-		if (this.#tools.get(name)?.tool === tool && this.#remove(name))
-			this.#notify();
+	/** `registerTool(tool, { signal })`: throws a `PageError`. */
+	register(raw: PageObject, signal?: SignalLike | null): void {
+		this.#add(raw, signal);
 	}
 
 	/** `register`, giving the name it added (none for an aborted signal). */

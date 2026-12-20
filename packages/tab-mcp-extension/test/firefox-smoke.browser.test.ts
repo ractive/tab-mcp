@@ -402,12 +402,23 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 			second.unregister();
 			const afterDuplicate = await names();
 			first.unregister();
-			return { duplicate, afterDuplicate, afterFirst: await names(), resolved: String(await first) };
+			const afterFirst = await names();
+			// A handle ends its own registration, not a later one of the same tool.
+			const same = tool("handle_same");
+			const stale = context.registerTool(same);
+			await stale;
+			context.unregisterTool("handle_same");
+			await context.registerTool(same);
+			stale.unregister();
+			const afterStale = await names();
+			context.unregisterTool("handle_same");
+			return { duplicate, afterDuplicate, afterFirst, afterStale, resolved: String(await first) };
 		})()`);
 		expect(seen).toEqual({
 			duplicate: "InvalidStateError",
 			afterDuplicate: ["handle_one"],
 			afterFirst: [],
+			afterStale: ["handle_same"],
 			resolved: "undefined",
 		});
 	});
@@ -477,10 +488,14 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 	});
 
 	test("the page's tools outlive the content script: a new one takes them over at once", async () => {
+		// A registration's handle (MCP-B's unregister()), kept across the update.
+		await stack.tab.eval(
+			`(window.handle = document.modelContext.registerTool({ name: "handled", description: "d", execute: () => "x" })).then(() => true)`,
+		);
 		const before = await stack.tab.eval<string[]>(
 			`document.modelContext.getTools().then((t) => t.map((x) => x.name))`,
 		);
-		expect(before).toHaveLength(5);
+		expect(before).toHaveLength(6);
 		// What the page holds: its object, and handlers on it. A handler
 		// runs for an event the page dispatches itself too.
 		expect(
@@ -518,17 +533,24 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 			const [tab] = await chrome.tabs.query({ url: "http://localhost/*" });
 			return chrome.tabs.sendMessage(tab.id, { type: "page-info" });
 		})()`);
-		expect(info.webmcp).toEqual({ available: true, tools: 5 });
+		expect(info.webmcp).toEqual({ available: true, tools: 6 });
 		expect(
 			await stack.tab.eval(`(async () => {
 				const context = document.modelContext;
 				const greeting = await context.executeTool({ name: "get_greeting" }, { name: "Ada" });
+				// The handle is the page's own function: it works on, the new
+				// script hears its signal.
+				let handle;
+				try { window.handle.unregister(); handle = "worked"; } catch (e) { handle = String(e); }
+				const handled = (await context.getTools()).some((t) => t.name === "handled");
 				await context.registerTool({ name: "after_reload", description: "d", execute: () => "x" });
 				context.dispatchEvent(new Event("toolactivated"));
 				return {
 					activated: window.activated,
 					same: context === window.held && navigator.modelContext === context,
 					greeting,
+					handle,
+					handled,
 					changes: window.changes,
 					handler: typeof context.ontoolchange,
 					tools: (await context.getTools()).length,
@@ -538,7 +560,9 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 			activated: 2,
 			same: true,
 			greeting: "Hello, Ada!",
-			changes: 1,
+			handle: "worked",
+			handled: false,
+			changes: 2,
 			handler: "function",
 			tools: 6,
 		});

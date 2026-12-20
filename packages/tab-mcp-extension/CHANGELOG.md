@@ -33,8 +33,9 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Fixed
 
-- **Pages written to the earlier WebMCP drafts.** Where Chrome has WebMCP of its own (its
-  flag or an origin trial), it has only `document.modelContext`, and pages that register
+- **Pages written to the earlier WebMCP drafts.** Where Chrome has WebMCP of its own as the
+  page loads (its flag, or an origin trial token in a response header), it has only
+  `document.modelContext`, and pages that register
   through `navigator.modelContext` (as the drafts had it, and the MCP-B polyfill) offered
   no tools: the extension now gives `navigator.modelContext` over Chrome's object, with
   `unregisterTool`, `provideContext` and `clearContext`, so their tools reach Chrome's
