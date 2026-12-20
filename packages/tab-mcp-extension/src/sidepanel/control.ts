@@ -3,16 +3,25 @@
  * work in" card, for an http(s) tab, a switch per site, off by default.
  * Switching on asks the browser for the site's access first (the click is
  * the gesture `permissions.request` needs), unless the extension has it
- * already; then "Ask before every action" and how pictures are allowed.
+ * already; then how pictures are allowed (and, with the actions,
+ * "Ask before every action").
  * In Settings, "Sites AI apps can control", each with Remove.
  */
 
 import { BROWSER, FIREFOX } from "../browser.ts";
 import type { ControlView, PanelState } from "../protocol.ts";
 
+/**
+ * The actions (iteration 57, PR 4): until they come, the panel speaks of
+ * reading only, and shows neither "Ask before every action" nor the
+ * checkout's warning.
+ */
+export const ACTIONS = false;
+
 /** What the section says under its heading. */
-export const CONTROL_TEXT =
-	"Let AI apps read this site's pages, take pictures of them, click, type and scroll. What they read goes through the relay to your AI app. tab-mcp asks you before actions that look risky. It cannot recognise all of them.";
+export const CONTROL_TEXT = ACTIONS
+	? "Let AI apps read this site's pages, take pictures of them, click, type and scroll. What they read goes through the relay to your AI app. tab-mcp asks you before actions that look risky. It cannot recognise all of them."
+	: "Let AI apps read this site's pages and take pictures of them. What they read goes through the relay to your AI app.";
 
 /** How pictures are allowed, shown while the site is on. */
 export const PICTURE_HINT = FIREFOX
@@ -158,11 +167,15 @@ export function controlPanel(
 		if (blocked) elements.toggle.setAttribute("aria-disabled", "true");
 		else elements.toggle.removeAttribute("aria-disabled");
 		setText(elements.blocked, v.blocked ? blockedLine(v.blocked) : "");
-		elements.blocked.hidden = !blocked;
+		// Also while on (switched on before the site was blocked): every call
+		// is refused, and the line says why; the switch can still go off.
+		elements.blocked.hidden = v.blocked === undefined;
 		setText(elements.prompt, promptLine(v.host));
 		elements.prompt.hidden = on || blocked || v.granted;
-		elements.money.hidden = v.money !== true || blocked;
+		elements.money.hidden = !ACTIONS || v.money !== true || blocked;
 		elements.on.hidden = !on;
+		const every = elements.every.closest("label");
+		if (every) every.hidden = !ACTIONS;
 		elements.every.checked = v.ask === "every";
 		elements.every.setAttribute("aria-checked", String(v.ask === "every"));
 		elements.note.hidden = !(first && on);

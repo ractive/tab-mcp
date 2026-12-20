@@ -140,7 +140,9 @@ export async function readControlPolicyOff(
 	if (area === undefined) return false;
 	try {
 		const items = await area.get(MANAGED_CONTROL_KEY);
-		return items?.[MANAGED_CONTROL_KEY] === "off";
+		const value = items?.[MANAGED_CONTROL_KEY];
+		// Firefox checks no schema: "Off" or " off" means off there too.
+		return typeof value === "string" && value.trim().toLowerCase() === "off";
 	} catch (error) {
 		const text = error instanceof Error ? error.message : String(error);
 		if (text.includes(FIREFOX_NO_POLICY)) return false;

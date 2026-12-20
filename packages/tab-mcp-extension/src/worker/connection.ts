@@ -313,35 +313,25 @@ function withSite(
 	};
 }
 
-/** How long `browser_snapshot` waits for the page's own tools, at most. */
-const OWN_TOOLS_WAIT_MS = 1000;
-
 /**
  * The page's own WebMCP tools in `tab` for `browser_snapshot`'s header: the
- * bridge's last read when it is of that tab and site, else a read of it
- * (at most `OWN_TOOLS_WAIT_MS`). Only the tools offered to AI apps.
+ * bridge's last read, when it is of that tab and site; never a read of its
+ * own (each read is a moment for Chromium issue 585631961, DEC-177). Only
+ * the tools offered to AI apps.
  */
-async function ownToolsOf(
+function ownToolsOf(
 	bridge: PageToolBridge,
 	tab: TargetTab,
-): Promise<OwnTools | undefined> {
+): OwnTools | undefined {
 	let origin: string;
 	try {
 		origin = new URL(tab.url).origin;
 	} catch {
 		return undefined;
 	}
-	const last = bridge.state;
-	const state =
-		last.tabId === tab.id && last.origin === origin
-			? last
-			: await Promise.race([
-					bridge.stateOf(tab),
-					new Promise<undefined>((resolve) =>
-						setTimeout(resolve, OWN_TOOLS_WAIT_MS),
-					),
-				]);
-	const offered = state?.tools.filter((t) => t.inputSchema !== undefined) ?? [];
+	const state = bridge.state;
+	if (state.tabId !== tab.id || state.origin !== origin) return undefined;
+	const offered = state.tools.filter((t) => t.inputSchema !== undefined);
 	if (offered.length === 0) return undefined;
 	return {
 		names: offered.map((t) => t.tool ?? t.name),
@@ -431,7 +421,6 @@ export class Connection {
 	readonly #control: ControlHost;
 	/** The `browser_*` tools as registered on a connection, until taken back. */
 	#controlTools: { mcp: TabMcp; abort: AbortController } | undefined;
-	/** Pictures, at most two a second. */
 	/** Signed in at the relay, and the group (DEC-233). */
 	readonly #signIn: SignIn;
 	/** Sends the sign-in's messages on the session now (`relayMessages`). */
@@ -2223,11 +2212,6 @@ export class Connection {
 		this.#queue(() => this.#control.accessChanged()).catch(() => {});
 	}
 
-	/** The test build's hook: the gate with the browser under it, the real setting. */
-	get controlForTests(): ControlHost {
-		return this.#control;
-	}
-
 	/**
 	 * The `browser_*` tools on the connection now: registered while a site is
 	 * on; taken back only when a connection is made anew (`anew`) with none
@@ -2250,7 +2234,7 @@ export class Connection {
 		const recent = this.#recent;
 		for (const tool of controlTools({
 			control: this.#control.control,
-			ownTools: (tab) => ownToolsOf(bridge, tab),
+			ownTools: async (tab) => ownToolsOf(bridge, tab),
 			tabWindow: async (tabId) => {
 				const tab = await chrome.tabs.get(tabId).catch(() => undefined);
 				return tab?.windowId === undefined
@@ -2259,9 +2243,13 @@ export class Connection {
 			},
 			capture: (windowId) => camera.take(windowId),
 			firefox: FIREFOX,
+			inGroup: () => this.#signIn.group?.self !== undefined,
+			noteSite: (signal, origin) => {
+				if (origin !== "null") recent.note(signal, { site: origin });
+			},
 		}))
 			void mcp
-				.registerTool(recent.wrap(withSite(tool, recent, this.#targets)), {
+				.registerTool(recent.wrap(tool), {
 					signal: abort.signal,
 				})
 				.catch(() => {});

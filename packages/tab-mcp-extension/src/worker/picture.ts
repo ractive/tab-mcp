@@ -84,10 +84,16 @@ export function toBase64(bytes: Uint8Array): string {
 	return btoa(text);
 }
 
-/** A captured picture (a data URL) decoded, with an encoder for `fitPicture`. */
-export async function decoded(
-	dataUrl: string,
-): Promise<{ width: number; height: number; encode: Encode }> {
+/**
+ * A captured picture (a data URL) decoded, with an encoder for `fitPicture`;
+ * `close` frees the decoded bitmap.
+ */
+export async function decoded(dataUrl: string): Promise<{
+	width: number;
+	height: number;
+	encode: Encode;
+	close?(): void;
+}> {
 	const blob = await (await fetch(dataUrl)).blob();
 	const bitmap = await createImageBitmap(blob);
 	return {
@@ -101,6 +107,7 @@ export async function decoded(
 			const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality });
 			return new Uint8Array(await jpeg.arrayBuffer());
 		},
+		close: () => bitmap.close(),
 	};
 }
 
@@ -119,7 +126,9 @@ export class Camera {
 
 	constructor(
 		capture: (windowId: number) => Promise<string> = (windowId) =>
-			chrome.tabs.captureVisibleTab(windowId, { format: "png" }),
+			// A JPEG of high quality: it is encoded again to fit anyway, and a
+			// PNG of a large screen is megabytes.
+			chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 92 }),
 		now: () => number = () => performance.now(),
 		sleep: (ms: number) => Promise<void> = (ms) =>
 			new Promise((resolve) => setTimeout(resolve, ms)),

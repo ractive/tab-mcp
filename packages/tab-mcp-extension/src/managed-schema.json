@@ -8,8 +8,9 @@
 		},
 		"browserControl": {
 			"title": "tab-mcp browser control",
-			"description": "\"off\" turns browser control off: no switch in the panel and no browser_* tools, the sites a user switched on kept but not used. Without it browser control is available, and each user still switches it on per site.",
-			"type": "string"
+			"description": "\"off\" turns browser control off: no switch in the panel and no browser_* tools, the sites a user switched on kept but not used. Without it browser control is available, and each user still switches it on per site. \"off\" is the only value.",
+			"type": "string",
+			"enum": ["off"]
 		}
 	}
 }

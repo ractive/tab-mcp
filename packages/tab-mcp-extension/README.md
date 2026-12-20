@@ -62,8 +62,7 @@ AI app then keep to their own tabs, while the pin is one for the browser.
 ### Browser control
 
 Off until you switch it on for a site: in the panel, the "Browser control" switch for
-the site of the tab (also "Ask before every action", for the actions that come later),
-and under Settings the list "Sites AI apps can control", with Remove. Switching it on
+the site of the tab, and under Settings the list "Sites AI apps can control", with Remove. Switching it on
 asks the browser for access to that site, unless the extension has it already; the
 site's tabs are then readable without a click. `browser_snapshot` and
 `browser_screenshot` are announced only while browser control is on for at least one site in
@@ -733,7 +732,8 @@ extension through Microsoft Intune or another device management. There is one se
 A second optional key, `browserControl` (a string), set to `"off"`, turns browser control
 off: no switch in the panel and no `browser_*` tools; the sites a user switched on stay
 stored but are not used. Without it browser control is available, and each user still
-switches it on per site. It is set in the same places as `relay`, below, under that name.
+switches it on per site. `"off"` is the only value (Chrome's `chrome://policy` flags any
+other). It is set in the same places as `relay`, below, under that name.
 
 The relay must allow the extension's origin (`docs/self-hosting.md`, "Sites and allowed
 origins"). The extension's ids:

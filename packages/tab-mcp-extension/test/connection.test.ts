@@ -59,6 +59,8 @@ interface Fake {
 	managed?: Record<string, unknown> | Error;
 	/** Tabs closed: `tabs.get` finds no tab of these ids. */
 	closed?: Set<number>;
+	/** Host patterns the browser does not grant (`permissions.contains`). */
+	ungranted?: Set<string>;
 	/** The tab in front, if not the one of `SITE` (one of `moreTabs`). */
 	front?: number;
 	/** How often the page's tools were read (`webmcp-list`). */
@@ -202,7 +204,10 @@ function fakeChrome(fake: Fake) {
 				return { ok: true, value: null };
 			},
 		},
-		permissions: { contains: async () => true },
+		permissions: {
+			contains: async (p?: { origins?: string[] }) =>
+				!(p?.origins ?? []).some((o) => fake.ungranted?.has(o)),
+		},
 		storage: {
 			session: {
 				get: async (key: string) =>
@@ -3052,6 +3057,47 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		expect(panel.state()?.controlSites).toBeUndefined();
 		expect(panel.state()?.tab?.control).toBeUndefined();
 		expect(kv.data.get("browserControlSites")).toEqual(sites);
+	});
+
+	test("the policy turned off while announced takes the tools back; taken away again, they come back", async () => {
+		const before = registered.mock.calls.length;
+		const sites = { [SITE]: { ask: "risky", requested: false, since: 1 } };
+		const { c, fake } = await connection({ aiOn: true, controlSites: sites });
+		const panel = fakePanel();
+		c.addPanel(panel.port);
+		await until(() => controlRegistered(before).length === 2, "the tools");
+		const first = controlRegistered(before);
+		fake.managed = { browserControl: "off" };
+		c.managedChanged();
+		await until(
+			() => first.every((t) => t.signal?.aborted === true),
+			"taken back",
+		);
+		await until(() => panel.state()?.controlOff === true, "the panel");
+		fake.managed = {};
+		c.managedChanged();
+		await until(() => controlRegistered(before).length === 4, "back again");
+		expect(panel.state()?.controlSites).toEqual([SITE]);
+	});
+
+	test("the site's access taken away in the browser (permissions.onRemoved): switched off, the panel says so", async () => {
+		const sites = { [SITE]: { ask: "risky", requested: true, since: 1 } };
+		const { c, fake, kv } = await connection({
+			aiOn: true,
+			controlSites: sites,
+			stored: { browserControlSites: sites },
+		});
+		const panel = fakePanel();
+		c.addPanel(panel.port);
+		await until(() => panel.state()?.controlSites?.length === 1, "on");
+		fake.ungranted = new Set([`${SITE}/*`]);
+		c.controlAccessChanged();
+		await until(
+			() => panel.state()?.controlLost?.includes("shop.example") === true,
+			"the panel's line",
+		);
+		expect(panel.state()?.controlSites).toEqual([]);
+		expect(kv.data.get("browserControlSites")).toEqual({});
 	});
 
 	test("the panel's view of the tab: the switch, how it asks, whether the browser asks first", async () => {

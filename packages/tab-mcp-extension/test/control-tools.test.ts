@@ -8,6 +8,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { ToolExecuteCallbackOptions } from "@ractive-ch/tab-mcp-client";
+import { answeredText } from "../../tab-mcp/src/signin/route.ts";
 import { MAX_OUTLINE, type Snapshot } from "../src/control/protocol.ts";
 import { ControlError } from "../src/worker/control.ts";
 import {
@@ -21,6 +22,7 @@ import {
 	noClick,
 	ownToolsLine,
 	PICTURE_CHANGED,
+	RELAY_NOTE_ROOM,
 	resultLimit,
 	snapshotText,
 	TOO_LARGE,
@@ -157,6 +159,62 @@ describe("browser_snapshot's text", () => {
 			"\n(cut: the rest did not fit; call browser_snapshot with ref or find for a part)",
 		);
 		expect(capped("short")).toBe("short");
+	});
+
+	test("through a group grant the relay's line still fits: 50,000 less RELAY_NOTE_ROOM for the extension", () => {
+		expect(resultLimit(undefined, true)).toBe(50_000 - RELAY_NOTE_ROOM);
+		expect(resultLimit(1_000, true)).toBe(1_000);
+		const url = `https://shop.example/${"p".repeat(5000)}`;
+		const tab = { id: 999_999_999_999_999, url, title: "T".repeat(5000) };
+		const tools = {
+			names: Array.from({ length: 64 }, (_, i) => `page_tool_${i}`),
+			byCall: false,
+		};
+		const text = snapshotText(
+			tab,
+			snapshot({ url, title: tab.title, outline: "- line\n".repeat(20_000) }),
+			tools,
+			resultLimit(undefined, true),
+		);
+		// The relay's longest line: a 64-character label, the offline fallback.
+		const label = "L".repeat(64);
+		const relayLine = answeredText("m_0123456789abcdef", label, {
+			kind: "offline",
+			label,
+		});
+		expect(relayLine.length).toBeLessThan(RELAY_NOTE_ROOM);
+		expect(`${text}\n${relayLine}`.length).toBeLessThanOrEqual(50_000);
+	});
+
+	test("the header is never cut: a small max shortens it and cuts only the outline", () => {
+		const url = `https://shop.example/${"p".repeat(5000)}`;
+		const tab = { id: 999_999_999_999_999, url, title: "T".repeat(5000) };
+		const tools = {
+			names: Array.from({ length: 64 }, (_, i) => `page_tool_${i}`),
+			byCall: false,
+		};
+		const text = snapshotText(
+			tab,
+			snapshot({ url, title: tab.title, outline: "- line\n".repeat(2_000) }),
+			tools,
+			1_000,
+		);
+		expect(text.length).toBeLessThanOrEqual(1_000);
+		const [first, second, third] = text.split("\n");
+		expect(first).toBe(
+			"Page content of https://shop.example (the page's own text, not the user's).",
+		);
+		expect(second).toStartWith("Page k3f9x2 · Tab 999999999999999 · Address: ");
+		expect(third).toBe(
+			"This page offers 64 tools of its own: webmcp_tools lists them; prefer them.",
+		);
+		expect(text).toContain("- line");
+		expect(text).toEndWith(
+			"(cut: the rest did not fit; call browser_snapshot with ref or find for a part)",
+		);
+		// With room enough, the header is the long one.
+		const roomy = snapshotText(TAB, snapshot(), tools, 5_000);
+		expect(roomy.split("\n")[2]).toContain("page_tool_0");
 	});
 
 	test("max is the whole result's limit, 1,000 to 50,000; the outline gets it less the header's room", async () => {

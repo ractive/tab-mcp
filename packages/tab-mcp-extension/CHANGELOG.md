@@ -18,8 +18,7 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 - **Browser control, reading part (iteration 57).** Off until the user switches it on for
   a site: a "Browser control" switch in the panel (it asks the browser for that site's
-  access unless the extension has it; "Ask before every action" for the actions that
-  come later), and "Sites AI apps can control" under Settings, with Remove. Two tools,
+  access unless the extension has it), and "Sites AI apps can control" under Settings, with Remove. Two tools,
   announced only while it is on for at least one site: `browser_snapshot` (an outline of
   the page's visible elements with references, under a header with the page key, tab,
   address, title and the page's own WebMCP tools; the whole result at most 50,000

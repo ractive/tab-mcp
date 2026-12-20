@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Window } from "happy-dom";
 import type { ControlView, PanelState } from "../src/protocol.ts";
 import {
+	ACTIONS,
 	type ControlCommand,
 	type ControlElements,
 	type ControlPermissions,
@@ -198,16 +199,35 @@ describe("browser control in the panel", () => {
 		);
 	});
 
-	test("the money line shows for a checkout or bank, not for a blocked site", async () => {
+	test("until the actions come (PR 4): reading only, no money line, no Ask before every action", async () => {
+		expect(ACTIONS).toBe(false);
 		const p = await open();
-		p.show(state(view({ money: true })));
-		expect(p.el.money.hidden).toBe(false);
-		expect(p.el.money.textContent).toBe(MONEY_LINE);
-		p.show(state(view({ money: true, blocked: { kind: "vault" } })));
+		p.show(
+			state(view({ on: true, granted: true, money: true }), {
+				controlSites: [ORIGIN],
+			}),
+		);
+		expect(p.el.text.textContent).toBe(
+			"Let AI apps read this site's pages and take pictures of them. What they read goes through the relay to your AI app.",
+		);
 		expect(p.el.money.hidden).toBe(true);
+		expect(p.el.money.textContent).toBe(MONEY_LINE);
+		expect(p.el.every.closest("label")?.hidden).toBe(true);
 	});
 
-	test("Ask before every action sends the choice", async () => {
+	test("a site switched on before it was blocked: on, with the reason", async () => {
+		const p = await open();
+		p.show(
+			state(view({ on: true, granted: true, blocked: { kind: "vault" } }), {
+				controlSites: [ORIGIN],
+			}),
+		);
+		expect(p.el.toggle.checked).toBe(true);
+		expect(p.el.toggle.hasAttribute("aria-disabled")).toBe(false);
+		expect(p.el.blocked.hidden).toBe(false);
+	});
+
+	test("Ask before every action sends the choice (hidden until PR 4)", async () => {
 		const p = await open();
 		p.show(
 			state(view({ on: true, granted: true }), { controlSites: [ORIGIN] }),

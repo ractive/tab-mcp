@@ -269,8 +269,8 @@ On failure the log shows AMO's answer.
 
 **To apply at the release that brings browser control's reading part (iteration 57,
 PR 3)**: the summary, the browser control paragraph of the description, the single
-purpose, the justifications that mention browser control and the privacy form's
-ticks below. Until then the dashboard keeps the current texts.
+purpose, the justifications that mention browser control, the privacy form's ticks
+and the review notes below. Until then the dashboard keeps the current texts.
 
 - **Name:** tab-mcp browser extension (from the manifest)
 - **Summary:** the manifest's `description`, set in `createManifest`
@@ -352,10 +352,11 @@ ticks below. Until then the dashboard keeps the current texts.
 > chose, and only what your AI app asks for; a page with the tab-mcp client library gets,
 > inside the browser, what is said above. No analytics.
 
-**Single purpose:** Letting an AI app outside the browser that the user connected work
-with the page in front, through a tab-mcp relay: passing on the WebMCP tools the page
-registered, and opening pages in that tab; on the sites the user switches browser
-control on for, reading the page.
+**Single purpose** (the owner's wording, the reading part): Lets AI apps use your
+browser tabs: passing on the page's WebMCP tools, opening pages, and, on sites the user
+switches on, reading the page. (Before browser control: "Letting an AI app outside the
+browser that the user connected work with the page in front, through a tab-mcp relay:
+passing on the WebMCP tools the page registered, and opening pages in that tab.")
 
 **Permission justifications** (from the README's "Permissions" table):
 
@@ -453,6 +454,17 @@ sends.
 > panel asks first. No account is needed for the extension or the relay.
 
 Check the diagram example and the Chrome version before each submission.
+
+**At the release that brings browser control**, add to these review notes, and to the
+Edge and AMO `notes` in both `extension-release.yml` and `extension-publish.yml` (the same
+text in each; AMO takes at most 3000 characters):
+
+> Browser control (off by default): in the side panel, under "Browser control", turn on
+> "Let AI apps control ractive.ch" for the diagram page (the browser asks for access to
+> that site). Ask the AI app to read the page (`browser_snapshot`: an outline of the
+> visible elements). Click the extension's icon on the tab, then ask for a picture
+> (`browser_screenshot`). Settings lists the site, with Remove. The page reading runs in
+> the bundled `control.js` (source: `packages/tab-mcp-extension/src/control/`).
 
 **Store icon (128×128):** `packages/tab-mcp-extension/assets/store/icon-128.png`, the
 extension's icon at 96×96 with 16 px transparent on each side, as the

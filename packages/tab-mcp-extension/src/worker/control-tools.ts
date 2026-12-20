@@ -33,6 +33,14 @@ export const MAX_HEADER_TITLE = 200;
 export const MAX_HEADER_URL = 1000;
 /** The line naming the page's own tools, at most. */
 export const MAX_OWN_TOOLS_LINE = 600;
+/**
+ * What the relay adds to a result through a group grant, at most: its line
+ * naming the browser that answered (`answeredText`, a label of up to 64
+ * characters, the fallback's reason). It comes out of the 50,000 there.
+ */
+export const RELAY_NOTE_ROOM = 500;
+/** A header shortened for a small limit leaves the outline at least this. */
+const OUTLINE_FLOOR = 200;
 
 /** `_meta` of the tools Claude Code loads without a tool search (decision 8). */
 const ALWAYS_LOAD = { "anthropic/alwaysLoad": true } as const;
@@ -62,6 +70,10 @@ export interface ControlToolsDeps {
 	/** A data URL decoded (`decoded`; the tests give their own). */
 	decode?: typeof decoded;
 	firefox: boolean;
+	/** Signed in with a group: the relay adds its line to every result. */
+	inGroup?(): boolean;
+	/** "Recent activity" names the call with the site it read (DEC-226). */
+	noteSite?(signal: AbortSignal, origin: string): void;
 }
 
 const cut = (text: string, max: number) =>
@@ -75,12 +87,19 @@ const originOf = (url: string) => {
 	}
 };
 
-/** The line naming the page's own tools, within `MAX_OWN_TOOLS_LINE`. */
-export function ownToolsLine(own: OwnTools | undefined): string | undefined {
+/**
+ * The line naming the page's own tools, within `MAX_OWN_TOOLS_LINE`; `short`:
+ * no names, only where to find them.
+ */
+export function ownToolsLine(
+	own: OwnTools | undefined,
+	short = false,
+): string | undefined {
 	if (own === undefined || own.names.length === 0) return undefined;
 	const count = own.names.length;
 	const head = `This page offers ${count} ${count === 1 ? "tool" : "tools"} of its own${own.byCall ? ", called with webmcp_call and this tab" : ""}: `;
 	const tail = "; prefer them.";
+	if (short) return `${head}webmcp_tools lists them${tail}`;
 	const shown: string[] = [];
 	for (const [i, name] of own.names.entries()) {
 		const left = count - i - 1;
@@ -105,8 +124,9 @@ export const pageLine = (
 	tabId: number,
 	url: string,
 	title: string,
+	short = false,
 ) =>
-	`Page ${key} · Tab ${tabArgument(tabId)} · Address: ${cut(url, MAX_HEADER_URL)} · Title: ${cut(title, MAX_HEADER_TITLE)}`;
+	`Page ${key} · Tab ${tabArgument(tabId)} · Address: ${cut(url, short ? 200 : MAX_HEADER_URL)} · Title: ${cut(title, short ? 100 : MAX_HEADER_TITLE)}`;
 
 /**
  * The characters the header takes at most (the longest origin, address,
@@ -129,32 +149,50 @@ export function capped(text: string, limit = MAX_RESULT_CHARS): string {
 	if (text.length <= limit) return text;
 	const note =
 		"(cut: the rest did not fit; call browser_snapshot with ref or find for a part)";
-	const end = text.lastIndexOf("\n", limit - note.length - 1);
-	return `${text.slice(0, end > 0 ? end : limit - note.length - 1)}\n${note}`;
+	const room = Math.max(0, limit - note.length - 1);
+	const end = text.lastIndexOf("\n", room);
+	return `${text.slice(0, end > 0 ? end : room)}\n${note}`;
 }
 
-/** `browser_snapshot`'s text: the header, then the outline, at most `limit` characters. */
+/**
+ * `browser_snapshot`'s text: the header, then the outline, at most `limit`
+ * characters. Only the outline is cut: the header (whose page key a `ref`
+ * needs) stays, shortened when the limit is small.
+ */
 export function snapshotText(
 	tab: TargetTab,
 	snapshot: Snapshot,
 	own: OwnTools | undefined,
 	limit = MAX_RESULT_CHARS,
 ): string {
-	const tools = ownToolsLine(own);
-	const lines = [
-		contentLine(snapshot.url),
-		pageLine(snapshot.key, tab.id, snapshot.url, snapshot.title || tab.title),
-		...(tools === undefined ? [] : [tools]),
-		snapshot.outline,
-	];
-	return capped(lines.join("\n"), limit);
+	const header = (short: boolean) => {
+		const tools = ownToolsLine(own, short);
+		return [
+			contentLine(snapshot.url),
+			pageLine(
+				snapshot.key,
+				tab.id,
+				snapshot.url,
+				snapshot.title || tab.title,
+				short,
+			),
+			...(tools === undefined ? [] : [tools]),
+		].join("\n");
+	};
+	let head = header(false);
+	if (head.length + 1 + OUTLINE_FLOOR > limit) head = header(true);
+	return `${head}\n${capped(snapshot.outline, limit - head.length - 1)}`;
 }
 
-/** The whole result's limit `max` asks for: 1,000 to 50,000, else 50,000. */
-export function resultLimit(max: unknown): number {
+/**
+ * The whole result's limit `max` asks for: 1,000 to 50,000, else 50,000;
+ * through a group grant never past 50,000 less the relay's line.
+ */
+export function resultLimit(max: unknown, inGroup = false): number {
+	const ceiling = MAX_RESULT_CHARS - (inGroup ? RELAY_NOTE_ROOM : 0);
 	return typeof max === "number" && Number.isFinite(max) && max > 0
-		? Math.min(Math.max(Math.floor(max), MIN_OUTLINE), MAX_RESULT_CHARS)
-		: MAX_RESULT_CHARS;
+		? Math.min(Math.max(Math.floor(max), MIN_OUTLINE), ceiling)
+		: ceiling;
 }
 
 const str = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -228,8 +266,8 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 			},
 			annotations: { readOnlyHint: true, untrustedContentHint: true },
 			_meta: ALWAYS_LOAD,
-			async execute(args) {
-				const limit = resultLimit(args["max"]);
+			async execute(args, options) {
+				const limit = resultLimit(args["max"], deps.inGroup?.() ?? false);
 				const tab = str(args["tab"]);
 				const page = str(args["page"]);
 				const ref = str(args["ref"]);
@@ -245,6 +283,7 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 						...(only === undefined ? {} : { only }),
 						max: Math.max(MIN_OUTLINE, limit - HEADER_ROOM),
 					});
+					deps.noteSite?.(options.signal, originOf(outcome.tab.url));
 					const own = await deps.ownTools(outcome.tab).catch(() => undefined);
 					return snapshotText(outcome.tab, outcome.snapshot, own, limit);
 				} catch (error) {
@@ -262,9 +301,10 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 				additionalProperties: false,
 			},
 			annotations: { readOnlyHint: true, untrustedContentHint: true },
-			async execute(args) {
+			async execute(args, options) {
 				try {
 					return await deps.control.inTab(str(args["tab"]), async (tab) => {
+						deps.noteSite?.(options.signal, originOf(tab.url));
 						const before = await deps.tabWindow(tab.id);
 						if (!before) throw new ControlError(TAB_CLOSED);
 						if (!before.active) throw new ControlError(NOT_IN_FRONT);
@@ -293,7 +333,7 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 							image.width,
 							image.height,
 							image.encode,
-						);
+						).finally(() => image.close?.());
 						if (!fitted) throw new ControlError(TOO_LARGE);
 						return {
 							content: [
