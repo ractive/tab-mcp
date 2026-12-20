@@ -1464,9 +1464,9 @@ search now shows its results, so its submit is a reaction the engine sees.
 
 **PR 4c: texts and measurements**
 
-- [ ] PRIVACY.md and the store texts (actions), A19 complete, the store description
+- [x] PRIVACY.md and the store texts (actions), A19 complete, the store description
       paragraph, AMO notes.
-- [ ] The harness for the automated model runs (code, here or in its own pull request
+- [x] The harness for the automated model runs (code, here or in its own pull request
       if it grows): the tasks, the pages (the local ones on 127.0.0.1, PR 3's
       benchmark pages reused, and the owner's examples on `ractive.ch/tab-mcp/`, which
       need no account), and the counting of turns, tokens, time and errors per run.
@@ -1476,6 +1476,31 @@ search now shows its results, so its submit is a reaction the engine sees.
       in Chrome. The task list comes from the research on which pages offer WebMCP
       tools (bench-sites, 2026-12-20).
 - Not a pull request: running the harness is a release step (below).
+
+As built (4c): A19 was not in `kb/design/threat-model.md` after PR 3 (its box above
+says so, wrongly); 4c wrote it whole, with its residual risk. The manifest description
+is "… open pages, and read, click and type where you allow it." (132, the limit), so
+that reading, the larger disclosure, stays named. The reviewers' notes for Edge and AMO
+are in both release workflows (AMO's about 2,900 of its 3,000 characters) and use the
+todo example for `browser_act`: its Add sends a form, which asks. `PRIVACY.md` also says
+that one-time code values are left out and typed only after asking, and that the
+password and card fields are the ones it recognises. The harness is
+[tab-mcp#321](https://github.com/ractive/tab-mcp/pull/321) (`test/agent-bench`); its
+Claude in Chrome arm, recorded by hand there, is being automated in its own pull request.
+
+Open items:
+
+- [ ] Firefox lost the first click on Remove in Settings (`removeInSettings` in
+      `test/reading.ts`; it now clicks a second time and says so in the output), and
+      why is not proven. Seen in PR 4b: 3 of 3 times in the local `--changed` run with
+      Chrome's files at once, and once in CI after the hidden-tab scenario; it passed
+      alone and with `--no-chrome`. The first click missed with the button at y
+      771-795, a second worked. Focusing the panel's window fixed it locally, not in
+      CI; waiting until the button is still and is what a click at its centre hits
+      fixed CI, and no second click has been needed since. Candidates: the window
+      focus after `tabs.update` brought the site's window forward, or the layout still
+      moving. A Remove the panel itself loses is not ruled out: when the line "the
+      first click did nothing" shows up in a run, look at the product first.
 
 ### PR 5: extension, `navigate` on a switched-on site
 

@@ -647,7 +647,7 @@ itself once, for "Signed in as <address> with <provider>".
 | Permission | Why |
 |---|---|
 | `activeTab` | Read the tab you click the icon on (its WebMCP tools), without access to other sites; and a picture of the tab in front (`browser_screenshot`). |
-| `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none (DEC-223). And, on sites where you turned on browser control, the script that reads the page's elements. |
+| `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none (DEC-223). And, on sites where you turned on browser control, the script that reads the page's elements and clicks and types in it. |
 | `sidePanel` | The side panel: the connection's state, pairing, the tab's tools, the questions. |
 | `notifications` | Ask before a tool that is not read-only runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
@@ -663,7 +663,8 @@ neither the relay's origin nor the providers' alone will do. At its static addre
 
 The relay address, whether AI access is on, the tools allowed per site, the secret by
 which the relay knows this installation, the connected AI apps as the relay last listed
-them, the "Fill in the code for me" setting with its hosts, where AI apps work and, signed
+them, the "Fill in the code for me" setting with its hosts, where AI apps work, the sites
+switched on for browser control and, signed
 in, the provider, the e-mail address and the ids of the group's browsers it saw (the
 full list is in [PRIVACY.md](PRIVACY.md#what-it-stores)) are in IndexedDB, used by the
 service worker only, which content scripts (in the page's origin) cannot reach. The
