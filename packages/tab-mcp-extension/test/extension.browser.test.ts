@@ -18,6 +18,7 @@
 import {
 	afterAll,
 	afterEach,
+	beforeAll,
 	beforeEach,
 	describe,
 	expect,
@@ -36,6 +37,11 @@ import {
 	tokenFor,
 } from "@ractive-ch/tab-mcp/testing";
 import { TabMcp } from "@ractive-ch/tab-mcp-client";
+import {
+	type TestRelay as OldTestRelay,
+	tokenFor as oldTokenFor,
+	startTestRelay as startOldRelay,
+} from "tab-mcp-relay-0-15/testing";
 import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
@@ -54,6 +60,15 @@ import {
 } from "./browser.ts";
 import { glowsWhileCalling } from "./glow.ts";
 import { picturesThroughTheExtension } from "./pictures.ts";
+import {
+	atMostTheLimit,
+	offByDefault,
+	pictures,
+	type Reading,
+	readsThePage,
+	removeInSettings,
+	switchOn,
+} from "./reading.ts";
 import { listsTheCalls } from "./recent-calls.ts";
 
 // `bun run test:browser` runs these with Bun's default of 5 s a test: too
@@ -79,6 +94,8 @@ const OTHER = "https://other.test";
 const PLAIN = "http://plain.test";
 /** Same site as SITE, another origin. */
 const SUBDOMAIN = "https://www.site.test";
+/** The other origin of `pages/control.html`'s cross-origin frame in Chrome. */
+const CONTROL_OTHER = "https://other.example";
 
 const found = browserTests ? findChromeForTesting() : undefined;
 const chrome =
@@ -123,7 +140,7 @@ async function serve(url: string): Promise<Served> {
 		};
 	const file = Bun.file(join(import.meta.dir, "pages", name));
 	if (
-		![SITE, OTHER, SUBDOMAIN].includes(origin) ||
+		![SITE, OTHER, SUBDOMAIN, CONTROL_OTHER].includes(origin) ||
 		!/^[a-z]+\.html$/.test(name) ||
 		!(await file.exists())
 	)
@@ -243,8 +260,14 @@ async function setRelay(panel: Page, relay: string): Promise<void> {
 }
 
 /** An MCP client (the AI app) with a token for `address`. */
-async function mcpClient(relay: TestRelay, address: string): Promise<Client> {
-	const token = await tokenFor(relay, address);
+async function mcpClient(
+	relay: TestRelay,
+	address: string,
+	old = false,
+): Promise<Client> {
+	const token = old
+		? await oldTokenFor(relay as unknown as OldTestRelay, address)
+		: await tokenFor(relay, address);
 	const client = new Client(
 		{ name: "extension-e2e", version: "1.0.0" },
 		{ versionNegotiation: { mode: { pin: "2026-07-28" } } },
@@ -389,12 +412,16 @@ async function start(
 		profile?: string;
 		webmcp?: boolean;
 		own?: boolean;
+		/** Relay 0.15.0, of before browser control (the dev dependency `tab-mcp-relay-0-15`). */
+		oldRelay?: boolean;
 	},
 	first: string,
 ): Promise<Stack> {
 	const webmcp = options.webmcp ?? true;
 	const own = options.own === true || options.profile !== undefined;
-	const relay = startTestRelay();
+	const relay = options.oldRelay
+		? (startOldRelay() as unknown as TestRelay)
+		: startTestRelay();
 	let browser: Browser | undefined;
 	const stop = async () => {
 		if (own) await browser?.close();
@@ -424,7 +451,7 @@ async function start(
 			15_000,
 		);
 		const worker = await browser.serviceWorker(browser.extensionId as string);
-		const client = await mcpClient(relay, address);
+		const client = await mcpClient(relay, address, options.oldRelay);
 		// The one path that closes the client and the relay, once however
 		// often it is called.
 		let stopped: Promise<void> | undefined;
@@ -3406,5 +3433,148 @@ describe.skipIf(chrome === undefined)(
 				},
 			);
 		}, 150_000);
+	},
+);
+
+describe.skipIf(chrome === undefined)(
+	"browser control, reading (iteration 57, PR 3)",
+	() => {
+		let stack: Stack;
+		const h = (): Reading => ({
+			site: SITE,
+			other: CONTROL_OTHER,
+			firefox: false,
+			call: (name, args) => call(stack, name, args),
+			toolNames: () => toolNames(stack),
+			panel: (expression) => stack.panel.eval(expression),
+			click: (selector) => stack.panel.click(selector),
+			page: (expression) => stack.tab.eval(expression),
+		});
+		/** The tab id the snapshot's header names. */
+		const tabIdOf = async (args: Record<string, unknown> = {}) =>
+			/ · Tab (\d+) · /.exec(
+				(await call(stack, "browser_snapshot", args)).content[0]?.text ?? "",
+			)?.[1] ?? "";
+
+		beforeAll(async () => {
+			stack = await start({ store: false }, `${SITE}/control.html`);
+		}, 90_000);
+
+		afterAll(async () => {
+			await stack?.stop();
+		});
+
+		test("off by default: no browser_* tool, the panel's switch off", () =>
+			offByDefault(h()));
+
+		test("switched on in the panel: the two tools come; Settings lists the site", () =>
+			switchOn(h()));
+
+		test("browser_snapshot: the header, references, what is left out, find, only, ref, max, another browser's tab", () =>
+			readsThePage(h()));
+
+		test("the whole text result is at most 50,000 characters on a page that reaches the limit", () =>
+			atMostTheLimit(h()));
+
+		test("the header names the page's own WebMCP tools", async () => {
+			const tab = await stack.browser.newPage(`${SITE}/webmcp.html`);
+			try {
+				await waitForTools(stack, (names) =>
+					names.includes("page_get_greeting"),
+				);
+				const text =
+					(await call(stack, "browser_snapshot")).content[0]?.text ?? "";
+				const line =
+					/^This page offers 5 tools of its own: (.*); prefer them\.$/.exec(
+						text.split("\n")[2] ?? "",
+					);
+				expect(line?.[1]?.split(", ").sort()).toEqual(PAGE_TOOLS);
+			} finally {
+				await tab.close();
+				await stack.tab.activate();
+			}
+		});
+
+		test("browser_screenshot: the click on the icon, a JPEG under 640 KiB, not of a tab behind", async () => {
+			// The stack's tab had the click that opened the panel.
+			await stack.tab.activate();
+			const first = await tabIdOf();
+			const tab = await stack.browser.newPage(`${SITE}/control.html`);
+			try {
+				await pictures(
+					h(),
+					() => stack.browser.clickIcon(tab),
+					false,
+					async () => first,
+				);
+			} finally {
+				await tab.close();
+				await stack.tab.activate();
+			}
+		});
+
+		test("the relay's own site: refused, and the panel says why", async () => {
+			const tab = await stack.browser.newPage(`${stack.relay.url}/`);
+			try {
+				const result = await call(stack, "browser_snapshot");
+				expect(result.isError).toBe(true);
+				expect(result.content[0]?.text).toContain(
+					"Browser control never works on the relay's own pages",
+				);
+				await stack.panel.waitFor(
+					`document.getElementById("control-blocked").textContent === "AI apps cannot control this site: it is the relay's site." && !document.getElementById("control-blocked").hidden`,
+				);
+				expect(
+					await stack.panel.eval(
+						`document.getElementById("control-switch").getAttribute("aria-disabled")`,
+					),
+				).toBe("true");
+			} finally {
+				await tab.close();
+				await stack.tab.activate();
+			}
+		});
+
+		test("Remove in Settings: off for the site; a call hears why", async () => {
+			await stack.panel.waitFor(
+				`document.getElementById("control-switch").checked`,
+			);
+			await removeInSettings(h());
+		});
+	},
+);
+
+describe.skipIf(chrome === undefined)(
+	"browser control with relay 0.15.0, a page grant (iteration 57, case 1)",
+	() => {
+		let stack: Stack;
+		const h = (): Reading => ({
+			site: SITE,
+			other: CONTROL_OTHER,
+			firefox: false,
+			call: (name, args) => call(stack, name, args),
+			toolNames: () => toolNames(stack),
+			panel: (expression) => stack.panel.eval(expression),
+			click: (selector) => stack.panel.click(selector),
+			page: (expression) => stack.tab.eval(expression),
+		});
+
+		beforeAll(async () => {
+			stack = await start(
+				{ store: false, oldRelay: true },
+				`${SITE}/control.html`,
+			);
+		}, 90_000);
+
+		afterAll(async () => {
+			await stack?.stop();
+		});
+
+		test("the switch announces the tools; snapshot and picture go through the old relay as through the new", async () => {
+			await offByDefault(h());
+			await switchOn(h());
+			await readsThePage(h());
+			await pictures(h(), async () => {}, true);
+		});
 	},
 );

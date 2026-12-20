@@ -573,6 +573,70 @@ describe.skipIf(chrome === undefined)(
 			});
 		}, 90_000);
 
+		test("browser control in a group (iteration 57): the tools per browser; another browser's tab through the relay; a browser without a site on has no such tool", async () => {
+			const second = b;
+			if (second === undefined) throw new Error("no second Chrome");
+			const app = await groupClient(relay, "tab-mcp-extension");
+			try {
+				const self = await a.panel.eval<string>(SELF_ID);
+				const other = await second.panel.eval<string>(SELF_ID);
+				const listed = await listTabs(app);
+				const tabOf = (member: string) =>
+					listed.tabs.find((t) => t.tab.startsWith(`${member}:`))?.tab ?? "";
+				await step("switched on in the second only", async () => {
+					await second.panel.waitFor(
+						`!document.getElementById("control").hidden`,
+					);
+					await second.panel.click("#control-switch");
+					await second.panel.waitFor(
+						`document.getElementById("control-switch").checked`,
+					);
+				});
+				await step(
+					"pinned in the second: the AI app's list, from it, has the tools",
+					async () => {
+						await second.panel.waitFor(READY("#pin"));
+						await second.panel.click("#pin");
+						await second.panel.waitFor(
+							`document.getElementById("pin").dataset.pinned === "true"`,
+						);
+						const end = Date.now() + 10_000;
+						for (;;) {
+							const names = (await app.listTools()).tools.map((t) => t.name);
+							if (names.includes("browser_snapshot")) break;
+							if (Date.now() > end)
+								throw new Error(`no browser_snapshot in ${names}`);
+							await Bun.sleep(100);
+						}
+					},
+				);
+				await step(
+					"the second's tab by its id: the relay sends the call there",
+					async () => {
+						const result = await callTool(app, "browser_snapshot", {
+							tab: tabOf(other),
+						});
+						expect(result.isError).toBeFalsy();
+						expect(result.content[0]?.text).toContain(
+							`Address: ${SITE}/plain.html`,
+						);
+					},
+				);
+				await step(
+					"the first's tab: the first has no site on and no such tool",
+					async () => {
+						// The first's MCP server answers as for any unknown tool.
+						await expect(
+							callTool(app, "browser_snapshot", { tab: tabOf(self) }),
+						).rejects.toThrow("Tool browser_snapshot not found");
+					},
+				);
+			} finally {
+				await second.panel.click("#pin").catch(() => {});
+				await app.close();
+			}
+		}, 90_000);
+
 		test("Rename in the first names it so in the second and for the AI app; Remove there signs the second out, and the AI app no longer reaches it", async () => {
 			const second = b;
 			if (second === undefined) throw new Error("no second Chrome");

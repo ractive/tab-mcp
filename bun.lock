@@ -75,6 +75,7 @@
         "@ractive-ch/tab-mcp": "workspace:*",
         "@types/chrome": "0.3.10",
         "happy-dom": "21.0.4",
+        "tab-mcp-relay-0-15": "npm:@ractive-ch/tab-mcp@0.15.0",
       },
     },
     "test/e2e": {
@@ -410,6 +411,8 @@
     "tab-mcp-example-react-todo": ["tab-mcp-example-react-todo@workspace:examples/react-todo"],
 
     "tab-mcp-extension": ["tab-mcp-extension@workspace:packages/tab-mcp-extension"],
+
+    "tab-mcp-relay-0-15": ["@ractive-ch/tab-mcp@0.15.0", "", { "bin": { "tab-mcp": "main.js" } }, "sha512-jAkCvK4DyHTMOcnZt/WR4VTsOraWcGIT2xTXotqkU4PDlyR/+aTDd8CuYngJEkaQZMJG71n/LXyA9grxQB0bpA=="],
 
     "toidentifier": ["toidentifier@1.0.1", "", {}, "sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA=="],
 

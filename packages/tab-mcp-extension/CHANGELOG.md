@@ -12,6 +12,26 @@ Edge Add-ons and addons.mozilla.org. Each release attaches its store package,
 from 0.3.3 also the Firefox package `tab-mcp-browser-extension-firefox-<version>-store.zip`
 and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
+## Unreleased
+
+### Added
+
+- **Browser control, reading part (iteration 57).** Off until the user switches it on for
+  a site: a "Browser control" switch in the panel (it asks the browser for that site's
+  access unless the extension has it; "Ask before every action" for the actions that
+  come later), and "Sites AI apps can control" under Settings, with Remove. Two tools,
+  announced only while it is on for at least one site: `browser_snapshot` (an outline of
+  the page's visible elements with references, under a header with the page key, tab,
+  address, title and the page's own WebMCP tools; the whole result at most 50,000
+  characters; password and payment card values left out; a frame of another origin one
+  line) and `browser_screenshot` (a JPEG of the visible part of the tab, after a click on
+  the extension's icon on that tab, under 640 KiB as base64). `browser_snapshot` is marked
+  `anthropic/alwaysLoad`. Some AI apps see the new tools only in a new conversation.
+  The relay's site, connected AI apps' sites and AI vendors' consoles, sign-in and consent
+  pages and password manager vaults cannot be switched on. The managed policy key
+  `browserControl: "off"` turns it off. No new permission. `PRIVACY.md` has a "Browser
+  control" section. Existing tools are unchanged.
+
 ## [0.5.1][extension-0.5.1] - 2026-12-19
 
 ### Changed

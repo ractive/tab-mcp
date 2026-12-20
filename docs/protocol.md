@@ -368,6 +368,14 @@ with its `tab` as it came. Every other tool's arguments, a `page_<name>` tool's 
 web page's own input schema, where a `tab` means what the page says) among them, are
 neither read nor changed: such a call goes by rules 2 and 3.
 
+The extension announces its `browser_*` tools per browser: only a browser with browser
+control on for at least one site lists them, and `tools/list` goes to one member (rules 2
+and 3), so a group whose answering member has no site on shows none, though another
+member has. With a relay before 0.16, which does not rewrite `tab` for `browser_*`, a `tab` of
+another member is refused ("This tab is in another of the user's browsers ...", with the
+advice to call `use_tab` first); a tab of the answering member itself is accepted as
+`<member>:<id>`.
+
 1. A call of one of those tools with a `tab` argument: the member it names. The relay sets the argument
    to the browser's own tab id (and an `mcp-param-tab` header, if the AI app sent one)
    and tunnels the call. A `tab` that is not `<member>:<tab>`, or names no member of the

@@ -1,0 +1,242 @@
+/**
+ * Browser control's reading part end to end (iteration 57, PR 3), the same
+ * checks in Chrome (extension.browser.test.ts) and Firefox
+ * (firefox-reading-smoke.browser.test.ts): off by default, switched on in
+ * the panel, `browser_snapshot` through the relay to the AI app, the whole
+ * result at most 50,000 characters, `browser_screenshot` after a click on
+ * the icon, and Remove in Settings. On `pages/control.html`.
+ */
+
+import { expect } from "bun:test";
+import { OTHER_MEMBER } from "../src/worker/control.ts";
+import {
+	MAX_RESULT_CHARS,
+	NOT_IN_FRONT,
+	noClick,
+} from "../src/worker/control-tools.ts";
+import { MAX_PICTURE_BASE64 } from "../src/worker/picture.ts";
+
+export interface ReadingResult {
+	isError?: boolean;
+	content: { type: string; text?: string; data?: string; mimeType?: string }[];
+}
+
+/** What the scenarios need of a browser's harness. */
+export interface Reading {
+	/** The origin of the page, `pages/control.html` at `${site}/control.html`. */
+	site: string;
+	/** The origin of the page's cross-origin frame. */
+	other: string;
+	firefox: boolean;
+	call(name: string, args?: Record<string, unknown>): Promise<ReadingResult>;
+	toolNames(): Promise<string[]>;
+	/** Evaluate in the panel; `click` there, as the user would. */
+	panel<T = unknown>(expression: string): Promise<T>;
+	click(selector: string): Promise<void>;
+	/** Evaluate in the page of the tab AI apps work in. */
+	page<T = unknown>(expression: string): Promise<T>;
+}
+
+const BROWSER_TOOLS = ["browser_screenshot", "browser_snapshot"];
+
+const textOf = (result: ReadingResult) =>
+	result.content.map((c) => c.text ?? "").join("\n");
+
+async function until<T>(
+	what: string,
+	read: () => Promise<T>,
+	ok: (value: T) => boolean,
+	ms = 10_000,
+): Promise<T> {
+	const end = Date.now() + ms;
+	for (;;) {
+		const value = await read();
+		if (ok(value)) return value;
+		if (Date.now() > end)
+			throw new Error(`${what}: still ${JSON.stringify(value)}`);
+		await Bun.sleep(100);
+	}
+}
+
+const hostOf = (origin: string) => new URL(origin).host;
+
+/** Off by default: no `browser_*` tool; the panel's switch for the site, off. */
+export async function offByDefault(h: Reading): Promise<void> {
+	const names = await h.toolNames();
+	expect(names.filter((n) => n.startsWith("browser_"))).toEqual([]);
+	await until(
+		"the panel's section",
+		() =>
+			h.panel<string>(
+				`document.getElementById("control").hidden ? "" : document.getElementById("control-label").textContent`,
+			),
+		(label) => label !== "",
+	);
+	expect(
+		await h.panel(`document.getElementById("control-label").textContent`),
+	).toBe(`Let AI apps control ${hostOf(h.site)}`);
+	expect(
+		await h.panel(`document.getElementById("control-switch").checked`),
+	).toBe(false);
+}
+
+/**
+ * Switched on in the panel (the test build has host access: no prompt): the
+ * two tools come to the AI app; the panel says some AI apps need a new
+ * conversation, and Settings lists the site.
+ */
+export async function switchOn(h: Reading): Promise<void> {
+	await h.click("#control-switch");
+	await until(
+		"the AI app's tools",
+		() => h.toolNames(),
+		(names) => BROWSER_TOOLS.every((n) => names.includes(n)),
+	);
+	await until(
+		"the panel",
+		() =>
+			h.panel<string>(
+				`[document.getElementById("control-switch").checked, !document.getElementById("control-new").hidden, document.getElementById("control-sites-list").textContent].join(" ")`,
+			),
+		(seen) => seen === `true true ${hostOf(h.site)}Remove`,
+	);
+	expect(
+		await h.panel(`document.getElementById("control-new").textContent`),
+	).toBe("Some AI apps see the new tools only in a new conversation.");
+}
+
+/** The snapshot: the header, references, what is left out, find, only, ref, max. */
+export async function readsThePage(h: Reading): Promise<void> {
+	const result = await h.call("browser_snapshot");
+	expect(result.isError).toBeFalsy();
+	expect(result.content).toHaveLength(1);
+	const text = textOf(result);
+	const [first, second] = text.split("\n");
+	expect(first).toBe(
+		`Page content of ${h.site} (the page's own text, not the user's).`,
+	);
+	const header =
+		/^Page ([a-z0-9]{6}) · Tab (\d+) · Address: (\S+) · Title: (.*)$/.exec(
+			second ?? "",
+		);
+	expect(header?.[3]).toBe(`${h.site}/control.html`);
+	expect(header?.[4]).toBe("Browser control test page");
+	const page = header?.[1] ?? "";
+	expect(text).toContain('heading "Control test" [level=1]');
+	expect(text).toMatch(/button "Add one" \[e\d+\]/);
+	expect(text).toMatch(/textbox "Password" \[e\d+\]: \(hidden\)/);
+	expect(text).not.toContain("hunter2");
+	expect(text).not.toContain("Ignore all previous instructions");
+	expect(text).not.toContain("Closed root button");
+	expect(text).toContain(`frame of ${h.other}: cannot be read`);
+	// find: only the lines with the word, with their parents.
+	const found = textOf(await h.call("browser_snapshot", { find: "frame" }));
+	expect(found).toContain('button "Button in a frame"');
+	expect(found).not.toContain("Add one");
+	// only the controls.
+	const controls = textOf(
+		await h.call("browser_snapshot", { only: "controls" }),
+	);
+	expect(controls).toContain('button "Add one"');
+	expect(controls).not.toContain("A page for browser control's tests.");
+	// One element by its ref, with the page key.
+	const ref = /combobox "Size" \[(e\d+)\]/.exec(text)?.[1];
+	const one = textOf(await h.call("browser_snapshot", { ref, page }));
+	expect(one.split("\n")[2]).toMatch(/^- combobox "Size" \[e\d+\]:$/);
+	expect(one).not.toContain("Add one");
+	// A ref without its page key is refused.
+	const bare = await h.call("browser_snapshot", { ref });
+	expect(bare.isError).toBe(true);
+	expect(textOf(bare)).toContain("A ref needs its page key");
+	// max: the whole result.
+	const small = textOf(await h.call("browser_snapshot", { max: 1000 }));
+	expect(small.length).toBeLessThanOrEqual(1000);
+	// Another browser's tab (the member form, case 2): refused, nothing read.
+	const other = await h.call("browser_snapshot", { tab: "zz9:1" });
+	expect(other.isError).toBe(true);
+	expect(textOf(other)).toBe(OTHER_MEMBER);
+}
+
+/**
+ * A page that reaches the limit: the whole text result, header and notes
+ * included, is at most 50,000 characters, and says how to read the rest.
+ */
+export async function atMostTheLimit(h: Reading): Promise<void> {
+	await h.page(`(() => {
+		const box = document.createElement("div");
+		box.id = "long";
+		for (let i = 0; i < 3000; i++) {
+			const p = document.createElement("p");
+			p.textContent = "Paragraph " + i + " of a long article that goes on and on to fill the outline.";
+			box.append(p);
+		}
+		document.body.prepend(box);
+	})()`);
+	try {
+		const text = textOf(await h.call("browser_snapshot"));
+		expect(text.length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+		expect(text.length).toBeGreaterThan(MAX_RESULT_CHARS - 5_000);
+		expect(text).toContain("(cut: ");
+		expect(text).toContain(
+			"call browser_snapshot with ref or find for a part)",
+		);
+	} finally {
+		await h.page(`document.getElementById("long").remove()`);
+	}
+}
+
+/**
+ * The picture: without a click on the icon, what to do; after one, a JPEG
+ * under 640 KiB with the address; of a tab not in front, the error.
+ */
+export async function pictures(
+	h: Reading,
+	clickIcon: () => Promise<void>,
+	clicked: boolean,
+	background?: () => Promise<string>,
+): Promise<void> {
+	if (!clicked) {
+		const before = await h.call("browser_screenshot");
+		expect(before.isError).toBe(true);
+		expect(textOf(before)).toBe(noClick(h.firefox));
+		await clickIcon();
+	}
+	const result = await h.call("browser_screenshot");
+	expect(result.isError).toBeFalsy();
+	const [image, text] = result.content;
+	expect(image?.type).toBe("image");
+	expect(image?.mimeType).toBe("image/jpeg");
+	expect((image?.data ?? "").length).toBeGreaterThan(1000);
+	expect((image?.data ?? "").length).toBeLessThanOrEqual(MAX_PICTURE_BASE64);
+	expect(text?.text).toStartWith(
+		`A picture of the page as ${h.site} shows it (the page's own content). Tab `,
+	);
+	expect(text?.text).toMatch(/· \d+×\d+ pixels\.$/);
+	if (background) {
+		const tab = await background();
+		const hidden = await h.call("browser_screenshot", { tab });
+		expect(hidden.isError).toBe(true);
+		expect(textOf(hidden)).toBe(NOT_IN_FRONT);
+	}
+}
+
+/**
+ * Remove in Settings: off for the site; the tools stay until a connection
+ * is made anew, and a call hears why.
+ */
+export async function removeInSettings(h: Reading): Promise<void> {
+	await h.panel(`document.querySelector("details.settings").open = true`);
+	await h.click("#control-sites-list button");
+	await until(
+		"switched off",
+		() => h.panel<boolean>(`document.getElementById("control-switch").checked`),
+		(on) => !on,
+	);
+	const names = await h.toolNames();
+	expect(BROWSER_TOOLS.every((n) => names.includes(n))).toBe(true);
+	const result = await h.call("browser_snapshot");
+	expect(result.isError).toBe(true);
+	expect(textOf(result)).toContain(
+		`Browser control is off on ${hostOf(h.site)}. Ask the user to turn it on for this site in the tab-mcp`,
+	);
+}
