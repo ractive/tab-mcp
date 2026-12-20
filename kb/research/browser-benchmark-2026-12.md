@@ -5,8 +5,9 @@ description: >-
   Layer 1 of the benchmark of the browser performance plan (no model), per release of
   browser control. First numbers of 2026-12-20, iteration 57 PR 3 (reading only):
   every snapshot of the benchmark's pages under 30 ms end to end through the relay,
-  a form about 280 tokens, the long article cut at 48,000 characters (13,300 tokens),
-  a picture about 42 KB of base64. With what the outlines showed that needs work.
+  a form about 260 tokens, the long article cut at 48,000 characters (13,300 tokens),
+  a picture about 47 KB of base64. With what the first run showed in the outlines,
+  fixed in tab-mcp#315.
 timestamp: 2026-12-20T12:30:00+01:00
 tags: [research, extension, browser-control, performance, benchmark]
 ---
@@ -23,21 +24,21 @@ the worker and the page; Chrome for Testing, headless, on the owner's Mac; five 
 call, the first and the median. Tokens: characters / 3.6 for text; (width × height) /
 750 for a picture.
 
-## 2026-12-20, iteration 57 PR 3 (reading)
+## 2026-12-20, iteration 57 PR 3 (reading), with the outline fixes of tab-mcp#315
 
 | Task | ms (first) | ms (median) | Characters | Tokens (est.) | Budget |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| control page, whole | 18 | 4 | 977 | 272 | 1,300 |
-| ten-field form, whole | 15 | 3 | 1,000 | 278 | 1,300 |
-| ten-field form, only controls | 15 | 3 | 683 | 190 | 900 |
-| form with WebMCP fill_form, whole | 15 | 4 | 1,072 | 298 | 1,400 |
-| catalogue (70 of 200 items), whole | 18 | 7 | 8,597 | 2,389 | 11,000 |
-| catalogue, find one item | 20 | 7 | 237 | 66 | 400 |
-| wizard, first step | 14 | 3 | 497 | 139 | 700 |
-| long article (~110,000 characters), whole | 30 | 11 | 47,971 | 13,326 | 50,000 |
-| long article, find the fact | 26 | 11 | 715 | 199 | 1,000 |
-| control page, whole, tab behind | 7 | 4 | 977 | 272 | 1,300 |
-| control page, picture | 20 | 502 | 41,804 | 774 | 655,360 |
+| control page, whole | 18 | 3 | 987 | 275 | 1,300 |
+| ten-field form, whole | 17 | 4 | 925 | 257 | 1,300 |
+| ten-field form, only controls | 17 | 3 | 790 | 220 | 900 |
+| form with WebMCP fill_form, whole | 15 | 5 | 997 | 277 | 1,400 |
+| catalogue (70 of 200 items), whole | 18 | 7 | 8,582 | 2,384 | 11,000 |
+| catalogue, find one item | 20 | 6 | 305 | 85 | 400 |
+| wizard, first step | 13 | 3 | 439 | 122 | 700 |
+| long article (~110,000 characters), whole | 29 | 11 | 47,971 | 13,326 | 50,000 |
+| long article, find the fact | 22 | 11 | 715 | 199 | 1,000 |
+| control page, whole, tab behind | 12 | 5 | 987 | 275 | 1,300 |
+| control page, picture | 36 | 503 | 46,900 | 774 | 655,360 |
 
 - What the tools do is not where the time goes: every snapshot under 30 ms, so a task's
   time stays the model's turns, as the plan says.
@@ -50,7 +51,8 @@ call, the first and the median. Tokens: characters / 3.6 for text; (width × hei
 
 ## What the outlines showed
 
-For the engine (PR 2's code), not changed in PR 3:
+The first run, before [tab-mcp#315](https://github.com/ractive/tab-mcp/pull/315), which
+fixed these (the form then 1,000 characters, `find` on the catalogue 237):
 
 - The form's `<input type="date">` is missing from the outline: "Birth date" has its
   label line and no control.
@@ -62,8 +64,9 @@ For the engine (PR 2's code), not changed in PR 3:
 - `find` on the catalogue gives the item's link without its price and stars (text of the
   same list item, outside the link), so a "cheapest with four stars" decision needs the
   whole list.
-- Not yet measured: the React form (synthetic input matters with the actions, PR 4) and
-  the actions' tasks.
+
+Not yet measured: the React form (synthetic input matters with the actions, PR 4) and
+the actions' tasks.
 
 # Citations
 
