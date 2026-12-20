@@ -78,7 +78,7 @@ export interface ControlDeps {
 	 * Watch for tabs that `openerTabId` opens (a link with
 	 * `target="_blank"`); the function returned stops and says which.
 	 */
-	watchOpened?(openerTabId: number): () => Promise<OpenedTab[]>;
+	watchOpened?(openerTabId: number): () => Promise<WatchedTab[]>;
 	/**
 	 * Open `url` in a new tab next to `openerTabId`, not in front: a link
 	 * to another tab whose click the browser did not follow (Firefox's
@@ -94,6 +94,11 @@ export interface OpenedTab {
 	tab: number;
 	/** Its address, where the browser tells it. */
 	url?: string;
+}
+
+/** A tab opened from the call's tab, with the address it was opened with (Chrome's `pendingUrl`). */
+export interface WatchedTab extends OpenedTab {
+	created?: string;
 }
 
 /** The document a call goes to: the tab, and in Chrome the document's id. */
@@ -421,17 +426,30 @@ export class BrowserControl {
 			// A tab the browser opens comes a moment after the click.
 			if (links.length > 0)
 				await new Promise((r) => setTimeout(r, OPEN_WAIT_MS));
-			const opened = (await stop?.()) ?? [];
-			// Where the browser opened none (Firefox), the link's tab is opened here.
-			if (opened.length === 0 && deps.openTab)
-				for (const url of links) {
-					const made = await deps
-						.openTab(url, outcome.tab.id)
-						.catch(() => undefined);
-					if (made) opened.push(made);
+			const watched = (await stop?.()) ?? [];
+			// Only the links' tabs are this call's (not one the user opened meanwhile);
+			// a link whose tab the browser did not open (Firefox) is opened here.
+			const opened: OpenedTab[] = [];
+			for (const url of new Set(links)) {
+				const tab = watched.find((t) => t.created === url || t.url === url);
+				if (tab) {
+					if (!opened.some((o) => o.tab === tab.tab))
+						opened.push(
+							tab.url === undefined
+								? { tab: tab.tab }
+								: { tab: tab.tab, url: tab.url },
+						);
+					continue;
 				}
+				const made = await deps
+					.openTab?.(url, outcome.tab.id)
+					.catch(() => undefined);
+				if (made) opened.push(made);
+			}
 			if (opened.length > 0) outcome.opened = opened;
-			if (before !== undefined) {
+			// A new document's tools are its own, not a change of the page's.
+			const left = outcome.steps.some((step) => step.left);
+			if (before !== undefined && !left) {
 				const after = await this.#pageTools(outcome.tab);
 				if (after !== undefined) {
 					const gone = before.filter((name) => !after.includes(name));
@@ -592,13 +610,18 @@ export class BrowserControl {
 				pending = result.ended ? [] : pending.slice(result.steps.length);
 				// An allowed step that ran is used up; one that did not finds
 				// the address changed and refuses. An Allow for the whole batch
-				// goes on, from the step the move came after.
-				if (allowed && allowedBatch)
+				// goes on, from the step the move came after, when its own step
+				// moved the page; a move before any of its steps (while the user
+				// was asked) drops it, and the batch is asked about again.
+				if (allowed && allowedBatch && result.steps.length > 0)
 					allowed = {
 						...allowed,
 						offset: (allowed.offset ?? 0) + result.steps.length,
 					};
-				else if (result.steps.length > 0) allowed = undefined;
+				else if (allowedBatch) {
+					allowed = undefined;
+					allowedBatch = false;
+				} else if (result.steps.length > 0) allowed = undefined;
 				if (pending.length === 0 && !read) {
 					try {
 						await this.check(tab);

@@ -21,6 +21,7 @@ import {
 	type OpenedTab,
 	type PageTarget,
 	type Ran,
+	type WatchedTab,
 } from "./control.ts";
 
 /**
@@ -30,25 +31,32 @@ import {
  * creates the tab at `about:blank` first. The browser gives an address
  * only for a tab the extension may read.
  */
-export function watchOpened(openerTabId: number): () => Promise<OpenedTab[]> {
-	const ids: number[] = [];
+export function watchOpened(openerTabId: number): () => Promise<WatchedTab[]> {
+	const seen: { id: number; created?: string }[] = [];
 	const listener = (tab: chrome.tabs.Tab) => {
-		if (tab.openerTabId === openerTabId && tab.id !== undefined)
-			ids.push(tab.id);
+		if (tab.openerTabId !== openerTabId || tab.id === undefined) return;
+		const created = tab.pendingUrl || tab.url;
+		seen.push(
+			created && created !== "about:blank"
+				? { id: tab.id, created }
+				: { id: tab.id },
+		);
 	};
 	chrome.tabs.onCreated.addListener(listener);
 	return async () => {
 		chrome.tabs.onCreated.removeListener(listener);
-		const opened: OpenedTab[] = [];
-		for (const id of ids) {
+		const watched: WatchedTab[] = [];
+		for (const { id, created } of seen) {
 			const tab = await chrome.tabs.get(id).catch(() => undefined);
 			if (!tab) continue;
 			const url = tab.pendingUrl || tab.url;
-			opened.push(
-				url && url !== "about:blank" ? { tab: id, url } : { tab: id },
-			);
+			watched.push({
+				tab: id,
+				...(url && url !== "about:blank" ? { url } : {}),
+				...(created ? { created } : {}),
+			});
 		}
-		return opened;
+		return watched;
 	};
 }
 

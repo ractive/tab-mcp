@@ -647,6 +647,48 @@ describe("the gate, in order", () => {
 		expect(outcome.steps).toHaveLength(3);
 	});
 
+	test("Ask before every action: a move while the user was asked, before any step, drops the Allow; the batch is asked about again", async () => {
+		const f = fake();
+		f.answer = async () => f.questions.length === 1;
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		const question = {
+			index: 0,
+			verb: "do",
+			target: "1 action",
+			reasons: [],
+			steps: [{ verb: "click", target: "button “Archive”", reasons: [] }],
+		};
+		f.answers.push(
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [],
+				ask: { ...question, token: "t1" },
+			},
+			{ key: "p1aaaa", url: `${SITE}/cart`, steps: [], moved: `${SITE}/other` },
+			{
+				key: "p1aaaa",
+				url: `${SITE}/other`,
+				steps: [],
+				ask: { ...question, token: "t2" },
+			},
+		);
+		const outcome = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(f.runs.map((r) => r.request.allowed)).toEqual([
+			undefined,
+			{ index: 0, token: "t1", offset: 0 },
+			undefined,
+		]);
+		expect(f.questions).toHaveLength(2);
+		expect(outcome.declined).toBeDefined();
+		expect(outcome.steps).toHaveLength(0);
+	});
+
 	test("the steps' time: what is left goes with each run; spent, the batch ends", async () => {
 		let now = 1_000;
 		const clock = spyOn(Date, "now").mockImplementation(() => now);
@@ -728,17 +770,41 @@ describe("the gate, in order", () => {
 	test("tabs the steps opened, and the page's own tools when they changed", async () => {
 		const tools = [["b_search"], ["a_order", "b_search"]];
 		const f = fake({
-			watchOpened: () => async () => [{ tab: 9, url: `${SITE}/help` }],
+			// The link's tab, and one the user opened meanwhile (not the call's).
+			watchOpened: () => async () => [
+				{ tab: 8, url: `${SITE}/mine`, created: `${SITE}/mine` },
+				{ tab: 9, url: `${SITE}/help/`, created: `${SITE}/help` },
+			],
 			pageTools: async () => tools.shift(),
 		});
 		const control = new BrowserControl(f.deps);
 		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [], opens: `${SITE}/help` }],
+		});
 		const outcome = await control.act(
 			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 			new AbortController().signal,
 		);
-		expect(outcome.opened).toEqual([{ tab: 9, url: `${SITE}/help` }]);
+		expect(outcome.opened).toEqual([{ tab: 9, url: `${SITE}/help/` }]);
 		expect(outcome.tools).toEqual({ now: ["a_order", "b_search"], gone: [] });
+		// A new document's tools are not a change of the page's.
+		const moved = [["b_search"], ["c_other"]];
+		const g = fake({ pageTools: async () => moved.shift() });
+		const navigating = new BrowserControl(g.deps);
+		await navigating.snapshot({});
+		g.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [], left: true }],
+		});
+		const away = await navigating.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(away.tools).toBeUndefined();
 		// The same tools: nothing said; unknown: nothing said.
 		const same = fake({ pageTools: async () => ["x"] });
 		const quiet = new BrowserControl(same.deps);

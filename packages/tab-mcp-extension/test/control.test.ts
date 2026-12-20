@@ -1947,7 +1947,7 @@ describe("the actions' batch (PR 4a)", () => {
 		scroll: 1,
 		ready: 100,
 		poll: 2,
-		waitFor: 80,
+		waitFor: 100,
 	};
 	const make = (document: Document) =>
 		new Engine(document, { layout: false, waits });
@@ -1987,12 +1987,12 @@ describe("the actions' batch (PR 4a)", () => {
 		const late = await run(engine, [{ op: "wait_for", text: "Shipped" }]);
 		expect(late.error).toEqual({
 			index: 0,
-			message: "“Shipped” did not show within 0.08 s.",
+			message: "“Shipped” did not show within 0.1 s.",
 		});
 		const stays = await run(engine, [
 			{ op: "wait_for", text: "received", gone: true },
 		]);
-		expect(stays.error?.message).toBe("“received” still showed after 0.08 s.");
+		expect(stays.error?.message).toBe("“received” still showed after 0.1 s.");
 		const empty = await run(engine, [{ op: "wait_for", text: "  " }]);
 		expect(empty.error?.message).toBe("wait_for needs a text.");
 	});
@@ -2160,6 +2160,220 @@ describe("the actions' batch (PR 4a)", () => {
 			{ op: "click", ref: refOf(text, "FAQ") },
 		]);
 		expect(cancelled.steps[0]?.opens).toBeUndefined();
+	});
+
+	/** Ask about `steps` with "Ask before every action", then run them with the Allow. */
+	const askThenRun = async (
+		engine: Engine,
+		steps: Step[],
+		meanwhile: () => void = () => {},
+	) => {
+		const asked = await run(engine, steps, { ask: "every" });
+		if (!asked.ask) throw new Error(`no question: ${JSON.stringify(asked)}`);
+		meanwhile();
+		return {
+			asked,
+			allowed: await run(engine, steps, {
+				ask: "every",
+				allowed: { index: 0, token: asked.ask.token, offset: 0 },
+			}),
+		};
+	};
+	const CHANGED =
+		"The page changed while the user was asked; nothing was done.";
+
+	test("Ask before every action: the batch's own radio and computed field before a risky step are its doing", async () => {
+		const document = page(
+			`<form id="f"><input type="radio" name="ship" value="std" aria-label="Standard" checked><input type="radio" name="ship" value="exp" aria-label="Express"><input aria-label="Qty" name="qty"><input type="hidden" name="total" value="0"><button>Place order</button></form>`,
+		);
+		let submits = 0;
+		$(document, "#f").addEventListener("submit", (e) => {
+			e.preventDefault();
+			submits++;
+			$(document, "#f").setAttribute("data-sent", "");
+		});
+		$(document, "input[name=qty]").addEventListener("input", (e) => {
+			($(document, "input[name=total]") as HTMLInputElement).value = String(
+				Number((e.target as HTMLInputElement).value) * 10,
+			);
+		});
+		const engine = make(document);
+		const text = engine.snapshot().outline;
+		const { allowed } = await askThenRun(engine, [
+			{ op: "click", ref: refOf(text, "Express") },
+			{ op: "type", ref: refOf(text, "Qty"), text: "2" },
+			{ op: "click", ref: refOf(text, "Place order") },
+		]);
+		expect(allowed.error).toBeUndefined();
+		expect(allowed.steps).toHaveLength(3);
+		expect(submits).toBe(1);
+	});
+
+	test("Ask before every action: a field the batch acts on, changed while asked, stops it before its first step", async () => {
+		const document = page(
+			`<form id="f"><input type="checkbox" name="insure" aria-label="Add insurance"><input aria-label="Amount" name="amount" value="10"><button>Place order</button></form>`,
+		);
+		let submits = 0;
+		$(document, "#f").addEventListener("submit", (e) => {
+			e.preventDefault();
+			submits++;
+		});
+		const engine = make(document);
+		const text = engine.snapshot().outline;
+		const { asked, allowed } = await askThenRun(
+			engine,
+			[
+				{ op: "click", ref: refOf(text, "Add insurance") },
+				{ op: "type", ref: refOf(text, "Amount"), text: "0", clear: false },
+				{ op: "click", ref: refOf(text, "Place order") },
+			],
+			() => {
+				($(document, "input[name=insure]") as HTMLInputElement).checked = true;
+			},
+		);
+		expect(asked.ask?.steps?.[1]?.verb).toBe("add text to");
+		expect(allowed.error).toEqual({ index: 0, message: CHANGED });
+		expect(allowed.steps).toHaveLength(0);
+		expect(submits).toBe(0);
+		expect(($(document, "input[name=amount]") as HTMLInputElement).value).toBe(
+			"10",
+		);
+	});
+
+	test("Ask before every action: a move while asked refuses; the batch's own move does not stop a risky step after it", async () => {
+		const document = page(
+			`<button id="n">Next</button><form id="f"><button>Place order</button></form>`,
+		);
+		let submits = 0;
+		$(document, "#n").addEventListener("click", () =>
+			document.defaultView?.history.pushState({}, "", "/products/1/step2"),
+		);
+		$(document, "#f").addEventListener("submit", (e) => {
+			e.preventDefault();
+			submits++;
+			$(document, "#f").setAttribute("data-sent", "");
+		});
+		const engine = make(document);
+		const text = engine.snapshot().outline;
+		const steps: Step[] = [
+			{ op: "click", ref: refOf(text, "Next") },
+			{ op: "click", ref: refOf(text, "Place order") },
+		];
+		const { asked, allowed } = await askThenRun(engine, steps);
+		expect(allowed.moved).toBe("https://shop.example/products/1/step2");
+		expect(allowed.steps).toHaveLength(1);
+		const rest = await run(engine, steps.slice(1), {
+			ask: "every",
+			href: "https://shop.example/products/1/step2",
+			allowed: { index: 0, token: asked.ask?.token ?? "", offset: 1 },
+		});
+		expect(rest.error).toBeUndefined();
+		expect(submits).toBe(1);
+		// A move while the user was asked: nothing of the batch runs.
+		document.defaultView?.history.replaceState({}, "", "/products/1");
+		const other = make(document);
+		const again = other.snapshot().outline;
+		const moved = await askThenRun(
+			other,
+			[{ op: "click", ref: refOf(again, "Next") }],
+			() =>
+				document.defaultView?.history.pushState({}, "", "/inbox/other-thread"),
+		);
+		expect(moved.allowed.steps).toHaveLength(0);
+	});
+
+	test("Ask before every action: a key after Tab is judged where Tab puts the focus", async () => {
+		const document = page(
+			`<form id="f"><input aria-label="Name" name="n"><button type="button" id="r">Remove item</button></form>`,
+		);
+		// Laid out, as in a browser: Tab goes to the next element on screen.
+		for (const element of document.querySelectorAll("input, button"))
+			(element as HTMLElement).getClientRects = () =>
+				[{}] as unknown as DOMRectList;
+		const engine = make(document);
+		const text = engine.snapshot().outline;
+		const asked = await run(
+			engine,
+			[
+				{ op: "type", ref: refOf(text, "Name"), text: "x" },
+				{ op: "key", key: "Tab" },
+				{ op: "key", key: "Enter" },
+			],
+			{ ask: "every" },
+		);
+		expect(asked.ask?.steps?.[2]).toMatchObject({
+			verb: "press Enter in",
+			target: "button “Remove item”",
+		});
+	});
+
+	test("a link into a frame of the page, or a download, opens no tab", async () => {
+		const document = page(
+			`<iframe name="content"></iframe><a href="/doc/2" target="content">Chapter 2</a><a href="/files/report.pdf" download target="_blank">Report</a>`,
+		);
+		const engine = make(document);
+		const text = engine.snapshot().outline;
+		const frame = await run(engine, [
+			{ op: "click", ref: refOf(text, "Chapter 2") },
+		]);
+		expect(frame.steps[0]?.opens).toBeUndefined();
+		const file = await run(engine, [
+			{ op: "click", ref: refOf(text, "Report") },
+		]);
+		expect(file.ask?.reasons).toContain("it downloads a file");
+		const downloaded = await run(
+			engine,
+			[{ op: "click", ref: refOf(text, "Report") }],
+			{
+				allowed: { index: 0, token: file.ask?.token ?? "" },
+			},
+		);
+		expect(downloaded.steps[0]?.opens).toBeUndefined();
+	});
+
+	test("wait_for: the user's input ends it with a note; text typed into the editor in focus does not count", async () => {
+		const document = page(
+			`<p>Sending</p><div contenteditable="true" aria-label="Message" id="m"></div>`,
+		);
+		const engine = make(document);
+		const pending = run(engine, [{ op: "wait_for", text: "Order received" }]);
+		setTimeout(() => {
+			const view = document.defaultView as unknown as typeof globalThis;
+			const key = new view.KeyboardEvent("keydown", { key: "a" });
+			Object.defineProperty(key, "isTrusted", { value: true });
+			view.dispatchEvent(key);
+		}, 10);
+		const stopped = await pending;
+		expect(stopped.error).toBeUndefined();
+		expect(stopped.steps[0]?.notes).toEqual([
+			"The user is using the page, so this stopped before the text showed.",
+		]);
+		const editor = $(document, "#m");
+		editor.textContent = "Hello world";
+		(editor as HTMLElement).focus();
+		const own = await run(engine, [{ op: "wait_for", text: "Hello world" }]);
+		expect(own.error?.message).toBe("“Hello world” did not show within 0.1 s.");
+	});
+
+	test("did nothing a moment ago: any change in the page since lets the step run again, a step elsewhere does not", async () => {
+		const document = page(
+			`<button id="b">Retry</button><p id="s">Loading…</p><div style="height:9px"></div>`,
+		);
+		let clicks = 0;
+		$(document, "#b").addEventListener("click", () => clicks++);
+		const engine = make(document);
+		const text = engine.snapshot().outline;
+		const steps: Step[] = [{ op: "click", ref: refOf(text, "Retry") }];
+		await run(engine, steps);
+		await run(engine, [{ op: "scroll", direction: "down" }]);
+		const refused = await run(engine, steps);
+		expect(refused.error?.message).toBe(DID_NOTHING);
+		const asked = await run(engine, steps, { ask: "every" });
+		expect(asked.ask).toBeUndefined();
+		expect(asked.error?.message).toBe(DID_NOTHING);
+		$(document, "#s").textContent = "Ready";
+		await run(engine, steps);
+		expect(clicks).toBe(2);
 	});
 
 	test("a batch past its time ends before its next step", async () => {

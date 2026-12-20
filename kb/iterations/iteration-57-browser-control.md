@@ -1316,35 +1316,52 @@ panel switch), 4c the texts and the model runs.
 
 - [x] The `wait_for` step: until the text shows in the page's visible text
       (`innerText`, spaces collapsed, case ignored), or with `gone` no longer does, at
-      most 5 s; else the batch ends with "“…” did not show within 5 s." (an error, so
-      the changes so far still come). It never asks, also not in "Ask before every
-      action". Text in open shadow roots is not seen (`innerText` does not enter them).
+      most 5 s and never past the call's 30 s; else the batch ends with "“…” did not
+      show within 5 s." (an error, so the changes so far still come). The text is read
+      again only after a mutation (`innerText` lays the page out); text in the editor
+      the focus is in (what the AI app typed) does not count; the user's input ends
+      the wait with a note. It never asks, also not in "Ask before every action".
+      Not seen: text in open shadow roots and frames, and field values; visually
+      hidden text that is laid out (`sr-only`) counts.
 - [x] "Ask before every action" with its one question per batch (decision 5): the
       engine answers the first run with one question listing every step (verb,
       target, the text typed, the reasons of the risky ones), "do N actions", and
       `stopsAfter`, the first risky step. A key without ref is judged where the
-      batch's earlier steps put the focus. Allow runs the steps; a risky one runs if
-      the page is as it was when asked, the values of the fields the batch's own
-      earlier steps fill left out of that comparison (the question shows what they
-      type), and the run ends after it ("The user allowed these steps; the run stops
-      after the first one that looked risky …"). A step that was not risky when asked
-      but is now asks on its own. A step that would be refused, or whose reference no
+      batch's earlier steps put the focus (a field typed into or chosen in, a
+      focusable element clicked, the next element after Tab). Allow runs the steps:
+      the first run after it compares the page with the page when asked before its
+      first step (the address, and every risky step's element and its form's values,
+      nothing left out), and does nothing if they differ. After that the batch's own
+      effects (fields it fills, a radio group, a computed total, an address move by
+      its step) are its doing: a risky step runs if its reasons are those the
+      question showed, and the run ends after it ("The user allowed these steps; the
+      run stops after the first one that looked risky …"). A step that was not risky
+      when asked, or is risky for another reason now, asks on its own. A step that
+      would be refused, would be "did nothing a moment ago", or whose reference no
       longer holds, ends the batch before anything is asked. The Allow holds across an
-      address move within the batch (the worker sends how many of its steps ran).
+      address move caused by one of its steps (the worker sends how many ran); a move
+      while the user was asked, before any step, drops it and the batch is asked
+      about again. Typing with `clear: false` is "add text to" in the question.
 - [x] The same step on the same element, within 60 s of "the page did not react" and
-      with the page unchanged (its controls' state and number of elements), is
+      with the page unchanged since (no mutation, its controls' state the same), is
       answered without acting: "This did nothing a moment ago. Take a snapshot and
       choose another way."
 - [x] At most 16 steps (more: nothing runs); 30 s for a call's steps, the user's
       answers not counted: the worker sends what is left with each run, the engine
-      ends before a step past it ("The steps took 30 s in all …").
-- [x] A link to another tab (above): `opens` in the step's result, no wait for a
-      reaction; the worker reports the tabs a call opened (`opened`) and opens the
-      link's tab where the browser did not (Firefox).
+      starts no step past it ("The steps took 30 s in all …"), and a `wait_for` stops
+      there. A step that runs finishes its own wait (at most about 5 s), and the
+      worker's load waits after a navigation are not counted.
+- [x] A link to a new tab (`target="_blank"`, not a `download` link, not a named
+      target, which may be a frame of the page): `opens` in the step's result, no wait
+      for a reaction; the worker reports the tabs a call opened, matched to the links
+      by address (a tab the user opened meanwhile is not the call's), and opens a
+      link's tab where the browser did not (Firefox). A tab the browser opens more
+      than 300 ms after the run can come twice.
 - [x] The page's own WebMCP tools before and after a batch: the worker compares the
       names (a `pageTools` dependency, wired with the tool in 4b) and the outcome
       carries the tools it offers now and those gone (`tools`), only when they
-      changed.
+      changed and the batch stayed in the same document. Tools a page adds after the
+      batch's wait are not seen.
 
 **PR 4b: the tool, the question, the frame**
 
