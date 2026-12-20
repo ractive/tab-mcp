@@ -44,8 +44,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   words for the element; "Ask before every action" in the panel asks once per call, with
   "Stop asking on <host>" where no step looks risky. A frame in the page names the AI app
   while it works there; its Stop switches browser control off for the site, and the
-  user's own typing or clicking in the page ends a running call. Password and payment
-  card fields are never typed into; a one-time code only after asking. "Recent activity"
+  user's own typing or clicking in the page ends a running call. Fields it recognises as
+  password or payment card fields (also a card's expiry list, and a text field named or
+  labelled as a password) are never typed into or chosen in, and their values are left
+  out; a one-time code is typed only after asking. "Recent activity"
   notes the answers to its questions. The panel speaks of clicking and typing, and warns
   on a page that looks like a checkout or a bank.
 

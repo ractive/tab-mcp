@@ -226,9 +226,9 @@ export async function pictures(
  */
 export async function removeInSettings(h: Reading): Promise<void> {
 	await h.panel(`document.querySelector("details.settings").open = true`);
-	// The panel's window in front first: after a scenario that brought the
-	// page's window forward, Firefox takes the first click into another
-	// window for its focus.
+	// The panel's window in front first, in case Firefox takes the first
+	// click into another window for its focus after a scenario that brought
+	// the page's window forward (not proven; see the retry below).
 	await h.panel(
 		"chrome.windows.getCurrent().then((w) => chrome.windows.update(w.id, { focused: true })).then(() => true)",
 	);

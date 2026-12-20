@@ -79,8 +79,9 @@ jobs:
         Browser control (off by default): in the side panel, under "Browser control", turn on
         "Let AI apps control ractive.ch" (the browser asks for access to that site). Ask the AI
         app to read the page (browser_snapshot, an outline of the visible elements). Then open
-        https://ractive.ch/tab-mcp/examples/todo/ and ask it to add a to-do (browser_act types
-        it and clicks Add): sending the form asks in the side panel first, and a frame with
+        https://ractive.ch/tab-mcp/examples/todo/ and ask it to add a to-do with browser_act,
+        not the page's own tool (it types it and clicks Add): sending the form asks in the side
+        panel first, and a frame with
         Stop marks the page while it acts. Click the icon on the tab, then ask for a picture
         (browser_screenshot). Settings lists the site, with Remove.
         Source: https://github.com/ractive/tab-mcp (packages/tab-mcp-extension); the package
@@ -133,8 +134,8 @@ jobs:
         Browser control (off by default): in the sidebar, under "Browser control", turn on
         "Let AI apps control ractive.ch" (Firefox asks for access to that site); the AI app
         can then read the page (browser_snapshot), and click and type in it (browser_act; on
-        https://ractive.ch/tab-mcp/examples/todo/ "add a to-do" sends a form, which asks in
-        the sidebar first) and, after a click on the toolbar icon,
+        https://ractive.ch/tab-mcp/examples/todo/ a to-do added with browser_act, not the
+        page's own tool, sends a form, which asks in the sidebar first) and, after a click on the toolbar icon,
         take a picture of the tab (browser_screenshot). This runs in control.js, bundled
         from src/control.ts and src/control/; it runs no code the AI app sends.
         Privacy policy: https://ractive.ch/tab-mcp/privacy/. Source and issues:

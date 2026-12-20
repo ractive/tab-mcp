@@ -102,17 +102,17 @@ That is whatever the page shows, personal or not.
 It also clicks, types, chooses, presses keys and scrolls in the page as the AI app asks,
 signed in as the user is there, and after each action reads what changed in the page
 for the AI app. It asks the user first before actions that look risky (or before every
-action, if the user chooses that for the site), and never types into the fields it
-recognises as password or payment card fields (a one-time code only after asking).
+action, if the user chooses that for the site), and never types into or chooses in the fields
+it recognises as password or payment card fields (a one-time code only after asking).
 While it acts, a frame with a Stop button marks the page; the page can tell that
 something acts in it (from the frame and the actions' events), not which AI app.
 
 What it reads goes only through the relay the user chose to the AI app; nothing of it
 is stored. The extension stores the sites the user switched on and asks the browser for
-access to each, which also lets AI apps see that site's tabs without a click. The
-relay's site, the connected AI apps' own sites, AI vendors' consoles, sign-in pages and
-password managers cannot be switched on. An organization can turn browser control off
-by policy.
+access to each, which also lets AI apps see that site's tabs without a click. It does
+not work on the relay's site, the connected AI apps' own sites, AI vendors' consoles, the sign-in
+and consent pages of the big identity providers (Google, Microsoft, Apple, GitHub,
+GitLab) and OAuth sign-ins on any site, and known password manager vaults. An organization can turn browser control off by policy.
 
 ## What it stores
 
@@ -136,8 +136,9 @@ pinned tab's id alone in the browser's session storage, as said below):
 - the tools the user allowed to run without asking, per site: the site's origin and the
   tool names; and the sites all of whose tools the user allowed ("Always allow all tools
   on <host>"): their origins;
-- the sites the user switched browser control on for: each site's origin, whether it
-  asks before every action, and whether the extension asked the browser for its access;
+- the sites the user switched browser control on for: each site's origin, when it was
+  switched on, whether it asks before every action, and whether the extension asked the
+  browser for its access;
 - while a tab is pinned (where AI apps' calls go), the browser's id of that tab (a
   number, nothing of its page), kept in the browser's session storage
   (`storage.session`), which the browser empties when it starts again;

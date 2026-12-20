@@ -368,6 +368,13 @@ export function selectRisk(
 	labels: string[],
 	context: PageContext,
 ): Risk {
+	// A card's expiry month or year: the user chooses it, as they type a card's number.
+	const secret = secretKind(select);
+	if (secret === "password" || secret === "card")
+		return {
+			refuse: "The user must choose in this field themselves.",
+			reasons: [],
+		};
 	const reasons = wordReasons(
 		labels.flatMap((label) => wordMatches(label)),
 		select,

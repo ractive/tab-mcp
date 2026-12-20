@@ -316,8 +316,9 @@ by themselves.
 > Browser control (off until you switch it on for a site): your AI app can read the page
 > as a list of elements, see a picture of the tab, and click, type, choose and scroll. It
 > asks you before actions that look risky, such as buying, deleting or sending, and never
-> types into password or card fields. Some sites, such as your AI app's own, sign-in pages
-> and password managers, cannot be controlled.
+> types into fields it recognises as password or card fields. Some sites, such as your AI
+> app's own, the sign-in pages of Google, Microsoft and others, and password manager
+> vaults, cannot be controlled.
 >
 > The relay is https://tab-mcp.ractive.ch by default; you can run your own (the relay is
 > open source, MIT) and enter its address in the settings.
@@ -432,7 +433,7 @@ there is no tool that runs JavaScript.
   secret per relay that identifies this installation to it, the connected AI apps as the
   relay last listed them (grant id, name, verified host), the tools allowed per site,
   where AI apps work (the tab in front, or a pinned tab and its id), the sites switched
-  on for browser control (origin, whether to ask before every action, whether the
+  on for browser control (origin, when, whether to ask before every action, whether the
   extension asked for the site's access),
   with "Fill in the code for me" on its relay and the hosts chosen for "Always allow",
   and, signed in, the provider, the e-mail address to show, the relay's ids of the
@@ -479,8 +480,9 @@ build steps and `control.js`'s source):
 > Browser control (off by default): in the side panel, under "Browser control", turn on
 > "Let AI apps control ractive.ch" (the browser asks for access to that site). Ask the AI
 > app to read the page (`browser_snapshot`, an outline of the visible elements). Then open
-> https://ractive.ch/tab-mcp/examples/todo/ and ask it to add a to-do (`browser_act`
-> types it and clicks Add): sending the form asks in the side panel first, and a frame
+> https://ractive.ch/tab-mcp/examples/todo/ and ask it to add a to-do with `browser_act`,
+> not the page's own tool (it types it and clicks Add): sending the form asks in the side
+> panel first, and a frame
 > with Stop marks the page while it acts. Click the icon on the tab, then ask for a
 > picture (`browser_screenshot`). Settings lists the site, with Remove.
 

@@ -1484,7 +1484,14 @@ that reading, the larger disclosure, stays named. The reviewers' notes for Edge 
 are in both release workflows (AMO's about 2,900 of its 3,000 characters) and use the
 todo example for `browser_act`: its Add sends a form, which asks. `PRIVACY.md` also says
 that one-time code values are left out and typed only after asking, and that the
-password and card fields are the ones it recognises. The harness is
+password and card fields are the ones it recognises. The review found two places where
+the code fell short of these texts, and 4c fixed both. First, a card's expiry `<select>`
+(`autocomplete="cc-exp-month"`) was recognised as a card field, but the outline still
+showed its choice and a `select` step could choose in it. It is now `(hidden)` with no
+options, and the step is refused. Second, a password field shown as text (`name=
+"password"`, a "show password" toggle) was neither hidden nor refused. Password words
+(`fields.ts`, English, German, French) now make it a password field. The reviewer
+notes say to add the to-do with `browser_act`, not the page's own tool. The harness is
 [tab-mcp#321](https://github.com/ractive/tab-mcp/pull/321) (`test/agent-bench`); its
 Claude in Chrome arm, recorded by hand there, is being automated in its own pull request.
 

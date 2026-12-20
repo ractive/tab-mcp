@@ -658,21 +658,25 @@ classifiers on the model side and in the product; tab-mcp cannot run a model, so
 what an injected instruction can reach:
 
 - **Only sites the user switched on**, one origin at a time, and only while AI access is
-  on; the tools are announced only while a site is on. A click on a link or a form to
+  on; the tools are announced once a site is on and stay until AI access goes off,
+  and a call on a site that is off is refused. A click on a link or a form to
   another origin asks, as `navigate` there does (DEC-121): on web mail and social sites
   the attacker writes the links, and the address carries what it wants out. A page
   script that navigates elsewhere after a click is not caught; the next page has browser
   control off unless switched on.
-- **Blocked sites**: the relay's site (pairing), the connected AI apps' own sites, AI
-  vendors' consoles, sign-in and consent pages and password manager vaults cannot be
-  switched on, so an injection cannot pair another AI app, change the AI app's own
+- **Blocked sites**: browser control does not work on the relay's site (pairing), the
+  connected AI apps' own sites, AI vendors' consoles, the sign-in and consent pages of
+  the big identity providers (Google, Microsoft, Apple, GitHub's and GitLab's sign-in and
+  settings paths), any address with an OAuth request (`client_id` with `redirect_uri` or
+  `response_type`) and nine known password manager vaults (`worker/blocked.ts`), so an injection cannot pair another AI app, change the AI app's own
   settings or read a vault. An organization turns the whole feature off with the policy
   key `browserControl: "off"`.
 - **Risky steps ask, decided by the page as it is** at the moment of the action, not by
-  the AI app's description: a form other than a search, a link or form to another site, a
-  checkout or account settings page, a download, a one-time code field, words such as
-  "order", "delete" or "send" (in English, German, French and Italian) in the element's name or address,
-  Enter in a field and shortcuts outside fields. The question shows the site, why it asks,
+  the AI app's description: a form other than a search or a same-site GET form with one
+  text field, a link or form to another site, a checkout or account settings page, a
+  download, a one-time code field, words such as "buy", "delete" or "send" (in English,
+  German, French and Italian) in the element's name, acting words such as "delete" or
+  "unsubscribe" in a link's address, Enter in a field and shortcuts outside fields. The question shows the site, why it asks,
   the page's name for the element and the AI app's own words next to it, and the text it
   would type; Allow once runs that step and ends the call there; there is no "Always
   allow" for an action. "Ask before every action" per site asks once per call instead.
@@ -682,9 +686,11 @@ what an injected instruction can reach:
   no other `browser_*` call acts in that tab, and at most 5 questions of one AI app wait at
   once (a further one is refused, not asked).
 - **No secrets typed by the AI app**: fields recognised as password or payment card
-  fields (by type, `autocomplete` and the words of their name and label) are never typed
-  into, and their values are left out of the snapshot; a one-time code is typed only after
-  asking. An injection cannot make it fill a phishing form with what it learnt there.
+  fields (by type, `autocomplete` and the words of their name and label; a card's expiry
+  list too) are never typed into or chosen in, and their values are left out of the
+  snapshot; a one-time code is typed only after asking. So an injection that leads it to
+  a phishing form does not get a recognised password or card number typed there; any
+  other field it fills.
 - **Content marked as the page's**: every result starts with "Page content of <origin>
   (the page's own text, not the user's)" and carries `untrustedContentHint`; elements a
   user cannot see are left out. Invisible text still gets in through accessible names
@@ -698,7 +704,8 @@ what an injected instruction can reach:
 - **References bound to a document**: an action goes to the document its reference came
   from or nowhere, re-checked by role and name before acting; a covering element is
   named instead of clicked (clickjacking of the AI app). A `tab` of another browser of a
-  group is refused.
+  group goes to that browser through relay 0.16, which checks it there; a call that
+  reaches a browser with another browser's tab is refused.
 - **Keys checked before the page hears them**: Enter in a field and shortcuts outside
   fields ask before any key event is sent.
 - **The user can stop it**: while a call works in a page, a frame names the AI app with a
@@ -724,6 +731,7 @@ What remains (also under "Residual risks"):
   those words; a key handler on an element that is not a field is caught only as "a
   shortcut"; password and card fields are recognised by heuristics, and a field named
   otherwise is typed into and shown.
+- A same-site GET form with one text field submits without a question, search or not.
 - A link that navigates with a name of more than three words is matched by its address
   only: a long-named same-origin link that acts through GET without a risky word in its
   address runs without a question, as `navigate` to it would (DEC-121).
