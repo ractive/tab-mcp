@@ -205,6 +205,36 @@ describe("browser control's sites", () => {
 		await host.switchOn(SHOP, false);
 		expect(host.lost).toEqual([]);
 	});
+
+	test("a call while the switch's change is still being stored finds the site as the panel shows it (PR 334's Firefox failure)", async () => {
+		const { host, kv, tab } = setup({ granted: [patternOf(SHOP)] });
+		const set = kv.set.bind(kv);
+		const stored = Promise.withResolvers<void>();
+		kv.set = async (entries) => {
+			await stored.promise;
+			await set(entries);
+		};
+		// Switched on, not yet stored: the call waits for it, not "off".
+		const on = host.switchOn(SHOP, false);
+		const checked = host.control.check(tab(SHOP));
+		stored.resolve();
+		await on;
+		expect(await checked).toMatchObject({ origin: SHOP });
+		// And off: a call after it does not find the site still on.
+		const held = Promise.withResolvers<void>();
+		kv.set = async (entries) => {
+			await held.promise;
+			await set(entries);
+		};
+		const off = host.switchOff(SHOP);
+		const refused = host.control.check(tab(SHOP)).then(
+			() => "on",
+			(error: Error) => error.message,
+		);
+		held.resolve();
+		await off;
+		expect(await refused).toContain("Browser control is off on shop.example");
+	});
 });
 
 describe("browser control's policy", () => {

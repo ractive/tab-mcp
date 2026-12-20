@@ -3165,4 +3165,47 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		);
 		expect(panel.state()?.tab?.control?.on).toBe(true);
 	});
+
+	test("a call right after the switch's click finds the site on, also behind another panel command still storing (PR 334's Firefox failure)", async () => {
+		const other = "https://other.example";
+		const before = registered.mock.calls.length;
+		const { c, kv } = await connection({
+			aiOn: true,
+			fill: true,
+			alwaysHosts: ["claude.ai"],
+			controlSites: { [other]: { ask: "risky", requested: false, since: 1 } },
+		});
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		await until(() => controlRegistered(before).length === 3, "the tools");
+		await until(
+			() => panel.state()?.fillAlways?.includes("claude.ai") === true,
+			"the host listed",
+		);
+		// Storage held: the command before the switch waits in the panel's
+		// queue (its write), and the switch's own write waits too.
+		const set = kv.set.bind(kv);
+		const stored = Promise.withResolvers<void>();
+		const held: string[] = [];
+		kv.set = async (entries) => {
+			held.push(...Object.keys(entries));
+			await stored.promise;
+			await set(entries);
+		};
+		receive({ type: "forget-fill-host", host: "claude.ai" });
+		// The panel shows the switch on from here (`controlPanel`).
+		receive({ type: "set-control", origin: SITE, on: true });
+		const result = callTool("browser_snapshot").then(
+			() => "ran",
+			(error: Error) => error.message,
+		);
+		// The call has long reached the gate before storage goes on.
+		await Bun.sleep(20);
+		const waiting = [...held];
+		stored.resolve();
+		// Past the gate: what the faked page answers, not why it is off.
+		expect(await result).not.toContain("Browser control is off");
+		// Both writes were held: the switch's did not wait for the queue.
+		expect(waiting).toEqual(["fillCodeAlways", "browserControlSites"]);
+	});
 });

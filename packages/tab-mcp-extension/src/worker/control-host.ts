@@ -199,7 +199,13 @@ export class ControlHost {
 			getTab: deps.getTab ?? getTab,
 			ownMember: () => deps.ownMember(),
 			blocked: () => deps.blocked(),
-			sites: async () => structuredClone(this.#sites),
+			// After the changes to the sites already begun: the panel shows a
+			// switch on at once, and a call that comes after the click must
+			// not find the site off while it is still being stored.
+			sites: async () => {
+				await this.#writes;
+				return structuredClone(this.#sites);
+			},
 			granted: (origin) =>
 				permissions.contains({ origins: [patternOf(origin)] }),
 			policyOff: () => this.#policyOff,
@@ -277,7 +283,7 @@ export class ControlHost {
 	 * Switch browser control on for `origin`; `requested`: the panel asked the
 	 * browser for the origin's access for it.
 	 */
-	async switchOn(origin: string, requested: boolean): Promise<void> {
+	switchOn(origin: string, requested: boolean): Promise<void> {
 		return this.#serial(() => this.#switchOn(origin, requested));
 	}
 
