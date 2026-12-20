@@ -5,9 +5,10 @@
  * run in the page (`control.js`, `control/engine.ts`). No tools yet: the
  * `browser_*` tools (PR 3 and 4) call `snapshot` and `act`.
  *
- * One `act` runs any number of steps and may end with a snapshot, so an AI
+ * One `act` runs up to 16 steps and may end with a snapshot, so an AI
  * app's several actions cost one call; a step that asks stops the run
- * there, and after an Allow the rest runs on in the same document. The
+ * there, and after an Allow it runs and the batch ends (decision 5); with
+ * "Ask before every action" one question covers the batch. The
  * calls on one tab run one after the other, and a call that comes while
  * the user is asked about one is refused. Snapshots go through the same
  * run: the page refuses when its address is not the one checked here, and
@@ -16,7 +17,9 @@
 
 import { PANEL } from "../browser.ts";
 import {
+	ACT_BUDGET_MS,
 	type AskAnswer,
+	MAX_STEPS,
 	PAGE_KEY_PATTERN,
 	REF_PATTERN,
 	type RunRequest,
@@ -25,6 +28,7 @@ import {
 	type SnapshotOptions,
 	type Step,
 	type StepResult,
+	TIME_UP,
 } from "../control/protocol.ts";
 import type { TargetTab } from "../tabs.ts";
 import { type BlockedContext, blockedReason } from "./blocked.ts";
@@ -70,6 +74,36 @@ export interface ControlDeps {
 	ask(question: ControlQuestion, signal: AbortSignal): Promise<boolean>;
 	/** Wait until the page in the tab has loaded after a navigation. */
 	waitForLoad(tabId: number, signal: AbortSignal): Promise<void>;
+	/**
+	 * Watch for tabs that `openerTabId` opens (a link with
+	 * `target="_blank"`); the function returned stops and says which.
+	 */
+	watchOpened?(openerTabId: number): () => Promise<WatchedTab[]>;
+	/**
+	 * Open `url` in a new tab next to `openerTabId`, not in front: a link
+	 * to another tab whose click the browser did not follow (Firefox's
+	 * pop-up blocker).
+	 */
+	openTab?(url: string, openerTabId: number): Promise<OpenedTab | undefined>;
+	/** The names of the WebMCP tools the page in the tab offers; undefined: not known. */
+	pageTools?(tab: TargetTab): Promise<string[] | undefined>;
+}
+
+/** A tab a call's step opened. */
+export interface OpenedTab {
+	tab: number;
+	/** Its address, where the browser tells it. */
+	url?: string;
+	/**
+	 * The browser opened it (Chrome) where the worker would not have:
+	 * `OPENS_CHANGED`, or why browser control does not work there.
+	 */
+	unchecked?: string;
+}
+
+/** A tab opened from the call's tab, with the address it was opened with (Chrome's `pendingUrl`). */
+export interface WatchedTab extends OpenedTab {
+	created?: string;
 }
 
 /** The document a call goes to: the tab, and in Chrome the document's id. */
@@ -115,6 +149,18 @@ export interface ActOutcome {
 	changes?: string;
 	/** With `changes`: too many to list, so `snapshot` instead. */
 	tooManyChanges?: boolean;
+	/** Tabs the steps opened. */
+	opened?: OpenedTab[];
+	/**
+	 * Links to another tab that the browser did not open and the worker
+	 * would not (Firefox): the address, and why.
+	 */
+	notOpened?: { url: string; why: string }[];
+	/**
+	 * The page's own WebMCP tools changed during the batch (a sign-in that
+	 * adds some): the tools it offers now, and those it no longer offers.
+	 */
+	tools?: { now: string[]; gone: string[] };
 }
 
 /** `<member>:<id>` as this browser's own `<id>`; another member's refused. */
@@ -153,6 +199,11 @@ const pageOf = (tabId: number, documentId: string | undefined): PageTarget =>
 const MAX_PAGES = 500;
 /** Address moves in a row with no step done before a call gives up. */
 const MAX_MOVES = 3;
+/** After a click on a link to another tab: how long the browser has to open it. */
+const OPEN_WAIT_MS = 300;
+/** Why the worker did not open a link whose address the page changed during the click. */
+export const OPENS_CHANGED =
+	"The page changed the link's address when it was clicked, after the check; browser control did not open its tab.";
 
 export class BrowserControl {
 	readonly #deps: ControlDeps;
@@ -373,13 +424,102 @@ export class BrowserControl {
 		signal: AbortSignal,
 	): Promise<ActOutcome> {
 		if (options.steps.length === 0) throw new ControlError("No steps to do.");
+		if (options.steps.length > MAX_STEPS)
+			throw new ControlError(
+				`At most ${MAX_STEPS} steps in one call; nothing was done. Split them into several calls.`,
+			);
 		const refs = options.steps.flatMap((step) =>
 			"ref" in step && step.ref !== undefined ? [step.ref] : [],
 		);
 		const target = await this.#target(options.page, refs, options.tab);
-		return this.#inTurn(target.tab.id, (tab) =>
-			this.#act(tab, target.page, target.key, options, signal),
-		);
+		return this.#inTurn(target.tab.id, async (tab) => {
+			const deps = this.#deps;
+			const before = await this.#pageTools(tab);
+			const stop = deps.watchOpened?.(tab.id);
+			let outcome: ActOutcome;
+			try {
+				outcome = await this.#act(
+					tab,
+					target.page,
+					target.key,
+					options,
+					signal,
+				);
+			} catch (error) {
+				await stop?.();
+				throw error;
+			}
+			const links = outcome.steps.flatMap((step) =>
+				step.opens === undefined ? [] : [step.opens],
+			);
+			const checkedLinks = new Set(
+				outcome.steps.flatMap((step) =>
+					step.opens !== undefined && !step.opensChanged ? [step.opens] : [],
+				),
+			);
+			/** Why the worker would not open `url`: not the address checked, or a blocked site. */
+			const refused = (url: string) =>
+				checkedLinks.has(url)
+					? blockedReason(url, deps.blocked())
+					: OPENS_CHANGED;
+			// A tab the browser opens comes a moment after the click.
+			if (links.length > 0)
+				await new Promise((r) => setTimeout(r, OPEN_WAIT_MS));
+			const watched = (await stop?.()) ?? [];
+			// Only the links' tabs are this call's (not one the user opened meanwhile);
+			// a link whose tab the browser did not open (Firefox) is opened here,
+			// only where a click on it would have been: the address the step's risk
+			// check saw, and not a blocked site.
+			const opened: OpenedTab[] = [];
+			const notOpened: { url: string; why: string }[] = [];
+			for (const url of new Set(links)) {
+				const tab = watched.find((t) => t.created === url || t.url === url);
+				if (tab) {
+					if (!opened.some((o) => o.tab === tab.tab)) {
+						const unchecked = refused(url);
+						opened.push({
+							tab: tab.tab,
+							...(tab.url === undefined ? {} : { url: tab.url }),
+							...(unchecked === undefined ? {} : { unchecked }),
+						});
+					}
+					continue;
+				}
+				if (deps.openTab === undefined) continue;
+				const why = refused(url);
+				if (why !== undefined) {
+					notOpened.push({ url, why });
+					continue;
+				}
+				const made = await deps
+					.openTab(url, outcome.tab.id)
+					.catch(() => undefined);
+				if (made) opened.push(made);
+			}
+			if (opened.length > 0) outcome.opened = opened;
+			if (notOpened.length > 0) outcome.notOpened = notOpened;
+			// A new document's tools are its own, not a change of the page's.
+			const left = outcome.steps.some((step) => step.left);
+			if (before !== undefined && !left) {
+				const after = await this.#pageTools(outcome.tab);
+				if (after !== undefined) {
+					const gone = before.filter((name) => !after.includes(name));
+					const added = after.some((name) => !before.includes(name));
+					if (added || gone.length > 0) outcome.tools = { now: after, gone };
+				}
+			}
+			return outcome;
+		});
+	}
+
+	/** The page's WebMCP tool names, sorted; undefined when not known or the read fails. */
+	async #pageTools(tab: TargetTab): Promise<string[] | undefined> {
+		try {
+			const names = await this.#deps.pageTools?.(tab);
+			return names === undefined ? undefined : [...names].sort();
+		} catch {
+			return undefined;
+		}
 	}
 
 	async #act(
@@ -399,10 +539,18 @@ export class BrowserControl {
 		const read = options.snapshot || options.changes;
 		let pending = options.steps;
 		let allowed: RunRequest["allowed"];
+		/** `allowed` is the user's Allow for the whole batch ("Ask before every action"). */
+		let allowedBatch = false;
 		/** Address moves in a row with no step done. */
 		let moves = 0;
+		/** The time the steps took so far, the user's answers not counted. */
+		let spent = 0;
 		for (;;) {
 			signal.throwIfAborted();
+			if (spent >= ACT_BUDGET_MS && outcome.steps.length > 0) {
+				outcome.ended = TIME_UP;
+				return outcome;
+			}
 			let checked: Awaited<ReturnType<BrowserControl["check"]>>;
 			try {
 				checked = await this.check(tab);
@@ -421,12 +569,15 @@ export class BrowserControl {
 				ask,
 				steps: pending,
 				...(allowed ? { allowed } : {}),
+				budget: Math.max(0, ACT_BUDGET_MS - spent),
 				...(options.snapshot ? { snapshot: {} } : {}),
 				...(batch === undefined ? {} : { changes: { batch, first } }),
 			};
 			let ran: { result: RunResult; page: PageTarget };
+			const runStart = Date.now();
 			try {
 				ran = await this.#run(tab, page, request);
+				spent += Date.now() - runStart;
 			} catch (error) {
 				if (error instanceof ControlError) throw error;
 				const now = await deps.getTab(tab.id);
@@ -489,7 +640,10 @@ export class BrowserControl {
 				tab = now;
 				outcome.tab = now;
 				pending = pending.slice(index);
-				allowed = { index: 0, token: result.ask.token };
+				allowedBatch = result.ask.steps !== undefined;
+				allowed = allowedBatch
+					? { index: 0, token: result.ask.token, offset: 0 }
+					: { index: 0, token: result.ask.token };
 				moves = 0;
 				continue;
 			}
@@ -506,8 +660,19 @@ export class BrowserControl {
 				outcome.wentTo = result.moved;
 				pending = result.ended ? [] : pending.slice(result.steps.length);
 				// An allowed step that ran is used up; one that did not finds
-				// the address changed and refuses.
-				if (result.steps.length > 0) allowed = undefined;
+				// the address changed and refuses. An Allow for the whole batch
+				// goes on, from the step the move came after, when its own step
+				// moved the page; a move before any of its steps (while the user
+				// was asked) drops it, and the batch is asked about again.
+				if (allowed && allowedBatch && result.steps.length > 0)
+					allowed = {
+						...allowed,
+						offset: (allowed.offset ?? 0) + result.steps.length,
+					};
+				else if (allowedBatch) {
+					allowed = undefined;
+					allowedBatch = false;
+				} else if (result.steps.length > 0) allowed = undefined;
 				if (pending.length === 0 && !read) {
 					try {
 						await this.check(tab);

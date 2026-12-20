@@ -531,12 +531,23 @@ The risk check looks at what the click **activates**, not only the element hit: 
 and a submit button its form with the button's own `form`, `formaction` and
 `formmethod`.
 
-A link with `target="_blank"` opens a new tab even from a synthetic click (PR 0, in
-Chrome; PR 4's browser tests check Firefox). The result says so ("It opened a new tab: <address>."), with the new tab's id from
-`tabs.onCreated` with that `openerTabId`; the new tab is under the per-site rule like
-any other. `window.open` from a synthetic click is blocked by the browser (no user
-activation; seen in Chrome, Firefox in PR 4's tests), so a page's own popups do not
-open.
+A link with `target="_blank"` opens a new tab from a synthetic click in Chrome (PR 0);
+Firefox's pop-up blocker blocks that tab (PR 4a), so where no tab came within 300 ms of
+a click the page did not cancel, the worker opens the link's address itself, next to
+the tab and not in front. It opens only an address the click step's risk check saw
+(a link to another site was asked about; the check resolves the address as the
+browser does, `<base>` included) and never a blocked site: a link whose address the
+page changed during the click (a tracking rewrite on `mousedown` or `click`), or one
+to a blocked site, is not opened, and the outcome lists it in `notOpened` with why.
+Chrome opens those tabs itself, as for the user's own click; the outcome marks them
+(`unchecked`, with the same why). An Allow for a click covers the address it was asked
+about: a link the page points elsewhere meanwhile is refused. The result says so
+("It opened a new tab: <address>."), with
+the new tab's id from `tabs.onCreated` with that `openerTabId`; the new tab is under
+the per-site rule like any other. `window.open` from a synthetic click is blocked by
+the browser (no user activation; PR 4a's tests in both browsers), so a page's own
+popups do not open. The test Firefox needs `dom.disable_open_during_load` set back
+to true: Firefox's automation prefs turn the pop-up blocker off.
 
 ### The `type` step
 
@@ -1308,26 +1319,118 @@ Releasable as "read-only browser control".
 
 ### PR 4: extension, the actions
 
+Split in three, each its own pull request and review: 4a the engine and the worker
+without a tool, 4b the tool, the question and the frame (on PR 3's tool module and
+panel switch), 4c the texts and the model runs.
+
+**PR 4a: the batch's rules in the engine and the worker**
+
+- [x] The `wait_for` step: until the text shows in the page's visible text
+      (`innerText`, spaces collapsed, case ignored), or with `gone` no longer does, at
+      most 5 s and never past the call's 30 s; else the batch ends with "“…” did not
+      show within 5 s." (an error, so the changes so far still come). The text is read
+      again only after a mutation (`innerText` lays the page out); text in the editor
+      the focus is in (what the AI app typed) does not count; the user's input ends
+      the wait with a note. It never asks, also not in "Ask before every action".
+      Not seen: text in open shadow roots and frames, and field values; visually
+      hidden text that is laid out (`sr-only`) counts.
+- [x] "Ask before every action" with its one question per batch (decision 5): the
+      engine answers the first run with one question listing every step (verb,
+      target, the text typed, the reasons of the risky ones), "do N actions", and
+      `stopsAfter`, the first risky step. A key without ref is judged where the
+      batch's earlier steps put the focus (a field typed into or chosen in, a
+      focusable element clicked, the next element after Tab). Allow runs the steps:
+      the first run after it compares the page with the page when asked before its
+      first step (the address, and every risky step's element and its form's values,
+      nothing left out), and does nothing if they differ. After that the batch's own
+      effects (fields it fills, a radio group, a computed total, an address move by
+      its step) are its doing: a risky step runs if its reasons are those the
+      question showed, and the run ends after it ("The user allowed these steps; the
+      run stops after the first one that looked risky …"). A step that was not risky
+      when asked, or is risky for another reason now, asks on its own. A step that
+      would be refused, would be "did nothing a moment ago", or whose reference no
+      longer holds, ends the batch before anything is asked. The Allow holds across an
+      address move caused by one of its steps (the worker sends how many ran); a move
+      while the user was asked, before any step, drops it and the batch is asked
+      about again. Typing with `clear: false` is "add text to" in the question.
+- [x] The same step on the same element, within 60 s of "the page did not react" and
+      with the page unchanged since (no mutation, its controls' state the same), is
+      answered without acting: "This did nothing a moment ago. Take a snapshot and
+      choose another way."
+- [x] At most 16 steps (more: nothing runs); 30 s for a call's steps, the user's
+      answers not counted: the worker sends what is left with each run, the engine
+      starts no step past it ("The steps took 30 s in all …"), and a `wait_for` stops
+      there. A step that runs finishes its own wait (at most about 5 s), and the
+      worker's load waits after a navigation are not counted.
+- [x] A link to a new tab (`target="_blank"`, not a `download` link, not a named
+      target, which may be a frame of the page): `opens` in the step's result, no wait
+      for a reaction; the worker reports the tabs a call opened, matched to the links
+      by address (a tab the user opened meanwhile is not the call's), and opens a
+      link's tab where the browser did not (Firefox). A tab the browser opens more
+      than 300 ms after the run can come twice.
+- [x] The worker's own tab for a link (team lead, after 4a): only the address the
+      click's risk check saw (`opensChanged` where the page changed it during the
+      click), and the blocked-site list on top; the outcome lists those not opened in
+      `notOpened`, and marks Chrome's own tabs for them `unchecked`, with why, for
+      4b's answer. The risk check resolves an address under a `<base>` as the browser
+      does, and a click's Allow covers its address, target and form action.
+- [x] The page's own WebMCP tools before and after a batch: the worker compares the
+      names (a `pageTools` dependency, wired with the tool in 4b) and the outcome
+      carries the tools it offers now and those gone (`tools`), only when they
+      changed and the batch stayed in the same document. Tools a page adds after the
+      batch's wait are not seen.
+
+**Between 4a and 4b: the outline, from PR 3's scripted benchmark**
+
+- [x] Date and time fields (`type=date`, `time`, `datetime-local`, `month`, `week`)
+      are text boxes with a reference and their format as a mark (`[YYYY-MM-DD]`;
+      ARIA gives them no role). Typing sets the value; a value in another format is
+      refused ("It takes YYYY-MM-DD: …. Nothing was typed.") and the field keeps what it
+      had. They are not a search's text field in the risk check: a search form with a
+      from and to date still asks nothing.
+- [x] A custom list box (`role=listbox`, not a `select`) shows its options, each with a
+      reference, folded when long; a name from `aria-labelledby` text that shows is
+      not marked `(label)` (a hidden one, or hidden text inside a shown one, still is).
+- [x] A label's text that only repeats its field's name is left out (the field's line
+      has it), in the plain outline: inside the label, or a label for a field
+      elsewhere that is shown. A label stays when its field has no line (a styled
+      checkbox, a file or colour field) or lies outside the part asked for with `ref`.
+      About a fifth of a form's characters.
+- [x] `find`: a matching line in a list item, row or article brings the item's other
+      lines (items of at most 20 lines, as room allows, after the matches): a product's
+      price and stars beside its link.
+
+**PR 4b: the tool, the question, the frame**
+
 - [ ] `browser_act` with its kinds of step (click, type, select, key, scroll,
-      `wait_for`), `alwaysLoad` on it; the waits; the answer with what changed.
+      `wait_for`), `alwaysLoad` on it; the answer with what changed, "Not done: steps
+      5 to 7", "It opened a new tab: …".
 - [ ] The page's own WebMCP tools changed during the batch (a single-page app adds or
       removes tools after a sign-in): one line in the answer, "The page now offers:
       …" (and the ones it no longer offers, if any), in the header's form (owner,
       2026-12-20). `tools/list_changed` reaches the AI app, not the model, and not
       every app acts on it; the line reaches the model when it matters, in every app.
       `tools/list_changed` stays as it is. The worker knows the page's tools, so it
-      compares them before and after the batch.
-- [ ] Questions with `action`, notifications' texts, the question within a batch,
-      "Ask before every action" with its one question per batch, the page frame and
-      its Stop, the user's own input ending a batch.
+      compares them before and after the batch (4a).
+- [ ] Questions with `action` (one step, and the batch's list), notifications' texts,
+      "Stop asking on <host>", the page frame and its Stop.
+- [ ] Browser tests for the actions, Chrome and Firefox; in both, a tab hidden while
+      acting (Enter, submit, select, the settle wait).
+
+**PR 4c: texts and measurements**
+
 - [ ] PRIVACY.md and the store texts (actions), A19 complete, the store description
       paragraph, AMO notes.
-- [ ] Browser tests for the actions, Chrome and Firefox; in Firefox also a
-      `target="_blank"` link (new tab reported) and `window.open` (blocked); in both, a
-      tab hidden while acting (Enter, submit, select, the settle wait).
-- [ ] The performance plan's model runs before the release (Claude Code automated, at
-      most 3 runs per task and arm until the owner has seen the first numbers;
-      claude.ai and ChatGPT once each by hand).
+- [ ] The harness for the automated model runs (code, here or in its own pull request
+      if it grows): the tasks, the pages (the local ones on 127.0.0.1, PR 3's
+      benchmark pages reused, and the owner's examples on `ractive.ch/tab-mcp/`, which
+      need no account), and the counting of turns, tokens, time and errors per run.
+      Three arms per task: browser control (`browser_snapshot`, `browser_act`), the
+      page's own WebMCP tools through tab-mcp's existing page tools (on pages that
+      offer them; numbers for WebMCP against clicking, owner, 2026-12-20), and Claude
+      in Chrome. The task list comes from the research on which pages offer WebMCP
+      tools (bench-sites, 2026-12-20).
+- Not a pull request: running the harness is a release step (below).
 
 ### PR 5: extension, `navigate` on a switched-on site
 
@@ -1340,7 +1443,12 @@ Apart from PR 4 because it changes what existing tools do (decision 7).
 
 Release: the extension (0.6.0) after PR 4, or 0.6.0 after PR 3 and 0.7.0 after PR 4 if
 reading alone is worth having early. The owner updates the Chrome privacy form and the
-listing text in the release's steps (`kb/operations/chrome-web-store.md`).
+listing text in the release's steps (`kb/operations/chrome-web-store.md`). Before
+0.6.0: the team lead runs PR 4c's harness (at most 3 runs per task and arm until the
+owner has seen the first numbers; the Claude in Chrome arm through the owner's Chrome,
+with tools only the main session has), and the results go into the research note in a
+`kb/` pull request; the owner runs the tasks once each in claude.ai and in ChatGPT by
+hand.
 
 ## Acceptance criteria
 

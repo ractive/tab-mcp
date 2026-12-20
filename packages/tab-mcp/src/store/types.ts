@@ -184,8 +184,7 @@ export interface LegacyMerge {
 
 /** One binding, by its address or by its member id in a group. */
 export type BindingSelector =
-	| { addressId: string }
-	| { group: string; memberId: string };
+	{ addressId: string } | { group: string; memberId: string };
 
 export interface TokenStore {
 	/**

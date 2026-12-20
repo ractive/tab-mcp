@@ -21,7 +21,7 @@
 		"dom-accessibility-api": "0.7.1"
 	},
 	"devDependencies": {
-		"@modelcontextprotocol/client": "2.4.0",
+		"@modelcontextprotocol/client": "2.5.0",
 		"@ractive-ch/tab-mcp": "workspace:*",
 		"@types/chrome": "0.3.10",
 		"happy-dom": "21.0.4",
