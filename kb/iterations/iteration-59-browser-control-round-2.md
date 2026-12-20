@@ -1,0 +1,450 @@
+---
+type: iteration
+title: "Iteration 59: browser control, round 2"
+status: planned
+description: >-
+  What two reviews of the extension's browser control (0.6.0, 2026-12-20) found that the
+  0.6.1 fixes do not cover, ordered by value: steps that name an element by role and
+  name, errors that carry the current outline, navigation answers with the outline, the
+  diff cliff, one table per step kind with a pointer primitive, the Allow decision as one
+  pure function, a middle test tier, and the remaining lows. Ends with the decisions the
+  owner has to take (hover, click at a point and drag).
+timestamp: 2026-12-20T19:00:00+01:00
+tags: [iteration, extension, browser-control, performance, security, tests]
+---
+# Iteration 59: browser control, round 2
+
+Two fresh-context reviews of browser control (extension 0.6.0, main at `2a01b19`) were
+done on 2026-12-20: an architecture review (19 findings, "arch N" below) and a code
+review (2 high, 12 medium, 14 low, "H", "M", "L" below). Both are read-only and not in
+the repo; they cite the sources under Citations. The agent benchmark ([agent-benchmark-2026-12](/research/agent-benchmark-2026-12.md))
+says what costs turns today and what Claude in Chrome reaches that browser control
+does not. This plan covers what the reviews found and the 0.6.1 fixes do not.
+
+**Already going into 0.6.1, left out here:** code review H1 and H2, M1 to M12, the lows
+each fix agent takes along, and architecture findings 2 (multi-document engine), 5 (run
+deadline and abort) and 9 (page text before the "Page content of" line, the
+`browser_select` error text). Before the first PR here, compare the merged 0.6.1 with
+this list and strike what it did take.
+
+A browser task's time is its number of model turns (iteration 57, decision 4). The
+measure for the first group is turns saved; for the second, a bug class closed.
+
+## Goal
+
+- Fewer turns per task on pages with menus, dialogs, lists and navigation: the todo
+  pages need 14 to 20 turns with browser control against 3 to 4 on plain forms.
+- Fewer tokens per turn: no 50,000-character outline after a 4,001-character change.
+- The ask/allow decision, the one place that enforces "risky steps ask", is one
+  function with a table test.
+- A new step kind (if the owner wants one) is one table row, not ten edits.
+- Nothing changes for a user with every site off: `tools/list` and the instructions
+  stay as in 0.5.1 (iteration 57, decision 9).
+
+Not in this iteration: cross-origin frames (arch 18; keep `PageTarget` the only thing
+that names where a run goes, start per-frame engines only for a concrete site),
+`debugger`, page scripts from the AI app.
+
+## Findings, ordered by value
+
+Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
+
+### 1. Targets by role and name (arch 1)
+
+- **Problem.** A step names an element by a reference from the last snapshot
+  (`src/control/engine.ts:885-914` `#resolve`, `src/worker/act.ts:75-81`,
+  `src/control/protocol.ts:88-113`). What a step of the same batch brings up (a menu's
+  items, a dialog's buttons, suggestions, a custom list's options, the next wizard
+  step) has no reference, so each UI stage costs a turn. This is why the todo pages
+  take 14 to 20 turns.
+- **Proposal.** A target is a reference or `{role, name}`:
+  `{"click": {"role": "menuitem", "name": "Delete"}}`. Resolved when the step runs, on
+  the same walk the outline uses (visible elements only), exact role, name compared
+  as the outline does. None or several: the step fails and lists the candidates with
+  their references, so the retry is one call. Never pick the first match. The risk
+  check already runs on the resolved element at the action's moment
+  (`engine.ts:575`), so the safeguards stay. The `#ready` wait
+  (`engine.ts:848-873`) becomes "until the target resolves". Phase 1 stays in one
+  document with the page key required; across a navigation (phase 2) is a separate
+  decision. Also lets `wait_for` take a role and name (arch 14).
+- **Effort.** M (phase 1), L with phase 2. **Risk.** Medium: an ambiguous name must
+  fail.
+- **Saves.** One turn per UI stage; likely 3 to 6 turns on a todo-style page. Closes
+  the "no reference for what the batch just made" class. Iteration 57's decision 11
+  deferred this; this plan takes it up.
+
+### 2. A stale page key or reference carries the current outline (arch 3)
+
+- **Problem.** `src/worker/control.ts:344-345`, `353-354`, `702-706` and
+  `engine.ts:451-452`, `889-895`, `908-912` answer with one line: "The page changed
+  since the snapshot. Call browser_snapshot again." Two turns (snapshot, then act),
+  about 7 s. Normal after a navigation the model did not see, a reload, a redrawn list
+  and a worker restart (the key map is memory only, `control.ts:254`).
+- **Proposal.** When the tab's page passes the gate, attach its outline to the error,
+  as a new page's outline is attached after a navigation (`control.ts:828-852`): "Step 1
+  failed: the page changed since the snapshot. Nothing was done. The page now: ...".
+  For a reference whose name changed, its subtree is enough. For `OTHER_PAGE` with no
+  `tab`, read the tab calls go to. The read goes through `#read`, so the gate runs.
+- **Effort.** S. **Risk.** Low.
+- **Saves.** One turn per stale call. Closes "error without the means to retry".
+
+### 3. PR 5, and one event-based `waitForLoad` (arch 4)
+
+- **Problem.** PR 5 of iteration 57 is not built: `navigate`, `go_back`, `go_forward`
+  and `reload` answer without the outline, so each is followed by a snapshot turn
+  (decision 7 wanted to save it; the benchmark's navigation tasks are 4 to 5 turns).
+  `loaded` in `src/worker/control-host.ts:150-156` polls `tab.status === "complete"`
+  every 100 ms (a copy in `control-test.ts:46-51`), waits for every image and tracker,
+  and returns at once when the status is still `complete`. The engine reports `left`
+  on `beforeunload` too (`engine.ts:387-392`, `656-659`), though a download or a
+  cancelled navigation fires it and stays: the batch ends and the answer says "It went
+  to another page" with the unchanged page's outline. `navigation.ts:95-102` handles
+  this race; the gate does not use it.
+- **Proposal.** One `waitForLoad`, the event-based one from `navigation.ts:103`, with a
+  "readable" mode (`interactive`, then the engine's quiet wait, capped at 5 s). Build
+  PR 5 on it. In the engine, `beforeunload` means "may leave"; report `left` only on
+  `pagehide` or after the worker saw the tab start loading. With every site off the
+  behaviour stays 0.5.1's byte for byte.
+- **Effort.** S to M. **Risk.** Low.
+- **Saves.** One turn per navigation; seconds per page that has slow images. Closes
+  the false "went to another page" answer.
+
+### 4. The diff cliff (arch 6)
+
+- **Problem.** `src/control/diff.ts:216-272` returns no diff past `MAX_CHANGES = 4_000`
+  (`protocol.ts:60`) and `engine.ts:714-748` then sends the whole outline, up to
+  50,000 characters (about 14,000 tokens). Opening a dialog with a long form is
+  enough. A walk past 250 ms gives no diff at all (`engine.ts:719-726`), so every
+  action there costs three walks and the whole outline. The control arm used 139,000
+  and 248,000 input tokens on the two todo pages against 47,000 and 59,000 with page
+  tools; how much is this fallback is not measured. About 1.9 s a turn per 100,000
+  tokens of context (performance plan).
+- **Proposal.** A middle step: the outline of the smallest element that holds all the
+  changes (the diff already walks parent by parent), or the diff cut at the limit with
+  "N more changed lines; browser_snapshot with ref=e12 for the rest". The whole outline
+  only when the top level changed (a route change). First measure how often the
+  fallback fires in the agent benchmark. Add a scripted-benchmark task with a dialog of
+  about 6,000 characters and a budget on it.
+- **Effort.** S to M. **Risk.** Low.
+- **Saves.** Up to 10,000 tokens a turn after a larger change; about 0.2 s a turn per
+  turn at 100,000 context. Closes the cliff.
+
+### 5. A refused `browser_screenshot` costs a turn (arch 13)
+
+- **Problem.** `src/worker/control-tools.ts:249-253`, `512-522`: the tool is listed as
+  soon as one site is on and works only after a click on the icon (in Firefox per
+  page). A model that wants to look pays a turn to learn it cannot.
+- **Proposal.** Remember per tab (Firefox: per document) how the last capture ended and
+  whether the user clicked the icon (`action.onClicked` is handled already). Say in the
+  snapshot header, only when pictures are known not to work: "Pictures: not until the
+  user clicks the tab-mcp icon on this tab." About 15 tokens against a turn.
+- **Effort.** S. **Risk.** None.
+- **Saves.** One turn each time a model tries a picture; the model also stops trying.
+
+### 6. `wait_for`: fixed 5 s, text only (arch 14)
+
+- **Problem.** `src/control/wait.ts:72`, `engine.ts:1322-1325`, schema
+  `control-tools.ts:429-438`. A search that takes 6 s fails the step and costs a turn,
+  though the call's budget is 30 s.
+- **Proposal.** `timeout` in seconds on the step, up to what is left of the budget;
+  with finding 1, a role and name too. `wait_for` text should search the words of the
+  rendered tree (what the snapshot shows) instead of `innerText`, which leaves shadow
+  trees out (the part of arch 2 that the 0.6.1 multi-document fix may not reach: check
+  after it merges).
+- **Effort.** S. **Risk.** None.
+- **Saves.** One turn per slow wait.
+
+### 7. One table per step kind, a pointer primitive, the picture's viewport (arch 7)
+
+- **Problem.** A step kind is spread over about ten sites: `Step` in
+  `protocol.ts:88-113`, the schema `control-tools.ts:357-448`, the parser
+  `act.ts:40-58`, `118-219`, `stepName` `act.ts:249-268`, and in the engine `waitKind`
+  `187-220`, `unanswered` `271-276`, `#risk` `916-956`, `#focusAfter` `1053-1075`, the
+  question's verb `1124-1135`, `#do` `1252-1286`, plus a risk function per kind in
+  `risk.ts`. `act.ts` and `control-tools.ts` import each other (`act.ts:17-25`,
+  `control-tools.ts:27-33`). Limits are checked in different places (`MAX_STEPS` twice,
+  `MAX_WAIT_TEXT` twice, `MAX_TYPE_TEXT` once). The click's event sequence is inline in
+  `#click` (`engine.ts:1418-1457`) and `pointerInit` takes the element's centre
+  (`engine.ts:142-153`). The picture's text block gives only the scaled size
+  (`control-tools.ts:545-548`): no viewport size and no scale.
+- **Proposal.** (a) One table per kind (`parse`, `schema`, `risk`, `run`, `wait`,
+  `verb`, `name`), page half and worker half in two files sharing the protocol type;
+  the JSON schema generated from it. (b) `pointer.ts` in the page: `press(element |
+  point)`, `move(path)`, `release()` on the engine's `tick`, with the hit test of
+  `#clickable` (`engine.ts:1367-1408`) as its guard; `#click` becomes its first user.
+  (c) `actText` and the header helpers in a `control-text.ts`, which ends the import
+  cycle. (d) The picture's text block states the page's viewport size next to the
+  picture's. A refactor with the existing tests green first.
+- **Effort.** M. **Risk.** Low.
+- **Saves.** No turns by itself. It is the base for hover, click at a point and drag
+  (decision A below) and closes the "forgot one of ten sites" bug class.
+
+### 8. The Allow logic as one pure function (arch 8)
+
+- **Problem.** `engine.ts:575-607`, state at `337-339`, `526-548`, `1015-1046`,
+  `1078-1096`, `1098-1108`, `1151-1215`. Whether a risky step runs without a new
+  question is decided by four values (`listed`, `only`, `single`, `riskyInBatch`) inside
+  a 300-line method, and the two modes compare differently: an Allow for one step
+  compares the state string only; for a batch the reasons now must also be among those
+  shown (`engine.ts:588-593`). The review found no path that skips a question (an
+  unknown token fails closed), but the cases are tested through whole runs only.
+- **Proposal.** One representation: a single question is a batch of one. A pure
+  `decide(risk, asked, position) -> run | run-then-stop | ask | changed | refuse` with a
+  table test of every combination (mode, listed or not, reasons grown, unknown token,
+  offset after an address move). The table test is written first against today's
+  behaviour. The rule "reasons now are a subset of reasons shown" applies to both modes.
+- **Effort.** M. **Risk.** Medium: the security core. The owner reviews this PR.
+- **Saves.** No turns. Closes the bug class "the two Allow modes drift apart".
+
+### 9. Test architecture (arch 10)
+
+- **Problem.** `test/control.test.ts` (2,691 lines, 104 tests), `hover.test.ts` and
+  `control-frame.test.ts` run on happy-dom with `layout: false`, a path that production
+  uses only for parts shown on hover (`outline.ts:769-771`). What decides what a user
+  sees and what a click hits (`checkVisibility`, rectangles, `elementsFromPoint`,
+  `innerText`, `execCommand`) runs only in the browser tests. The Chrome and Firefox
+  gate tests use `tabMcpControlTest`, a second `BrowserControl` wiring
+  (`src/worker/control-test.ts:16-61`) with its own sites and `waitForLoad`; 23 tests
+  check a wiring production does not run. `firefox-control-full.browser.test.ts` does
+  not exist, so the changes diff, `find`/`only`/`ref`, the user's click ending a batch,
+  the password refusal, the batch question, `wait_for` and stale references after a
+  reload are not checked in Firefox. Nothing guards the turn count.
+- **Proposal.** (a) A middle tier: the engine's suite in a real page without the
+  extension (a bundle of engine and fixtures, one page load in Chrome for Testing and
+  the test Firefox, table-driven, near unit speed); move visibility, covering, typing,
+  frames, shadow roots and `wait_for` there. (b) Retire the test gate: its cases go to
+  (a) or through the tools. (c) Split `control.test.ts` by module with the engine
+  split. (d) In the scripted benchmark, record the calls an ideal run needs per task
+  and fail when it grows. (e) The Firefox full file.
+- **Effort.** M. **Risk.** Low.
+- **Saves.** Closes the bug class "works in happy-dom, not in a browser" (the arch 2
+  and M7 frame cases were in that gap) and guards the turn count.
+
+### 10. Code review: missing tests and the lows
+
+The tests listed missing by the code review for 0.6.1's fixes are written by those fix
+agents. Here are the ones for what this iteration touches and the lows not taken:
+
+- [ ] Browser test: Stop with an open modal `<dialog>` and with a capture-phase click
+      stopper (M11); typing into a field behind a modal (M3). Nothing mentions
+      `showModal` or `inert` today.
+- [ ] `BrowserControl` with the site switched off or the call aborted while a run is in
+      the page (M10), and with `deps.run` rejecting after a navigation with several
+      steps pending, also to the same address (M12).
+- [ ] L1 lone surrogates (cut by code point), L2 an unanswered question reported as
+      declined, L3 a `clickable`'s name from hidden text, L4 and L9 same-origin
+      frames (user input, blocked-address check, cover), L5 stop marks the origin
+      synchronously, L6 `window.find("Claude")` (test it; if it holds, draw the name so
+      find-in-page misses it or drop the promise in PRIVACY.md), L7 blur on click, L8
+      the `insertText` fallback setting the value twice, L10 Enter on
+      `input[type=submit]` and a `target=_blank` link by key, L11 `#nextFocus` with
+      shadow roots and positive `tabindex`, L12 style sheets re-read for every walk
+      (cache per walk), L13 `pageState()` every 25 ms copying large textareas, L14 two
+      runs at once in one engine after a worker restart.
+      Strike each that 0.6.1 already took.
+- [ ] Hash-routed checkout (`/#/checkout`) never triggers the checkout rule, because
+      the rule reads `pathname` (`risk.ts:266-279`, `blocked.ts:125-127`,
+      `engine.ts:117`, `491`): match the fragment's path too, or name it in the threat
+      model.
+- **Effort.** M in all, each item S. **Risk.** Low.
+- **Saves.** Bug classes closed; a few turns where L7 and L10 make a step do nothing.
+
+### 11. `engine.ts` and `outline.ts` along their seams (arch 11)
+
+- **Problem.** `engine.ts` is 1,851 lines holding the run loop, the waits, questions,
+  the actions and five pieces of state; `outline.ts` is 1,342 lines; `risk.ts` imports
+  `outline.ts` for `roleOf` and `nameOf` (`risk.ts:9`).
+- **Proposal.** `refs.ts`, `a11y.ts`, `visible.ts`, `walk.ts`, `render.ts`; `actions.ts`
+  (on `pointer.ts`), `consent.ts` (finding 8), `run.ts`, `flat.ts` (finding 12).
+  Done with findings 7 and 8, not before: they define the seams.
+- **Effort.** M, mechanical. **Risk.** Low. **Saves.** Nothing directly.
+
+### 12. Shadow DOM in the risk check and the digest (arch 12)
+
+- **Problem.** Three flat-tree helpers with different rules (`risk.ts:35-57`,
+  `outline.ts:446-454`, `engine.ts:110-114`), and parts that are not flat at all:
+  `inCookieBanner` (`risk.ts:203-214`), a question's form and values
+  (`engine.ts:1028-1042`), `pageState` (`engine.ts:229`), `fieldWords`'
+  `ownerDocument.getElementById` (`fields.ts:91-94`). When a submit button and its
+  fields are in different roots, the digest "the form's values must be what they were
+  when asked" covers no values, and a field labelled inside its own root is not seen
+  as a card or password field. All fail toward fewer questions or refusals.
+- **Proposal.** One `flat.ts` (parent, closest, contains, query through open roots)
+  used by outline, risk and engine; the digest takes the fields of the nearest form in
+  the flat tree, with no form those of the nearest dialog or `main`. Fixtures with a
+  form split over two roots in the risk table.
+- **Effort.** S to M. **Risk.** Low; more questions on such sites.
+- **Saves.** Closes "the question did not bind the values" in design systems.
+
+### 13. The user's typing does not hold back a call's first step (arch 15)
+
+- **Problem.** `engine.ts:553` counts input only after the run started and never before
+  step 1, so a model working in one-step calls keeps taking the focus from a user who
+  is typing (`focus()` in `#click` and `#type`).
+- **Proposal.** Refuse a run whose page saw the user's input in the last second or two,
+  with the same sentence, and say so in the answer.
+- **Effort.** S. **Risk.** Low: a user who clicked into the page and asks the AI app to
+  go on waits a second.
+
+### 14. The worker imports the page-side risk module for a URL rule (arch 16)
+
+- **Problem.** `src/worker/control-host.ts:14` imports `checkoutPage` from `risk.ts`,
+  which pulls in `outline.ts` and `dom-accessibility-api`.
+- **Proposal.** The address-only rules (`checkoutPage`, download endings, `linkTarget`'s
+  parsing, `addressMatches`) in a DOM-free `control/address.ts` both sides import;
+  `originOf`, which means two things (`control.ts:228`, `control-tools.ts:97`), gets
+  one meaning.
+- **Effort.** S. **Risk.** None.
+
+### 15. Chrome and Firefox told apart by error text (arch 17)
+
+- **Problem.** `/no document with id/i` (`control.ts:702-706`) and
+  `/activeTab|all_urls|permission/i` (`control-tools.ts:256-257`): a reworded browser
+  message turns "the page changed" or "click the icon" into a raw error.
+- **Proposal.** A browser test per browser that pins each message, so a browser update
+  that rewords one fails a test and not a user's call. One table in the README for the
+  difference that is by design (a link to a new tab whose address the page rewrote:
+  Chrome opens and reports it, Firefox does not open it).
+- **Effort.** S. **Risk.** None.
+
+### 16. Small (arch 19)
+
+- [ ] A second call that arrives before a question opens waits behind it up to 60 s;
+      one that arrives after is refused at once (`control.ts:368`): check `#asking`
+      again when the call's turn comes, or refuse both.
+- [ ] `RunRequest.settle` (`protocol.ts:140`) and `ActOptions.snapshot`
+      (`control.ts:197`) are set by tests only: remove them or make the tests use what
+      production sends.
+- [ ] `ownToolsOf`, `pageToolNames` and `actionAnswerFact` leave `connection.ts`
+      (`321-372`) for `control-host.ts`; `test/act.test.ts:34` no longer imports the
+      2,462-line module.
+- Risk rules, word lists and field words are three lists in three files, plus the
+  panel's bank warning as a fourth (`control-host.ts:136-147`). A new language has to be
+  added in three places: say so in one comment, or merge the lists when finding 11 is
+  done.
+
+### 17. `window.toolManager` (arch, "Extensibility")
+
+The WebMCP draft of 2026-12-18 moves registration to
+`window.toolManager.registerTool(tool, { exposedTo, signal })`. Browser control reads a
+page's tools in one place (`ownToolsOf`, `pageToolNames`), so the change lands in the
+WebMCP side and browser control needs nothing while `bridge.state.tools` keeps its
+shape. One decision below (D). Not a task here.
+
+## Decisions to take (owner)
+
+- **A. Hover step, click at a point, drag: add them at all?** The benchmark says what
+  they would buy: Claude in Chrome alone solved the canvas diagram (87 clicks at points
+  in one run), kanban drag-and-drop and the pizza page whose buttons hide when WebMCP
+  is present, and tab-mcp is fastest on those pages anyway when the page has WebMCP
+  tools. Against: iteration 57 decided no `debugger` and no arbitrary JavaScript, so
+  these would be synthetic events (not trusted input): pointer libraries that check
+  `isTrusted` and native HTML drag and drop may not react, the "element the model saw,
+  or nothing" binding is gone for a point, and a point can hit another origin's frame.
+  A hover step is the cheapest and the most useful (script-driven menus), a click at a
+  point needs the viewport size from finding 7 and a risk rule on the element hit, a
+  drag needs a rule for the drop target. Recommended: build finding 7 first, then a
+  hover step; decide click at a point and drag after a real page needs them, and only
+  with the risk check on the hit element.
+- **B. Role and name: phase 2 across a navigation?** Phase 1 (one document) is
+  recommended; phase 2 lets a batch continue after a step that navigates, and needs
+  the batch to go on in `#after`.
+- **C. Refuse a run right after the user's typing (finding 13)?** It slows a user who
+  clicked into the page and then asked the AI app to go on, by a second or two.
+- **D. Does the extension honour `exposedTo` of `window.toolManager`?** If not, the
+  snapshot's "This page offers N tools" line can name tools the page did not mean for
+  it.
+- **E. Does the Allow refactor (finding 8) go ahead before any new step kind?**
+  Recommended yes, with the table test first; it touches the one place that enforces
+  "risky steps ask", so the owner reviews that PR in person.
+
+## Pull requests
+
+Order by value: PR 1 and 2 first (turns), PR 3 for the base, PR 4 and 5 for safety
+and tests, PR 6 only after decision A. Each PR: `bun run verify`, and
+`bun run test:browser --changed` before opening.
+
+### PR 1: fewer turns, small (findings 2, 3, 5, 6)
+
+- [ ] Stale key or reference: the answer carries the page's outline (finding 2).
+- [ ] One event-based `waitForLoad` with a readable mode; `left` only on `pagehide`;
+      the test gate's copy goes (finding 3).
+- [ ] PR 5 of iteration 57: `navigate`, `go_back`, `go_forward`, `reload` answer with
+      the outline on a switched-on site; a site that is off answers as today, byte for
+      byte (finding 3).
+- [ ] The snapshot header says when pictures cannot work (finding 5).
+- [ ] `wait_for` takes `timeout`; its text search reads the rendered tree (finding 6).
+- [ ] Scripted benchmark: calls per task for these cases.
+
+### PR 2: the diff cliff (finding 4)
+
+- [ ] Measure how often the fallback fires in the agent benchmark's runs.
+- [ ] The smallest changed element's outline, or the capped diff with a pointer.
+- [ ] A scripted-benchmark task with a dialog of about 6,000 characters and a budget.
+
+### PR 3: refactor base (findings 7, 11 first part, 12, 14)
+
+- [ ] `address.ts`, `control-text.ts`, `flat.ts`; the import cycle ends.
+- [ ] One table per step kind, the JSON schema generated from it; the existing tests
+      stay green and unchanged.
+- [ ] `pointer.ts` with `#click` as its first user; the picture's text block states
+      the viewport size.
+- [ ] Fixtures with a form split over two shadow roots in the risk table.
+
+### PR 4: targets by role and name (finding 1, phase 1; decision B)
+
+- [ ] Resolver on the outline's walk; schema, parser, errors with candidates.
+- [ ] `wait_for` by role and name.
+- [ ] Tests: none, one and several matches; a name that differs by case and spacing;
+      the risk check and the question on the resolved element.
+- [ ] Agent benchmark on the todo pages: turns before and after.
+- [ ] Update the tool descriptions and, with it, nothing in `tools/list` while every
+      site is off.
+
+### PR 5: the Allow decision (finding 8)
+
+- [ ] Table test of every combination against today's behaviour first, merged green.
+- [ ] `decide()` and the batch-of-one representation; the subset rule in both modes.
+- [ ] Owner review.
+
+### PR 6: tests (findings 9, 10, 15, 16)
+
+- [ ] The middle tier in a real page; the first moved cases (visibility, covering,
+      typing, frames, shadow roots, `wait_for`).
+- [ ] The test gate retired; `control.test.ts` split by module.
+- [ ] `firefox-control-full.browser.test.ts`; the message-pinning tests per browser.
+- [ ] The missing tests and lows of finding 10; the small items of finding 16.
+- [ ] The scripted benchmark records and guards the ideal call count per task.
+
+### PR 7: hover, click at a point, drag (only after decision A)
+
+- [ ] Hover step on `pointer.ts`, with the `[hover]` outline marks that exist.
+- [ ] If decided: click at a point (page key, risk check on the element hit, its role
+      and name in the answer, refusal on a cross-origin frame) and drag (pointer
+      sequence on `tick`, HTML drag and drop with a `DataTransfer`, a rule for the drop
+      target).
+- [ ] Agent benchmark: the diagram and kanban on the control arm.
+
+Also, once PR 3 and 5 are in: the rest of finding 11 (the engine and outline files
+split along their seams).
+
+## Acceptance criteria
+
+- With every site off, `tools/list` and the instructions equal `extension-v0.5.1`.
+- The todo pages of the agent benchmark need at most 10 turns on the control arm (14
+  and 20 today); no run's result is over 50,000 characters, and a 6,000-character
+  dialog costs under 8,000 characters in the answer.
+- A stale call and a navigation each cost one turn, not two.
+- `decide()` has a table test of every combination; no step kind is added by editing
+  more than its table row.
+- The engine's frame and shadow-root cases run in Chrome and Firefox in the middle tier.
+- No new permission, no `eval`, no tool that takes code.
+
+# Citations
+
+- [Agent benchmark: tab-mcp against Claude in Chrome](/research/agent-benchmark-2026-12.md)
+- [Iteration 57: browser control](/iterations/iteration-57-browser-control.md)
+- [Playwright MCP README](https://github.com/microsoft/playwright-mcp/blob/main/README.md)
+- [Claude Code: Use Claude Code with Chrome](https://code.claude.com/docs/en/chrome)
+- [WebMCP, Draft Community Group Report](https://webmachinelearning.github.io/webmcp/)
+- [Anthropic: Use Claude in Chrome safely](https://support.claude.com/en/articles/12902428-use-claude-in-chrome-safely)
