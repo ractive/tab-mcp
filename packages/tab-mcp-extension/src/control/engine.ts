@@ -177,16 +177,45 @@ function waitKind(
 		case "scroll":
 			return "frame";
 		case "key":
-			return "reaction";
+			// Enter submits or sends; other keys move or edit, which the next step's wait covers.
+			return step.key === "Enter" ? "reaction" : "none";
 		case "click": {
 			const target = clicked ? activated(clicked) : undefined;
-			const type = (target as HTMLInputElement | undefined)?.type;
-			return target?.localName === "input" &&
-				(type === "checkbox" || type === "radio")
-				? "none"
-				: "reaction";
+			if (!target) return "reaction";
+			const type = (target as HTMLInputElement).type;
+			// Its effect is its own state or the focus: a box, a field, a list.
+			if (
+				(target.localName === "input" &&
+					(type === "checkbox" || type === "radio")) ||
+				target.localName === "select" ||
+				isTextField(target)
+			)
+				return "none";
+			return "reaction";
 		}
 	}
+}
+
+/**
+ * What a click can change that no mutation shows: the fields' values and
+ * states, the page's scroll position, open popovers. `own` is the field a
+ * typing step fills: its new value is the engine's doing.
+ */
+function pageState(document: Document, own?: Element): string {
+	const fields: unknown[] = [];
+	for (const field of document.querySelectorAll("input, select, textarea")) {
+		if (field === own) continue;
+		const f = field as HTMLInputElement & HTMLSelectElement;
+		fields.push(f.value, f.checked, f.selectedIndex);
+	}
+	let popovers = 0;
+	try {
+		popovers = document.querySelectorAll(":popover-open").length;
+	} catch {
+		popovers = 0;
+	}
+	const view = document.defaultView;
+	return JSON.stringify([fields, view?.scrollX, view?.scrollY, popovers]);
 }
 
 /** What the page did not react to, where that ends the batch. */
@@ -415,16 +444,25 @@ export class Engine {
 						break;
 					}
 				}
-				const clicked =
-					step.op === "click" ? this.#resolve(step.ref).element : undefined;
+				// The element the step acts on: focus moving to it is the engine's doing.
+				const target =
+					"ref" in step && step.ref !== undefined
+						? this.#resolve(step.ref).element
+						: (deepActive(document) ?? undefined);
+				const clicked = step.op === "click" ? target : undefined;
+				const own = step.op === "type" ? target : undefined;
 				const at = {
 					clicked,
-					before: clicked ? quietState(clicked) : undefined,
+					target,
+					own,
+					before: target && step.op !== "type" ? quietState(target) : undefined,
 					focused: deepActive(document),
 					href: location.href,
+					state: pageState(document, own),
+					started,
 				};
 				// Watched from before the step: a handler may change the page at once.
-				const mutations = new Mutations(document);
+				const mutations = new Mutations(document, target);
 				let done: StepResult;
 				let reacted: boolean | undefined;
 				try {
@@ -436,6 +474,7 @@ export class Engine {
 							request.steps[index + 1],
 							mutations,
 							at,
+							request.changes !== undefined || request.snapshot !== undefined,
 						);
 						if (waited.stillChanging) done.stillChanging = true;
 						reacted =
@@ -453,7 +492,7 @@ export class Engine {
 				const what = unanswered(step);
 				if (reacted === false && what !== undefined) {
 					done.notes.push(
-						`The page did not react to ${what} (nothing changed).`,
+						`The page did not react to ${what} (no change seen).`,
 					);
 					if (index + 1 < request.steps.length)
 						result.ended = { index: index + 1, message: NO_REACTION };
@@ -525,12 +564,16 @@ export class Engine {
 
 	/**
 	 * The wait after `step`, by its kind (the performance plan): none for
-	 * typing or a choice; a frame for a scroll; for a click, Enter or a
-	 * submit, a reaction within `reaction` + `late` (a mutation, the
-	 * address, focus elsewhere, the clicked control's state, navigating),
-	 * then, after the last step, until `quiet` without a mutation (at most
-	 * `cap`). With a step after it, until that step's element can be acted
-	 * on (at most `ready`).
+	 * typing, a choice, a box, a field or a key other than Enter; a frame
+	 * for a scroll; for a click, Enter or a submit, a reaction within
+	 * `reaction` + `late` (a mutation, also in the shadow roots the target
+	 * is in; the address; focus elsewhere than the target; the target's or
+	 * the fields' state, the scroll position, a popover; navigating), then,
+	 * after the last step, until `quiet` without a mutation (at most `cap`).
+	 * A last step of another kind whose result is read (`read`) gets a
+	 * short look for a reaction too, and its quiet. With a step after it,
+	 * until that step's element can be acted on (at most `ready`). The
+	 * user's own input ends any wait.
 	 */
 	async #wait(
 		step: Step,
@@ -538,62 +581,99 @@ export class Engine {
 		mutations: Mutations,
 		at: {
 			clicked: Element | undefined;
+			target: Element | undefined;
+			own: Element | undefined;
 			before: string | undefined;
 			focused: Element | null;
 			href: string;
+			state: string;
+			started: number;
 		},
+		read: boolean,
 	): Promise<{ stillChanging: boolean; reacted: boolean | undefined }> {
 		const waits = this.#waits;
 		const document = this.#document;
 		const start = Date.now();
 		const elapsed = () => Date.now() - start;
+		const user = () => this.#userInput >= at.started;
 		const kind = waitKind(step, at.clicked);
 		let stillChanging = false;
 		let reacted: boolean | undefined;
+		const reaction = () => {
+			mutations.flush();
+			const focused = deepActive(document);
+			return (
+				mutations.count > 0 ||
+				this.#left ||
+				document.location.href !== at.href ||
+				(focused !== at.focused &&
+					focused !== null &&
+					(at.target === undefined || !within(focused, at.target))) ||
+				(at.target !== undefined &&
+					at.before !== undefined &&
+					quietState(at.target) !== at.before) ||
+				pageState(document, at.own) !== at.state
+			);
+		};
+		const quiet = async () => {
+			for (;;) {
+				if (this.#left || user()) return;
+				mutations.flush();
+				const still = Date.now() - Math.max(mutations.last, start);
+				if (still >= waits.quiet) return;
+				if (elapsed() >= waits.cap) {
+					stillChanging = true;
+					return;
+				}
+				await this.#tick(Math.min(waits.poll, waits.quiet - still));
+			}
+		};
 		if (kind === "frame") await this.#tick(waits.scroll);
 		if (kind === "reaction") {
-			const reaction = () => {
-				mutations.flush();
-				const focused = deepActive(document);
-				return (
-					mutations.count > 0 ||
-					this.#left ||
-					document.location.href !== at.href ||
-					(focused !== at.focused && focused !== at.clicked) ||
-					(at.clicked !== undefined && quietState(at.clicked) !== at.before)
-				);
-			};
 			reacted = reaction();
-			while (!reacted && elapsed() < waits.reaction + waits.late) {
+			while (!reacted && !user() && elapsed() < waits.reaction + waits.late) {
 				await this.#tick(waits.poll);
 				reacted = reaction();
 			}
-			if (reacted && next === undefined)
-				for (;;) {
-					if (this.#left) break;
-					mutations.flush();
-					const quiet = Date.now() - Math.max(mutations.last, start);
-					if (quiet >= waits.quiet) break;
-					if (elapsed() >= waits.cap) {
-						stillChanging = true;
-						break;
-					}
-					await this.#tick(Math.min(waits.poll, waits.quiet - quiet));
-				}
+			// The user's input came first: no verdict on the page.
+			if (!reacted && user()) reacted = undefined;
+			if (reacted && next === undefined) await quiet();
+		} else if (next === undefined && read) {
+			// The last step's result is read: a short look, as a search field's list may follow.
+			let seen = mutations.count > 0;
+			while (!seen && !user() && elapsed() < waits.reaction) {
+				await this.#tick(waits.poll);
+				mutations.flush();
+				seen = mutations.count > 0;
+			}
+			if (seen) await quiet();
 		}
-		if (next !== undefined && reacted !== false) await this.#ready(next);
+		if (next !== undefined && reacted !== false)
+			await this.#ready(next, at.started);
 		return { stillChanging, reacted };
 	}
 
-	/** Until `step`'s element can be acted on, at most `ready`; at once if it is gone. */
-	async #ready(step: Step): Promise<void> {
+	/**
+	 * Until `step`'s element can be acted on, at most `ready`: for a click,
+	 * typing or a choice there, enabled and visible; for a key or a scroll,
+	 * there. At once if it is gone, or the user is using the page.
+	 */
+	async #ready(step: Step, started: number): Promise<void> {
 		if (!("ref" in step) || step.ref === undefined) return;
 		const start = Date.now();
 		const layout = this.#options.layout !== false;
+		const there = step.op === "key" || step.op === "scroll";
 		for (;;) {
 			const resolved = this.refs.resolve(step.ref);
-			if ("problem" in resolved || actionable(resolved.element, layout)) return;
-			if (Date.now() - start >= this.#waits.ready || this.#left) return;
+			if ("problem" in resolved) return;
+			const element = resolved.element;
+			if (there ? element.isConnected : actionable(element, layout)) return;
+			if (
+				Date.now() - start >= this.#waits.ready ||
+				this.#left ||
+				this.#userInput >= started
+			)
+				return;
 			await this.#tick(this.#waits.poll);
 		}
 	}

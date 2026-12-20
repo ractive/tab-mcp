@@ -78,11 +78,12 @@
 	document.getElementById("comment").addEventListener("keydown", (e) => {
 		if (e.key === "Enter") { e.preventDefault(); state.sent.push(e.target.value); }
 	});
+	// Both buttons change only their own shadow root: the engine must see that as a reaction.
 	customElements.define("tab-widget", class extends HTMLElement {
 		connectedCallback() {
 			const root = this.attachShadow({ mode: "open" });
 			root.innerHTML = '<button type="button">Widget button</button>';
-			root.querySelector("button").addEventListener("click", () => this.setAttribute("data-clicks", ++state.widget));
+			root.querySelector("button").addEventListener("click", (e) => { e.currentTarget.dataset.clicks = ++state.widget; });
 		}
 	});
 	// A design system's button: the label is light DOM shown through a slot.
@@ -90,7 +91,7 @@
 		connectedCallback() {
 			const root = this.attachShadow({ mode: "open" });
 			root.innerHTML = '<button type="button"><slot></slot></button>';
-			root.querySelector("button").addEventListener("click", () => this.setAttribute("data-clicks", ++state.slotted));
+			root.querySelector("button").addEventListener("click", (e) => { e.currentTarget.dataset.clicks = ++state.slotted; });
 		}
 	});
 	document.getElementById("closed-host").attachShadow({ mode: "closed" }).innerHTML = '<button type="button">Closed root button</button>';

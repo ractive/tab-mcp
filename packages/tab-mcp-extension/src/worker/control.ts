@@ -446,10 +446,8 @@ export class BrowserControl {
 				outcome.error = result.error.message;
 				return outcome;
 			}
-			if (result.ended) {
-				outcome.ended = result.ended.message;
-				return outcome;
-			}
+			// No more steps; an address move still gets its check and its reading below.
+			if (result.ended) outcome.ended = result.ended.message;
 			if (result.ask) {
 				const index = result.ask.index;
 				const step = pending[index] as Step;
@@ -490,7 +488,7 @@ export class BrowserControl {
 				tab = { ...now, url: result.moved };
 				outcome.tab = tab;
 				outcome.wentTo = result.moved;
-				pending = pending.slice(result.steps.length);
+				pending = result.ended ? [] : pending.slice(result.steps.length);
 				// An allowed step that ran is used up; one that did not finds
 				// the address changed and refuses.
 				if (result.steps.length > 0) allowed = undefined;

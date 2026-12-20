@@ -226,6 +226,11 @@ chrome.runtime.onMessage.addListener(
 			sender.id === chrome.runtime.id &&
 			sender.tab !== undefined
 		) {
+			// The test build counts them: a test checks a hidden tab used this clock.
+			if (TAB_MCP_TEST) {
+				const scope = globalThis as { tabMcpTicks?: number };
+				scope.tabMcpTicks = (scope.tabMcpTicks ?? 0) + 1;
+			}
 			setTimeout(
 				() => sendResponse(true),
 				Math.min(Math.max(message.tabMcpTick, 0), MAX_TICK_MS),

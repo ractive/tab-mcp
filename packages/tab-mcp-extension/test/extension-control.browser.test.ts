@@ -229,15 +229,15 @@ describe.skipIf(chrome === undefined)(
 			try {
 				expect(await page.eval("document.hidden")).toBe(true);
 				// The page's own 300 ms of quiet take a second or more when hidden.
-				const started = Date.now();
+				const ticks = () => worker.eval<number>("globalThis.tabMcpTicks ?? 0");
+				const ticked = await ticks();
 				const outcome = await act([
 					{ op: "click", ref: refOf(text, "Add one") },
 				]);
-				const took = Date.now() - started;
 				expect(outcome.error).toBeUndefined();
 				expect(outcome.steps[0]?.notes).toEqual([]);
 				expect((await state()).count).toBe(before + 1);
-				expect(took).toBeLessThan(900);
+				expect(await ticks()).toBeGreaterThan(ticked);
 			} finally {
 				await other.close();
 				await page.activate();

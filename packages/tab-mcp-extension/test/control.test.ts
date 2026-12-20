@@ -731,7 +731,7 @@ describe("runs of steps", () => {
 			]),
 		);
 		expect(result.steps[0]?.notes).toEqual([
-			"The page did not react to the click (nothing changed).",
+			"The page did not react to the click (no change seen).",
 		]);
 	});
 
@@ -1639,7 +1639,7 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 		]);
 		expect(result.steps).toHaveLength(1);
 		expect(result.steps[0]?.notes).toEqual([
-			"The page did not react to the click (nothing changed).",
+			"The page did not react to the click (no change seen).",
 		]);
 		expect(result.ended).toEqual({ index: 1, message: NO_REACTION });
 		expect(result.error).toBeUndefined();
@@ -1745,5 +1745,186 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 		// Input before a run does not count.
 		const again = await run(engine, [{ op: "click", ref: refOf(text, "One") }]);
 		expect(again.ended).toBeUndefined();
+	});
+
+	/** A stand-in for the browser's execCommand on a field: the value changes, the DOM does not. */
+	const fieldCommands = (
+		document: Document,
+		field: HTMLTextAreaElement | HTMLInputElement,
+	) => {
+		(document as unknown as { execCommand: unknown }).execCommand = (
+			command: string,
+			_ui: boolean,
+			value?: string,
+		) => {
+			if (command === "insertText") field.value += value ?? "";
+			else if (command === "insertLineBreak") field.value += "\n";
+			return true;
+		};
+	};
+
+	test("a click on a text field waits for nothing and does not end the batch", async () => {
+		const document = page(`<input aria-label="Search">`);
+		const { engine, ticks } = counted(document);
+		const text = engine.snapshot().outline;
+		const result = await run(engine, [
+			{ op: "click", ref: refOf(text, "Search") },
+			{ op: "type", ref: refOf(text, "Search"), text: "shoes" },
+		]);
+		expect(result.ended).toBeUndefined();
+		expect(result.steps.map((s) => s.notes)).toEqual([[], []]);
+		expect(($(document, "input") as HTMLInputElement).value).toBe("shoes");
+		expect(ticks).toEqual([]);
+	});
+
+	test("a change only inside the shadow root the button sits in is a reaction", async () => {
+		const document = page(`<x-w id="w"></x-w><button id="b">Next</button>`);
+		const root = $(document, "#w").attachShadow({ mode: "open" });
+		root.innerHTML = `<button>Widget</button><span id="s">0</span>`;
+		let nexts = 0;
+		(root.querySelector("button") as HTMLElement).addEventListener(
+			"click",
+			() => {
+				(root.querySelector("#s") as HTMLElement).textContent = "1";
+			},
+		);
+		$(document, "#b").addEventListener("click", () => nexts++);
+		const { engine } = counted(document);
+		const text = engine.snapshot().outline;
+		const result = await run(engine, [
+			{ op: "click", ref: refOf(text, "Widget") },
+			{ op: "click", ref: refOf(text, "Next") },
+		]);
+		expect(result.steps[0]?.notes).toEqual([]);
+		expect(result.ended).toBeUndefined();
+		expect(nexts).toBe(1);
+	});
+
+	test("a change to another control's value, with no mutation, is a reaction", async () => {
+		const document = page(
+			`<button id="plus">Increase</button><input id="q" aria-label="Qty" value="1"><button id="add">Add to basket</button>`,
+		);
+		$(document, "#plus").addEventListener("click", () => {
+			const q = $(document, "#q") as HTMLInputElement;
+			q.value = String(Number(q.value) + 1);
+		});
+		let added = 0;
+		$(document, "#add").addEventListener("click", () => added++);
+		const { engine } = counted(document);
+		const text = engine.snapshot().outline;
+		const result = await run(engine, [
+			{ op: "click", ref: refOf(text, "Increase") },
+			{ op: "click", ref: refOf(text, "Add to basket") },
+		]);
+		expect(result.steps[0]?.notes).toEqual([]);
+		expect(result.ended).toBeUndefined();
+		expect(added).toBe(1);
+	});
+
+	test("keys other than Enter wait for nothing; Enter in a textarea is a reaction by its value", async () => {
+		const document = page(`<textarea aria-label="Notes"></textarea>`);
+		const area = $(document, "textarea") as HTMLTextAreaElement;
+		fieldCommands(document, area);
+		const { engine, ticks } = counted(document);
+		const ref = refOf(engine.snapshot().outline, "Notes");
+		const keys = await run(engine, [
+			{ op: "key", key: "ArrowRight", ref },
+			{ op: "key", key: "Escape", ref },
+		]);
+		expect(keys.ended).toBeUndefined();
+		expect(ticks).toEqual([]);
+		await run(engine, [{ op: "type", ref, text: "line1" }]);
+		const enter: Step[] = [{ op: "key", key: "Enter", ref }];
+		const asked = await run(engine, enter);
+		const allowed = await run(engine, enter, {
+			allowed: { index: 0, token: asked.ask?.token ?? "" },
+		});
+		expect(allowed.error).toBeUndefined();
+		expect(allowed.steps[0]?.notes).toEqual([]);
+		expect(area.value).toBe("line1\n");
+	});
+
+	test("a submit is judged the same whether or not its field had focus before", async () => {
+		const document = page(
+			`<form id="f" role="search"><input type="search" aria-label="Find"></form><button id="n">Next</button>`,
+		);
+		$(document, "#f").addEventListener("submit", (e) => e.preventDefault());
+		const { engine } = counted(document);
+		const text = engine.snapshot().outline;
+		const steps: Step[] = [
+			{ op: "type", ref: refOf(text, "Find"), text: "x", submit: true },
+			{ op: "click", ref: refOf(text, "Next") },
+		];
+		const blurred = await run(engine, steps);
+		($(document, "input") as HTMLInputElement).focus();
+		const focused = await run(engine, steps);
+		expect(blurred.ended).toEqual({ index: 1, message: NO_REACTION });
+		expect(focused.ended).toEqual(blurred.ended);
+		expect(focused.steps[0]?.notes).toEqual(blurred.steps[0]?.notes);
+	});
+
+	test("a scroll to a disabled element does not wait for it to be enabled", async () => {
+		const document = page(
+			`<button id="a">Open</button><button id="z" disabled>Later</button>`,
+		);
+		$(document, "#a").addEventListener("click", () =>
+			$(document, "#a").setAttribute("data-x", "1"),
+		);
+		const { engine } = counted(document);
+		const text = engine.snapshot().outline;
+		const started = Date.now();
+		const result = await run(engine, [
+			{ op: "click", ref: refOf(text, "Open") },
+			{ op: "scroll", ref: refOf(text, "Later") },
+		]);
+		expect(result.error).toBeUndefined();
+		expect(result.steps).toHaveLength(2);
+		expect(Date.now() - started).toBeLessThan(waits.ready);
+	});
+
+	test("a last typing step whose answer is read sees what the page shows a moment later", async () => {
+		const document = page(`<input aria-label="Search"><ul id="r"></ul>`);
+		$(document, "input").addEventListener("input", () =>
+			setTimeout(() => {
+				$(document, "#r").innerHTML = "<li>Result one</li>";
+			}, 2),
+		);
+		const { engine } = counted(document);
+		const result = await run(
+			engine,
+			[
+				{
+					op: "type",
+					ref: refOf(engine.snapshot().outline, "Search"),
+					text: "o",
+				},
+			],
+			{ snapshot: {} },
+		);
+		expect(result.snapshot?.outline).toContain("Result one");
+	});
+
+	test("an allowed step that moves the page both ends the batch and says it moved", async () => {
+		const document = page(
+			`<form id="f"><button>Place order</button></form><button id="m">More</button>`,
+		);
+		$(document, "#f").addEventListener("submit", (e) => {
+			e.preventDefault();
+			document.defaultView?.history.pushState({}, "", "/orders/42");
+		});
+		const { engine } = counted(document);
+		const text = engine.snapshot().outline;
+		const steps: Step[] = [
+			{ op: "click", ref: refOf(text, "Place order") },
+			{ op: "click", ref: refOf(text, "More") },
+		];
+		const asked = await run(engine, steps);
+		expect(asked.ask?.index).toBe(0);
+		const allowed = await run(engine, steps, {
+			allowed: { index: 0, token: asked.ask?.token ?? "" },
+		});
+		expect(allowed.ended).toEqual({ index: 1, message: ALLOWED_ONE });
+		expect(allowed.moved).toBeTruthy();
+		expect(allowed.url).toContain("/orders/42");
 	});
 });

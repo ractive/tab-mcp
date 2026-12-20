@@ -93,7 +93,12 @@ export class Mutations {
 	last = 0;
 	readonly #observer: MutationObserver | undefined;
 
-	constructor(document: Document) {
+	/**
+	 * Of the document, and of the shadow roots `target` is in (a component
+	 * that draws again inside its own root): a document's observer does not
+	 * see into them.
+	 */
+	constructor(document: Document, target?: Element) {
 		const Observer = document.defaultView?.MutationObserver;
 		this.#observer = Observer
 			? new Observer((records) => {
@@ -101,12 +106,19 @@ export class Mutations {
 					this.last = Date.now();
 				})
 			: undefined;
-		this.#observer?.observe(document, {
+		const options = {
 			subtree: true,
 			childList: true,
 			attributes: true,
 			characterData: true,
-		});
+		};
+		this.#observer?.observe(document, options);
+		for (let node: Node | undefined = target; node; ) {
+			const root = node.getRootNode();
+			if (root === node || root === document || !("host" in root)) break;
+			this.#observer?.observe(root, options);
+			node = (root as ShadowRoot).host;
+		}
 	}
 
 	/** Take records not yet delivered (a handler that ran just now). */
