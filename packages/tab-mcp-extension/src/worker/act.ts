@@ -8,6 +8,7 @@
  */
 
 import {
+	cutText,
 	MAX_STEPS,
 	MAX_WAIT_TEXT,
 	type Step,
@@ -304,32 +305,44 @@ export function toolsChangedLine(
 function whyNotDone(
 	outcome: ActOutcome,
 	ran: number,
-	steps: number,
+	steps: Step[],
 ): string | undefined {
-	if (outcome.declined)
-		return outcome.declined.verb === "do"
+	const declined = outcome.declined;
+	if (declined) {
+		// Named by the AI app's own step (its ref), not by the page's words.
+		const step = steps[declined.step];
+		const which = `step ${declined.step + 1}${step ? ` (${stepName(step)})` : ""}`;
+		if (declined.unanswered)
+			return declined.verb === "do"
+				? "The user did not answer about these steps in time, so they were not done."
+				: `The user did not answer about ${which} in time, so it was not done.`;
+		return declined.verb === "do"
 			? "The user did not allow these steps."
-			: `The user did not allow step ${ran + 1}: ${outcome.declined.verb} ${outcome.declined.target}.`;
+			: `The user did not allow ${which}.`;
+	}
 	// The engine's own count names the step (a batch question refuses a
 	// later step before any runs); past the last step, the reading at the end failed.
 	if (outcome.error) {
 		const failed = outcome.failed ?? ran;
-		return failed < steps
+		return failed < steps.length
 			? `Step ${failed + 1} failed: ${outcome.error}`
 			: outcome.error;
 	}
 	if (outcome.stoppedThere) return outcome.stoppedThere;
 	if (outcome.ended) return outcome.ended;
-	if (outcome.steps.at(-1)?.left && ran < steps)
+	if (outcome.steps.at(-1)?.left && ran < steps.length)
 		return "It went to another page, so the steps after it, planned for the old one, were not done.";
 	return undefined;
 }
 
 /**
- * `browser_act`'s answer: the steps done and the page's header, a line per
- * step with something to say, the tabs opened, what was not done and why,
- * the page's own tools if they changed, then what changed in the page or
- * the new page's outline. At most `limit` characters (`capped`).
+ * `browser_act`'s answer. Its first line says whose text follows, as
+ * browser_snapshot's does: everything below may quote the page (its title,
+ * an element's name in an error, as the outline quotes it). Then the page's
+ * header, the steps done, a line per step with something to say, the tabs
+ * opened, what was not done and why, the page's own tools if they changed,
+ * then what changed in the page or the new page's outline. At most `limit`
+ * characters (`capped`).
  */
 export function actText(
 	outcome: ActOutcome,
@@ -340,9 +353,12 @@ export function actText(
 	const ran = outcome.steps.length;
 	const total = steps.length;
 	const tab = outcome.tab;
-	const left = outcome.steps.some((step) => step.left);
+	const left =
+		outcome.lost !== undefined || outcome.steps.some((step) => step.left);
 	const url = outcome.snapshot?.url ?? tab.url;
 	const title = outcome.snapshot?.title || tab.title;
+	/** The page the steps ran on: the one whose text the notes and errors quote. */
+	const start = outcome.origin ?? url;
 	// A page left without a reading of the new one: no key that holds there.
 	const key =
 		outcome.snapshot?.key ??
@@ -351,8 +367,13 @@ export function actText(
 		key === undefined
 			? `Tab ${tabArgument(tab.id)} · Address: ${cutText(url, MAX_HEADER_URL)} · Title: ${cutText(title, MAX_HEADER_TITLE)}`
 			: pageLine(key, tab.id, url, title);
+	const lost = outcome.lost;
 	const lines = [
-		`Done: ${ran} of ${total} ${total === 1 ? "step" : "steps"}. ${where}`,
+		contentLine(start),
+		where,
+		lost === undefined
+			? `Done: ${ran} of ${total} ${total === 1 ? "step" : "steps"}.`
+			: `Done: ${ran} of ${total} ${total === 1 ? "step" : "steps"} for sure; then the page unloaded while ${stepsRange(lost.from + 1, lost.to + 1)} ran, so which of them ran is not known (it may have gone to another page, reloaded or sent a form). Look at the page before doing them again.`,
 	];
 	for (const [index, result] of outcome.steps.entries()) {
 		const notes = stepNotes(result);
@@ -368,21 +389,29 @@ export function actText(
 		lines.push(
 			`A link to a new tab was not opened: ${cutText(link.url, MAX_HEADER_URL)}. ${link.why}`,
 		);
-	const why = whyNotDone(outcome, ran, total);
-	if (ran < total)
+	const why = whyNotDone(outcome, ran, steps);
+	if (lost !== undefined) {
+		if (why !== undefined) lines.push(why);
+	} else if (ran < total)
 		lines.push(
 			`Not done: ${stepsRange(ran + 1, total)}.${why === undefined ? "" : ` ${why}`}`,
 		);
 	else if (why !== undefined) lines.push(why);
 	if (outcome.tools)
 		lines.push(toolsChangedLine(outcome.tools, own?.byCall ?? false));
+	/** The line before the page's lines: its content line again only where it is another site's. */
+	const pageLines = (now: string, said: string) =>
+		originOf(now) === originOf(start) ? said : `${contentLine(now)} ${said}`;
 	if (outcome.changes !== undefined && !outcome.tooManyChanges)
-		lines.push(`${contentLine(url)} Changes:`, outcome.changes);
+		lines.push(pageLines(url, "Changes:"), outcome.changes);
 	else if (outcome.snapshot) {
 		lines.push(
-			outcome.tooManyChanges && !left
-				? `${contentLine(outcome.snapshot.url)} Too many changes to list; the page now:`
-				: contentLine(outcome.snapshot.url),
+			pageLines(
+				outcome.snapshot.url,
+				outcome.tooManyChanges && !left
+					? "Too many changes to list; the page now:"
+					: "The page now:",
+			),
 		);
 		// A new page's own tools, as browser_snapshot names them.
 		const tools = left ? ownToolsLine(own) : undefined;
@@ -392,5 +421,10 @@ export function actText(
 	return capped(lines.join("\n"), limit);
 }
 
-const cutText = (text: string, max: number) =>
-	text.length > max ? `${text.slice(0, max - 1)}…` : text;
+const originOf = (url: string) => {
+	try {
+		return new URL(url).origin;
+	} catch {
+		return url;
+	}
+};

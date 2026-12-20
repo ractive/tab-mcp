@@ -12,11 +12,13 @@ import { changes } from "./diff.ts";
 import { dateFormat, isTextField } from "./fields.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
 import {
+	contextOf,
 	nameOf,
 	type Outline,
 	type OutlineOptions,
 	outline,
 	outlineTree,
+	pageWords,
 	type RefKind,
 	Refs,
 	type Rendered,
@@ -27,6 +29,8 @@ import {
 	type AskAnswer,
 	type AskMode,
 	type AskStep,
+	CANCELLED,
+	cutText,
 	DEFAULT_OUTLINE,
 	MAX_CHANGES,
 	MAX_OUTLINE,
@@ -71,10 +75,14 @@ export const NO_REACTION =
 /** A batch the user allowed as a whole stops after its first risky step (decision 5). */
 export const ALLOWED_BATCH =
 	"The user allowed these steps; the run stops after the first one that looked risky, so the steps after it were not done. Call again for them.";
-/** The same step again right after the page did not react to it. */
-export const DID_NOTHING =
-	"This did nothing a moment ago. Take a snapshot and choose another way.";
-/** A step that did not react is answered without acting for this long after. */
+/**
+ * The same step again, the page unchanged since it did not react to it,
+ * and again no reaction: it is done every time (a change the engine cannot
+ * see, a canvas say, must not block a valid retry), and said so.
+ */
+export const DID_NOTHING_AGAIN =
+	"It did nothing the last time either. Take a snapshot and choose another way.";
+/** A step that did not react is remembered this long, for `DID_NOTHING_AGAIN`. */
 const DEAD_MS = 60_000;
 const CHANGED_WHILE_ASKED =
 	"The page changed while the user was asked; nothing was done.";
@@ -88,8 +96,20 @@ export class StepError extends Error {}
 const PAGE_CHANGED =
 	"The page changed since the snapshot. Call browser_snapshot again.";
 
+/**
+ * An element as the AI app reads it in an answer: its role, and the page's
+ * name for it quoted as the outline quotes it (`link "Open"`), so that a
+ * name cannot end its quote and go on in the extension's voice.
+ */
 const describe = (role: string, name: string) =>
-	name ? `${role} “${name}”` : role;
+	name ? `${role} ${JSON.stringify(name)}` : role;
+
+/**
+ * An element as a question names it to the user: `button “Delete”`, and
+ * the row it is in where it is in one (`button “Delete” in “Beta”`).
+ */
+const asked = (role: string, name: string, context: string | undefined) =>
+	`${name ? `${role} “${name}”` : role}${context === undefined ? "" : ` in “${context}”`}`;
 
 /** The element at the deepest point through open shadow roots; the extension's frame is not one. */
 function deepElementFromPoint(
@@ -131,12 +151,27 @@ function quietState(element: Element): string {
 	]);
 }
 
-/** The focused element, through open shadow roots. */
+/** The focused element, through open shadow roots and same-origin frames. */
 function deepActive(document: Document): Element | null {
 	let element = document.activeElement;
-	while (element?.shadowRoot?.activeElement)
-		element = element.shadowRoot.activeElement;
-	return element;
+	for (;;) {
+		if (element?.shadowRoot?.activeElement) {
+			element = element.shadowRoot.activeElement;
+			continue;
+		}
+		if (element?.localName !== "iframe" && element?.localName !== "frame")
+			return element;
+		let inner: Element | null = null;
+		try {
+			const framed = (element as HTMLIFrameElement).contentDocument;
+			inner = framed?.activeElement ?? null;
+			if (inner === framed?.body) inner = null;
+		} catch {
+			inner = null;
+		}
+		if (!inner) return element;
+		element = inner;
+	}
 }
 
 const pointerInit = (element: Element) => {
@@ -221,26 +256,36 @@ function waitKind(
 
 /**
  * What a click can change that no mutation shows: the fields' values and
- * states, the page's scroll position, open popovers. `own` is the field a
+ * states, the page's scroll position, open popovers, in the document and
+ * in `roots` (open shadow roots, same-origin frames). `own` is the field a
  * typing step fills: its new value is the engine's doing.
  */
-function pageState(document: Document, own?: Element): string {
+function pageState(
+	document: Document,
+	own?: Element,
+	roots: readonly (Document | ShadowRoot)[] = [],
+): string {
 	const fields: unknown[] = [];
-	for (const field of document.querySelectorAll("input, select, textarea")) {
-		if (field === own) continue;
-		const f = field as HTMLInputElement & HTMLSelectElement;
-		fields.push(f.value, f.checked, f.selectedIndex);
-	}
 	let popovers = 0;
-	try {
-		popovers = Array.from(document.querySelectorAll(":popover-open")).filter(
-			(popover) => !isOwn(popover),
-		).length;
-	} catch {
-		popovers = 0;
+	const scrolls: unknown[] = [];
+	for (const root of [document, ...roots]) {
+		try {
+			for (const field of root.querySelectorAll("input, select, textarea")) {
+				if (field === own) continue;
+				const f = field as HTMLInputElement & HTMLSelectElement;
+				fields.push(f.value, f.checked, f.selectedIndex);
+			}
+			if (root.nodeType !== 9) continue;
+			popovers += Array.from(root.querySelectorAll(":popover-open")).filter(
+				(popover) => !isOwn(popover),
+			).length;
+		} catch {
+			// No `:popover-open` in this browser, or a frame gone meanwhile.
+		}
+		const view = (root as Document).defaultView;
+		if (root.nodeType === 9) scrolls.push(view?.scrollX, view?.scrollY);
 	}
-	const view = document.defaultView;
-	return JSON.stringify([fields, view?.scrollX, view?.scrollY, popovers]);
+	return JSON.stringify([fields, scrolls, popovers]);
 }
 
 /** A link's address as the browser resolves it (`<base>` included); undefined: not a link. */
@@ -343,7 +388,13 @@ export class Engine {
 	 * the page unchanged, is not done.
 	 */
 	#dead:
-		| { step: string; at: number; state: string; watch: Mutations }
+		| {
+				step: string;
+				at: number;
+				state: string;
+				roots: (Document | ShadowRoot)[];
+				watch: Mutations;
+		  }
 		| undefined;
 	/**
 	 * Batches that asked for their changes: id → the page's lines before
@@ -363,6 +414,22 @@ export class Engine {
 	#userInput = 0;
 	/** When the user last pressed Stop in the frame. */
 	#stoppedAt = 0;
+	/**
+	 * The open shadow roots and same-origin frames' documents the last walk
+	 * went into (`Walker.roots`): the waits, the page's state and the
+	 * user-input watch cover them as well as the document.
+	 */
+	#roots: (Document | ShadowRoot)[] = [];
+	/** The windows whose user input is heard (the top one and same-origin frames'). */
+	readonly #heard = new WeakSet<object>();
+	/** The newest run's id: an older run still in the page ends at its next step. */
+	#active: string | undefined;
+	/** The run going on in the page now (the next one waits for it to end). */
+	#activeRun: Promise<unknown> | undefined;
+	/** The id of the run whose steps are going on. */
+	#executing: string | undefined;
+	/** Runs the worker cancelled (`cancel`), the last few. */
+	readonly #cancelled = new Set<string>();
 
 	constructor(
 		document: Document,
@@ -374,8 +441,21 @@ export class Engine {
 		this.#waits = { ...WAITS, ...options.waits };
 		this.#tick = options.tick ?? timerTick;
 		this.refs = refs;
+		this.#hear(document.defaultView);
+		document.defaultView?.addEventListener("pagehide", () => {
+			this.#left = true;
+		});
+		document.defaultView?.addEventListener("beforeunload", () => {
+			this.#left = true;
+		});
+	}
+
+	/** Hear the user's own input in `view` (the top window, a same-origin frame's). */
+	#hear(view: Window | null | undefined): void {
+		if (!view || this.#heard.has(view)) return;
+		this.#heard.add(view);
 		for (const type of USER_EVENTS)
-			document.defaultView?.addEventListener(
+			view.addEventListener(
 				type,
 				(event) => {
 					// A press on the extension's own frame (its Stop) is not the user using the page.
@@ -384,12 +464,50 @@ export class Engine {
 				},
 				{ capture: true, passive: true },
 			);
-		document.defaultView?.addEventListener("pagehide", () => {
-			this.#left = true;
-		});
-		document.defaultView?.addEventListener("beforeunload", () => {
-			this.#left = true;
-		});
+	}
+
+	/** The roots a walk went into: kept for the waits, frames' windows heard. */
+	#walked(roots: (Document | ShadowRoot)[]): void {
+		this.#roots = roots;
+		for (const root of roots)
+			if (root.nodeType === 9) {
+				try {
+					this.#hear((root as Document).defaultView);
+				} catch {
+					// A frame gone meanwhile.
+				}
+			}
+	}
+
+	/** The roots of the last walk still in the page. */
+	#scope(): (Document | ShadowRoot)[] {
+		return this.#roots.filter((root) =>
+			root.nodeType === 9
+				? (root as Document).defaultView !== null
+				: (root as ShadowRoot).host.isConnected,
+		);
+	}
+
+	/**
+	 * The run going on is to end: the worker cancelled it (`run`: its id;
+	 * none: whichever is going on), as when the AI app cancelled its call or
+	 * the page did not answer in time. Unlike `stop`, later runs go on.
+	 */
+	cancel(run?: string): void {
+		const id = run ?? this.#executing;
+		if (id === undefined) return;
+		this.#cancelled.add(id);
+		while (this.#cancelled.size > 16) {
+			const oldest = this.#cancelled.values().next().value;
+			if (oldest === undefined) break;
+			this.#cancelled.delete(oldest);
+		}
+	}
+
+	/** The run going on was cancelled, or a newer one came: it ends at its next step. */
+	#over(): boolean {
+		const id = this.#executing;
+		return id !== undefined && (this.#active !== id || this.#cancelled.has(id));
 	}
 
 	get key(): string {
@@ -422,6 +540,8 @@ export class Engine {
 			...(options.find === undefined ? {} : { find: options.find }),
 			...(options.only === undefined ? {} : { only: options.only }),
 		});
+		// A snapshot of one element went into its part only.
+		if (options.ref === undefined) this.#walked(result.roots);
 		return {
 			key: this.key,
 			url: document.location.href,
@@ -436,12 +556,37 @@ export class Engine {
 		};
 	}
 
-	/** Run a request's steps; the answer says how far it got. */
+	/**
+	 * Run a request's steps; the answer says how far it got. One run at a
+	 * time: a newer run ends an older one still going (the worker stopped
+	 * waiting for it) at its next step, and waits for it to end.
+	 */
 	async run(request: RunRequest): Promise<RunResult> {
-		if (request.refsFrom !== undefined) this.refs.startAt(request.refsFrom);
-		const result = await this.#run(request);
-		result.lastRef = this.refs.last;
-		return result;
+		const id = request.run ?? newToken();
+		if (this.#cancelled.has(id))
+			return {
+				key: this.key,
+				url: this.#document.location.href,
+				steps: [],
+				error: { index: 0, message: CANCELLED },
+				lastRef: this.refs.last,
+			};
+		const before = this.#activeRun;
+		this.#active = id;
+		const mine = (async () => {
+			await before?.catch(() => undefined);
+			this.#executing = id;
+			try {
+				if (request.refsFrom !== undefined) this.refs.startAt(request.refsFrom);
+				const result = await this.#run(request);
+				result.lastRef = this.refs.last;
+				return result;
+			} finally {
+				if (this.#executing === id) this.#executing = undefined;
+			}
+		})();
+		this.#activeRun = mine;
+		return mine;
 	}
 
 	async #run(request: RunRequest): Promise<RunResult> {
@@ -548,6 +693,10 @@ export class Engine {
 		}
 		for (const [index, step] of request.steps.entries()) {
 			if (result.error) break;
+			if (this.#over()) {
+				result.ended = { index, message: CANCELLED };
+				break;
+			}
 			if (moved()) break;
 			baseline();
 			if (index > 0 && this.#userInput >= started) {
@@ -568,10 +717,6 @@ export class Engine {
 			/** A step the user allowed as part of the batch that looked risky: the batch ends after it. */
 			let riskyInBatch = false;
 			try {
-				if (this.#isDead(step)) {
-					result.error = { index, message: DID_NOTHING };
-					break;
-				}
 				const risk = this.#risk(step, request.ask);
 				if (risk.refuse) {
 					result.error = { index, message: risk.refuse };
@@ -612,6 +757,9 @@ export class Engine {
 						: (deepActive(document) ?? undefined);
 				const clicked = step.op === "click" ? target : undefined;
 				const own = step.op === "type" ? target : undefined;
+				const roots = this.#scope();
+				/** The same step as the one the page did not react to a moment ago, nothing changed since. */
+				const again = this.#isDead(step);
 				const at = {
 					clicked,
 					target,
@@ -619,11 +767,12 @@ export class Engine {
 					before: target && step.op !== "type" ? quietState(target) : undefined,
 					focused: deepActive(document),
 					href: location.href,
-					state: pageState(document, own),
+					state: pageState(document, own, roots),
+					roots,
 					started,
 				};
 				// Watched from before the step: a handler may change the page at once.
-				const mutations = new Mutations(document, target);
+				const mutations = new Mutations(document, target, roots);
 				let done: StepResult;
 				let reacted: boolean | undefined;
 				try {
@@ -660,14 +809,16 @@ export class Engine {
 				const what = unanswered(step);
 				if (reacted === false && what !== undefined) {
 					done.notes.push(
-						`The page did not react to ${what} (no change seen).`,
+						`The page did not react to ${what} (no change seen).${again ? ` ${DID_NOTHING_AGAIN}` : ""}`,
 					);
 					this.#dead?.watch.stop();
+					const scope = this.#scope();
 					this.#dead = {
 						step: this.#stepKey(step),
 						at: Date.now(),
-						state: pageState(document),
-						watch: new Mutations(document),
+						state: pageState(document, undefined, scope),
+						roots: scope,
+						watch: new Mutations(document, undefined, scope),
 					};
 					if (index + 1 < request.steps.length)
 						result.ended = { index: index + 1, message: NO_REACTION };
@@ -774,6 +925,7 @@ export class Engine {
 			focused: Element | null;
 			href: string;
 			state: string;
+			roots: (Document | ShadowRoot)[];
 			started: number;
 		},
 		read: boolean,
@@ -782,7 +934,7 @@ export class Engine {
 		const document = this.#document;
 		const start = Date.now();
 		const elapsed = () => Date.now() - start;
-		const user = () => this.#userInput >= at.started;
+		const user = () => this.#userInput >= at.started || this.#over();
 		const kind = waitKind(step, at.clicked);
 		let stillChanging = false;
 		let reacted: boolean | undefined;
@@ -799,7 +951,7 @@ export class Engine {
 				(at.target !== undefined &&
 					at.before !== undefined &&
 					quietState(at.target) !== at.before) ||
-				pageState(document, at.own) !== at.state
+				pageState(document, at.own, at.roots) !== at.state
 			);
 		};
 		const quiet = async () => {
@@ -865,7 +1017,8 @@ export class Engine {
 			if (
 				Date.now() - start >= this.#waits.ready ||
 				this.#left ||
-				this.#userInput >= started
+				this.#userInput >= started ||
+				this.#over()
 			)
 				return;
 			await this.#tick(this.#waits.poll);
@@ -875,11 +1028,13 @@ export class Engine {
 	/** The whole page's lines, for the changes after an action. */
 	#tree(): Lines {
 		const document = this.#document;
-		return outlineTree(
+		const { tree, stopped, roots } = outlineTree(
 			document.body ?? document.documentElement,
 			this.refs,
 			this.#options,
 		);
+		this.#walked(roots);
+		return { tree, stopped };
 	}
 
 	#resolve(
@@ -907,7 +1062,9 @@ export class Engine {
 		);
 		if (
 			role !== resolved.role ||
-			nameOf(resolved.element, role) !== resolved.name
+			nameOf(resolved.element, role) !== resolved.name ||
+			// The row it is in too: a list drawn again on the same nodes moves a "Delete" to another row.
+			contextOf(resolved.element) !== resolved.context
 		)
 			throw new StepError(PAGE_CHANGED);
 		return resolved;
@@ -930,7 +1087,7 @@ export class Engine {
 				const { element } = this.#resolve(step.ref);
 				if (element.localName !== "select")
 					throw new StepError(
-						"browser_select works on a list (select) only; click a custom list's options instead.",
+						"A select step works on a list (select) only; click a custom list's options instead.",
 					);
 				const select = element as HTMLSelectElement;
 				return selectRisk(
@@ -982,7 +1139,7 @@ export class Engine {
 		if (
 			Date.now() - dead.at >= DEAD_MS ||
 			dead.watch.count > 0 ||
-			pageState(this.#document) !== dead.state
+			pageState(this.#document, undefined, dead.roots) !== dead.state
 		) {
 			dead.watch.stop();
 			this.#dead = undefined;
@@ -1119,7 +1276,7 @@ export class Engine {
 		const element = this.#target(step, focus);
 		if (element) {
 			const { role, name } = this.#describe(element);
-			target = describe(role, name);
+			target = asked(role, name, contextOf(element));
 		}
 		const verb =
 			step.op === "click"
@@ -1179,8 +1336,6 @@ export class Engine {
 				};
 			}
 			if (risk.refuse) return { error: { index, message: risk.refuse } };
-			// Nothing to ask about a step that will not be done.
-			if (this.#isDead(step)) return { error: { index, message: DID_NOTHING } };
 			const risky = risk.reasons.length > 0;
 			items.push(this.#asking(step, risk, focus));
 			batch.steps.push(JSON.stringify(step));
@@ -1234,7 +1389,11 @@ export class Engine {
 			if (!option) {
 				const known = options
 					.slice(0, 20)
-					.map((o) => JSON.stringify((o.label || o.text).trim()))
+					.map((o) =>
+						JSON.stringify(
+							cutText((o.label || o.text).replace(/\s+/g, " ").trim(), 60),
+						),
+					)
 					.join(", ");
 				throw new StepError(
 					`No option ${JSON.stringify(value)} in this list. Its options: ${known}${options.length > 20 ? ", …" : ""}.`,
@@ -1287,9 +1446,11 @@ export class Engine {
 
 	/**
 	 * Until `text` shows in the page (`gone`: no longer does), at most
-	 * `waitFor`; the page's visible text (`innerText`), spaces collapsed and
-	 * case ignored. The user's own input ends the wait (the batch ends
-	 * before its next step).
+	 * `waitFor`; the page's text as the outline shows it (visible text,
+	 * open shadow roots and same-origin frames included, a field's typed
+	 * value not: what the AI app typed is no sign of the page), spaces
+	 * collapsed and case ignored. The user's own input ends the wait (the
+	 * batch ends before its next step).
 	 */
 	async #waitFor(
 		text: string,
@@ -1304,28 +1465,19 @@ export class Engine {
 				`A wait_for text is at most ${MAX_WAIT_TEXT} characters.`,
 			);
 		const document = this.#document;
-		const layout = this.#options.layout !== false;
-		const textOf = (element: Element) =>
-			plainText(
-				layout
-					? (element as HTMLElement).innerText
-					: (element.textContent ?? ""),
-			);
-		const count = (all: string) => all.split(wanted).length - 1;
-		/** Shown in the page, not only in the editor the focus is in (what the AI app typed there). */
+		const watch = new Mutations(document, undefined, this.#scope());
+		/** Shown in the page; the walk's roots watched from then on (a component drawn meanwhile). */
 		const shows = () => {
-			const all = count(textOf(document.body ?? document.documentElement));
-			const editor = deepActive(document) as HTMLElement | null;
-			const typed = editor?.isContentEditable ? count(textOf(editor)) : 0;
-			return all > typed;
+			const words = plainText(pageWords(this.#tree().tree));
+			for (const root of this.#scope()) watch.observe(root);
+			return words.includes(wanted);
 		};
 		const limit = Math.max(
 			0,
 			Math.min(this.#waits.waitFor, until - Date.now()),
 		);
 		const seconds = Math.round(limit / 100) / 10;
-		// The text is read again only when the page changed: `innerText` lays the page out.
-		const watch = new Mutations(document);
+		// The text is read again only when the page changed: the walk lays the page out.
 		try {
 			let seen = -1;
 			const start = Date.now();
@@ -1336,6 +1488,7 @@ export class Engine {
 					if (shows() !== gone) return { notes: [] };
 				}
 				if (this.#left) return { notes: [], left: true };
+				if (this.#over()) return { notes: [] };
 				if (this.#userInput >= started)
 					return {
 						notes: [

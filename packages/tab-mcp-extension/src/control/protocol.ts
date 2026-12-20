@@ -21,6 +21,27 @@ export const FRAME_GLOBAL = "__tabMcpControlFrame";
 export const STOPPED =
 	"The user pressed Stop in the page: browser control is now off on this site, and nothing more was done.";
 
+/**
+ * Why a run ended without the user's Stop: the AI app cancelled its call,
+ * the call ran out of time, or the site was switched off in the panel (the
+ * worker no longer waits for the run, so it may not act under the next call).
+ */
+export const CANCELLED =
+	"The call was cancelled or ran out of time, so nothing more was done.";
+
+/**
+ * `text` cut to `max` UTF-16 units at most, ending in "…": never between
+ * the two halves of a surrogate pair (a lone half is not well-formed text,
+ * and strict clients fail on it).
+ */
+export function cutText(text: string, max: number): string {
+	if (text.length <= max) return text;
+	let end = Math.max(0, max - 1);
+	const last = text.charCodeAt(end - 1);
+	if (last >= 0xd800 && last <= 0xdbff) end--;
+	return `${text.slice(0, end)}…`;
+}
+
 /** The content script's message to the worker when the user pressed Stop (the sender names the tab). */
 export interface ControlStopMessage {
 	tabMcpControlStop: true;
@@ -162,6 +183,12 @@ export interface RunRequest {
 	 * every run (`STOPPED`), also one the worker sent before it heard Stop.
 	 */
 	since?: number;
+	/**
+	 * The run's id (the worker makes one per run): the worker cancels it by
+	 * this id when the call is cancelled or the page does not answer in
+	 * time, and a newer run ends an older one still in the page.
+	 */
+	run?: string;
 }
 
 /** What one step did. */

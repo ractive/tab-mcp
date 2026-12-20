@@ -8,7 +8,7 @@ import type {
 	Step,
 } from "../src/control/protocol.ts";
 import type { ActionView, Answer } from "../src/protocol.ts";
-import type { ControlQuestion } from "../src/worker/control.ts";
+import { type ControlQuestion, POLICY_OFF } from "../src/worker/control.ts";
 import {
 	actionView,
 	ControlHost,
@@ -407,7 +407,12 @@ describe("browser control's questions (PR 4b)", () => {
 			});
 			answers.push(answer);
 			const outcome = await act(host);
-			expect(outcome.declined).toEqual({ verb: "click", target: "x" });
+			// Not answered in time is not the user's no (L2).
+			expect(outcome.declined).toEqual({
+				verb: "click",
+				step: 0,
+				...(answer === "timeout" ? { unanswered: true } : {}),
+			});
 			// The snapshot, and the run that asked.
 			expect(runs).toHaveLength(2);
 		}
@@ -447,7 +452,7 @@ describe("browser control's questions (PR 4b)", () => {
 		const outcome = await act(host);
 		expect(asked[0]?.action.stopAsking).toBe(false);
 		expect(asked[0]?.action.stopsAfter).toBe(1);
-		expect(outcome.declined).toEqual({ verb: "do", target: "2 actions" });
+		expect(outcome.declined).toEqual({ verb: "do", step: 0 });
 		expect(
 			((await kv.get("browserControlSites")) as ControlSites)[SHOP]?.ask,
 		).toBe("every");
@@ -504,6 +509,27 @@ describe("browser control's questions (PR 4b)", () => {
 		await host.control.stop(1, SHOP);
 		expect(host.sites).toEqual([]);
 		expect(changed.count).toBe(before + 1);
+	});
+
+	test("M10: the panel's switch, the policy and access taken away end the runs going on there (the gate's siteOff, allOff)", async () => {
+		const { host, granted } = setup({
+			sites: { [SHOP]: site(false), "https://b.example": site(false) },
+			granted: [patternOf(SHOP), patternOf("https://b.example")],
+		});
+		const off: string[] = [];
+		host.control.siteOff = (origin: string) => void off.push(origin);
+		const all: string[] = [];
+		host.control.allOff = (why: string) => void all.push(why);
+		await host.switchOff(SHOP);
+		expect(off).toEqual([SHOP]);
+		granted.delete(patternOf("https://b.example"));
+		await host.accessChanged();
+		expect(off).toEqual([SHOP, "https://b.example"]);
+		// Stop in a page: the gate ended the site's runs itself, not again here.
+		await host.control.stop(1, SHOP);
+		expect(off).toEqual([SHOP, "https://b.example", SHOP]);
+		host.setPolicy(true);
+		expect(all).toEqual([POLICY_OFF]);
 	});
 
 	test("actionView: the batch's steps, each with the AI app's words", () => {

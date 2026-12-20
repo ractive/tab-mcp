@@ -26,6 +26,7 @@ import {
 	type ControlDeps,
 	ControlError,
 	type ControlQuestion,
+	POLICY_OFF,
 } from "./control.ts";
 import {
 	type ControlSites,
@@ -33,7 +34,14 @@ import {
 	removeControlSite,
 	setControlSite,
 } from "./control-sites.ts";
-import { hideFrame, openTab, runInTab, watchOpened } from "./control-tab.ts";
+import {
+	cancelRun,
+	documentGone,
+	hideFrame,
+	openTab,
+	runInTab,
+	watchOpened,
+} from "./control-tab.ts";
 import type { Kv } from "./kv.ts";
 
 /** The browser's permissions, as browser control uses them (the tests give their own). */
@@ -68,7 +76,13 @@ export interface ControlHostDeps {
 	browser?: Partial<
 		Pick<
 			ControlDeps,
-			"run" | "waitForLoad" | "watchOpened" | "openTab" | "hideFrame"
+			| "run"
+			| "waitForLoad"
+			| "watchOpened"
+			| "openTab"
+			| "hideFrame"
+			| "cancelRun"
+			| "documentGone"
 		>
 	>;
 }
@@ -195,9 +209,12 @@ export class ControlHost {
 			watchOpened: browser.watchOpened ?? watchOpened,
 			openTab: browser.openTab ?? openTab,
 			hideFrame: browser.hideFrame ?? hideFrame,
+			cancelRun: browser.cancelRun ?? cancelRun,
+			documentGone: browser.documentGone ?? documentGone,
 			...(deps.pageTools ? { pageTools: deps.pageTools } : {}),
-			// Stop in a page's frame: off for the site, and the panel told.
-			switchOff: (origin) => this.switchOff(origin),
+			// Stop in a page's frame: off for the site, and the panel told (the
+			// gate ended the site's runs itself).
+			switchOff: (origin) => this.#serial(() => this.#switchOff(origin)),
 		});
 	}
 
@@ -206,7 +223,10 @@ export class ControlHost {
 	 * on <host>" is offered only in "Ask before every action" for steps none
 	 * of which looks risky: it allows them and turns that mode off for the site.
 	 */
-	async #ask(question: ControlQuestion, signal: AbortSignal): Promise<boolean> {
+	async #ask(
+		question: ControlQuestion,
+		signal: AbortSignal,
+	): Promise<boolean | "unanswered"> {
 		// Nobody to name in the question: no answer to get (not the user's no).
 		if (question.client === undefined) throw new ControlError(NEEDS_APP);
 		const stopAsking =
@@ -221,6 +241,8 @@ export class ControlHost {
 			await this.setAsk(question.origin, "risky");
 			return true;
 		}
+		// Not answered in time: not the user's no, and the AI app is told so.
+		if (answer === "timeout") return "unanswered";
 		return answer === "allow";
 	}
 
@@ -247,6 +269,7 @@ export class ControlHost {
 	setPolicy(off: boolean): void {
 		if (off === this.#policyOff) return;
 		this.#policyOff = off;
+		if (off) this.control.allOff(POLICY_OFF);
 		this.#deps.changed();
 	}
 
@@ -294,6 +317,8 @@ export class ControlHost {
 	 * only if the extension asked for it and nothing else uses it.
 	 */
 	switchOff(origin: string): Promise<void> {
+		// A run already in a page of the site ends within a step (M10).
+		this.control.siteOff(origin);
 		return this.#serial(() => this.#switchOff(origin));
 	}
 
@@ -322,6 +347,7 @@ export class ControlHost {
 				.contains({ origins: [patternOf(origin)] })
 				.catch(() => true);
 			if (granted) continue;
+			this.control.siteOff(origin);
 			const { sites } = await removeControlSite(this.#kv, origin);
 			this.#sites = sites;
 			const host = hostOf(origin);

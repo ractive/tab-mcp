@@ -9,7 +9,14 @@ import type { AskMode } from "../control/protocol.ts";
 import { getTab, tabInFront } from "../tabs.ts";
 import { BrowserControl, type ControlQuestion } from "./control.ts";
 import type { ControlSites } from "./control-sites.ts";
-import { hideFrame, openTab, runInTab, watchOpened } from "./control-tab.ts";
+import {
+	cancelRun,
+	documentGone,
+	hideFrame,
+	openTab,
+	runInTab,
+	watchOpened,
+} from "./control-tab.ts";
 
 export type ControlForTests = ReturnType<typeof controlForTests>;
 
@@ -36,6 +43,8 @@ export function controlForTests() {
 		watchOpened,
 		openTab,
 		hideFrame,
+		cancelRun,
+		documentGone,
 		switchOff: async (origin) => {
 			delete sites[origin];
 		},
@@ -57,5 +66,12 @@ export function controlForTests() {
 		setSite(origin: string, ask: AskMode = "risky") {
 			sites[origin] = { ask, requested: false, since: Date.now() };
 		},
+		/** The panel's switch, as `ControlHost.switchOff` does it: the site's runs end, the site goes off. */
+		switchOff(origin: string) {
+			control.siteOff(origin);
+			delete sites[origin];
+		},
+		/** Calls the tests cancel, as an AI app cancels its call. */
+		calls: new Map<string, AbortController>(),
 	};
 }

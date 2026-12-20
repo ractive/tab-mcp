@@ -19,7 +19,7 @@ import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { dateFormat, secretKind } from "./fields.ts";
 import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
 import { isOwn } from "./own.ts";
-import { DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
+import { cutText, DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
 import { normalize } from "./words.ts";
 
 /** A list or table shows this many children of one role; the rest are folded. */
@@ -102,9 +102,114 @@ const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
  * which would match letters across words.
  */
 const squash = (text: string) => normalize(text).replace(/\s+/g, "");
-const cut = (text: string, max: number) =>
-	text.length > max ? `${text.slice(0, max - 1)}…` : text;
+const cut = cutText;
 const quote = (text: string) => JSON.stringify(text);
+
+/**
+ * The roles of ARIA 1.2 and the graphics module: a `role` token outside
+ * them is not a role (the browser ignores it too), so the outline never
+ * writes a page's word where a role stands.
+ */
+const ARIA_ROLES = new Set([
+	"alert",
+	"alertdialog",
+	"application",
+	"article",
+	"banner",
+	"blockquote",
+	"button",
+	"caption",
+	"cell",
+	"checkbox",
+	"code",
+	"columnheader",
+	"combobox",
+	"comment",
+	"complementary",
+	"contentinfo",
+	"definition",
+	"deletion",
+	"dialog",
+	"directory",
+	"document",
+	"emphasis",
+	"feed",
+	"figure",
+	"form",
+	"generic",
+	"graphics-document",
+	"graphics-object",
+	"graphics-symbol",
+	"grid",
+	"gridcell",
+	"group",
+	"heading",
+	"image",
+	"img",
+	"insertion",
+	"link",
+	"list",
+	"listbox",
+	"listitem",
+	"log",
+	"main",
+	"mark",
+	"marquee",
+	"math",
+	"menu",
+	"menubar",
+	"menuitem",
+	"menuitemcheckbox",
+	"menuitemradio",
+	"meter",
+	"navigation",
+	"none",
+	"note",
+	"option",
+	"paragraph",
+	"presentation",
+	"progressbar",
+	"radio",
+	"radiogroup",
+	"region",
+	"row",
+	"rowgroup",
+	"rowheader",
+	"scrollbar",
+	"search",
+	"searchbox",
+	"section",
+	"separator",
+	"slider",
+	"spinbutton",
+	"status",
+	"strong",
+	"subscript",
+	"suggestion",
+	"superscript",
+	"switch",
+	"tab",
+	"table",
+	"tablist",
+	"tabpanel",
+	"term",
+	"textbox",
+	"time",
+	"timer",
+	"toolbar",
+	"tooltip",
+	"tree",
+	"treegrid",
+	"treeitem",
+]);
+
+/** The first token of `role` that is an ARIA role (the fallback list ARIA allows), lower case. */
+export function explicitRole(element: Element): string | undefined {
+	const tokens = (element.getAttribute("role") ?? "")
+		.toLowerCase()
+		.split(/\s+/);
+	return tokens.find((token) => ARIA_ROLES.has(token));
+}
 
 /** A new page key: 6 characters of `a-z0-9`. */
 export function newPageKey(): string {
@@ -123,13 +228,21 @@ interface RefEntry {
 	ref: string;
 	role: string;
 	name: string;
+	/** The row it is in (`contextOf`), when it was given. */
+	context: string | undefined;
 	kind: RefKind;
 	element: WeakRef<Element>;
 }
 
 /** What a reference resolves to. */
 export type Resolved =
-	| { element: Element; role: string; name: string; kind: RefKind }
+	| {
+			element: Element;
+			role: string;
+			name: string;
+			context: string | undefined;
+			kind: RefKind;
+	  }
 	| { problem: "unknown" | "gone" };
 
 /**
@@ -164,7 +277,10 @@ export class Refs {
 		return this.#counter;
 	}
 
-	/** The reference of `element` with this role and name: the same as before, or a new one. */
+	/**
+	 * The reference of `element` with this role and name in this row
+	 * (`contextOf`): the same as before, or a new one.
+	 */
 	refFor(
 		element: Element,
 		role: string,
@@ -172,14 +288,27 @@ export class Refs {
 		kind: RefKind = "act",
 	): string {
 		const known = this.#byElement.get(element);
-		if (known && known.role === role && known.name === name) {
+		const context = contextOf(element);
+		if (
+			known &&
+			known.role === role &&
+			known.name === name &&
+			known.context === context
+		) {
 			// A control that was also a folded list's stays a control.
 			if (kind === "act") known.kind = "act";
 			return known.ref;
 		}
 		if (known) this.#retire(known.ref);
 		const ref = `e${++this.#counter}`;
-		const entry = { ref, role, name, kind, element: new WeakRef(element) };
+		const entry = {
+			ref,
+			role,
+			name,
+			context,
+			kind,
+			element: new WeakRef(element),
+		};
 		this.#byElement.set(element, entry);
 		this.#byRef.set(ref, entry);
 		return ref;
@@ -192,7 +321,13 @@ export class Refs {
 		if (!entry) return { problem: this.#retired.has(ref) ? "gone" : "unknown" };
 		const element = entry.element.deref();
 		if (!element?.isConnected) return { problem: "gone" };
-		return { element, role: entry.role, name: entry.name, kind: entry.kind };
+		return {
+			element,
+			role: entry.role,
+			name: entry.name,
+			context: entry.context,
+			kind: entry.kind,
+		};
 	}
 
 	/** Forget references whose elements are gone. */
@@ -302,17 +437,39 @@ const BLOCK = new Set([
 
 type Seen = "skip" | "children" | "show";
 
+/** Per document, one without a browsing context: a copy there loads nothing and runs no page code. */
+const inertDocuments = new WeakMap<Document, Document>();
+
+/**
+ * The role `element` has without its `role` attribute. `getRole` takes the
+ * attribute's first word as it is, so an element whose attribute names no
+ * ARIA role is read from a copy without it, made in an inert document.
+ */
+function implicitRole(element: Element): string {
+	if (!element.hasAttribute("role")) return getRole(element) ?? "";
+	const owner = element.ownerDocument;
+	let inert = inertDocuments.get(owner);
+	if (!inert) {
+		inert = owner.implementation.createHTMLDocument("");
+		inertDocuments.set(owner, inert);
+	}
+	const copy = inert.importNode(element, false) as Element;
+	copy.removeAttribute("role");
+	const role = getRole(copy) ?? "";
+	return ARIA_ROLES.has(role) ? role : "";
+}
+
 /** The role of `element` as the outline names it. */
 export function roleOf(element: Element, style?: CSSStyleDeclaration): string {
 	const tag = element.localName;
 	const type = (element.getAttribute("type") ?? "").toLowerCase();
-	const explicit = element.getAttribute("role")?.trim().split(/\s+/)[0];
-	if (explicit) return explicit === "img" ? "img" : explicit;
+	const explicit = explicitRole(element);
+	if (explicit) return explicit;
 	if (tag === "input" && type === "password") return "textbox";
 	// No role in ARIA: a date or time field takes its value as text.
 	if (dateFormat(element) !== undefined) return "textbox";
 	if (tag === "summary") return "button";
-	let role = getRole(element) ?? "";
+	let role = implicitRole(element);
 	if (role === "presentation") role = "none";
 	if (tag === "p" && GENERIC.has(role)) return "paragraph";
 	if (
@@ -424,6 +581,80 @@ function fullName(element: Element, role: string): string {
  */
 export function nameOf(element: Element, role: string): string {
 	return cut(fullName(element, role), MAX_NAME);
+}
+
+/** A row's context is cut here. */
+const MAX_CONTEXT = 80;
+
+/** The roles of the items a control's row is (`contextOf`), and their elements without a role. */
+const ROW_ROLES = new Set(["listitem", "row", "article"]);
+const ROW_TAGS = new Set(["li", "tr", "article"]);
+
+/** Elements whose text is a control's own (a row's other buttons): not its row's words. */
+const CONTROL_TAGS = new Set([
+	"a",
+	"button",
+	"input",
+	"select",
+	"textarea",
+	"summary",
+	"option",
+]);
+
+/** The parent in the flat tree for a walk up: a slot's, then the shadow root's host. */
+const upOf = (node: Element): Element | null =>
+	node.assignedSlot ??
+	node.parentElement ??
+	((node.getRootNode() as ShadowRoot).host as Element | undefined) ??
+	null;
+
+/**
+ * The row `element` is in, as the page shows it: the first text of its
+ * nearest list item, table row or article that is not in a control (the
+ * item's name, "Beta" beside its "Delete"), collapsed and cut; undefined
+ * outside such an item, or where it has no such text. A reference keeps
+ * it: a list drawn again with the same nodes (a framework's index keys)
+ * gives a row's "Delete" another row's words, and the step is refused.
+ * Style only (no layout), so the walk and a step read it alike.
+ */
+export function contextOf(element: Element): string | undefined {
+	let item: Element | undefined;
+	for (let node = upOf(element); node; node = upOf(node)) {
+		const role = explicitRole(node);
+		if (role ? ROW_ROLES.has(role) : ROW_TAGS.has(node.localName)) {
+			item = node;
+			break;
+		}
+		if (node === node.ownerDocument.body) break;
+	}
+	if (!item) return undefined;
+	const options: OutlineOptions = { ...DEFAULTS, layout: false };
+	const walk = (node: Element): string | undefined => {
+		for (const child of childrenOf(node)) {
+			if (child === element) continue;
+			if (child.nodeType === 3) {
+				const text = collapse(child.textContent ?? "");
+				if (text) return text;
+				continue;
+			}
+			if (child.nodeType !== 1) continue;
+			const inner = child as Element;
+			const role = explicitRole(inner);
+			if (
+				SKIP.has(inner.localName) ||
+				isOwn(inner) ||
+				CONTROL_TAGS.has(inner.localName) ||
+				(role !== undefined && INTERACTIVE.has(role)) ||
+				seen(inner, options) === "skip"
+			)
+				continue;
+			const found = walk(inner);
+			if (found) return found;
+		}
+		return undefined;
+	};
+	const text = walk(item);
+	return text === undefined ? undefined : cut(text, MAX_CONTEXT);
 }
 
 /**
@@ -644,10 +875,19 @@ function fieldValue(element: Element, role: string): string | undefined {
 		else value = element.getAttribute("aria-valuenow") ?? undefined;
 		return value ? cut(collapse(value), MAX_NAME * 5) : undefined;
 	}
-	if (role === "progressbar" || role === "meter")
-		return element.getAttribute("aria-valuenow") ?? undefined;
+	if (role === "progressbar" || role === "meter") {
+		// A number, as ARIA has it: no page's words in the line.
+		const now = (element.getAttribute("aria-valuenow") ?? "").trim();
+		return /^-?\d{1,15}(\.\d{1,6})?$/.test(now) ? now : undefined;
+	}
 	return undefined;
 }
+
+/** A heading's level from `aria-level`: an integer from 1 to 99, else none. */
+const ariaLevel = (element: Element) => {
+	const level = (element.getAttribute("aria-level") ?? "").trim();
+	return /^[1-9]\d?$/.test(level) ? level : undefined;
+};
 
 /** The marks after a line's name: states, level, the reference. */
 function marks(element: Element, role: string): string[] {
@@ -657,7 +897,7 @@ function marks(element: Element, role: string): string[] {
 	if (format !== undefined) out.push(format);
 	if (role === "heading") {
 		const level =
-			element.getAttribute("aria-level") ??
+			ariaLevel(element) ??
 			(/^h([1-6])$/.exec(element.localName)?.[1] || undefined);
 		if (level) out.push(`level=${level}`);
 	}
@@ -676,8 +916,10 @@ function marks(element: Element, role: string): string[] {
 		element.getAttribute("aria-disabled") === "true"
 	)
 		out.push("disabled");
-	const expanded = element.getAttribute("aria-expanded");
-	if (expanded) out.push(`expanded=${expanded}`);
+	// Only ARIA's tokens: a page's other words never go into a mark.
+	const expanded = (element.getAttribute("aria-expanded") ?? "").trim();
+	if (expanded === "true" || expanded === "false")
+		out.push(`expanded=${expanded}`);
 	if (element.getAttribute("aria-selected") === "true") out.push("selected");
 	const pressed = element.getAttribute("aria-pressed");
 	if (pressed === "true" || pressed === "mixed")
@@ -707,6 +949,12 @@ class Walker {
 	elements = 0;
 	/** The time budget ran out: the rest of the page was not walked. */
 	stopped = false;
+	/**
+	 * The open shadow roots and same-origin frames' documents the walk went
+	 * into: with the top document, the parts the page is made of, which the
+	 * engine's waits and its user-input watch cover.
+	 */
+	readonly roots = new Set<Document | ShadowRoot>();
 
 	/** The element the outline is of: a label's field outside it is not in the answer. */
 	readonly #root: Element;
@@ -728,6 +976,8 @@ class Walker {
 	/** The nodes of `parent`'s children; `textShows`: its own text is visible. */
 	children(parent: Element, textShows: boolean): OutlineNode[] {
 		const out: OutlineNode[] = [];
+		const shadow = (parent as HTMLElement).shadowRoot;
+		if (shadow) this.roots.add(shadow);
 		for (const child of childrenOf(parent)) {
 			if (child.nodeType === 3) {
 				if (!textShows) continue;
@@ -924,6 +1174,7 @@ class Walker {
 		}
 		const name = collapse(frame.title || frame.name || "");
 		if (document?.body) {
+			this.roots.add(document);
 			const children = this.children(document.body, true);
 			return [
 				{ line: `frame${name ? ` ${quote(name)}` : ""}`, name, children },
@@ -1053,10 +1304,29 @@ export interface Rendered {
 	line: string;
 	/** The page's own words on the line: its name, value and text. */
 	words: string;
+	/** A field's line: its words without the value (what `wait_for` reads; a typed value is no page text). */
+	shown?: string;
 	/** The element's role (`text` for a line of text). */
 	role?: string;
 	ref?: string;
 	children: Rendered[];
+}
+
+/**
+ * The text of the lines as `wait_for` reads it: every line's words, a
+ * field's without its value, through shadow roots and same-origin frames
+ * as the outline shows them.
+ */
+export function pageWords(tree: Rendered[]): string {
+	const parts: string[] = [];
+	const walk = (lines: Rendered[]) => {
+		for (const line of lines) {
+			parts.push(line.shown ?? line.words);
+			walk(line.children);
+		}
+	};
+	walk(tree);
+	return parts.join(" ");
 }
 
 /** The lines of `nodes`; text pieces next to each other joined. */
@@ -1088,6 +1358,9 @@ function render(nodes: OutlineNode[], ctx: Serializing): Rendered[] {
 			: "";
 		const own = {
 			words: `${node.name ?? ""} ${node.value ?? ""} ${inline}`,
+			...(node.value === undefined
+				? {}
+				: { shown: `${node.name ?? ""} ${inline}` }),
 			...(node.role === undefined ? {} : { role: node.role }),
 			...(node.ref === undefined ? {} : { ref: node.ref }),
 		};
@@ -1244,6 +1517,8 @@ export interface Outline {
 	matches?: number;
 	interactive: number;
 	elements: number;
+	/** The open shadow roots and same-origin frames walked (`Walker.roots`). */
+	roots: (Document | ShadowRoot)[];
 }
 
 /** The outline of `root` (the document's body, or a reference's element). */
@@ -1319,6 +1594,7 @@ export function outline(
 		...(matches === undefined ? {} : { matches }),
 		interactive: walker.interactive,
 		elements: walker.elements,
+		roots: [...walker.roots],
 	};
 }
 
@@ -1330,7 +1606,11 @@ export function outlineTree(
 	root: Element,
 	refs: Refs,
 	options: Partial<OutlineOptions> = {},
-): { tree: Rendered[]; stopped: boolean } {
+): {
+	tree: Rendered[];
+	stopped: boolean;
+	roots: (Document | ShadowRoot)[];
+} {
 	const all: OutlineOptions = { ...DEFAULTS, ...options, distill: true };
 	refs.prune();
 	const walker = new Walker(refs, all, root);
@@ -1338,5 +1618,6 @@ export function outlineTree(
 	return {
 		tree: render(nodes, { refs, fold: false, folded: 0 }),
 		stopped: walker.stopped,
+		roots: [...walker.roots],
 	};
 }

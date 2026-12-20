@@ -114,6 +114,50 @@ export async function hideFrame(tabId: number, stop = false): Promise<void> {
 	});
 }
 
+/** Runs in the page's isolated world: end the run `run` if it is still going. */
+function endRun(engineGlobal: string, run: string): void {
+	const scope = globalThis as Record<string, unknown>;
+	(scope[engineGlobal] as { cancel(run: string): void } | undefined)?.cancel(
+		run,
+	);
+}
+
+/**
+ * End the run `run` in the tab's top document, if it is still going there
+ * (nothing is put in for it): the worker stopped waiting for it.
+ */
+export async function cancelRun(tabId: number, run: string): Promise<void> {
+	await chrome.scripting.executeScript({
+		target: { tabId, frameIds: [0] },
+		func: endRun,
+		args: [CONTROL_GLOBAL, run],
+	});
+}
+
+/** Runs in the page: nothing (whether the document is there to run it). */
+function nothing(): void {}
+
+/**
+ * Whether the document `page` names is no longer in its tab (Chrome names
+ * documents; a reload or a form posted to the same address makes a new
+ * one); undefined where that is not known (Firefox, no document id).
+ */
+export async function documentGone(
+	page: PageTarget,
+): Promise<boolean | undefined> {
+	if (page.documentId === undefined || FIREFOX) return undefined;
+	try {
+		await chrome.scripting.executeScript({
+			target: { tabId: page.tabId, documentIds: [page.documentId] },
+			func: nothing,
+		});
+		return false;
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return /no document with id/i.test(message) ? true : undefined;
+	}
+}
+
 function injectionTarget(page: PageTarget): chrome.scripting.InjectionTarget {
 	return page.documentId !== undefined && !FIREFOX
 		? { tabId: page.tabId, documentIds: [page.documentId] }
@@ -124,6 +168,7 @@ function injectionTarget(page: PageTarget): chrome.scripting.InjectionTarget {
 export async function runInTab(
 	page: PageTarget,
 	request: RunRequest,
+	signal?: AbortSignal,
 ): Promise<Ran<RunResult>> {
 	const target = injectionTarget(page);
 	const once = async () => {
@@ -137,6 +182,8 @@ export async function runInTab(
 	let first = await once();
 	if (first?.result === NOT_INSTALLED) {
 		await chrome.scripting.executeScript({ target, files: [CONTROL_SCRIPT] });
+		// The worker stopped waiting meanwhile: no run starts after it moved on.
+		signal?.throwIfAborted();
 		first = await once();
 	}
 	const result = first?.result as

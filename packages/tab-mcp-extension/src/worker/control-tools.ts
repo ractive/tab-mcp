@@ -16,6 +16,7 @@ import type {
 } from "@ractive-ch/tab-mcp-client";
 import { PANEL } from "../browser.ts";
 import {
+	cutText,
 	MAX_FRAME_APP,
 	MAX_OUTLINE,
 	MAX_STEPS,
@@ -91,8 +92,8 @@ export interface ControlToolsDeps {
 	noteSite?(signal: AbortSignal, origin: string): void;
 }
 
-const cut = (text: string, max: number) =>
-	text.length > max ? `${text.slice(0, max - 1)}…` : text;
+/** Cut by code point at its end: no lone surrogate (`cutText`). */
+const cut = cutText;
 
 const originOf = (url: string) => {
 	try {

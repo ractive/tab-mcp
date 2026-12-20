@@ -35,6 +35,12 @@ function page(html: string): Document {
 	return window.document as unknown as Document;
 }
 
+const $ = (document: Document, selector: string): Element => {
+	const found = document.querySelector(selector);
+	if (!found) throw new Error(`no ${selector}`);
+	return found;
+};
+
 /** The frame's shadow root, caught as it is made (closed: the page never gets it). */
 function rootOf(document: Document): { root: () => ShadowRoot } {
 	const prototype = (document.defaultView as unknown as typeof globalThis)
@@ -129,6 +135,75 @@ describe("the page's frame", () => {
 		);
 		expect(stops).toBe(0);
 		expect(frame.shown).toBe(true);
+	});
+
+	test("M11: a trusted press at Stop's place is Stop, also where the button gets no click (a modal dialog makes it inert, a capture-phase stopper); the page gets neither the press nor the click after it", () => {
+		const document = page(`<button id="page">Page</button>`);
+		const view = document.defaultView as unknown as typeof globalThis;
+		const caught = rootOf(document);
+		let stops = 0;
+		const frame = new Frame(document, () => stops++);
+		frame.show("Claude");
+		const button = caught.root().querySelector("button") as HTMLButtonElement;
+		button.getBoundingClientRect = () =>
+			({
+				left: 100,
+				top: 200,
+				right: 160,
+				bottom: 230,
+				width: 60,
+				height: 30,
+			}) as DOMRect;
+		// A focus trap's outside-click handler: no click reaches the frame.
+		const seen: string[] = [];
+		document.addEventListener(
+			"click",
+			(event) => {
+				seen.push("click");
+				event.stopPropagation();
+			},
+			true,
+		);
+		document.addEventListener(
+			"pointerdown",
+			() => seen.push("pointerdown"),
+			true,
+		);
+		const trusted = (event: Event) => {
+			Object.defineProperty(event, "isTrusted", { value: true });
+			return event;
+		};
+		const press = (x: number, y: number, isTrusted = true) => {
+			const event = new view.PointerEvent("pointerdown", {
+				bubbles: true,
+				composed: true,
+				clientX: x,
+				clientY: y,
+				button: 0,
+			});
+			// The page's element under the point (the frame is inert there).
+			$(document, "#page").dispatchEvent(isTrusted ? trusted(event) : event);
+		};
+		press(130, 215, false);
+		press(20, 20);
+		expect(stops).toBe(0);
+		expect(seen).toEqual(["pointerdown", "pointerdown"]);
+		press(130, 215);
+		expect(stops).toBe(1);
+		expect(frame.shown).toBe(false);
+		expect(seen).toEqual(["pointerdown", "pointerdown"]);
+		$(document, "#page").dispatchEvent(
+			trusted(new view.MouseEvent("click", { bubbles: true })),
+		);
+		expect(seen).toEqual(["pointerdown", "pointerdown"]);
+		// The next click is the page's again.
+		$(document, "#page").dispatchEvent(
+			trusted(new view.MouseEvent("click", { bubbles: true })),
+		);
+		expect(seen).toEqual(["pointerdown", "pointerdown", "click"]);
+		// Hidden, the frame's place is the page's.
+		press(130, 215);
+		expect(stops).toBe(1);
 	});
 
 	test("not in the snapshot, not a change for the waits", () => {

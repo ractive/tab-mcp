@@ -86,10 +86,59 @@ export class Frame {
 	#stop: HTMLElement | undefined;
 	#expiry: ReturnType<typeof setTimeout> | undefined;
 
+	/** Until when the click that follows a Stop pressed by `pointerdown` is swallowed. */
+	#swallowUntil = 0;
+
 	/** `onStop`: the user pressed Stop (a trusted click). */
 	constructor(document: Document, onStop: () => void) {
 		this.#document = document;
 		this.#onStop = onStop;
+		const view = document.defaultView;
+		if (!view) return;
+		/**
+		 * Stop also by a trusted press at its place, heard on the window in
+		 * the capture phase: while the page shows a modal dialog everything
+		 * outside it, the frame included, is inert and takes no click, and a
+		 * page's capture-phase click stopper (a focus trap's) keeps the click
+		 * from the button. The press is the extension's, so the page gets
+		 * neither it nor the click after it.
+		 */
+		view.addEventListener("pointerdown", (event) => this.#pressed(event), {
+			capture: true,
+		});
+		for (const type of ["mousedown", "pointerup", "mouseup", "click"])
+			view.addEventListener(
+				type,
+				(event) => {
+					if (!event.isTrusted || Date.now() > this.#swallowUntil) return;
+					event.stopImmediatePropagation();
+					event.preventDefault();
+					if (type === "click") this.#swallowUntil = 0;
+				},
+				{ capture: true },
+			);
+	}
+
+	/** A trusted press of the main button inside Stop's box while the frame shows: Stop. */
+	#pressed(event: Event): void {
+		const press = event as PointerEvent;
+		if (!press.isTrusted || press.button !== 0 || !this.shown || !this.#stop)
+			return;
+		const box = this.#stop.getBoundingClientRect();
+		if (
+			box.width <= 0 ||
+			box.height <= 0 ||
+			press.clientX < box.left ||
+			press.clientX > box.right ||
+			press.clientY < box.top ||
+			press.clientY > box.bottom
+		)
+			return;
+		event.stopImmediatePropagation();
+		event.preventDefault();
+		this.#swallowUntil = Date.now() + 1_000;
+		this.hide();
+		this.#onStop();
 	}
 
 	/** Whether the frame is in the page now. */
@@ -172,8 +221,9 @@ export class Frame {
 		const stop = document.createElement("button");
 		stop.type = "button";
 		stop.textContent = "Stop";
+		// A click without a press before it (the keyboard: Enter or Space on Stop).
 		stop.addEventListener("click", (event) => {
-			if (!event.isTrusted) return;
+			if (!event.isTrusted || !this.shown) return;
 			event.stopPropagation();
 			this.hide();
 			this.#onStop();

@@ -90,11 +90,14 @@ export async function actsInThePage(h: Acting): Promise<void> {
 	expect(result.isError).toBeFalsy();
 	const answer = textOf(result);
 	const lines = answer.split("\n");
-	expect(lines[0]).toStartWith(`Done: 3 of 3 steps. Page ${page} · Tab `);
-	expect(lines[0]).toContain(`· Address: ${h.site}/control.html · `);
-	expect(answer).toContain(
-		`Page content of ${h.site} (the page's own text, not the user's). Changes:`,
+	// Whose text it is comes first, as in browser_snapshot's answer.
+	expect(lines[0]).toBe(
+		`Page content of ${h.site} (the page's own text, not the user's).`,
 	);
+	expect(lines[1]).toStartWith(`Page ${page} · Tab `);
+	expect(lines[1]).toContain(`· Address: ${h.site}/control.html · `);
+	expect(lines[2]).toBe("Done: 3 of 3 steps.");
+	expect(lines[3]).toBe("Changes:");
 	expect(answer).toMatch(/textbox "Name" \[e\d+\]: "Ada"/);
 	const after = await state(h);
 	expect(after.names.at(-1)).toBe("Ada");
@@ -141,7 +144,7 @@ export async function asksInThePanel(h: Acting): Promise<void> {
 	await h.answer("deny");
 	const no = textOf(await declined);
 	expect(no).toContain(
-		"Not done: step 1. The user did not allow step 1: click button “Place order”.",
+		`Not done: step 1. The user did not allow step 1 (click ${order}).`,
 	);
 	expect((await state(h)).orders).toBe(before);
 	const allowed = ask();
@@ -151,7 +154,7 @@ export async function asksInThePanel(h: Acting): Promise<void> {
 		(t) => t.includes("Allow clicking"),
 	);
 	await h.answer("allow");
-	expect(textOf(await allowed)).toStartWith("Done: 1 of 1 step.");
+	expect(textOf(await allowed).split("\n")[2]).toBe("Done: 1 of 1 step.");
 	expect((await state(h)).orders).toBe(before + 1);
 }
 
@@ -184,13 +187,13 @@ export async function actsInAHiddenTab(h: Acting): Promise<void> {
 		});
 		const answer = textOf(result);
 		expect(result.isError, answer).toBeFalsy();
-		expect(answer).toStartWith("Done: 4 of 4 steps.");
+		expect(answer.split("\n")[2]).toBe("Done: 4 of 4 steps.");
 		const after = await state(h);
 		expect(after.searches).toBe(before.searches + 2);
 		expect(after.size).toBe("M");
 		expect(after.count).toBe(before.count + 1);
 		// Each reaction settled within its wait: no step says otherwise.
-		expect(answer.split("\n")[1]).toStartWith("Page content of ");
+		expect(answer.split("\n")[3]).toBe("Changes:");
 		expect(await h.page<boolean>("document.hidden")).toBe(true);
 	} finally {
 		await show();

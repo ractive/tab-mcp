@@ -6,6 +6,7 @@
 
 import { describe, expect, jest, spyOn, test } from "bun:test";
 import {
+	ACT_BUDGET_MS,
 	type RunRequest,
 	type RunResult,
 	type Snapshot,
@@ -24,12 +25,16 @@ import {
 	KEY_CLASH,
 	localTab,
 	NEEDS_PAGE,
+	NO_ANSWER,
 	OPENS_CHANGED,
 	OTHER_MEMBER,
 	OTHER_PAGE,
 	PAGE_CHANGED,
 	type PageTarget,
 	POLICY_OFF,
+	READ_DEADLINE_MS,
+	RUN_MARGIN_MS,
+	SWITCHED_OFF,
 } from "../src/worker/control.ts";
 import {
 	CONTROL_SITES_KEY,
@@ -939,10 +944,7 @@ describe("the gate, in order", () => {
 			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 			new AbortController().signal,
 		);
-		expect(outcome.declined).toEqual({
-			verb: "click",
-			target: "button “Delete”",
-		});
+		expect(outcome.declined).toEqual({ verb: "click", step: 0 });
 		expect(f.runs).toHaveLength(1);
 	});
 
@@ -1392,5 +1394,166 @@ describe("the gate, in order", () => {
 		expect(await inTwo).toContain(STOPPED);
 		expect(await inThree).toBe("done");
 		expect(hidden).toEqual([[2, true]]);
+	});
+
+	test("M10: the AI app's cancel ends the run at once: the page is told to end it by its id, and the tab's next call goes on", async () => {
+		const cancelled: [number, string][] = [];
+		const sent: (AbortSignal | undefined)[] = [];
+		let hold = true;
+		const f = fake({
+			cancelRun: async (tabId, run) => {
+				cancelled.push([tabId, run]);
+			},
+		});
+		const answer = f.deps.run;
+		f.deps.run = (target, request, signal) => {
+			sent.push(signal);
+			if (hold && request.steps.length > 0) {
+				f.runs.push({ target, request });
+				return new Promise(() => {});
+			}
+			return answer(target, request, signal);
+		};
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		const call = new AbortController();
+		const acting = control
+			.act({ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] }, call.signal)
+			.catch((error: unknown) => error);
+		await Bun.sleep(1);
+		call.abort(new Error("cancelled by the AI app"));
+		expect(String(await acting)).toContain("cancelled by the AI app");
+		const run = f.runs.at(-1)?.request.run;
+		expect(run).toBeString();
+		expect(cancelled).toEqual([[1, run as string]]);
+		expect(sent.at(-1)?.aborted).toBe(true);
+		hold = false;
+		const { snapshot } = await control.snapshot({});
+		expect(snapshot.key).toBe("p1aaaa");
+	});
+
+	test("M10 (architecture review 5): a page that does not answer (a dialog, a frozen tab): the call ends after its deadline, the run is cancelled, the queue goes on", async () => {
+		jest.useFakeTimers();
+		try {
+			const cancelled: string[] = [];
+			const f = fake({
+				cancelRun: async (_tabId, run) => {
+					cancelled.push(run);
+				},
+			});
+			const answer = f.deps.run;
+			let hold = true;
+			f.deps.run = (target, request, signal) => {
+				if (hold) {
+					f.runs.push({ target, request });
+					return new Promise(() => {});
+				}
+				return answer(target, request, signal);
+			};
+			const control = new BrowserControl(f.deps);
+			const reading = control.snapshot({}).catch((error: unknown) => error);
+			for (let i = 0; i < 100 && f.runs.length === 0; i++)
+				await Promise.resolve();
+			jest.advanceTimersByTime(READ_DEADLINE_MS - 1);
+			await Promise.resolve();
+			expect(cancelled).toEqual([]);
+			jest.advanceTimersByTime(2);
+			expect(String(await reading)).toContain(NO_ANSWER);
+			expect(cancelled).toEqual([f.runs[0]?.request.run as string]);
+			hold = false;
+			const { snapshot } = await control.snapshot({});
+			expect(snapshot.key).toBe("p1aaaa");
+			// A run with steps: its budget and the margin.
+			hold = true;
+			const acting = control
+				.act(
+					{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+					new AbortController().signal,
+				)
+				.catch((error: unknown) => error);
+			const held = f.runs.length;
+			for (let i = 0; i < 1000 && f.runs.length === held; i++)
+				await Promise.resolve();
+			jest.advanceTimersByTime(ACT_BUDGET_MS + RUN_MARGIN_MS - 1);
+			await Promise.resolve();
+			expect(cancelled).toHaveLength(1);
+			jest.advanceTimersByTime(2);
+			expect(String(await acting)).toContain(NO_ANSWER);
+			expect(cancelled).toHaveLength(2);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	test("M10: the site switched off in the panel ends a call running there and stops its page's run within a step", async () => {
+		const hidden: [number, boolean | undefined][] = [];
+		const f = fake({
+			hideFrame: async (tabId, stop) => {
+				hidden.push([tabId, stop]);
+			},
+		});
+		const answer = f.deps.run;
+		f.deps.run = (target, request, signal) =>
+			request.steps.length > 0
+				? new Promise(() => {})
+				: answer(target, request, signal);
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		const acting = control
+			.act(
+				{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], app: "Claude" },
+				new AbortController().signal,
+			)
+			.catch((error: unknown) => error);
+		await Bun.sleep(1);
+		control.siteOff(SITE);
+		expect(String(await acting)).toContain(SWITCHED_OFF);
+		expect(hidden).toEqual([[1, true]]);
+	});
+
+	test("M12: a run whose answer a navigation lost: which steps ran is not known, and nothing says they were not done; the same address (Chrome's document gone) too; else a clear error", async () => {
+		const tab = { id: 1, url: `${SITE}/cart`, title: "Cart" };
+		let now = tab;
+		/** Where the tab is once the run threw. */
+		let after = tab;
+		let gone: boolean | undefined = false;
+		const f = fake({
+			getTab: async () => now,
+			documentGone: async () => gone,
+		});
+		const answer = f.deps.run;
+		f.deps.run = async (target, request, signal) => {
+			if (request.steps.length === 0) return answer(target, request, signal);
+			now = after;
+			throw new Error("Frame with ID 0 was removed.");
+		};
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		const steps: Step[] = [
+			{ op: "type", ref: "e1", text: "a" },
+			{ op: "type", ref: "e2", text: "b" },
+			{ op: "click", ref: "e3" },
+		];
+		const signal = new AbortController().signal;
+		after = { ...tab, url: `${SITE}/thanks` };
+		const moved = await control.act({ page: "p1aaaa", steps }, signal);
+		expect(moved.lost).toEqual({ from: 0, to: 2 });
+		expect(moved.steps).toEqual([]);
+		expect(moved.wentTo).toBe(`${SITE}/thanks`);
+		// A form posted to its own address: the same address, a new document.
+		now = tab;
+		after = tab;
+		gone = true;
+		await control.snapshot({});
+		const posted = await control.act({ page: "p1aaaa", steps }, signal);
+		expect(posted.lost).toEqual({ from: 0, to: 2 });
+		// Not known whether the document is gone (Firefox): a clear message, not the browser's.
+		gone = undefined;
+		await control.snapshot({});
+		await expect(
+			control.act({ page: "p1aaaa", steps }, signal),
+		).rejects.toThrow(
+			"The page stopped answering while steps 1 to 3 ran (it may have reloaded or gone to another page), so what ran is not known.",
+		);
 	});
 });

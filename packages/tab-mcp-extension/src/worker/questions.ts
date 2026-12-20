@@ -22,6 +22,7 @@ import {
 	stepPhrase,
 } from "../action-text.ts";
 import { PRODUCT } from "../browser.ts";
+import { cutText } from "../control/protocol.ts";
 import {
 	type ActionStepView,
 	type ActionView,
@@ -116,8 +117,8 @@ export interface NotificationText {
 /** The page's title of a tool in a notification's title is cut to this. */
 export const MAX_NOTIFICATION_TITLE = 60;
 
-const cut = (text: string, max: number) =>
-	text.length > max ? `${text.slice(0, max - 1)}…` : text;
+/** Cut by code point at its end: no lone surrogate (`cutText`). */
+const cut = cutText;
 
 /**
  * Characters that are invisible, blank or turn the text's direction (U+202E,
@@ -169,23 +170,63 @@ function pairingText(view: QuestionView): NotificationText {
 function actionText(view: QuestionView, action: ActionView): NotificationText {
 	const host = hostOf(view.origin) ?? "";
 	const other = view.inTab === undefined ? "" : " In another tab.";
-	let details: string;
+	let message: string;
 	if (action.steps) {
-		const risky = action.steps.some((s) => s.reasons.length > 0);
-		details = ` ${action.steps.map((s) => stepPhrase(s)).join("; ")}.${risky ? " Some look risky." : ""}`;
+		// Which steps look risky, and why, first: a long list of steps is what is cut.
+		const risky = action.steps.flatMap((s, i) =>
+			s.reasons.length === 0
+				? []
+				: [
+						`step ${i + 1}, ${s.verb} ${cutTarget(s.target, 40)}: ${s.reasons.join("; ")}`,
+					],
+		);
+		const risk =
+			risky.length === 0 ? "" : ` Some look risky: ${risky.join(". ")}.`;
+		const head = `${actionAsk(view.app, action, host).replace(/:$/, ".")}${risk}${other}`;
+		const room = MAX_NOTIFICATION_MESSAGE - head.length - " Steps: .".length;
+		const list = action.steps
+			.map((s) => stepPhrase({ verb: s.verb, target: cutTarget(s.target, 60) }))
+			.join("; ");
+		message =
+			room >= 20 ? `${head} Steps: ${cut(list, room)}.` : cut(head, 300);
 	} else {
+		// The reasons and the site stay whole: the page's name for the element is cut to make room.
 		const why =
 			action.reasons.length > 0 ? ` ${reasonsLine(action.reasons)}` : "";
 		const text =
 			action.text === undefined ? "" : ` Text: “${cut(action.text, 60)}”`;
-		details = `${why}${text}`;
+		const without = `${actionAsk(view.app, { ...action, target: "" }, host)}${why}${text}${other}`;
+		const room = Math.max(24, MAX_NOTIFICATION_MESSAGE - without.length);
+		message = cut(
+			`${actionAsk(view.app, { ...action, target: cutTarget(action.target, room) }, host)}${why}${text}${other}`,
+			MAX_NOTIFICATION_MESSAGE,
+		);
 	}
 	return {
-		title: cut(actionTitle(action, host), 100),
-		message: cut(`${actionAsk(view.app, action, host)}${details}${other}`, 300),
+		title: cut(
+			actionTitle({ ...action, target: cutTarget(action.target, 60) }, host),
+			100,
+		),
+		message,
 		contextMessage: `On ${host} · ${CLOSE_NOTE}`,
 		buttons: [...NOTIFICATION_BUTTONS],
 	};
+}
+
+/** A notification's message at most (Chrome shows about this much). */
+const MAX_NOTIFICATION_MESSAGE = 300;
+
+/**
+ * A question's target (`link “<the page's name>”`, maybe `in “<row>”`)
+ * within `max`: the page's words cut, the quotes kept closed.
+ */
+function cutTarget(target: string, max: number): string {
+	if (target.length <= max) return target;
+	const open = target.indexOf("“");
+	if (open < 0 || !target.endsWith("”")) return cut(target, max);
+	const role = target.slice(0, open + 1);
+	const words = target.slice(open + 1, -1);
+	return `${role}${cut(words, Math.max(4, max - role.length - 1))}”`;
 }
 
 /**

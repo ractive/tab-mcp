@@ -285,10 +285,12 @@ describe.skipIf(chrome === undefined)(
 			const text = (await snapshot()).snapshot.outline;
 			const order = refOf(text, "Place order");
 			const declined = await act([{ op: "click", ref: order }]);
-			expect(declined.declined).toEqual({
-				verb: "click",
-				target: "button “Place order”",
-			});
+			expect(declined.declined).toEqual({ verb: "click", step: 0 });
+			expect(
+				(
+					await worker.eval<{ target: string }[]>("tabMcpControlTest.questions")
+				).at(-1)?.target,
+			).toBe("button “Place order”");
 			expect((await state()).orders).toBe(0);
 			await worker.eval("tabMcpControlTest.answers.push(true)");
 			const allowed = await act([{ op: "click", ref: order }]);
@@ -316,18 +318,17 @@ describe.skipIf(chrome === undefined)(
 				{ op: "key", key: "Enter" },
 			]);
 			expect(typed.steps).toHaveLength(1);
-			expect(typed.declined).toEqual({
-				verb: "press Enter in",
-				target: "textbox “Comment”",
-			});
+			expect(typed.declined).toEqual({ verb: "press Enter in", step: 1 });
 			expect((await state()).sent).toEqual([]);
 			const away = await act([
 				{ op: "click", ref: refOf(text, "Partner site") },
 			]);
-			expect(away.declined?.target).toBe("link “Partner site”");
-			const questions = await worker.eval<{ reasons: string[] }[]>(
-				"tabMcpControlTest.questions",
-			);
+			expect(away.declined).toEqual({ verb: "click", step: 0 });
+			const questions = await worker.eval<
+				{ reasons: string[]; target: string }[]
+			>("tabMcpControlTest.questions");
+			expect(questions.at(-2)?.target).toBe("textbox “Comment”");
+			expect(questions.at(-1)?.target).toBe("link “Partner site”");
 			expect(questions.at(-2)?.reasons).toEqual([
 				"it may send or act: Enter in a field",
 			]);
@@ -456,6 +457,116 @@ describe.skipIf(chrome === undefined)(
 			}
 		});
 
+		test("M11: Stop (a real click) works while the page shows a modal dialog (the frame is inert) and swallows clicks in the capture phase; the page gets no click", async () => {
+			const frame = () =>
+				page.eval<boolean>(
+					'document.querySelector("[data-tab-mcp-frame]") !== null',
+				);
+			await snapshot();
+			try {
+				const acting = worker
+					.eval<ActOutcome>(
+						`tabMcpControlTest.control.act(${JSON.stringify({ page: pageKey, steps: [{ op: "wait_for", text: "A text this page never shows" }], app: "Claude" })}, new AbortController().signal)`,
+					)
+					.then(
+						(outcome) => outcome.ended ?? "",
+						(error: unknown) => String(error),
+					);
+				// Stop's place, found before the dialog makes the frame inert (no hit test there).
+				const at = await page.waitFor<{ x: number; y: number }>(
+					'(() => { const host = document.querySelector("[data-tab-mcp-frame]"); if (!host) return null; const xs = [], ys = []; for (let y = innerHeight - 2; y > innerHeight - 90; y -= 2) for (let x = innerWidth - 2; x > innerWidth - 260; x -= 2) if (document.elementFromPoint(x, y) === host) { xs.push(x); ys.push(y); } if (xs.length === 0) return null; return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }; })()',
+					3_000,
+				);
+				expect(
+					await page.eval<boolean>(
+						'(() => { const d = document.createElement("dialog"); d.id = "m11"; d.textContent = "A modal dialog"; document.body.append(d); d.showModal(); window.m11Clicks = 0; window.m11Stopper = (e) => { window.m11Clicks++; e.stopPropagation(); }; document.addEventListener("click", window.m11Stopper, true); return d.open && document.querySelector("[data-tab-mcp-frame]").matches(":popover-open"); })()',
+					),
+				).toBe(true);
+				await page.clickAt(at.x, at.y, 150);
+				expect(await acting).toContain(STOPPED);
+				expect(await frame()).toBe(false);
+				expect(await page.eval<number>("window.m11Clicks")).toBe(0);
+			} finally {
+				await page.eval(
+					'(() => { document.removeEventListener("click", window.m11Stopper, true); const d = document.getElementById("m11"); d?.close(); d?.remove(); return true; })()',
+				);
+				await worker.eval(`tabMcpControlTest.setSite(${JSON.stringify(SITE)})`);
+			}
+		});
+
+		test("M10: the site switched off in the panel, or the AI app's cancel, ends a run already in the page within a step", async () => {
+			/**
+			 * A run that waits for a text the page shows after 1.5 s, then
+			 * scrolls: the scroll runs only if nothing ended the run.
+			 */
+			const start = async (id: string) => {
+				expect(
+					await page.eval<boolean>(
+						'(() => { scrollTo(0, 0); document.getElementById("m10")?.remove(); const tall = document.createElement("div"); tall.id = "m10"; tall.style.height = "4000px"; document.body.append(tall); setTimeout(() => { tall.textContent = "M10 later text"; }, 1500); return true; })()',
+					),
+				).toBe(true);
+				await snapshot();
+				const acting = worker
+					.eval<ActOutcome>(
+						`(() => { const call = new AbortController(); tabMcpControlTest.calls.set(${JSON.stringify(id)}, call); return tabMcpControlTest.control.act(${JSON.stringify(
+							{
+								page: pageKey,
+								steps: [
+									{ op: "wait_for", text: "M10 later text" },
+									{ op: "scroll", direction: "down" },
+								],
+								app: "Claude",
+							},
+						)}, call.signal); })()`,
+					)
+					.then(
+						() => "done",
+						(error: unknown) => String(error),
+					);
+				await page.waitFor(
+					'document.querySelector("[data-tab-mcp-frame]") !== null',
+					3_000,
+				);
+				return acting;
+			};
+			/** After the text showed: the run's scroll did not happen. */
+			const notScrolled = async () => {
+				await page.waitFor(
+					'document.getElementById("m10")?.textContent === "M10 later text"',
+					5_000,
+				);
+				await Bun.sleep(500);
+				expect(await page.eval<number>("scrollY")).toBe(0);
+			};
+			try {
+				const off = await start("off");
+				await worker.eval(
+					`tabMcpControlTest.switchOff(${JSON.stringify(SITE)})`,
+				);
+				expect(await off).toContain(
+					"Browser control was switched off on this site",
+				);
+				await notScrolled();
+				await worker.eval(`tabMcpControlTest.setSite(${JSON.stringify(SITE)})`);
+				const cancelled = await start("cancel");
+				await worker.eval(
+					'tabMcpControlTest.calls.get("cancel").abort(new Error("The AI app cancelled the call."))',
+				);
+				expect(await cancelled).toContain("The AI app cancelled the call.");
+				await notScrolled();
+				// Unlike Stop, a cancel leaves the page usable: the next call acts.
+				await snapshot();
+				expect(
+					(await act([{ op: "scroll", direction: "down" }])).error,
+				).toBeUndefined();
+			} finally {
+				await page.eval(
+					'(() => { document.getElementById("m10")?.remove(); scrollTo(0, 0); return true; })()',
+				);
+				await worker.eval(`tabMcpControlTest.setSite(${JSON.stringify(SITE)})`);
+			}
+		});
+
 		test("controls shown only on hover (TodoMVC's delete button, a mail row's tools from another site's stylesheet) get [hover] and take the click; the transparent check box too; a risky one asks", async () => {
 			const hover = await browser.newPage(`${SITE}/hover.html`);
 			await hover.activate();
@@ -506,10 +617,7 @@ describe.skipIf(chrome === undefined)(
 				const declined = await act([
 					{ op: "click", ref: refOf(text, "Delete") },
 				]);
-				expect(declined.declined).toEqual({
-					verb: "click",
-					target: "button “Delete”",
-				});
+				expect(declined.declined).toEqual({ verb: "click", step: 0 });
 				expect((await hoverState()).deleted).toBe(0);
 				// A field shown on hover takes no focus while hidden: nothing typed.
 				const typed = await act([

@@ -12,6 +12,39 @@ Edge Add-ons and addons.mozilla.org. Each release attaches its store package,
 from 0.3.3 also the Firefox package `tab-mcp-browser-extension-firefox-<version>-store.zip`
 and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
+## Unreleased
+
+### Fixed
+
+- **Browser control: `browser_act`'s answer** starts with "Page content of <origin> (the
+  page's own text, not the user's)" as `browser_snapshot`'s does; the page's title, and an
+  element's name in an error, come only after it, the name quoted as the outline quotes
+  it, a list's options cut. A step the user did not allow is named by its ref; a question
+  not answered in time says so instead of "did not allow". An error no longer names the
+  removed tool `browser_select`.
+- **Browser control: the outline** writes only ARIA's tokens for `role`, `aria-expanded`,
+  `aria-level` and a progress bar's `aria-valuenow`, so a page's attribute cannot add
+  lines of its own; a cut never splits an emoji (a lone surrogate).
+- **Browser control: an action's notification** keeps why the user is asked (and for a
+  batch which steps look risky, and why) whole, and cuts the page's name for the element
+  instead.
+- **Browser control: the page's reaction** is seen in every open shadow root and
+  same-origin frame the snapshot reads (changes, fields, the user's own input), and
+  `wait_for` finds text there; the same step after "the page did not react" is done again
+  (said to have done nothing the last time) instead of refused for 60 s.
+- **Browser control: a reference** holds only in the row (list item, table row, article)
+  it was given in: a list drawn again on the same elements refuses it ("The page
+  changed"), and the question names the row (`button “Delete” in “Beta”`).
+- **Browser control: a run in the page** ends within a step when the AI app cancels its
+  call, the site is switched off in the panel, its access is taken away or the policy
+  turns browser control off; a page that does not answer (a dialog, a frozen tab) ends
+  the call after the steps' time and a margin, and a late run cannot act under the next
+  call. Stop works while the page shows a modal dialog or swallows clicks.
+- **Browser control: a navigation that loses a run's answer** reports the steps confirmed
+  done and that which of the others ran is not known (no "Not done"); a form posted to
+  its own address is told the same way (Chrome), else a clear message instead of the
+  browser's error.
+
 ## [0.6.0][extension-0.6.0] - 2026-12-20
 
 ### Added
