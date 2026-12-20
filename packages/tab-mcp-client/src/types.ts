@@ -598,10 +598,7 @@ export interface ConnectOptions {
  * `TabMcp.reconnecting` says which attempt and when).
  */
 export type ConnectionState =
-	| "disconnected"
-	| "connecting"
-	| "connected"
-	| "reconnecting";
+	"disconnected" | "connecting" | "connected" | "reconnecting";
 
 /** Why a session ended. */
 export type DisconnectReason =
@@ -672,11 +669,7 @@ export interface ToolCallStart {
  * asked and did not answer, see `ConfirmAnswer`), `cancelled` by the AI app.
  */
 export type ToolCallOutcome =
-	| "ok"
-	| "error"
-	| "declined"
-	| "unanswered"
-	| "cancelled";
+	"ok" | "error" | "declined" | "unanswered" | "cancelled";
 
 /** The MCP result of a tool call, as the AI app gets it. */
 export interface ToolCallResult {
