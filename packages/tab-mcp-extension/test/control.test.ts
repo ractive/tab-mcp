@@ -593,12 +593,23 @@ describe("the risk check (fixtures with their reasons)", () => {
 		const document = page(`
 			<input id="p" type="password"><input id="c" autocomplete="cc-csc">
 			<input id="o" autocomplete="one-time-code">
+			<input id="shown" type="text" name="password">
+			<label>Passwort <input id="de"></label>
+			<input id="otp" name="one-time-password">
 			<form method="post"><input id="t" name="comment"></form>`);
 		const risk = (id: string, submit = false) =>
 			typeRisk($(document, `#${id}`), { href: PAGE, ask: "risky" }, submit);
 		expect(risk("p").refuse).toBe(
 			"The user must type into this field themselves.",
 		);
+		// A password shown as text, by its name or label, in English or German.
+		for (const id of ["shown", "de"])
+			expect(risk(id).refuse).toBe(
+				"The user must type into this field themselves.",
+			);
+		expect(risk("otp").reasons).toEqual([
+			"it types into a one-time code field",
+		]);
 		expect(risk("c").refuse).toBe(
 			"The user must type into this field themselves.",
 		);
@@ -621,6 +632,23 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(
 			selectRisk(select, ["Keep"], { href: PAGE, ask: "risky" }).reasons,
 		).toEqual([]);
+	});
+
+	test("choosing: a card's expiry select refused, and outlined without its choice", () => {
+		const document = page(`
+			<label>Expiry month
+				<select autocomplete="cc-exp-month"><option>01</option><option selected>07</option></select>
+			</label>`);
+		const select = $(document, "select") as HTMLSelectElement;
+		expect(
+			selectRisk(select, ["01"], { href: PAGE, ask: "risky" }).refuse,
+		).toBe("The user must choose in this field themselves.");
+		const { outline: text } = outline(document.body, new Refs("k3f9x2"), {
+			layout: false,
+		});
+		expect(text).toContain("(hidden)");
+		expect(text).not.toContain("07");
+		expect(text).not.toContain("option");
 	});
 
 	test("keys, before any event: Tab free, Enter in a comment box asks, in a search field not, e on the body asks, Backspace in a password field refused", () => {

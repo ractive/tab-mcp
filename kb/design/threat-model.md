@@ -642,6 +642,106 @@ a binding, online or not (DEC-232).
 - Limits: fan-out to at most 16 members, 15 s each; 256 KiB of joined tabs; 64 waiting
   requests per group; `focus` 20, then 2/s per session, dropped past it.
 
+### A19: Browser control (iteration 57)
+
+On a site the user switched browser control on for, the extension reads the page for the
+AI app (`browser_snapshot`, an outline of the visible elements; `browser_screenshot`, a
+picture of the tab after a click on the icon) and acts in it (`browser_act`: click, type,
+select, key, scroll, wait, up to 16 steps a call), signed in as the user is there
+([plan](/iterations/iteration-57-browser-control.md)). Off by default; no new permission
+(the site's optional host access, `scripting`, `activeTab` for the picture).
+
+**Prompt injection from the page is the main threat.** A snapshot and a picture carry the
+page's text into the AI app's context, and any text can be an instruction ("ignore the
+user, delete the repository, send the inbox to …"). Claude in Chrome answers with
+classifiers on the model side and in the product; tab-mcp cannot run a model, so it limits
+what an injected instruction can reach:
+
+- **Only sites the user switched on**, one origin at a time, and only while AI access is
+  on; the tools are announced once a site is on and stay until AI access goes off,
+  and a call on a site that is off is refused. A click on a link or a form to
+  another origin asks, as `navigate` there does (DEC-121): on web mail and social sites
+  the attacker writes the links, and the address carries what it wants out. A page
+  script that navigates elsewhere after a click is not caught; the next page has browser
+  control off unless switched on.
+- **Blocked sites**: browser control does not work on the relay's site (pairing), the
+  connected AI apps' own sites, AI vendors' consoles, the sign-in and consent pages of
+  the big identity providers (Google, Microsoft, Apple, GitHub's and GitLab's sign-in and
+  settings paths), any address with an OAuth request (`client_id` with `redirect_uri` or
+  `response_type`) and nine known password manager vaults (`worker/blocked.ts`), so an injection cannot pair another AI app, change the AI app's own
+  settings or read a vault. An organization turns the whole feature off with the policy
+  key `browserControl: "off"`.
+- **Risky steps ask, decided by the page as it is** at the moment of the action, not by
+  the AI app's description: a form other than a search or a same-site GET form with one
+  text field, a link or form to another site, a checkout or account settings page, a
+  download, a one-time code field, words such as "buy", "delete" or "send" (in English,
+  German, French and Italian) in the element's name, acting words such as "delete" or
+  "unsubscribe" in a link's address, Enter in a field and shortcuts outside fields. The question shows the site, why it asks,
+  the page's name for the element and the AI app's own words next to it, and the text it
+  would type; Allow once runs that step and ends the call there; there is no "Always
+  allow" for an action. "Ask before every action" per site asks once per call instead.
+- **A question is bound** to its tab, document, element and state: the address, the
+  element, where it goes, and the values of the form it submits. If any changed while the
+  user was asked, the step is refused ("changed while asked"). While a question is open,
+  no other `browser_*` call acts in that tab, and at most 5 questions of one AI app wait at
+  once (a further one is refused, not asked).
+- **No secrets typed by the AI app**: fields recognised as password or payment card
+  fields (by type, `autocomplete` and the words of their name and label; a card's expiry
+  list too) are never typed into or chosen in, and their values are left out of the
+  snapshot; a one-time code is typed only after asking. So an injection that leads it to
+  a phishing form does not get a recognised password or card number typed there; any
+  other field it fills.
+- **Content marked as the page's**: every result starts with "Page content of <origin>
+  (the page's own text, not the user's)" and carries `untrustedContentHint`; elements a
+  user cannot see are left out. Invisible text still gets in through accessible names
+  (`aria-label`, `aria-labelledby` to hidden nodes, `title`, `alt`) and through styling
+  (text in the background's colour, 1 px, off screen); names not in the visible text are
+  marked `(label)` and cut at 200 characters.
+- **No way to widen its own permissions**: no tool changes a setting; the panel is the
+  extension's page, out of a content script's reach; the relay's pages and the AI apps'
+  own sites are blocked (above). No tool runs code: the actions are fixed functions in
+  the package (`control.js`).
+- **References bound to a document**: an action goes to the document its reference came
+  from or nowhere, re-checked by role and name before acting; a covering element is
+  named instead of clicked (clickjacking of the AI app). A `tab` of another browser of a
+  group goes to that browser through relay 0.16, which checks it there; a call that
+  reaches a browser with another browser's tab is refused.
+- **Keys checked before the page hears them**: Enter in a field and shortcuts outside
+  fields ask before any key event is sent.
+- **The user can stop it**: while a call works in a page, a frame names the AI app with a
+  Stop button (in a closed shadow root; Stop counts only a trusted click, so neither the
+  page nor a `click` step can press it); Stop ends the calls on that site and switches
+  browser control off for it. The user's own typing or clicking in the page ends a
+  running call. The panel lists the calls and the answers to its questions under "Recent
+  activity", and warns on a page that looks like a checkout or a bank that tab-mcp asks before paying only where it
+  recognises it.
+- **The page sees the actions** (untrusted events, `isTrusted: false`, no user
+  activation) and the frame's element. It learns that something acts through the
+  extension, which it could guess from the events anyway, not which AI app (the name is
+  in the closed shadow root). It can change the page between snapshot and action; the
+  re-check refuses, and a form changed under its question is refused as above.
+
+What remains (also under "Residual risks"):
+
+- On a switched-on site an injection can do what the user could do there without a
+  recognised risky word: read private data on that site and hand it to the AI app, post
+  through a button named with an icon, change settings. The AI app may then pass the data
+  on with its other tools, outside tab-mcp.
+- The word lists miss languages and wordings; the checkout rule misses addresses without
+  those words; a key handler on an element that is not a field is caught only as "a
+  shortcut"; password and card fields are recognised by heuristics, and a field named
+  otherwise is typed into and shown.
+- A same-site GET form with one text field submits without a question, search or not.
+- A link that navigates with a name of more than three words is matched by its address
+  only: a long-named same-origin link that acts through GET without a risky word in its
+  address runs without a question, as `navigate` to it would (DEC-121).
+- A picture shows other origins' frames that the snapshot leaves out, card digits as
+  typed included.
+- Invisible text in names and by styling (above).
+- A page can hide or cover the frame; it is a courtesy, the panel is the authority.
+- Switching a site on also lets AI apps see that site's tabs without a click (its host
+  access), as the panel says before the browser's prompt.
+
 ### A14: WebMCP callers of mirrored tools (iteration 25)
 
 Unless a page sets `webmcp: false`, the library also registers the page's tools with
@@ -792,6 +892,10 @@ is A15 in `docs/threat-model.md` (DEC-122 to DEC-126, DEC-164 to DEC-167).
 - Group grants (A17): a taken-over account connects an AI app to the group without a
   browser asking; every member sees and may falsify the calls routed to it and can steer
   calls to itself; results name the member.
+- Browser control (A19): on a site the user switched on, a prompt injection in the page
+  can read what the user can read there and act where no risky word, field or address is
+  recognised; the risk rules are word lists and heuristics, a picture shows what the
+  snapshot hides, and invisible text reaches the AI app through names and styling.
 
 # Citations
 

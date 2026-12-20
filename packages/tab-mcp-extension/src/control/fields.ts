@@ -62,6 +62,21 @@ const CODE_WORDS = [
 	"codice otp",
 ].map(normalize);
 
+/**
+ * Words that say password, for a field that is not `type="password"` (a
+ * "show password" toggle makes it text). After the code words: "one time
+ * password" is a code.
+ */
+const PASSWORD_WORDS = [
+	"password",
+	"passwd",
+	"pwd",
+	"passcode",
+	"passwort",
+	"kennwort",
+	"mot de passe",
+].map(normalize);
+
 /** The words a field is known by: its name, id, placeholder, labels, aria-label. */
 function fieldWords(field: Element): string {
 	const parts = [
@@ -151,5 +166,6 @@ export function secretKind(field: Element): SecretKind | undefined {
 	const words = fieldWords(field);
 	if (has(words, CARD_WORDS)) return "card";
 	if (has(words, CODE_WORDS)) return "code";
+	if (has(words, PASSWORD_WORDS)) return "password";
 	return undefined;
 }
