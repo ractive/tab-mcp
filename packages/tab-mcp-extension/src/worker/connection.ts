@@ -1361,6 +1361,21 @@ export class Connection {
 			// "allowed" writes overlap.
 			const command = parseCommand(raw);
 			if (command === undefined) return;
+			// Browser control's switch: in the control host's own order at
+			// once, not behind the panel's other commands (a connect waiting
+			// on the relay). The panel shows the click at once, so a call
+			// that comes after it must find the site on, and the gate waits
+			// for the sites' changes already begun (`ControlHost`).
+			if (
+				command.type === "set-control" ||
+				command.type === "set-control-ask"
+			) {
+				this.#setControl(command).catch((error: unknown) => {
+					this.#problem = message(error);
+					this.#changed();
+				});
+				return;
+			}
 			// A failure is shown as the problem (`#queue`).
 			this.#queue(() => this.#command(panel, command)).catch(() => {});
 		};
@@ -1377,6 +1392,24 @@ export class Connection {
 		void this.#readTab();
 		void this.#bridge.refresh();
 		return receive;
+	}
+
+	/**
+	 * The panel's switch or Remove, and "Ask before every action": each
+	 * goes into the control host's order before this returns (no await
+	 * before it), so a call after it waits for it.
+	 */
+	#setControl(
+		command: Extract<
+			PanelCommand,
+			{ type: "set-control" } | { type: "set-control-ask" }
+		>,
+	): Promise<void> {
+		if (command.type === "set-control-ask")
+			return this.#control.setAsk(command.origin, command.ask);
+		return command.on
+			? this.#control.switchOn(command.origin, command.requested === true)
+			: this.#control.switchOff(command.origin);
 	}
 
 	async #command(panel: Panel, command: PanelCommand): Promise<void> {
@@ -1572,17 +1605,7 @@ export class Connection {
 			case "dismiss-sign-in-notice":
 				this.#signIn.dismissNotice();
 				return;
-			case "set-control":
-				if (command.on)
-					await this.#control.switchOn(
-						command.origin,
-						command.requested === true,
-					);
-				else await this.#control.switchOff(command.origin);
-				return;
-			case "set-control-ask":
-				await this.#control.setAsk(command.origin, command.ask);
-				return;
+			// "set-control" and "set-control-ask" do not come here (`addPanel`).
 			case "show-pinned":
 				await this.#showPinned();
 				return;
