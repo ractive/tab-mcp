@@ -13,6 +13,7 @@
 
 import { PAIRING_PORT, pagePort } from "@ractive-ch/tab-mcp-client/extension";
 import { FIREFOX, openPanel } from "./browser.ts";
+import { isTickMessage, MAX_TICK_MS } from "./control/wait.ts";
 import {
 	CONTENT_SCRIPT,
 	CONTENT_SCRIPT_ID,
@@ -219,6 +220,18 @@ chrome.windows.onFocusChanged.addListener((windowId) =>
 // the side panel's port.
 chrome.runtime.onMessage.addListener(
 	(message: unknown, sender, sendResponse: (state: unknown) => void) => {
+		// Browser control's waits in a hidden tab: a tick on this clock (iteration 57).
+		if (
+			isTickMessage(message) &&
+			sender.id === chrome.runtime.id &&
+			sender.tab !== undefined
+		) {
+			setTimeout(
+				() => sendResponse(true),
+				Math.min(Math.max(message.tabMcpTick, 0), MAX_TICK_MS),
+			);
+			return true; // answers asynchronously
+		}
 		const signInTab = signInPageTab(
 			message,
 			sender,

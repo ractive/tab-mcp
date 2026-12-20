@@ -48,13 +48,22 @@ import {
 	selectRisk,
 	typeRisk,
 } from "./risk.ts";
+import { Mutations, type Tick, timerTick, WAITS, type Waits } from "./wait.ts";
 
-/** Quiet time after which the page counts as settled. */
-export const QUIET_MS = 300;
-/** The settle wait's cap. */
-export const SETTLE_CAP_MS = 3_000;
 /** How long typing into an editor waits for its `selectionchange`. */
 const SELECTION_WAIT_MS = 100;
+
+/** The user's own click or key in the page during a run ends it (decision 10). */
+export const USER_ACTED = "The user is using the page; nothing more was done.";
+/** An Allow is for one step (decision 5). */
+export const ALLOWED_ONE =
+	"The user allowed this one step; the steps after it were planned before it ran, so they were not done. Call again for them.";
+/** A step the page did not react to ends the batch. */
+export const NO_REACTION =
+	"The page did not react, so the steps after it were not done.";
+
+/** Events of the user's own in the page (the engine's own events are not trusted). */
+const USER_EVENTS = ["pointerdown", "mousedown", "touchstart", "keydown"];
 
 /** An error the AI app reads; the run stops at its step. */
 export class StepError extends Error {}
@@ -113,40 +122,6 @@ function deepActive(document: Document): Element | null {
 	return element;
 }
 
-/** Wait until no DOM change for `QUIET_MS`, at most `SETTLE_CAP_MS`. */
-export function settle(
-	document: Document,
-	quiet = QUIET_MS,
-	cap = SETTLE_CAP_MS,
-): Promise<{ changed: boolean; timedOut: boolean }> {
-	return new Promise((resolve) => {
-		let changed = false;
-		let timer: ReturnType<typeof setTimeout>;
-		const done = (timedOut: boolean) => {
-			observer.disconnect();
-			clearTimeout(timer);
-			clearTimeout(capTimer);
-			resolve({ changed, timedOut });
-		};
-		// One timer, re-armed from the observer, never chained: in a tab
-		// hidden for over 5 minutes, chained timers run once a minute.
-		const Observer = document.defaultView?.MutationObserver ?? MutationObserver;
-		const observer = new Observer(() => {
-			changed = true;
-			clearTimeout(timer);
-			timer = setTimeout(() => done(false), quiet);
-		});
-		observer.observe(document, {
-			subtree: true,
-			childList: true,
-			attributes: true,
-			characterData: true,
-		});
-		timer = setTimeout(() => done(false), quiet);
-		const capTimer = setTimeout(() => done(true), cap);
-	});
-}
-
 const pointerInit = (element: Element) => {
 	const rect = element.getBoundingClientRect();
 	return {
@@ -183,9 +158,56 @@ function setValue(
 }
 
 export interface EngineOptions extends Partial<OutlineOptions> {
-	/** The settle wait's times (tests shorten them). */
-	quietMs?: number;
-	capMs?: number;
+	/** The waits' times (tests shorten them). */
+	waits?: Partial<Waits>;
+	/** The clock of the waits: the worker's in a hidden tab (`control.ts`). */
+	tick?: Tick;
+}
+
+/** How a step's wait goes: none, a frame, or a reaction and then quiet. */
+function waitKind(
+	step: Step,
+	clicked: Element | undefined,
+): "none" | "frame" | "reaction" {
+	switch (step.op) {
+		case "type":
+			return step.submit ? "reaction" : "none";
+		case "select":
+			return "none";
+		case "scroll":
+			return "frame";
+		case "key":
+			return "reaction";
+		case "click": {
+			const target = clicked ? activated(clicked) : undefined;
+			const type = (target as HTMLInputElement | undefined)?.type;
+			return target?.localName === "input" &&
+				(type === "checkbox" || type === "radio")
+				? "none"
+				: "reaction";
+		}
+	}
+}
+
+/** What the page did not react to, where that ends the batch. */
+function unanswered(step: Step): string | undefined {
+	if (step.op === "click") return "the click";
+	if (step.op === "type" && step.submit) return "the submit";
+	if (step.op === "key" && step.key === "Enter") return "the key";
+	return undefined;
+}
+
+/** Whether the element can be acted on now: there, enabled, and (with layout) visible. */
+function actionable(element: Element, layout: boolean): boolean {
+	if (!element.isConnected) return false;
+	if (
+		(element as HTMLButtonElement).disabled === true ||
+		element.getAttribute("aria-disabled") === "true"
+	)
+		return false;
+	if (!layout) return true;
+	const rect = element.getBoundingClientRect();
+	return rect.width > 0 || rect.height > 0;
 }
 
 /** A page's lines (for the changes after an action), and whether the walk ran out of time. */
@@ -213,6 +235,10 @@ export class Engine {
 	readonly #ids = new WeakMap<Element, number>();
 	#lastId = 0;
 	#left = false;
+	readonly #waits: Waits;
+	readonly #tick: Tick;
+	/** When the user last clicked or pressed a key in the page. */
+	#userInput = 0;
 
 	constructor(
 		document: Document,
@@ -221,7 +247,17 @@ export class Engine {
 	) {
 		this.#document = document;
 		this.#options = options;
+		this.#waits = { ...WAITS, ...options.waits };
+		this.#tick = options.tick ?? timerTick;
 		this.refs = refs;
+		for (const type of USER_EVENTS)
+			document.defaultView?.addEventListener(
+				type,
+				(event) => {
+					if (event.isTrusted) this.#userInput = Date.now();
+				},
+				{ capture: true, passive: true },
+			);
 		document.defaultView?.addEventListener("pagehide", () => {
 			this.#left = true;
 		});
@@ -346,9 +382,14 @@ export class Engine {
 				this.#batches.delete(oldest);
 			}
 		};
+		const started = Date.now();
 		for (const [index, step] of request.steps.entries()) {
 			if (moved()) break;
 			baseline();
+			if (index > 0 && this.#userInput >= started) {
+				result.ended = { index, message: USER_ACTED };
+				break;
+			}
 			try {
 				const risk = this.#risk(step, request.ask);
 				if (risk.refuse) {
@@ -376,56 +417,54 @@ export class Engine {
 				}
 				const clicked =
 					step.op === "click" ? this.#resolve(step.ref).element : undefined;
-				const before = clicked ? quietState(clicked) : undefined;
-				// A click handler may change the page before the settle wait looks.
-				let reacted = false;
-				const Observer = document.defaultView?.MutationObserver;
-				const watch =
-					clicked && Observer
-						? new Observer(() => {
-								reacted = true;
-							})
-						: undefined;
-				watch?.observe(document, {
-					subtree: true,
-					childList: true,
-					attributes: true,
-					characterData: true,
-				});
+				const at = {
+					clicked,
+					before: clicked ? quietState(clicked) : undefined,
+					focused: deepActive(document),
+					href: location.href,
+				};
+				// Watched from before the step: a handler may change the page at once.
+				const mutations = new Mutations(document);
 				let done: StepResult;
+				let reacted: boolean | undefined;
 				try {
 					done = await this.#do(step, context.href);
+					result.steps.push(done);
+					if (!done.left && !this.#left && request.settle !== false) {
+						const waited = await this.#wait(
+							step,
+							request.steps[index + 1],
+							mutations,
+							at,
+						);
+						if (waited.stillChanging) done.stillChanging = true;
+						reacted =
+							waited.reacted === undefined
+								? undefined
+								: waited.reacted || done.notes.length > 0;
+					}
 				} finally {
-					if ((watch?.takeRecords().length ?? 0) > 0) reacted = true;
-					watch?.disconnect();
+					mutations.stop();
 				}
-				result.steps.push(done);
 				if (done.left || this.#left) {
 					done.left = true;
 					break;
 				}
-				if (request.settle !== false) {
-					const settled = await settle(
-						document,
-						this.#options.quietMs,
-						this.#options.capMs,
+				const what = unanswered(step);
+				if (reacted === false && what !== undefined) {
+					done.notes.push(
+						`The page did not react to ${what} (nothing changed).`,
 					);
-					if (settled.timedOut) done.stillChanging = true;
-					if (
-						!settled.changed &&
-						!reacted &&
-						step.op === "click" &&
-						document.location.href === context.href &&
-						done.notes.length === 0 &&
-						clicked !== undefined &&
-						before === quietState(clicked)
-					)
-						done.notes.push(
-							"The page did not react to the click (nothing changed).",
-						);
+					if (index + 1 < request.steps.length)
+						result.ended = { index: index + 1, message: NO_REACTION };
+					break;
 				}
-				if (this.#left) {
-					done.left = true;
+				// One Allow, one step: the steps after it were planned before its effect.
+				if (
+					request.allowed?.index === index &&
+					index + 1 < request.steps.length
+				) {
+					result.ended = { index: index + 1, message: ALLOWED_ONE };
 					break;
 				}
 			} catch (error) {
@@ -482,6 +521,81 @@ export class Engine {
 			}
 		}
 		return result;
+	}
+
+	/**
+	 * The wait after `step`, by its kind (the performance plan): none for
+	 * typing or a choice; a frame for a scroll; for a click, Enter or a
+	 * submit, a reaction within `reaction` + `late` (a mutation, the
+	 * address, focus elsewhere, the clicked control's state, navigating),
+	 * then, after the last step, until `quiet` without a mutation (at most
+	 * `cap`). With a step after it, until that step's element can be acted
+	 * on (at most `ready`).
+	 */
+	async #wait(
+		step: Step,
+		next: Step | undefined,
+		mutations: Mutations,
+		at: {
+			clicked: Element | undefined;
+			before: string | undefined;
+			focused: Element | null;
+			href: string;
+		},
+	): Promise<{ stillChanging: boolean; reacted: boolean | undefined }> {
+		const waits = this.#waits;
+		const document = this.#document;
+		const start = Date.now();
+		const elapsed = () => Date.now() - start;
+		const kind = waitKind(step, at.clicked);
+		let stillChanging = false;
+		let reacted: boolean | undefined;
+		if (kind === "frame") await this.#tick(waits.scroll);
+		if (kind === "reaction") {
+			const reaction = () => {
+				mutations.flush();
+				const focused = deepActive(document);
+				return (
+					mutations.count > 0 ||
+					this.#left ||
+					document.location.href !== at.href ||
+					(focused !== at.focused && focused !== at.clicked) ||
+					(at.clicked !== undefined && quietState(at.clicked) !== at.before)
+				);
+			};
+			reacted = reaction();
+			while (!reacted && elapsed() < waits.reaction + waits.late) {
+				await this.#tick(waits.poll);
+				reacted = reaction();
+			}
+			if (reacted && next === undefined)
+				for (;;) {
+					if (this.#left) break;
+					mutations.flush();
+					const quiet = Date.now() - Math.max(mutations.last, start);
+					if (quiet >= waits.quiet) break;
+					if (elapsed() >= waits.cap) {
+						stillChanging = true;
+						break;
+					}
+					await this.#tick(Math.min(waits.poll, waits.quiet - quiet));
+				}
+		}
+		if (next !== undefined && reacted !== false) await this.#ready(next);
+		return { stillChanging, reacted };
+	}
+
+	/** Until `step`'s element can be acted on, at most `ready`; at once if it is gone. */
+	async #ready(step: Step): Promise<void> {
+		if (!("ref" in step) || step.ref === undefined) return;
+		const start = Date.now();
+		const layout = this.#options.layout !== false;
+		for (;;) {
+			const resolved = this.refs.resolve(step.ref);
+			if ("problem" in resolved || actionable(resolved.element, layout)) return;
+			if (Date.now() - start >= this.#waits.ready || this.#left) return;
+			await this.#tick(this.#waits.poll);
+		}
 	}
 
 	/** The whole page's lines, for the changes after an action. */
@@ -857,21 +971,18 @@ export class Engine {
 				const range = document.createRange();
 				range.selectNodeContents(field);
 				if (!clear) range.collapse(false);
+				// On the waits' clock: a hidden tab's timers would make it a second.
 				const changed = new Promise<void>((resolve) => {
-					const timer = setTimeout(resolve, SELECTION_WAIT_MS);
 					document.addEventListener(
 						"selectionchange",
-						() => {
-							clearTimeout(timer);
-							// Editors read the selection in their own handler of this event.
-							setTimeout(resolve, 0);
-						},
+						// Editors read the selection in their own handler of this event.
+						() => void this.#tick(0).then(resolve),
 						{ once: true },
 					);
 				});
 				selection.removeAllRanges();
 				selection.addRange(range);
-				await changed;
+				await Promise.race([changed, this.#tick(SELECTION_WAIT_MS)]);
 			}
 			const inserted =
 				text === ""

@@ -104,6 +104,8 @@ export interface ActOutcome {
 	declined?: { verb: string; target: string };
 	/** A step failed: the steps after it did not run. */
 	error?: string;
+	/** The batch ended early though nothing failed: why (the steps after it did not run). */
+	ended?: string;
 	/** The page went to another address; where. */
 	wentTo?: string;
 	/** Browser control is off where it went: why (nothing more ran, no snapshot). */
@@ -442,6 +444,10 @@ export class BrowserControl {
 			if (result.snapshot) outcome.snapshot = result.snapshot;
 			if (result.error) {
 				outcome.error = result.error.message;
+				return outcome;
+			}
+			if (result.ended) {
+				outcome.ended = result.ended.message;
 				return outcome;
 			}
 			if (result.ask) {
