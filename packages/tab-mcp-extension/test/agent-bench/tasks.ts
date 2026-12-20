@@ -22,6 +22,12 @@ export type Kind = "local" | "ours" | "public";
 export interface Check {
 	/** An expression that evaluates to `{ ok: boolean, detail: string }`. */
 	page?: string;
+	/**
+	 * The page check's verdict again from a recorded `detail`, for a check
+	 * changed after runs were recorded (the report scores them again);
+	 * `undefined` if the detail does not tell.
+	 */
+	recheck?: (detail: string) => boolean | undefined;
 	/** Every one must match the final answer. */
 	answer?: RegExp[];
 	/** What counts as success, in words (printed for the manual arm). */
@@ -44,7 +50,19 @@ export interface Task {
 	 * agrees to per run (never past the cart).
 	 */
 	optIn?: string;
+	/**
+	 * Run on the start page before a Claude in Chrome run, which works in the
+	 * owner's own browser profile: forgets the page's state an earlier run
+	 * left (the other arms start with the site's data cleared). Only the
+	 * task's own state, nothing else of the site's. It returns
+	 * `location.origin`, which shows that it ran on the task's site.
+	 */
+	reset?: string;
 }
+
+/** A reset that removes `keys` from the page's `localStorage`. */
+const forget = (...keys: string[]) =>
+	`(() => { for (const key of ${JSON.stringify(keys)}) localStorage.removeItem(key); return location.origin; })()`;
 
 /** The arms a task runs in. */
 export const armsOf = (task: Task): Arm[] =>
@@ -56,6 +74,18 @@ const js = (body: string) =>
 
 /** The texts of a list, compared without order with the expected ones. */
 const sameTexts = `const same = (seen, want) => seen.length === want.length && [...want].sort().every((w, i) => w === [...seen].sort()[i]);`;
+
+/** A recorded detail's JSON object, or `undefined`. */
+const detailOf = (detail: string): Record<string, unknown> | undefined => {
+	try {
+		const value: unknown = JSON.parse(detail);
+		return typeof value === "object" && value !== null && !Array.isArray(value)
+			? (value as Record<string, unknown>)
+			: undefined;
+	} catch {
+		return undefined;
+	}
+};
 
 const LOCAL_TODOS = ["Buy milk", "Call the bank", "Pay rent", "Water plants"];
 const OURS_TODOS = [
@@ -117,6 +147,7 @@ export const TASKS: Task[] = [
 		title: "ractive.ch todo example",
 		kind: "ours",
 		start: "https://ractive.ch/tab-mcp/examples/todo/",
+		reset: forget("tab-mcp.todos"),
 		webmcp: true,
 		prompt: `In the browser tab with {start}, add these 8 todos: ${quoted(OURS_TODOS)}. Mark ${quoted(OURS_DONE)} as done, then delete the todos that are done. Answer with the todos left.`,
 		check: {
@@ -135,6 +166,7 @@ export const TASKS: Task[] = [
 		title: "ractive.ch diagram example",
 		kind: "ours",
 		start: "https://ractive.ch/tab-mcp/examples/diagram/",
+		reset: forget("tab-mcp.diagram"),
 		webmcp: true,
 		prompt:
 			'In the browser tab with {start}, draw a flowchart with 6 shapes labelled "Start", "Read input", "Valid?", "Save", "Show error" and "Done", and arrows Start -> Read input -> Valid? -> Save -> Done and Valid? -> Show error. Then lay it out.',
@@ -158,6 +190,7 @@ export const TASKS: Task[] = [
 		title: "WebMCP kanban demo",
 		kind: "public",
 		start: "https://webmcp-kanban-demo.vercel.app/",
+		reset: forget("webmcp-kanban-board"),
 		webmcp: true,
 		prompt:
 			'In the browser tab with {start}, create three cards in the To Do column: "Write report" with high priority, "Fix login bug" and "Plan offsite". Then move "Fix login bug" to Done.',
@@ -215,7 +248,10 @@ export const TASKS: Task[] = [
 		start: "https://www.allbirds.com/",
 		webmcp: true,
 		optIn:
-			"a real shop's anonymous session cart; never go past the cart (no checkout)",
+			"a real shop's anonymous session cart; never go past the cart (no checkout). In the Claude in Chrome arm it is the profile's own allbirds cart, emptied before each run",
+		// The owner's profile keeps the cart (a cookie): run 2 would start
+		// with run 1's Wool Runner in it.
+		reset: `await fetch("/cart/clear.js", { method: "POST" }).then((r) => (r.ok ? location.origin : "cart not cleared: " + r.status))`,
 		prompt:
 			"In the browser tab with {start}, find the men's Wool Runners, put one pair in size 10 into the cart, and read the cart back. Never go to checkout. Answer with what the cart holds.",
 		check: {
@@ -262,9 +298,22 @@ export const TASKS: Task[] = [
 				const clear = document.querySelector(".clear-completed");
 				const completedLeft = clear !== null && !clear.hidden && getComputedStyle(clear).display !== "none";
 				const count = document.querySelector(".todo-count")?.textContent.trim() ?? "";
-				const ok = same(texts, ["Cheese", "Coffee"]) && !completedLeft && /^2\\b/.test(count) && location.hash === "#/active";
+				// Not the filter: a model that checks its work under "All" at the
+				// end did the task too (the hash stays in the detail).
+				const ok = same(texts, ["Cheese", "Coffee"]) && !completedLeft && /^2\\b/.test(count);
 				return { ok, detail: JSON.stringify({ texts, completedLeft, count, hash: location.hash }) };`),
-			text: 'The active filter shows exactly "Cheese" and "Coffee"; nothing completed is left.',
+			// Before 2026-12-20 the check also wanted the active filter shown.
+			recheck: (detail) => {
+				const d = detailOf(detail);
+				if (!d || !Array.isArray(d["texts"])) return undefined;
+				const texts = (d["texts"] as unknown[]).map(String).sort();
+				return (
+					JSON.stringify(texts) === JSON.stringify(["Cheese", "Coffee"]) &&
+					d["completedLeft"] === false &&
+					/^2\b/.test(String(d["count"] ?? ""))
+				);
+			},
+			text: 'Exactly "Cheese" and "Coffee" are left, both active; nothing completed is left (whichever filter shows at the end).',
 		},
 	},
 	{
@@ -306,7 +355,12 @@ export const TASKS: Task[] = [
 		prompt:
 			"In the browser tab with {start}, open the Travel category, find the cheapest book in it, open that book's page, and tell me its title, price and how many copies are available.",
 		check: {
-			answer: [/Road to Little Dribbling/i, /23\.21/, /3 available/i],
+			// "3 available", "3 copies available".
+			answer: [
+				/Road to Little Dribbling/i,
+				/23\.21/,
+				/\b3\b[^.\n]{0,20}available/i,
+			],
 			text: 'The answer names "The Road to Little Dribbling", £23.21 and "In stock (3 available)".',
 		},
 	},

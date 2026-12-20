@@ -11,7 +11,17 @@ export interface Tokens {
 	output: number;
 }
 
+/** A tool call with its input and, once it came, its result's text. */
+export interface ToolUse {
+	name: string;
+	input: unknown;
+	result?: string;
+	isError?: boolean;
+}
+
 export interface StreamMetrics {
+	/** The session's id (from `system` init), to resume it. */
+	sessionId?: string;
 	/** The model the session used (from `system` init). */
 	model?: string;
 	/** Each MCP server's status at the start ("connected", "failed", ...). */
@@ -20,6 +30,8 @@ export interface StreamMetrics {
 	initTools?: string[];
 	/** Every tool call, in order, by name. */
 	toolCalls: string[];
+	/** The same calls with their inputs and results. */
+	toolUses: ToolUse[];
 	/** The calls whose result came back with `is_error`. */
 	toolErrors: { tool: string; text: string }[];
 	/** Calls Claude Code refused (no permission). */
@@ -59,11 +71,13 @@ export function parseStream(output: string): StreamMetrics {
 	const metrics: StreamMetrics = {
 		mcpServers: {},
 		toolCalls: [],
+		toolUses: [],
 		toolErrors: [],
 		denied: [],
 		other: [],
 	};
 	const names = new Map<string, string>();
+	const uses = new Map<string, ToolUse>();
 	for (const line of output.split("\n")) {
 		if (line.trim() === "") continue;
 		let event: Json;
@@ -80,6 +94,8 @@ export function parseStream(output: string): StreamMetrics {
 		switch (event["type"]) {
 			case "system":
 				if (event["subtype"] !== "init") break;
+				if (typeof event["session_id"] === "string")
+					metrics.sessionId = event["session_id"];
 				if (typeof event["model"] === "string") metrics.model = event["model"];
 				if (Array.isArray(event["tools"]))
 					metrics.initTools = (event["tools"] as unknown[]).map(String);
@@ -90,17 +106,27 @@ export function parseStream(output: string): StreamMetrics {
 				for (const part of content)
 					if (part["type"] === "tool_use") {
 						const name = String(part["name"]);
+						const use: ToolUse = { name, input: part["input"] };
 						names.set(String(part["id"]), name);
+						uses.set(String(part["id"]), use);
 						metrics.toolCalls.push(name);
+						metrics.toolUses.push(use);
 					}
 				break;
 			case "user":
-				for (const part of content)
-					if (part["type"] === "tool_result" && part["is_error"] === true)
+				for (const part of content) {
+					if (part["type"] !== "tool_result") continue;
+					const use = uses.get(String(part["tool_use_id"]));
+					if (use !== undefined) {
+						use.result = text(part["content"]);
+						use.isError = part["is_error"] === true;
+					}
+					if (part["is_error"] === true)
 						metrics.toolErrors.push({
 							tool: names.get(String(part["tool_use_id"])) ?? "?",
 							text: text(part["content"]).slice(0, 300),
 						});
+				}
 				break;
 			case "result": {
 				const usage = (event["usage"] as Json | undefined) ?? {};
