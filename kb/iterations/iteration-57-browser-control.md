@@ -1285,8 +1285,9 @@ Releasable as "read-only browser control".
       Code's 10,000-token warning; find out what that warning does, and if the user
       sees it on every long page, say so in the PR.
 - [x] `anthropic/alwaysLoad` on `browser_snapshot` (decision 8), once the client
-      library passes a tool's `_meta` through: a client release of its own before this
-      PR (the release skill, a release candidate first).
+      library passes a tool's `_meta` through ([tab-mcp#313](https://github.com/ractive/tab-mcp/pull/313)).
+      No client release before this PR: the extension bundles the client as
+      `workspace:*`; the `_meta` option goes out on npm with the next client release.
 - [x] The scripted benchmark of the performance plan (no model), with its first
       numbers.
 - [x] The member form of `tab` for `browser_*` (case 2).
