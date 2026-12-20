@@ -109,6 +109,7 @@ import {
 } from "./managed.ts";
 import { goInTab, navigationTools, settledPage } from "./navigation.ts";
 import { notificationApi } from "./notifications.ts";
+import { PanelWindows } from "./panel-window.ts";
 import { camera } from "./picture.ts";
 import { argsToSend, Questions, type QuestionsHost } from "./questions.ts";
 import { RecentCalls } from "./recent.ts";
@@ -343,6 +344,20 @@ export class Connection {
 	readonly #storage: CachedSecretStorage;
 	readonly #icons: Icon[];
 	readonly #questions: Questions;
+	/** Firefox: the panel in a window of its own, for a notification's click. */
+	readonly #panelWindows = new PanelWindows({
+		getWindow: (windowId) => chrome.windows.get(windowId),
+		createWindow: (options) => chrome.windows.create(options),
+		focusWindow: (windowId) =>
+			chrome.windows.update(windowId, { focused: true }),
+		activateTab: (tabId) => chrome.tabs.update(tabId, { active: true }),
+		lastNormalWindow: () =>
+			chrome.windows
+				.getLastFocused({ windowTypes: ["normal"] })
+				.then((w) => w.id)
+				.catch(() => undefined),
+		url: (path) => chrome.runtime.getURL(path),
+	});
 	/** The relay's pairing pages in this browser (DEC-203). */
 	readonly #filler: CodeFiller;
 	/** Pairing is held on for a code just filled in, until this fires. */
@@ -1181,7 +1196,9 @@ export class Connection {
 
 	/**
 	 * A click on a notification's body: called at once from Chrome's event,
-	 * so that `sidePanel.open` still has its user gesture.
+	 * so that `sidePanel.open` still has its user gesture. Firefox gives
+	 * the click no gesture: the panel opens in a window of its own there
+	 * (`PanelWindows`).
 	 */
 	notificationClicked(id: string): void {
 		if (id.startsWith(JOINED_PREFIX)) {
@@ -1191,6 +1208,12 @@ export class Connection {
 			void notificationApi()
 				.clear(id)
 				.catch(() => {});
+			// Firefox: in a window of its own, at the normal window used last
+			// (the panel window, focused, would be the last window).
+			if (FIREFOX) {
+				void this.#panelWindows.show();
+				return;
+			}
 			const windowId = this.#lastWindow;
 			if (windowId !== undefined)
 				openPanel({ windowId }).catch((error: unknown) =>
@@ -1199,6 +1222,11 @@ export class Connection {
 			return;
 		}
 		this.#questions.notificationClicked(id);
+	}
+
+	/** A window closed: a panel window, or the window one served. */
+	windowRemoved(windowId: number): void {
+		this.#panelWindows.removed(windowId);
 	}
 
 	/** The window of this browser that had the focus last, if one did since the start. */
@@ -1217,12 +1245,11 @@ export class Connection {
 	): Promise<boolean> {
 		if (tabId === undefined || windowId === undefined)
 			return Promise.resolve(false);
+		// Firefox: the click is no gesture there, the sidebar would be
+		// refused; the panel in a window of its own, at the tab's window.
+		if (FIREFOX) return this.#panelWindows.show(windowId, tabId);
 		const toFront = () =>
 			void chrome.windows.update(windowId, { focused: true }).catch(() => {});
-		// Firefox opens the sidebar in the window in front: that window first
-		// (if it is not in front in time, `openPanel` rejects, and the next
-		// notification's click finds it there).
-		if (FIREFOX) toFront();
 		// No await before this: the gesture would be gone.
 		return openPanel({ tabId, windowId }).then(
 			() => {
@@ -1850,12 +1877,23 @@ export class Connection {
 			},
 			panelInFocus: async (windowId) => {
 				// Open is not enough: it has to be on screen, not covered by
-				// another extension's panel for the tab.
-				if (
-					![...this.#panels].some((p) => p.windowId === windowId && p.visible)
-				)
-					return false;
-				return (await chrome.windows.get(windowId)).focused;
+				// another extension's panel for the tab, and its own window in
+				// front: the tab's window for the side panel or sidebar, the
+				// panel window (Firefox, a tab there) for a panel in one.
+				const own = new Set(
+					[...this.#panels]
+						.filter((p) => p.windowId === windowId && p.visible)
+						.map((p) => p.port.sender?.tab?.windowId ?? windowId),
+				);
+				for (const id of own)
+					if (
+						await chrome.windows.get(id).then(
+							(w) => w.focused,
+							() => false,
+						)
+					)
+						return true;
+				return false;
 			},
 			notify: async (id, text) => {
 				await notificationApi().create(

@@ -821,7 +821,8 @@ like any other, `chrome-extension://<id>` (A11).
   asks. It names the AI app (its declared name beside its verified host), the tool and,
   on a line of its own, the page's site, and the arguments in short, saying so when they
   are cut; its one button is "Allow once" ("Always allow on <host>" needs the full question), and a
-  click on the notification's body opens the side panel of the tab's window, where the
+  click on the notification's body opens the side panel of the tab's window (in Firefox
+  the panel in a window of its own, beside it), where the
   full question with all its arguments waits, its 60 s still running; where Chrome does
   not open the panel, the notification shows again. Closing the notification is Don't
   allow. Invisible, blank and direction characters in the arguments and names are shown

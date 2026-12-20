@@ -419,9 +419,10 @@ when they are cut, the notification says "Input cut short: click to see all of i
 with the button "Allow once". "Always allow on <host>" is not on the notification: allowing a
 tool for good needs the whole question. A click on the notification's body opens the side
 panel of the tab's window, where the question waits, the arguments in full, with Don't
-allow, "Allow once" and "Always allow on <host>", its 60 s still running. Where Chrome
-does not open the panel, the notification shows again and the icon's "?" opens the
-panel. Don't allow is closing the
+allow, "Allow once" and "Always allow on <host>", its 60 s still running (in Firefox,
+which gives the click no gesture for the sidebar, the panel in a small window of its own
+beside the tab's window). Where Chrome does not open the panel, the notification shows
+again and the icon's "?" opens the panel. Don't allow is closing the
 notification or no answer in 60 s; on macOS, Chrome's own "Settings" button on the
 notification closes it too, so it also counts as Don't allow. A click on "Allow once" within half a second of the
 notification showing does not count (it shows again). A notification answers only its
@@ -856,7 +857,9 @@ for a relay of your own.
    (`claude mcp add --transport http tab-mcp-browser-extension-firefox <address>`), with the
    pairing code from the sidebar.
    The "Fill in the code for me" switch works as in Chrome (Firefox asks for the relay's site);
-   its notification has no buttons, so a click on it opens the sidebar, where Allow is.
+   its notification has no buttons, so a click on it opens the panel, where Allow is (in a
+   small window of its own: Firefox opens the sidebar only from the toolbar button or a
+   click in the extension's pages).
 
 **While developing**, `bun scripts/firefox-dev.ts [URL] [--headless] [--port N]` does steps 1,
 2 and the host access in one: it builds `dist-firefox-dev/` with host access granted at

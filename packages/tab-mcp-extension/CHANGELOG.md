@@ -45,6 +45,12 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   React hook called it when a component re-rendered, after a tool call, and took the
   whole page down. A `signal` that is no `AbortSignal` is now refused with a `TypeError`,
   as Chrome refuses it, also where the extension gives WebMCP itself.
+- **Firefox: a click on a notification shows the panel.** Firefox does not count a
+  click on a notification as the user's action, so it refused to open the sidebar and the
+  click did nothing but bring the notification back. Now the click brings the question's
+  tab and window to the front and opens the panel in a small window of its own at that
+  window's right edge, where the question waits; a second click brings that window back.
+  The same for "a browser joined". Chrome still opens its side panel.
 
 ## [0.5.1][extension-0.5.1] - 2026-12-19
 
