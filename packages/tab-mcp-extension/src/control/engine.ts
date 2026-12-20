@@ -232,7 +232,9 @@ function pageState(document: Document, own?: Element): string {
 	}
 	let popovers = 0;
 	try {
-		popovers = document.querySelectorAll(":popover-open").length;
+		popovers = Array.from(document.querySelectorAll(":popover-open")).filter(
+			(popover) => !isOwn(popover),
+		).length;
 	} catch {
 		popovers = 0;
 	}
@@ -360,7 +362,9 @@ export class Engine {
 			document.defaultView?.addEventListener(
 				type,
 				(event) => {
-					if (event.isTrusted) this.#userInput = Date.now();
+					// A press on the extension's own frame (its Stop) is not the user using the page.
+					if (event.isTrusted && !isOwn(event.target as Node | null))
+						this.#userInput = Date.now();
 				},
 				{ capture: true, passive: true },
 			);
@@ -452,6 +456,12 @@ export class Engine {
 						"The page in the tab is now of another site. Call browser_snapshot again.",
 				},
 			};
+		// Stop holds in this document until the site is switched on again after it.
+		if (
+			this.#stoppedAt > 0 &&
+			!(request.since !== undefined && request.since > this.#stoppedAt)
+		)
+			return { ...result, error: { index: 0, message: STOPPED } };
 		this.#options.onRun?.(request);
 		// A download or a cancelled navigation fires `beforeunload` and stays.
 		this.#left = false;
@@ -664,6 +674,14 @@ export class Engine {
 				break;
 			}
 		}
+		// Stop during the last step's wait: the batch ended by it, though no step was left.
+		if (
+			this.#stoppedAt >= started &&
+			!result.error &&
+			!result.ended &&
+			!result.ask
+		)
+			result.ended = { index: result.steps.length, message: STOPPED };
 		// The batch goes on in another run (a question, an address move) or
 		// in another document: its changes come at its end, or not at all.
 		if (result.moved !== undefined || result.ask || result.steps.at(-1)?.left)

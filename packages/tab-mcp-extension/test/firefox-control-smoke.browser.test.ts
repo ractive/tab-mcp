@@ -177,14 +177,15 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		const acting = inControl<ActOutcome>(
 			`t.control.act(${JSON.stringify({ page: pageKey, steps: [{ op: "wait_for", text: "A text this page never shows" }], app: "Claude" })}, new AbortController().signal)`,
 		).then(
-			() => "",
+			// The page's batch may answer before the background hears Stop.
+			(outcome) => outcome.ended ?? "",
 			(error: unknown) => String(error),
 		);
 		try {
 			let at: { x: number; y: number } | null = null;
 			for (let i = 0; i < 30 && at === null; i++) {
 				at = await stack.tab.eval<{ x: number; y: number } | null>(
-					'(() => { const host = document.querySelector("tab-mcp-frame"); if (!host) return null; const xs = [], ys = []; for (let y = innerHeight - 2; y > innerHeight - 90; y -= 2) for (let x = innerWidth - 2; x > innerWidth - 260; x -= 2) if (document.elementFromPoint(x, y) === host) { xs.push(x); ys.push(y); } if (xs.length === 0) return null; return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }; })()',
+					'(() => { const host = document.querySelector("[data-tab-mcp-frame]"); if (!host) return null; const xs = [], ys = []; for (let y = innerHeight - 2; y > innerHeight - 90; y -= 2) for (let x = innerWidth - 2; x > innerWidth - 260; x -= 2) if (document.elementFromPoint(x, y) === host) { xs.push(x); ys.push(y); } if (xs.length === 0) return null; return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }; })()',
 				);
 				if (at === null) await Bun.sleep(100);
 			}

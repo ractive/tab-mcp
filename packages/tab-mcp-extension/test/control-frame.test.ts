@@ -5,10 +5,15 @@
  * ended by Stop. The real click on Stop is in the browser tests.
  */
 
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import { Engine, USER_ACTED } from "../src/control/engine.ts";
-import { FRAME_TAG, Frame } from "../src/control/frame.ts";
+import {
+	appLabel,
+	FRAME_ATTRIBUTE,
+	FRAME_MAX_MS,
+	Frame,
+} from "../src/control/frame.ts";
 import { outline, Refs } from "../src/control/outline.ts";
 import { isOwn } from "../src/control/own.ts";
 import { type RunRequest, STOPPED } from "../src/control/protocol.ts";
@@ -57,7 +62,7 @@ describe("the page's frame", () => {
 		const frame = new Frame(document, () => {});
 		expect(frame.shown).toBe(false);
 		frame.show("Claude");
-		const host = document.querySelector(FRAME_TAG) as HTMLElement;
+		const host = document.querySelector(`[${FRAME_ATTRIBUTE}]`) as HTMLElement;
 		expect(host.parentElement).toBe(document.documentElement);
 		expect(host.shadowRoot).toBeNull();
 		expect(isOwn(host)).toBe(true);
@@ -69,13 +74,43 @@ describe("the page's frame", () => {
 		host.remove();
 		frame.show("ChatGPT");
 		expect(frame.shown).toBe(true);
-		expect(document.querySelectorAll(FRAME_TAG)).toHaveLength(1);
+		expect(document.querySelectorAll(`[${FRAME_ATTRIBUTE}]`)).toHaveLength(1);
 		expect(caught.root().querySelector(".text")?.textContent).toBe(
 			"tab-mcp: ChatGPT is using this page",
 		);
 		frame.hide();
 		expect(frame.shown).toBe(false);
-		expect(document.querySelector(FRAME_TAG)).toBeNull();
+		expect(document.querySelector(`[${FRAME_ATTRIBUTE}]`)).toBeNull();
+	});
+
+	test("the AI app's name: no control or bidi characters, cut; a frame that cannot be drawn fails nothing; it takes itself away after FRAME_MAX_MS", () => {
+		expect(appLabel("Claude\u202E evil")).toBe("Claude evil");
+		expect(appLabel("  ")).toBe("An AI app");
+		expect(Array.from(appLabel("x".repeat(100)))).toHaveLength(40);
+		const document = page(``);
+		const prototype = (document.defaultView as unknown as typeof globalThis)
+			.HTMLElement.prototype;
+		const spy = spyOn(prototype, "attachShadow");
+		spies.push(spy);
+		spy.mockImplementation(() => {
+			throw new Error("NotSupportedError");
+		});
+		expect(() => new Frame(document, () => {}).show("Claude")).not.toThrow();
+		spy.mockRestore();
+		jest.useFakeTimers();
+		try {
+			const frame = new Frame(document, () => {});
+			frame.show("Claude");
+			jest.advanceTimersByTime(FRAME_MAX_MS - 1);
+			expect(frame.shown).toBe(true);
+			frame.show("Claude");
+			jest.advanceTimersByTime(FRAME_MAX_MS - 1);
+			expect(frame.shown).toBe(true);
+			jest.advanceTimersByTime(2);
+			expect(frame.shown).toBe(false);
+		} finally {
+			jest.useRealTimers();
+		}
 	});
 
 	test("Stop counts only a trusted click: a script's click does nothing", () => {
@@ -178,5 +213,41 @@ describe("the engine and the frame", () => {
 		expect(result.ended).toEqual({ index: 1, message: STOPPED });
 		expect(twos).toBe(0);
 		expect(USER_ACTED).not.toBe(STOPPED);
+	});
+
+	test("after Stop the document refuses every run until the site was switched on again; Stop in the last step's wait ends the batch too", async () => {
+		const document = page(`<p id="s">Waiting</p>`);
+		const engine = new Engine(document, {
+			layout: false,
+			waits: { poll: 1, waitFor: 2_000 },
+		});
+		const waiting = engine.run(
+			request(engine, {
+				since: 1,
+				steps: [{ op: "wait_for", text: "Never shown" }],
+			}),
+		);
+		await Bun.sleep(20);
+		engine.stop();
+		const waited = await waiting;
+		expect(waited.ended).toEqual({ index: 1, message: STOPPED });
+		const stoppedAt = Date.now();
+		for (const since of [undefined, 1, stoppedAt - 5_000])
+			expect(
+				(
+					await engine.run(
+						request(engine, {
+							...(since === undefined ? {} : { since }),
+							snapshot: {},
+						}),
+					)
+				).error,
+			).toEqual({ index: 0, message: STOPPED });
+		await Bun.sleep(2);
+		const again = await engine.run(
+			request(engine, { since: Date.now(), snapshot: {} }),
+		);
+		expect(again.error).toBeUndefined();
+		expect(again.snapshot?.outline).toContain("Waiting");
 	});
 });

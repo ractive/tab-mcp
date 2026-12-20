@@ -37,4 +37,6 @@ if (scope[CONTROL_GLOBAL] === undefined) {
 	});
 	scope[CONTROL_GLOBAL] = engine;
 	scope[FRAME_GLOBAL] = frame;
+	// A page kept in the back/forward cache comes back without it.
+	addEventListener("pagehide", () => frame.hide());
 }

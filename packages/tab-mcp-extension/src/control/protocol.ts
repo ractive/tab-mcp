@@ -153,6 +153,12 @@ export interface RunRequest {
 	 * once the request's origin is checked. The worker takes it away.
 	 */
 	frame?: string;
+	/**
+	 * When the user switched browser control on for the site (ms since the
+	 * epoch): a document where the user pressed Stop after that refuses
+	 * every run (`STOPPED`), also one the worker sent before it heard Stop.
+	 */
+	since?: number;
 }
 
 /** What one step did. */

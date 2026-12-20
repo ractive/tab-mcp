@@ -963,8 +963,9 @@ export class Page extends Target {
 	}
 
 	/** A real mouse click at a point of the page's viewport (an element the page cannot name: a closed root's). */
-	async clickAt(x: number, y: number): Promise<void> {
-		for (const type of ["mousePressed", "mouseReleased"])
+	async clickAt(x: number, y: number, holdMs = 0): Promise<void> {
+		for (const type of ["mousePressed", "mouseReleased"]) {
+			if (type === "mouseReleased" && holdMs > 0) await Bun.sleep(holdMs);
 			await this.send("Input.dispatchMouseEvent", {
 				type,
 				x,
@@ -972,6 +973,7 @@ export class Page extends Target {
 				button: "left",
 				clickCount: 1,
 			});
+		}
 	}
 
 	/**

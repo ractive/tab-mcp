@@ -90,20 +90,27 @@ function callEngine(
 	}
 }
 
-/** Runs in the page's isolated world: take the frame away, if the content script is there. */
-function removeFrame(global: string): void {
-	const frame = (globalThis as Record<string, unknown>)[global] as
-		| { hide(): void }
-		| undefined;
-	frame?.hide();
+/** Runs in the page's isolated world: take the frame away (and `stop` the engine), if the content script is there. */
+function removeFrame(
+	frameGlobal: string,
+	engineGlobal: string,
+	stop: boolean,
+): void {
+	const scope = globalThis as Record<string, unknown>;
+	(scope[frameGlobal] as { hide(): void } | undefined)?.hide();
+	if (stop) (scope[engineGlobal] as { stop(): void } | undefined)?.stop();
 }
 
-/** Take the page's frame away in the tab's top document (nothing is put in for it). */
-export async function hideFrame(tabId: number): Promise<void> {
+/**
+ * Take the page's frame away in the tab's top document (nothing is put in
+ * for it); `stop`: the user pressed Stop in another tab of the site, so
+ * this page's batch ends too.
+ */
+export async function hideFrame(tabId: number, stop = false): Promise<void> {
 	await chrome.scripting.executeScript({
 		target: { tabId, frameIds: [0] },
 		func: removeFrame,
-		args: [FRAME_GLOBAL],
+		args: [FRAME_GLOBAL, CONTROL_GLOBAL, stop],
 	});
 }
 
