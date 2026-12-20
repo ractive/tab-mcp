@@ -58,6 +58,8 @@ const BASE_PREFS: Record<string, string | number | boolean> = {
 	"browser.startup.homepage_override.mstone": "ignore",
 	"datareporting.policy.dataSubmissionEnabled": false,
 	"toolkit.telemetry.reportingpolicy.firstRun": false,
+	// Firefox's automation prefs turn the pop-up blocker off; users have it on.
+	"dom.disable_open_during_load": true,
 };
 
 export class Firefox {

@@ -723,6 +723,50 @@ describe("consequential tools", () => {
 			outputSchema,
 		});
 	});
+
+	test("the tool list carries a tool's own _meta; the library's key stays its own", async () => {
+		const t = ours();
+		t.registry.register({
+			name: "m",
+			description: "M",
+			annotations: { untrustedContentHint: true },
+			_meta: {
+				"anthropic/alwaysLoad": true,
+				"ch.ractive.tab-mcp/annotations": { readOnlyHint: true },
+			},
+			execute: () => "",
+		});
+		t.registry.register({
+			name: "n",
+			description: "N",
+			_meta: { "anthropic/alwaysLoad": true },
+			execute: () => "",
+		});
+		t.registry.register({
+			name: "p",
+			description: "P",
+			// Only the library's key: nothing of it is listed.
+			_meta: { "ch.ractive.tab-mcp/annotations": { readOnlyHint: true } },
+			execute: () => "",
+		});
+		const list = await outcome(
+			await t.handler.handle(
+				request({ name: "", body: rpc(1, "tools/list") }),
+				{ grant: GRANT },
+			),
+		);
+		const result = list.message?.["result"] as {
+			tools: Record<string, unknown>[];
+		};
+		const tools = result.tools;
+		const named = (name: string) => tools.find((x) => x["name"] === name);
+		expect(named("m")?.["_meta"]).toEqual({
+			"anthropic/alwaysLoad": true,
+			"ch.ractive.tab-mcp/annotations": { untrustedContentHint: true },
+		});
+		expect(named("n")?.["_meta"]).toEqual({ "anthropic/alwaysLoad": true });
+		expect(Object.hasOwn(named("p") ?? {}, "_meta")).toBe(false);
+	});
 });
 
 describe("subscriptions/listen", () => {

@@ -33,7 +33,7 @@ afterAll(() => firefox.close());
 /** The reference of the line naming `name` in an outline. */
 function refOf(outline: string, name: string): string {
 	const line = outline.split("\n").find((l) => l.includes(`"${name}"`));
-	const ref = /\[ref=([a-z0-9]{6}\.e\d+)\]/.exec(line ?? "")?.[1];
+	const ref = /\[(e\d+)\]/.exec(line ?? "")?.[1];
 	if (!ref) throw new Error(`no ref for ${name} in\n${outline}`);
 	return ref;
 }
@@ -46,11 +46,18 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		stack.panel.eval<T>(
 			`browser.runtime.getBackgroundPage().then((bg) => { const t = bg.tabMcpControlTest; return ${expression}; }).then((r) => JSON.parse(JSON.stringify(r ?? null)))`,
 		);
-	const snapshot = () =>
-		inControl<{ snapshot: Snapshot }>("t.control.snapshot({})");
+	/** The page key of the last snapshot: the calls with refs carry it. */
+	let pageKey = "";
+	const snapshot = async () => {
+		const result = await inControl<{ snapshot: Snapshot }>(
+			"t.control.snapshot({})",
+		);
+		pageKey = result.snapshot.key;
+		return result;
+	};
 	const act = (steps: Step[], withSnapshot = false) =>
 		inControl<ActOutcome>(
-			`t.control.act(${JSON.stringify({ steps, snapshot: withSnapshot })}, new AbortController().signal)`,
+			`t.control.act(${JSON.stringify({ page: pageKey, steps, snapshot: withSnapshot })}, new AbortController().signal)`,
 		);
 	const state = () =>
 		stack.tab.eval<{
@@ -80,8 +87,8 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		);
 		await inControl(`t.setSite(${JSON.stringify(stack.site)})`);
 		const text = (await snapshot()).snapshot.outline;
-		expect(text).toMatch(/button "Add one" \[ref=[a-z0-9]{6}\.e\d+\]/);
-		expect(text).toMatch(/textbox "Password" \[ref=\S+\]: \(hidden\)/);
+		expect(text).toMatch(/button "Add one" \[e\d+\]/);
+		expect(text).toMatch(/textbox "Password" \[e\d+\]: \(hidden\)/);
 		expect(text).not.toContain("hunter2");
 		expect(text).toContain('button "Widget button"');
 		expect(text).not.toContain("Closed root button");
@@ -143,5 +150,49 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		expect(slotted.error).toBeUndefined();
 		const now = await state();
 		expect([now.searches, now.slotted]).toEqual([1, 1]);
+	});
+
+	test("a link to a new tab: Firefox blocks the click's tab, the worker opens it; a page's own pop-up opens nothing", async () => {
+		const text = (await snapshot()).snapshot.outline;
+		const linked = await act([
+			{ op: "click", ref: refOf(text, "Help in a new tab") },
+		]);
+		expect(linked.error).toBeUndefined();
+		expect(linked.opened).toEqual([
+			{ tab: expect.any(Number), url: `${stack.site}/frame.html` },
+		]);
+		const site = await stack.panel.eval<number>(
+			`browser.tabs.remove(${linked.opened?.[0]?.tab}).then(() => browser.tabs.query({})).then((all) => { const site = all.find((t) => t.url?.startsWith(${JSON.stringify(stack.site)})); return browser.tabs.update(site.id, { active: true }).then(() => site.id); })`,
+		);
+		expect(site).toEqual(expect.any(Number));
+		const popup = await act([
+			{ op: "click", ref: refOf(text, "Open a window") },
+		]);
+		expect(popup.opened).toBeUndefined();
+		expect(await stack.tab.eval<number>("window.controlState.popups")).toBe(0);
+	});
+
+	test("in a tab not in front, the wait after a click runs on the background's clock", async () => {
+		const text = (await snapshot()).snapshot.outline;
+		const before = (await state()).count;
+		const tabs = await stack.panel.eval<{ site: number; other: number }>(
+			`browser.tabs.query({}).then(async (all) => { const site = all.find((t) => t.url?.startsWith(${JSON.stringify(stack.site)})); const other = await browser.tabs.create({ windowId: site.windowId, url: "about:blank", active: true }); return { site: site.id, other: other.id }; })`,
+		);
+		try {
+			await Bun.sleep(300);
+			expect(await stack.tab.eval("document.hidden")).toBe(true);
+			const ticked = await inControl<number>("bg.tabMcpTicks ?? 0");
+			const outcome = await act([{ op: "click", ref: refOf(text, "Add one") }]);
+			expect(outcome.error).toBeUndefined();
+			expect(outcome.steps[0]?.notes).toEqual([]);
+			expect((await state()).count).toBe(before + 1);
+			expect(await inControl<number>("bg.tabMcpTicks ?? 0")).toBeGreaterThan(
+				ticked,
+			);
+		} finally {
+			await stack.panel.eval(
+				`browser.tabs.remove(${tabs.other}).then(() => browser.tabs.update(${tabs.site}, { active: true })).then(() => true)`,
+			);
+		}
 	});
 });

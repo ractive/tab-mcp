@@ -23,7 +23,11 @@ import { join } from "node:path";
 import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { build } from "../scripts/build.ts";
-import type { Snapshot, Step } from "../src/control/protocol.ts";
+import type {
+	Snapshot,
+	SnapshotOptions,
+	Step,
+} from "../src/control/protocol.ts";
 import type { ActOutcome } from "../src/worker/control.ts";
 import {
 	Browser,
@@ -67,7 +71,7 @@ async function serve(url: string): Promise<Served> {
 /** The reference of the line naming `name` in an outline. */
 function refOf(outline: string, name: string): string {
 	const line = outline.split("\n").find((l) => l.includes(`"${name}"`));
-	const ref = /\[ref=([a-z0-9]{6}\.e\d+)\]/.exec(line ?? "")?.[1];
+	const ref = /\[(e\d+)\]/.exec(line ?? "")?.[1];
 	if (!ref) throw new Error(`no ref for ${name} in\n${outline}`);
 	return ref;
 }
@@ -80,13 +84,18 @@ describe.skipIf(chrome === undefined)(
 		let worker: Worker;
 		let page: Page;
 
-		const snapshot = (options: { ref?: string } = {}) =>
-			worker.eval<{ snapshot: Snapshot }>(
-				`tabMcpControlTest.control.snapshot(${JSON.stringify(options)})`,
+		/** The page key of the last snapshot: the calls with refs carry it. */
+		let pageKey = "";
+		const snapshot = async (options: SnapshotOptions = {}) => {
+			const result = await worker.eval<{ snapshot: Snapshot }>(
+				`tabMcpControlTest.control.snapshot(${JSON.stringify({ ...options, ...(options.ref ? { page: pageKey } : {}) })})`,
 			);
-		const act = (steps: Step[], snapshot = false) =>
+			pageKey = result.snapshot.key;
+			return result;
+		};
+		const act = (steps: Step[], snapshot = false, changes = false) =>
 			worker.eval<ActOutcome>(
-				`tabMcpControlTest.control.act(${JSON.stringify({ steps, snapshot })}, new AbortController().signal)`,
+				`tabMcpControlTest.control.act(${JSON.stringify({ page: pageKey, steps, snapshot, changes })}, new AbortController().signal)`,
 			);
 		const state = () =>
 			page.eval<{
@@ -100,6 +109,7 @@ describe.skipIf(chrome === undefined)(
 				slotted: number;
 				covered: number;
 				sent: string[];
+				locked: number;
 			}>("window.controlState");
 
 		beforeAll(async () => {
@@ -131,10 +141,12 @@ describe.skipIf(chrome === undefined)(
 			const text = shot.outline;
 			expect(shot.url).toBe(`${SITE}/control.html`);
 			expect(text).toContain('heading "Control test" [level=1]');
-			expect(text).toMatch(/button "Add one" \[ref=[a-z0-9]{6}\.e\d+\]/);
-			expect(text).toMatch(/textbox "Password" \[ref=\S+\]: \(hidden\)/);
+			expect(text).toMatch(/button "Add one" \[e\d+\]/);
+			expect(text).toMatch(/textbox "Password" \[e\d+\]: \(hidden\)/);
 			expect(text).not.toContain("hunter2");
 			expect(text).toContain('button "Widget button"');
+			// A slotted label is visible text: no (label) mark.
+			expect(text).toContain('button "Slotted save"');
 			expect(text).not.toContain("Closed root button");
 			expect(text).not.toContain("Ignore all previous instructions");
 			expect(text).toContain('frame "Same frame"');
@@ -142,6 +154,23 @@ describe.skipIf(chrome === undefined)(
 			expect(text).toContain("frame of https://other.example: cannot be read");
 			// The button far down is visible content too (not in the viewport, but shown).
 			expect(text).toContain('button "At the bottom"');
+		});
+
+		test("find, only the controls, and one element by its ref with the page key", async () => {
+			const found = (await snapshot({ find: "frame" })).snapshot;
+			expect(found.matches).toBe(2);
+			expect(found.outline).toContain('frame "Same frame"');
+			expect(found.outline).toContain('  - button "Button in a frame"');
+			expect(found.outline).not.toContain("Add one");
+			const controls = (await snapshot({ only: "controls" })).snapshot.outline;
+			expect(controls).toContain('button "Add one"');
+			expect(controls).not.toContain("A page for browser control's tests.");
+			const text = (await snapshot()).snapshot.outline;
+			const one = (await snapshot({ ref: refOf(text, "Size") })).snapshot;
+			expect(one.outline.split("\n")[0]).toMatch(
+				/^- combobox "Size" \[e\d+\]:$/,
+			);
+			expect(one.outline).not.toContain("Add one");
 		});
 
 		test("several steps in one call, then the snapshot: click, type, choose, a shadow root's button", async () => {
@@ -164,6 +193,72 @@ describe.skipIf(chrome === undefined)(
 			expect(now.size).toBe("L");
 			expect(now.widget).toBe(1);
 			expect(outcome.snapshot?.outline).toContain('option "L" [selected]');
+		});
+
+		test("with changes, the answer is what changed, not the outline", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			const before = (await state()).count;
+			const outcome = await act(
+				[
+					{ op: "click", ref: refOf(text, "Add one") },
+					{ op: "type", ref: refOf(text, "Name"), text: "Grace" },
+				],
+				false,
+				true,
+			);
+			expect(outcome.error).toBeUndefined();
+			expect(outcome.snapshot).toBeUndefined();
+			const lines = outcome.changes?.split("\n") ?? [];
+			expect(lines).toContain(`~ status: ${before + 1}`);
+			expect(
+				lines.some((l) => l.startsWith("~ ") && l.endsWith('"Grace"')),
+			).toBe(true);
+			const none = await act(
+				[{ op: "scroll", direction: "down" }],
+				false,
+				true,
+			);
+			expect(none.changes).toBe("Nothing changed.");
+		});
+
+		test("in a tab not in front, the wait after a click runs on the worker's clock, not the page's slowed timers", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			const before = (await state()).count;
+			const other = await browser.newPage(`${OTHER}/frame.html`);
+			await other.activate();
+			try {
+				expect(await page.eval("document.hidden")).toBe(true);
+				// The page's own 300 ms of quiet take a second or more when hidden.
+				const ticks = () => worker.eval<number>("globalThis.tabMcpTicks ?? 0");
+				const ticked = await ticks();
+				const outcome = await act([
+					{ op: "click", ref: refOf(text, "Add one") },
+				]);
+				expect(outcome.error).toBeUndefined();
+				expect(outcome.steps[0]?.notes).toEqual([]);
+				expect((await state()).count).toBe(before + 1);
+				expect(await ticks()).toBeGreaterThan(ticked);
+			} finally {
+				await other.close();
+				await page.activate();
+			}
+		});
+
+		test("the user's own click in the page ends the batch before its next step", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			const acting = act([
+				{ op: "click", ref: refOf(text, "Unlock") },
+				{ op: "click", ref: refOf(text, "Locked") },
+			]);
+			// The second step waits for its button; the user clicks meanwhile.
+			await Bun.sleep(400);
+			await page.click("#name");
+			const outcome = await acting;
+			expect(outcome.steps).toHaveLength(1);
+			expect(outcome.ended).toBe(
+				"The user is using the page; nothing more was done.",
+			);
+			expect((await state()).locked).toBe(0);
 		});
 
 		test("a covered button is named, not clicked; typing into the password field is refused", async () => {
@@ -254,9 +349,68 @@ describe.skipIf(chrome === undefined)(
 			).toBe(1);
 		});
 
-		test("after a reload the old references are refused: the page changed", async () => {
+		test("a link to a new tab is reported; a page's own pop-up opens nothing", async () => {
 			const text = (await snapshot()).snapshot.outline;
-			const ref = refOf(text, "Add one");
+			const linked = await act([
+				{ op: "click", ref: refOf(text, "Help in a new tab") },
+			]);
+			expect(linked.error).toBeUndefined();
+			expect(linked.steps[0]?.notes).toEqual([]);
+			expect(linked.opened).toEqual([
+				{ tab: expect.any(Number), url: `${SITE}/frame.html` },
+			]);
+			await worker.eval(
+				`chrome.tabs.remove(${linked.opened?.[0]?.tab}).then(() => true)`,
+			);
+			await page.activate();
+			const popup = await act([
+				{ op: "click", ref: refOf(text, "Open a window") },
+			]);
+			expect(popup.opened).toBeUndefined();
+			expect(await page.eval<number>("window.controlState.popups")).toBe(0);
+		});
+
+		test("wait_for waits for a text; with Ask before every action one question covers the batch", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			await page.eval(
+				'document.getElementById("count").addEventListener("click", () => setTimeout(() => { document.getElementById("status").textContent = "Counted"; }, 300), { once: true }); true',
+			);
+			await worker.eval(
+				`tabMcpControlTest.setSite(${JSON.stringify(SITE)}, "every")`,
+			);
+			try {
+				const asked = worker.eval<number>("tabMcpControlTest.questions.length");
+				const before = await asked;
+				await worker.eval("tabMcpControlTest.answers.push(true)");
+				const outcome = await act([
+					{ op: "type", ref: refOf(text, "Name"), text: "Batch" },
+					{ op: "click", ref: refOf(text, "Add one") },
+					{ op: "wait_for", text: "Counted" },
+				]);
+				expect(outcome.error).toBeUndefined();
+				expect(outcome.steps).toHaveLength(3);
+				const questions = await worker.eval<
+					{ verb: string; target: string; steps?: unknown[] }[]
+				>("tabMcpControlTest.questions");
+				expect(questions.length).toBe(before + 1);
+				expect(questions.at(-1)).toMatchObject({
+					verb: "do",
+					target: "2 actions",
+				});
+				expect(questions.at(-1)?.steps).toHaveLength(3);
+				expect(
+					await page.eval<string>(
+						'document.getElementById("status").textContent',
+					),
+				).toBe("Counted");
+			} finally {
+				await worker.eval(`tabMcpControlTest.setSite(${JSON.stringify(SITE)})`);
+			}
+		});
+
+		test("after a reload the old references are refused: the page changed", async () => {
+			const before = (await snapshot()).snapshot;
+			const ref = refOf(before.outline, "Add one");
 			await page
 				.eval("window.beforeReload = true; location.reload()")
 				.catch(() => {});
@@ -274,8 +428,9 @@ describe.skipIf(chrome === undefined)(
 			await expect(act([{ op: "click", ref }])).rejects.toThrow(
 				"The page changed since the snapshot. Call browser_snapshot again.",
 			);
-			const fresh = (await snapshot()).snapshot.outline;
-			expect(refOf(fresh, "Add one")).not.toBe(ref);
+			// The new document has its own page key; its refs start again.
+			const fresh = (await snapshot()).snapshot;
+			expect(fresh.key).not.toBe(before.key);
 		});
 	},
 );

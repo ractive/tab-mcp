@@ -604,7 +604,10 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
 				entry["outputSchema"] = tool.outputSchema;
 			const { annotations, meta } = mapAnnotations(tool.annotations);
 			if (annotations !== undefined) entry["annotations"] = annotations;
-			if (meta !== undefined) entry["_meta"] = { [ANNOTATIONS_META_KEY]: meta };
+			// The tool's own `_meta`, the library's key its own.
+			const { [ANNOTATIONS_META_KEY]: _, ...own } = tool.meta ?? {};
+			if (meta !== undefined) own[ANNOTATIONS_META_KEY] = meta;
+			if (Object.keys(own).length > 0) entry["_meta"] = own;
 			return entry;
 		});
 	}

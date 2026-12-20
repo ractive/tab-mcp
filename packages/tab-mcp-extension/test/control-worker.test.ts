@@ -4,12 +4,13 @@
  * the page faked.
  */
 
-import { describe, expect, test } from "bun:test";
-import type {
-	RunRequest,
-	RunResult,
-	Snapshot,
-	Step,
+import { describe, expect, spyOn, test } from "bun:test";
+import {
+	type RunRequest,
+	type RunResult,
+	type Snapshot,
+	type Step,
+	TIME_UP,
 } from "../src/control/protocol.ts";
 import type { TargetTab } from "../src/tabs.ts";
 import { blockedReason, registrableDomain } from "../src/worker/blocked.ts";
@@ -20,6 +21,7 @@ import {
 	type ControlQuestion,
 	KEY_CLASH,
 	localTab,
+	NEEDS_PAGE,
 	OTHER_MEMBER,
 	OTHER_PAGE,
 	PAGE_CHANGED,
@@ -202,6 +204,8 @@ describe("the gate, in order", () => {
 		title: "",
 		outline: "",
 		cut: 0,
+		folded: 0,
+		stopped: false,
 	});
 
 	interface Fake {
@@ -278,29 +282,33 @@ describe("the gate, in order", () => {
 		expect(snapshot.key).toBe("p1aaaa");
 		f.front = 2; // the user switched tabs
 		const signal = new AbortController().signal;
-		await control.act({ steps: [{ op: "click", ref: "p1aaaa.e1" }] }, signal);
+		await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			signal,
+		);
 		expect(f.runs.at(-1)?.target).toEqual({ tabId: 1, documentId: "doc1" });
 		expect(f.runs.at(-1)?.request.key).toBe("p1aaaa");
 		await expect(
 			control.act(
-				{ tab: "2", steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+				{ tab: "2", page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 				signal,
 			),
-		).rejects.toThrow("The ref is from another tab than the one tab names.");
-		await expect(
-			control.act({ steps: [{ op: "click", ref: "zz9999.e1" }] }, signal),
-		).rejects.toThrow(OTHER_PAGE);
+		).rejects.toThrow("The page is in another tab than the one tab names.");
 		await expect(
 			control.act(
-				{
-					steps: [
-						{ op: "click", ref: "p1aaaa.e1" },
-						{ op: "click", ref: "p2aaaa.e1" },
-					],
-				},
+				{ page: "zz9999", steps: [{ op: "click", ref: "e1" }] },
 				signal,
 			),
-		).rejects.toThrow("The refs are from different pages.");
+		).rejects.toThrow(OTHER_PAGE);
+		await expect(
+			control.act({ steps: [{ op: "click", ref: "e1" }] }, signal),
+		).rejects.toThrow(NEEDS_PAGE);
+		await expect(
+			control.act(
+				{ page: "p1aaaa", steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+				signal,
+			),
+		).rejects.toThrow("Not a ref from browser_snapshot");
 	});
 
 	test("steps 2-4: policy off, a blocked site, a site that is off, access taken away", async () => {
@@ -353,11 +361,14 @@ describe("the gate, in order", () => {
 		});
 		const signal = new AbortController().signal;
 		const steps = [
-			{ op: "type", ref: "p1aaaa.e2", text: "2" },
-			{ op: "click", ref: "p1aaaa.e3" },
+			{ op: "type", ref: "e2", text: "2" },
+			{ op: "click", ref: "e3" },
 			{ op: "scroll", direction: "down" },
 		] as const;
-		const acting = control.act({ steps: [...steps], snapshot: true }, signal);
+		const acting = control.act(
+			{ page: "p1aaaa", steps: [...steps], snapshot: true },
+			signal,
+		);
 		await Bun.sleep(1);
 		expect(f.questions).toHaveLength(1);
 		expect(f.questions[0]).toMatchObject({
@@ -367,7 +378,10 @@ describe("the gate, in order", () => {
 		});
 		await expect(control.snapshot({})).rejects.toThrow(BEING_ASKED);
 		await expect(
-			control.act({ steps: [{ op: "click", ref: "p1aaaa.e1" }] }, signal),
+			control.act(
+				{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+				signal,
+			),
 		).rejects.toThrow(BEING_ASKED);
 		release(true);
 		const outcome = await acting;
@@ -378,6 +392,429 @@ describe("the gate, in order", () => {
 		expect(outcome.steps).toHaveLength(3);
 		// The tab is free again.
 		await control.snapshot({});
+	});
+
+	test("changes: one batch id for every run of the call (a question, an address move); the outcome has them; a new page gives its outline", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push(
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [] }],
+				ask: {
+					index: 1,
+					verb: "click",
+					target: "button “Place order”",
+					reasons: ["it submits a form"],
+					token: "t1",
+				},
+			},
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [] }],
+				moved: `${SITE}/cart/2`,
+			},
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart/2`,
+				steps: [],
+				changes: "+ status: Ordered",
+			},
+		);
+		const outcome = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "type", ref: "e2", text: "2" },
+					{ op: "click", ref: "e3" },
+				],
+				changes: true,
+			},
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(3);
+		const ids = f.runs.map((r) => r.request.changes?.batch);
+		expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+		expect(new Set(ids).size).toBe(1);
+		expect(f.runs.map((r) => r.request.changes?.first)).toEqual([
+			true,
+			false,
+			false,
+		]);
+		expect(f.runs[2]?.request.steps).toEqual([]);
+		expect(f.runs[2]?.request.snapshot).toBeUndefined();
+		expect(outcome.changes).toBe("+ status: Ordered");
+		expect(outcome.snapshot).toBeUndefined();
+		// Another call is another batch.
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [] }],
+			tooManyChanges: true,
+			snapshot: snapshotOf("p1aaaa", `${SITE}/cart`),
+		});
+		tabs.set(1, { id: 1, url: `${SITE}/cart`, title: "Cart" });
+		const many = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
+			new AbortController().signal,
+		);
+		expect(f.runs.at(-1)?.request.changes?.batch).not.toBe(ids[0]);
+		expect(f.runs.at(-1)?.request.changes?.first).toBe(true);
+		expect(many.tooManyChanges).toBe(true);
+		expect(many.snapshot?.url).toBe(`${SITE}/cart`);
+		// A navigation: the new page's outline.
+		f.deps.waitForLoad = async () => {
+			tabs.set(1, { id: 1, url: `${SITE}/done`, title: "Done" });
+		};
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [], left: true }],
+		});
+		const away = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
+			new AbortController().signal,
+		);
+		expect(away.changes).toBeUndefined();
+		expect(away.snapshot?.url).toBe(`${SITE}/done`);
+		tabs.set(1, { id: 1, url: `${SITE}/cart`, title: "Cart" });
+		// A failed step: the error, and what the steps before it changed.
+		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [] }],
+			error: { index: 1, message: "No element e9 in this page." },
+			changes: "~ paragraph: 2 items",
+		});
+		const failed = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e9" },
+				],
+				changes: true,
+			},
+			new AbortController().signal,
+		);
+		expect(failed.error).toBe("No element e9 in this page.");
+		expect(failed.changes).toBe("~ paragraph: 2 items");
+	});
+
+	test("a batch that ended early (no reaction, one Allow, the user's own input): why, and nothing more is sent", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [] }],
+			ended: {
+				index: 1,
+				message: "The user is using the page; nothing more was done.",
+			},
+		});
+		const outcome = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e2" },
+				],
+			},
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(1);
+		expect(outcome.steps).toHaveLength(1);
+		expect(outcome.ended).toBe(
+			"The user is using the page; nothing more was done.",
+		);
+		expect(outcome.error).toBeUndefined();
+	});
+
+	test("a batch that ended and moved: the new address is read, no step more is sent", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push(
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [] }],
+				moved: `${SITE}/cart/2`,
+				ended: {
+					index: 1,
+					message: "The user allowed this one step.",
+				},
+			},
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart/2`,
+				steps: [],
+				changes: "+ status: Ordered",
+			},
+		);
+		const outcome = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e2" },
+				],
+				changes: true,
+			},
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(2);
+		expect(f.runs[1]?.request.steps).toEqual([]);
+		expect(outcome.steps).toHaveLength(1);
+		expect(outcome.ended).toBe("The user allowed this one step.");
+		expect(outcome.changes).toBe("+ status: Ordered");
+		expect(outcome.error).toBeUndefined();
+	});
+
+	test("more than 16 steps: nothing runs", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		const steps = Array.from({ length: 17 }, () => ({
+			op: "click" as const,
+			ref: "e1",
+		}));
+		await expect(
+			control.act({ page: "p1aaaa", steps }, new AbortController().signal),
+		).rejects.toThrow("At most 16 steps in one call; nothing was done.");
+		expect(f.runs).toHaveLength(0);
+	});
+
+	test("Ask before every action: one question for the batch; its Allow goes on across an address move", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push(
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [],
+				ask: {
+					index: 0,
+					verb: "do",
+					target: "3 actions",
+					reasons: [],
+					steps: [
+						{ verb: "click", target: "button “A”", reasons: [] },
+						{ verb: "click", target: "button “B”", reasons: [] },
+						{ verb: "click", target: "button “C”", reasons: [] },
+					],
+					token: "tb",
+				},
+			},
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [] }],
+				moved: `${SITE}/cart/2`,
+			},
+		);
+		const outcome = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e2" },
+					{ op: "click", ref: "e3" },
+				],
+			},
+			new AbortController().signal,
+		);
+		expect(f.questions).toHaveLength(1);
+		expect(f.questions[0]?.steps).toHaveLength(3);
+		expect(f.runs.map((r) => r.request.allowed)).toEqual([
+			undefined,
+			{ index: 0, token: "tb", offset: 0 },
+			{ index: 0, token: "tb", offset: 1 },
+		]);
+		expect(f.runs[2]?.request.steps).toHaveLength(2);
+		expect(outcome.steps).toHaveLength(3);
+	});
+
+	test("Ask before every action: a move while the user was asked, before any step, drops the Allow; the batch is asked about again", async () => {
+		const f = fake();
+		f.answer = async () => f.questions.length === 1;
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		const question = {
+			index: 0,
+			verb: "do",
+			target: "1 action",
+			reasons: [],
+			steps: [{ verb: "click", target: "button “Archive”", reasons: [] }],
+		};
+		f.answers.push(
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [],
+				ask: { ...question, token: "t1" },
+			},
+			{ key: "p1aaaa", url: `${SITE}/cart`, steps: [], moved: `${SITE}/other` },
+			{
+				key: "p1aaaa",
+				url: `${SITE}/other`,
+				steps: [],
+				ask: { ...question, token: "t2" },
+			},
+		);
+		const outcome = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(f.runs.map((r) => r.request.allowed)).toEqual([
+			undefined,
+			{ index: 0, token: "t1", offset: 0 },
+			undefined,
+		]);
+		expect(f.questions).toHaveLength(2);
+		expect(outcome.declined).toBeDefined();
+		expect(outcome.steps).toHaveLength(0);
+	});
+
+	test("the steps' time: what is left goes with each run; spent, the batch ends", async () => {
+		let now = 1_000;
+		const clock = spyOn(Date, "now").mockImplementation(() => now);
+		try {
+			const f = fake();
+			const control = new BrowserControl(f.deps);
+			await control.snapshot({});
+			f.runs.length = 0;
+			const run = f.deps.run;
+			f.deps.run = async (target, request) => {
+				now += 31_000;
+				return run(target, request);
+			};
+			f.answers.push({
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [] }],
+				moved: `${SITE}/cart/2`,
+			});
+			const outcome = await control.act(
+				{
+					page: "p1aaaa",
+					steps: [
+						{ op: "click", ref: "e1" },
+						{ op: "click", ref: "e2" },
+					],
+				},
+				new AbortController().signal,
+			);
+			expect(f.runs).toHaveLength(1);
+			expect(f.runs[0]?.request.budget).toBe(30_000);
+			expect(outcome.ended).toBe(TIME_UP);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	test("a link to another tab the browser did not open (Firefox): the worker opens it, not in front; one the browser opened is not opened again", async () => {
+		const made: [string, number][] = [];
+		const answer = {
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [], opens: `${SITE}/help` }],
+		};
+		const f = fake({
+			watchOpened: () => async () => [],
+			openTab: async (url, opener) => {
+				made.push([url, opener]);
+				return { tab: 7, url };
+			},
+		});
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.answers.push(answer);
+		const outcome = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(made).toEqual([[`${SITE}/help`, 1]]);
+		expect(outcome.opened).toEqual([{ tab: 7, url: `${SITE}/help` }]);
+		const g = fake({
+			watchOpened: () => async () => [{ tab: 8, url: `${SITE}/help` }],
+			openTab: async (url, opener) => {
+				made.push([url, opener]);
+				return { tab: 7, url };
+			},
+		});
+		const chrome = new BrowserControl(g.deps);
+		await chrome.snapshot({});
+		g.answers.push(answer);
+		const opened = await chrome.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(made).toHaveLength(1);
+		expect(opened.opened).toEqual([{ tab: 8, url: `${SITE}/help` }]);
+	});
+
+	test("tabs the steps opened, and the page's own tools when they changed", async () => {
+		const tools = [["b_search"], ["a_order", "b_search"]];
+		const f = fake({
+			// The link's tab, and one the user opened meanwhile (not the call's).
+			watchOpened: () => async () => [
+				{ tab: 8, url: `${SITE}/mine`, created: `${SITE}/mine` },
+				{ tab: 9, url: `${SITE}/help/`, created: `${SITE}/help` },
+			],
+			pageTools: async () => tools.shift(),
+		});
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [], opens: `${SITE}/help` }],
+		});
+		const outcome = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(outcome.opened).toEqual([{ tab: 9, url: `${SITE}/help/` }]);
+		expect(outcome.tools).toEqual({ now: ["a_order", "b_search"], gone: [] });
+		// A new document's tools are not a change of the page's.
+		const moved = [["b_search"], ["c_other"]];
+		const g = fake({ pageTools: async () => moved.shift() });
+		const navigating = new BrowserControl(g.deps);
+		await navigating.snapshot({});
+		g.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [], left: true }],
+		});
+		const away = await navigating.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(away.tools).toBeUndefined();
+		// The same tools: nothing said; unknown: nothing said.
+		const same = fake({ pageTools: async () => ["x"] });
+		const quiet = new BrowserControl(same.deps);
+		await quiet.snapshot({});
+		const unchanged = await quiet.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(unchanged.tools).toBeUndefined();
+		expect(unchanged.opened).toBeUndefined();
 	});
 
 	test("Don't allow ends the run there; nothing more is sent", async () => {
@@ -399,7 +836,7 @@ describe("the gate, in order", () => {
 			},
 		});
 		const outcome = await control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 			new AbortController().signal,
 		);
 		expect(outcome.declined).toEqual({
@@ -424,7 +861,7 @@ describe("the gate, in order", () => {
 			steps: [{ notes: [], left: true }],
 		});
 		const outcome = await control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e1" }], snapshot: true },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], snapshot: true },
 			new AbortController().signal,
 		);
 		expect(loaded).toBe(1);
@@ -440,7 +877,7 @@ describe("the gate, in order", () => {
 			steps: [{ notes: [], left: true }],
 		});
 		const away = await control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e1" }], snapshot: true },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], snapshot: true },
 			new AbortController().signal,
 		);
 		expect(away.stoppedThere).toContain(
@@ -462,11 +899,11 @@ describe("the gate, in order", () => {
 			moved: `${SITE}/cart/2`,
 		});
 		const steps: Step[] = [
-			{ op: "click", ref: "p1aaaa.e1" },
-			{ op: "click", ref: "p1aaaa.e2" },
+			{ op: "click", ref: "e1" },
+			{ op: "click", ref: "e2" },
 		];
 		const outcome = await control.act(
-			{ steps, snapshot: true },
+			{ page: "p1aaaa", steps, snapshot: true },
 			new AbortController().signal,
 		);
 		expect(f.runs).toHaveLength(2);
@@ -498,9 +935,10 @@ describe("the gate, in order", () => {
 		});
 		const outcome = await control.act(
 			{
+				page: "p5aaaa",
 				steps: [
-					{ op: "click", ref: "p5aaaa.e1" },
-					{ op: "click", ref: "p5aaaa.e2" },
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e2" },
 				],
 				snapshot: true,
 			},
@@ -543,12 +981,12 @@ describe("the gate, in order", () => {
 		});
 		const signal = new AbortController().signal;
 		const first = control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 			signal,
 		);
 		// Started before the first call's run has answered with its question.
 		const second = control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e2" }] },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e2" }] },
 			signal,
 		);
 		await Bun.sleep(5);
@@ -558,9 +996,9 @@ describe("the gate, in order", () => {
 		await first;
 		await second;
 		expect(f.runs.map((run) => run.request.steps[0])).toEqual([
-			{ op: "click", ref: "p1aaaa.e1" },
-			{ op: "click", ref: "p1aaaa.e1" },
-			{ op: "click", ref: "p1aaaa.e2" },
+			{ op: "click", ref: "e1" },
+			{ op: "click", ref: "e1" },
+			{ op: "click", ref: "e2" },
 		]);
 	});
 
@@ -573,7 +1011,7 @@ describe("the gate, in order", () => {
 		};
 		await expect(
 			control.act(
-				{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+				{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 				new AbortController().signal,
 			),
 		).rejects.toThrow(PAGE_CHANGED);
@@ -594,9 +1032,54 @@ describe("the gate, in order", () => {
 		f.front = 1;
 		f.runs.length = 0;
 		await control.act(
-			{ steps: [{ op: "click", ref: "p1aaaa.e1" }] },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
 			new AbortController().signal,
 		);
 		expect(f.runs[0]?.target.tabId).toBe(1);
+	});
+
+	test("a snapshot's options go to the page with the page key; a ref needs its page", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		await control.snapshot({
+			page: "p1aaaa",
+			ref: "e3",
+			find: "size",
+			max: 40_000,
+			only: "controls",
+		});
+		const request = f.runs.at(-1)?.request;
+		expect(request?.key).toBe("p1aaaa");
+		expect(request?.snapshot).toEqual({
+			ref: "e3",
+			find: "size",
+			max: 40_000,
+			only: "controls",
+		});
+		await expect(control.snapshot({ ref: "e3" })).rejects.toThrow(NEEDS_PAGE);
+		await expect(control.snapshot({ page: "P1", ref: "e3" })).rejects.toThrow(
+			"Not a page key from browser_snapshot",
+		);
+	});
+
+	test("each tab's next document numbers its refs after the last one's", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		f.answers.push({
+			key: "p1aaaa",
+			url: SITE,
+			steps: [],
+			snapshot: snapshotOf("p1aaaa", SITE),
+			lastRef: 40,
+		});
+		await control.snapshot({});
+		expect(f.runs[0]?.request.refsFrom).toBe(1);
+		await control.snapshot({});
+		expect(f.runs[1]?.request.refsFrom).toBe(41);
+		// Another tab counts on its own.
+		f.front = 2;
+		await control.snapshot({});
+		expect(f.runs[2]?.request.refsFrom).toBe(1);
 	});
 });

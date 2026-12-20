@@ -258,9 +258,111 @@ checkout rule asked for 48 of 128 controls (every button, as planned); in-page l
 (`#main`) no longer count as checkout actions. The list stays as it is. Not measured: a
 logged-in account's settings (GitHub's are a blocked site anyway) and web mail.
 
+## PR 2a: the snapshot's size on the same pages
+
+Measured 2026-12-20 with the engine of PR 2a, the same way: Chrome for Testing 156, the
+main world, 3 s after load, on this one machine (the times are for it, not a promise).
+The changes, as the [performance plan](/research/browser-performance-2026-12.md) decided
+them: references `[e12]` with the page key once per call (they were `[ref=k3f9x2.e12]`);
+where the page does not fit, a list, table or group with more than 30 children of one
+role folded to its first 30, with a line naming the reference that shows the rest; a
+name left out where it only repeats the content below; `find` and `only`. "Whole" is
+the page with no limit (so nothing folded); "PR 2" is the same page with PR 2's engine
+(its 100,000 limit). `find` counts the lines whose page words have the word (names,
+values, text; not roles or references).
+
+| Page | Snapshot | 30,000 | 50,000 (the default now) | Whole | PR 2 | Only controls (30,000) | `find` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| srf.ch/news | 45 ms | 29,990, cut 34 lines | 30,812 | 30,812 | 45,399 | 29,939, cut 252 | "Schweiz": 15 lines, 1,757 characters, 33 ms |
+| nzz.ch | 52 ms | 29,938, cut 580 | 49,994, cut 104 | 52,422 | 59,668 | 29,982, cut 441 | "Schweiz": 15, 2,180, 30 ms |
+| theguardian.com/international | 52 ms | 29,905, cut 650 | 49,975, cut 291 | 62,654 | 74,071 | 29,889, cut 420 | "Ukraine": 13, 1,516, 35 ms |
+| amazon.de | 36 ms | 19,881 | 19,881 | 19,881 | 26,546 | 17,794 | "Konto": 3, 236, 12 ms |
+| github.com/microsoft/playwright | 49 ms | 29,957, cut 41 | 31,044 | 31,044 | 36,605 | 29,990, cut 140 | "Issues": 4, 656, 24 ms |
+| en.wikipedia.org/wiki/Switzerland | 176 ms | 29,991, cut 3,881, 2 folded | 49,897, cut 3,470, 2 folded | 300,447 | 100,032 (cut) | 29,982, cut 2,003 | "population": 52 (50 shown), 8,384, 124 ms |
+| news.ycombinator.com | 30 ms | 18,310 | 18,310 | 18,310 | 28,677 | 20,645 | "comments": 82 (50 shown), 3,698, 17 ms |
+
+- **The default is 50,000.** Five of the seven pages are still cut at 30,000
+  characters, so by the plan's rule (a cut page costs the AI app a turn) the default
+  goes to 50,000, which is also the most. At 50,000, srf.ch and GitHub fit whole; nzz.ch
+  (104 lines), the Guardian (291) and Wikipedia stay cut. `max` asks for less, down to
+  1,000.
+- **Smaller by leaving out names.** The whole page is 12-36 % smaller than PR 2's
+  outline: Hacker News the most (its table rows and cells had names that repeated their
+  whole content), nzz.ch the least.
+- **Folding happens on one page.** Only Wikipedia is over the limit with lists long
+  enough to fold, and only two of them; the bulk of its 300,000 characters is paragraphs
+  and the navigation boxes' link tables, whose rows are few and long. The other cut
+  pages have no list of over 30 items of one role. For such pages `find` and `ref` are
+  the way in; `find` answers in under 130 ms.
+- **"Only controls" barely helps on news pages.** Their links are the content. It helps
+  on a shop (amazon.de 17,794 against 19,881), and on Hacker News it is longer than the
+  plain outline, because with `only` (and `find`) every name is shown: the lines below
+  that a name repeats are not.
+- **Time.** The snapshot takes 30-176 ms, Wikipedia's the longest, under the 250 ms the
+  walk may take; a second snapshot of the same page is quicker (17-141 ms).
+
+## PR 2c: waiting in a hidden tab
+
+Measured 2026-12-20 in Chrome for Testing 156 and the test Firefox, both headless. The
+setup: a test extension, and a page whose button changes the page at once and again
+when a request comes back (the server answers after 150 ms). The tab was measured in
+front, hidden at once (another tab in front in its window), and after 5.5 minutes
+hidden. The perf plan's question was whether the worker can time a wait through
+messages while the page's timers are slowed. Two ways were measured:
+
+- (A) the worker asks the page for the time of its last mutation every 25 ms;
+- (B) the page asks the worker for each 25 ms tick (`runtime.sendMessage`, answered
+  on the worker's `setTimeout`).
+
+| | Chrome: front | hidden | after 5.5 min | Firefox: front | hidden | after 5.5 min |
+| --- | --- | --- | --- | --- | --- | --- |
+| The page's own `setTimeout(25)` (B) | 28 ms | 996 ms | 997 ms | 25 ms | 1,000 ms | 1,000 ms |
+| A tick from the worker (B, median, max) | 32, 36 ms | 34, 44 ms | 34, 53 ms | 28, 76 ms | 26, 26 ms | 28, 41 ms |
+| A worker's poll of the page (A, median, max) | 35, 37 ms | 35, 59 ms | 35, 58 ms | 26, 38 ms | 27, 64 ms | 27, 33 ms |
+| `executeScript` / `tabs.sendMessage` round trip (A, median) | 0 / 0 ms | 0 / 0 ms | 0 / 1 ms | 4 / 13 ms | 1 / 0 ms | 1 / 1 ms |
+| 300 ms of quiet on the page's timers (today) | 459 ms | 705 ms | 960 ms | 468 ms | 1,007 ms | 978 ms |
+| 300 ms of quiet on the worker's ticks (B) | 456 ms | 486 ms | 492 ms | 462 ms | 475 ms | 474 ms |
+| 100 ms of quiet on the worker's ticks (B) | 130 ms | 111 ms | 109 ms | 104 ms | 117 ms | 119 ms |
+| The mutations, after the click (B) | 1, 154 ms | 4, 161 ms | 4, 162 ms | 1, 157 ms | 4, 161 ms | 2, 166 ms |
+
+- **The assumption holds in both browsers, also after 5.5 minutes hidden.** Messages
+  are not slowed: a tick from the worker takes about 30 ms, where the page's own
+  25 ms timer takes a second. Mutation observers and `Date.now` are not slowed
+  either: the request's mutation was seen 154-166 ms after the click in every case.
+- **Built as B**, so a batch stays one call into the page. The engine uses the
+  worker's ticks while the tab is hidden and its own timers while it is in front,
+  for every wait and for the editor's `selectionchange` wait. If the worker does not
+  answer, it falls back to the page's timers.
+- **The quiet stays 300 ms, not the plan's 100.** With 100 ms of quiet, the wait ended
+  (104-130 ms) before the request's answer was in the page (154-166 ms). A click's
+  answer then shows the page before the server answered. 300 ms costs about 350 ms
+  more per final click, but it ends after the answer in every case. A step with
+  another after it does not wait for quiet; it waits until the next step's element can
+  be acted on.
+- In (A), Firefox reported `document.hidden` false at the first look right after the switch.
+  The page's timers were already slowed then (1,007 ms for 300 ms of quiet).
+
+## PR 4a: a link to another tab, and pop-ups
+
+In Chrome for Testing and in the test Firefox (160), on the test page, with the
+engine's synthetic click:
+
+| | Chrome | Firefox, pop-up blocker on | Firefox, automation's prefs |
+| --- | --- | --- | --- |
+| `<a target="_blank">` | opens the tab | blocked | opens the tab |
+| `window.open` in a click handler | blocked (`null`) | blocked (`null`) | opens the tab |
+
+- Firefox's automation prefs (applied when Firefox starts for remote control) set
+  `dom.disable_open_during_load` to false, so the test Firefox opened both at first.
+  Users have the blocker on; the test profiles now set it back to true.
+- So the worker opens a link's tab itself where no tab came within 300 ms of a click
+  the page did not cancel: Firefox then behaves as Chrome, except that the tab opens
+  behind the current one. A page's own pop-ups stay blocked in both.
+
 # Citations
 
 - [Iteration 57: browser control](/iterations/iteration-57-browser-control.md)
+- [Browser performance plan](/research/browser-performance-2026-12.md)
 - [Chrome: `tabs.captureVisibleTab`](https://developer.chrome.com/docs/extensions/reference/api/tabs#method-captureVisibleTab)
 - [MDN: `tabs.captureVisibleTab`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/captureVisibleTab)
 - [MDN: `tabs.captureTab`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/captureTab)

@@ -277,7 +277,8 @@ export function checkoutPage(page: string): boolean {
 const DOWNLOADS =
 	/\.(exe|dmg|pkg|msi|zip|apk|deb|rpm|appimage|iso|bat|cmd|scr|jar|7z|rar|tar|gz|xz)$/i;
 
-const EVERY = "the site is set to ask before every action";
+/** The only reason where the site asks before every action and nothing else does. */
+export const EVERY = "the site is set to ask before every action";
 
 function finish(reasons: string[], context: PageContext): Risk {
 	if (context.ask === "every" && reasons.length === 0)

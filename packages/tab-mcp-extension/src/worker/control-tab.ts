@@ -16,7 +16,58 @@ import {
 	type RunRequest,
 	type RunResult,
 } from "../control/protocol.ts";
-import { ControlError, type PageTarget, type Ran } from "./control.ts";
+import {
+	ControlError,
+	type OpenedTab,
+	type PageTarget,
+	type Ran,
+	type WatchedTab,
+} from "./control.ts";
+
+/**
+ * The tabs `openerTabId` opens until the function returned is called (a
+ * link with `target="_blank"`; `window.open` from a synthetic click is
+ * blocked by the browser). Their addresses are read at the end: Firefox
+ * creates the tab at `about:blank` first. The browser gives an address
+ * only for a tab the extension may read.
+ */
+export function watchOpened(openerTabId: number): () => Promise<WatchedTab[]> {
+	const seen: { id: number; created?: string }[] = [];
+	const listener = (tab: chrome.tabs.Tab) => {
+		if (tab.openerTabId !== openerTabId || tab.id === undefined) return;
+		const created = tab.pendingUrl || tab.url;
+		seen.push(
+			created && created !== "about:blank"
+				? { id: tab.id, created }
+				: { id: tab.id },
+		);
+	};
+	chrome.tabs.onCreated.addListener(listener);
+	return async () => {
+		chrome.tabs.onCreated.removeListener(listener);
+		const watched: WatchedTab[] = [];
+		for (const { id, created } of seen) {
+			const tab = await chrome.tabs.get(id).catch(() => undefined);
+			if (!tab) continue;
+			const url = tab.pendingUrl || tab.url;
+			watched.push({
+				tab: id,
+				...(url && url !== "about:blank" ? { url } : {}),
+				...(created ? { created } : {}),
+			});
+		}
+		return watched;
+	};
+}
+
+/** Open `url` in a new tab next to `openerTabId`, not in front. */
+export async function openTab(
+	url: string,
+	openerTabId: number,
+): Promise<OpenedTab | undefined> {
+	const tab = await chrome.tabs.create({ url, openerTabId, active: false });
+	return tab.id === undefined ? undefined : { tab: tab.id, url };
+}
 
 /** Runs in the page's isolated world: no closure, its arguments only. */
 function callEngine(

@@ -199,6 +199,13 @@ describe("on by default", () => {
 		expect([...native.tools.keys()]).toEqual(["add", "wipe", "explicit"]);
 	});
 
+	test("a tool's own _meta is not passed on to the native registerTool", async () => {
+		const t = scoped(newTab("https://relay.example"));
+		await t.registerTool({ ...add, _meta: { "anthropic/alwaysLoad": true } });
+		await until(() => native.tools.size === 1, "the tool to be mirrored");
+		expect(Object.hasOwn(native.tools.get("add") ?? {}, "_meta")).toBe(false);
+	});
+
 	test("with webmcp: false nothing is registered, not even a tool whose callers list webmcp", async () => {
 		const t = tab({ webmcp: false });
 		await t.registerTool(add);
