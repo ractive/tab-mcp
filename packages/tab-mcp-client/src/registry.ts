@@ -21,6 +21,8 @@ export interface RegisteredTool {
 	readonly inputSchema: JsonSchema;
 	readonly outputSchema?: JsonSchema | undefined;
 	readonly annotations: ToolAnnotations;
+	/** `ModelContextTool._meta`, copied as JSON; `undefined` when not given. */
+	readonly meta?: Record<string, unknown> | undefined;
 	readonly execute: ModelContextTool["execute"];
 	/**
 	 * `ModelContextRegisterToolOptions.callers`, copied; `undefined`: the default, which
@@ -202,6 +204,7 @@ export class ToolRegistry {
 			outputSchema,
 			execute,
 			annotations,
+			_meta,
 		} = tool;
 		if (rawName === undefined || description === undefined)
 			fail("a tool needs a name and a description");
@@ -231,6 +234,9 @@ export class ToolRegistry {
 			else if (value !== undefined && /Hint$|^debugging$/.test(key))
 				fail(`${key} of ${name} must be a boolean`);
 		}
+		// tab-mcp's own `_meta` is listed to AI apps as it is: copied below.
+		if (_meta !== undefined && !isPlainObject(_meta))
+			fail(`the _meta of ${name} must be an object`);
 		// WebIDL takes `null` options as none.
 		const given = options ?? {};
 		const { signal } = given;
@@ -266,17 +272,19 @@ export class ToolRegistry {
 		 * An object schema (MCP wants `"type": "object"`), copied as JSON and
 		 * checked by `schemaProblem`: an AI app compiles the output schema too.
 		 */
+		const json = <T>(value: unknown, what: string): T => {
+			try {
+				return JSON.parse(JSON.stringify(value)) as T;
+			} catch {
+				fail(`the ${what} of ${name} must be JSON`);
+			}
+		};
 		const copy = (schema: unknown, what: string): JsonSchema => {
 			if (!isPlainObject(schema) || schema["type"] !== "object")
 				fail(
 					`the ${what} of ${name} must be a JSON Schema object with "type": "object"`,
 				);
-			let copied: JsonSchema;
-			try {
-				copied = JSON.parse(JSON.stringify(schema)) as JsonSchema;
-			} catch {
-				fail(`the ${what} of ${name} must be JSON`);
-			}
+			const copied = json<JsonSchema>(schema, what);
 			const problem = schemaProblem(copied);
 			if (problem !== undefined) fail(`the ${what} of ${name}: ${problem}`);
 			return copied;
@@ -294,6 +302,7 @@ export class ToolRegistry {
 					? undefined
 					: copy(outputSchema, "outputSchema"),
 			annotations: hints,
+			meta: _meta && json(_meta, "_meta"),
 			execute,
 			callers,
 		};

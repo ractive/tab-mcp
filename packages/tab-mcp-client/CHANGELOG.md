@@ -19,6 +19,12 @@ the Git tag `client-v<version>`. The format follows
   `TypeError` for a type the library sends itself). The checks and the sending are in
   the lazily loaded connection chunk; the core grew by 21 bytes gzipped. Pages need
   nothing of it.
+- **A tool's `_meta`**: `registerTool` takes an optional `_meta` object and lists it as
+  the tool's MCP `_meta` in `tools/list`, for keys such as `anthropic/alwaysLoad`, which
+  makes Claude Code load the tool without a tool search (the tab-mcp browser extension's
+  `browser_*` tools, iteration 57). Copied as JSON when registered (a `TypeError` for
+  anything else); not passed on to WebMCP; the library's key
+  `ch.ractive.tab-mcp/annotations` stays its own.
 
 ### Changed
 
