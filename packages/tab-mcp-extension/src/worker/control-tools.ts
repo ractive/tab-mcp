@@ -17,6 +17,7 @@ import type {
 import { PANEL } from "../browser.ts";
 import { hideSecretParameters } from "../control/fields.ts";
 import {
+	cutText,
 	MAX_FRAME_APP,
 	MAX_OUTLINE,
 	MAX_STEPS,
@@ -92,8 +93,8 @@ export interface ControlToolsDeps {
 	noteSite?(signal: AbortSignal, origin: string): void;
 }
 
-const cut = (text: string, max: number) =>
-	text.length > max ? `${text.slice(0, max - 1)}…` : text;
+/** Cut by code point at its end: no lone surrogate (`cutText`). */
+const cut = cutText;
 
 const originOf = (url: string) => {
 	try {
@@ -319,15 +320,18 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 				const client = relayClient(options.client);
 				try {
 					// The header's room comes out of the limit: the outline gets the rest.
-					const outcome = await deps.control.snapshot({
-						...(tab === undefined ? {} : { tab }),
-						...(page === undefined ? {} : { page }),
-						...(ref === undefined ? {} : { ref }),
-						...(find === undefined ? {} : { find }),
-						...(only === undefined ? {} : { only }),
-						...(client === undefined ? {} : { app: frameName(client) }),
-						max: Math.max(MIN_OUTLINE, limit - HEADER_ROOM),
-					});
+					const outcome = await deps.control.snapshot(
+						{
+							...(tab === undefined ? {} : { tab }),
+							...(page === undefined ? {} : { page }),
+							...(ref === undefined ? {} : { ref }),
+							...(find === undefined ? {} : { find }),
+							...(only === undefined ? {} : { only }),
+							...(client === undefined ? {} : { app: frameName(client) }),
+							max: Math.max(MIN_OUTLINE, limit - HEADER_ROOM),
+						},
+						options.signal,
+					);
 					deps.noteSite?.(options.signal, originOf(outcome.tab.url));
 					const own = await deps.ownTools(outcome.tab).catch(() => undefined);
 					return snapshotText(outcome.tab, outcome.snapshot, own, limit);

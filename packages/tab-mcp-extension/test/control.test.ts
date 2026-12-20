@@ -11,7 +11,7 @@ import { changes } from "../src/control/diff.ts";
 import {
 	ALLOWED_BATCH,
 	ALLOWED_ONE,
-	DID_NOTHING,
+	DID_NOTHING_AGAIN,
 	Engine,
 	NO_REACTION,
 	USER_ACTED,
@@ -232,7 +232,7 @@ describe("the outline", () => {
 		expect(changes).toEqual(["1990-05-17"]);
 		const wrong = await typed("17.05.1990");
 		expect(wrong.error?.message).toBe(
-			"It takes YYYY-MM-DD: textbox “Birth date”. Nothing was typed.",
+			'It takes YYYY-MM-DD: textbox "Birth date". Nothing was typed.',
 		);
 		expect(field.value).toBe("1990-05-17");
 	});
@@ -1662,11 +1662,16 @@ describe("what changed (PR 2b)", () => {
 		const changed = await run(engine, [{ op: "click", ref: go }], {
 			changes: { batch: "b3", first: true },
 		});
-		const done4 = refOf(engine.snapshot().outline, "Done 4");
+		const now = engine.snapshot().outline;
+		const done4 = refOf(now, "Done 4");
+		// The row's words changed, so its controls' refs are new (M8): the changes give them.
+		const hide4 = /Task 4, done\n\s*- button "Hide" \[(e\d+)\]/.exec(now)?.[1];
 		expect(changed.changes?.split("\n")).toEqual([
 			"  list:",
 			`    listitem — checkbox (label) "Done 4" [${done4}]:`,
+			`~     checkbox (label) "Done 4" [${done4}]`,
 			"~     text: Task 4, done",
+			`~     button "Hide" [${hide4}]`,
 		]);
 	});
 
@@ -2354,7 +2359,7 @@ describe("the actions' batch (PR 4a)", () => {
 		expect(submits).toBe(0);
 	});
 
-	test("the same step right after the page did not react is not done again, until the page changes", async () => {
+	test("the same step right after the page did not react is done again, and said to have done nothing again (M7: a change it cannot see must not block a retry)", async () => {
 		const document = page(`<button id="b">Dead</button>`);
 		let clicks = 0;
 		$(document, "#b").addEventListener("click", () => clicks++);
@@ -2367,11 +2372,17 @@ describe("the actions' batch (PR 4a)", () => {
 			"The page did not react to the click (no change seen).",
 		]);
 		const second = await run(engine, steps);
-		expect(second.error).toEqual({ index: 0, message: DID_NOTHING });
-		expect(clicks).toBe(1);
-		document.body.append(document.createElement("p"));
-		await run(engine, steps);
+		expect(second.error).toBeUndefined();
+		expect(second.steps[0]?.notes).toEqual([
+			`The page did not react to the click (no change seen). ${DID_NOTHING_AGAIN}`,
+		]);
 		expect(clicks).toBe(2);
+		document.body.append(document.createElement("p"));
+		const third = await run(engine, steps);
+		expect(third.steps[0]?.notes).toEqual([
+			"The page did not react to the click (no change seen).",
+		]);
+		expect(clicks).toBe(3);
 	});
 
 	test("a link to another tab: its address for the worker, no wait, no 'did not react'; a click the page cancels opens nothing", async () => {
@@ -2652,7 +2663,7 @@ describe("the actions' batch (PR 4a)", () => {
 		expect(own.error?.message).toBe("“Hello world” did not show within 0.1 s.");
 	});
 
-	test("did nothing a moment ago: any change in the page since lets the step run again, a step elsewhere does not", async () => {
+	test("did nothing the last time: a step elsewhere in between keeps the note, a change in the page clears it; Ask before every action asks as usual", async () => {
 		const document = page(
 			`<button id="b">Retry</button><p id="s">Loading…</p><div style="height:9px"></div>`,
 		);
@@ -2663,14 +2674,15 @@ describe("the actions' batch (PR 4a)", () => {
 		const steps: Step[] = [{ op: "click", ref: refOf(text, "Retry") }];
 		await run(engine, steps);
 		await run(engine, [{ op: "scroll", direction: "down" }]);
-		const refused = await run(engine, steps);
-		expect(refused.error?.message).toBe(DID_NOTHING);
+		const again = await run(engine, steps);
+		expect(again.steps[0]?.notes.join(" ")).toContain(DID_NOTHING_AGAIN);
 		const asked = await run(engine, steps, { ask: "every" });
-		expect(asked.ask).toBeUndefined();
-		expect(asked.error?.message).toBe(DID_NOTHING);
+		expect(asked.error).toBeUndefined();
+		expect(asked.ask?.verb).toBe("do");
 		$(document, "#s").textContent = "Ready";
-		await run(engine, steps);
-		expect(clicks).toBe(2);
+		const after = await run(engine, steps);
+		expect(after.steps[0]?.notes.join(" ")).not.toContain(DID_NOTHING_AGAIN);
+		expect(clicks).toBe(3);
 	});
 
 	test("a batch past its time ends before its next step", async () => {

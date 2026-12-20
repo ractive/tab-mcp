@@ -57,6 +57,17 @@ export const KEEPS_MOVING =
 export const KEY_CLASH =
 	"This page's references clash with another page's. Reload the page, then call browser_snapshot again.";
 export const TAB_CLOSED = "The tab was closed.";
+/** A run the page did not answer within its deadline (`RUN_MARGIN_MS`). */
+export const NO_ANSWER =
+	"The page did not answer in time, so the worker stopped waiting; steps may have run. It may show a dialog (alert, confirm) that the user has to close, or the tab is frozen in the background. Call browser_snapshot to see the page.";
+/** Browser control switched off for the site (the panel, the policy, its access gone) while a call ran there. */
+export const SWITCHED_OFF =
+	"Browser control was switched off on this site while the call ran, so nothing more was done.";
+
+/** A run with steps may take its budget and this much more before the worker stops waiting. */
+export const RUN_MARGIN_MS = 10_000;
+/** A run without steps (a snapshot) may take this long. */
+export const READ_DEADLINE_MS = 10_000;
 
 /** What the gate needs from the browser and the rest of the worker. */
 export interface ControlDeps {
@@ -71,10 +82,23 @@ export interface ControlDeps {
 	granted(origin: string): Promise<boolean>;
 	/** Managed policy `browserControl: "off"`. */
 	policyOff(): boolean;
-	/** Call the engine in the tab's top document (put in first if missing). */
-	run(target: PageTarget, request: RunRequest): Promise<Ran<RunResult>>;
-	/** Ask the user about a risky step; true: allowed once. */
-	ask(question: ControlQuestion, signal: AbortSignal): Promise<boolean>;
+	/**
+	 * Call the engine in the tab's top document (put in first if missing);
+	 * `signal`: the worker no longer waits for it, so nothing more is sent.
+	 */
+	run(
+		target: PageTarget,
+		request: RunRequest,
+		signal?: AbortSignal,
+	): Promise<Ran<RunResult>>;
+	/**
+	 * Ask the user about a risky step; true: allowed once; `"unanswered"`:
+	 * not answered in time (not the user's no).
+	 */
+	ask(
+		question: ControlQuestion,
+		signal: AbortSignal,
+	): Promise<boolean | "unanswered">;
 	/** Wait until the page in the tab has loaded after a navigation. */
 	waitForLoad(tabId: number, signal: AbortSignal): Promise<void>;
 	/**
@@ -96,6 +120,16 @@ export interface ControlDeps {
 	 * page's batch ends too.
 	 */
 	hideFrame?(tabId: number, stop?: boolean): Promise<void>;
+	/**
+	 * End the run `run` in the tab's page, if it is still going (the AI app
+	 * cancelled its call, or the page did not answer in time); later runs go on.
+	 */
+	cancelRun?(tabId: number, run: string): Promise<void>;
+	/**
+	 * Whether the document `page` names is gone from its tab (Chrome, which
+	 * names documents); undefined: not known (Firefox).
+	 */
+	documentGone?(page: PageTarget): Promise<boolean | undefined>;
 	/** The user pressed Stop in a page of `origin`: browser control goes off there. */
 	switchOff?(origin: string): Promise<void>;
 }
@@ -160,8 +194,17 @@ export interface ActOutcome {
 	key?: string;
 	/** What each step that ran did. */
 	steps: StepResult[];
-	/** The user said no to the step after the last one that ran. */
-	declined?: { verb: string; target: string };
+	/**
+	 * The user said no to the step after the last one that ran (`unanswered`:
+	 * did not answer in time); `step`: its index in the call's steps.
+	 */
+	declined?: { verb: string; step: number; unanswered?: true };
+	/**
+	 * The page unloaded (or reloaded) while these steps of the call ran, so
+	 * the run's answer was lost: which of them ran is not known (indices in
+	 * the call's steps, from and to).
+	 */
+	lost?: { from: number; to: number };
 	/** A step failed: the steps after it did not run. */
 	error?: string;
 	/** The batch ended early though nothing failed: why (the steps after it did not run). */
@@ -422,39 +465,109 @@ export class BrowserControl {
 	 * control goes off for the site. The calls queued after it find it off.
 	 */
 	async stop(tabId: number, origin: string): Promise<void> {
-		const site = new Set<number>([tabId]);
+		this.siteOff(origin, STOPPED, tabId);
+		await this.#deps.switchOff?.(origin);
+	}
+
+	/**
+	 * Browser control went off for `origin` (Stop in a page, the panel's
+	 * switch, its access gone): the calls running there end (`why`), and the
+	 * pages of its tabs end their runs within a step and take their frames
+	 * away. `pressed`: the tab whose page pressed Stop, which did both itself.
+	 */
+	siteOff(origin: string, why = SWITCHED_OFF, pressed?: number): void {
+		const site = new Set<number>(pressed === undefined ? [] : [pressed]);
 		for (const [id, call] of this.#running)
 			if (call.origin === origin) site.add(id);
 		for (const [id, framed] of this.#framed)
 			if (framed === origin) site.add(id);
-		for (const id of site) {
-			this.#running.get(id)?.stop.abort(new ControlError(STOPPED));
+		this.#end(site, why, pressed);
+	}
+
+	/** Browser control went off everywhere (the policy): every call ends, every page's run too. */
+	allOff(why: string): void {
+		this.#end(new Set([...this.#running.keys(), ...this.#framed.keys()]), why);
+	}
+
+	/**
+	 * The running calls end, and with them their pages' runs (`#run` tells
+	 * the page to end its run). Only Stop also stops the other pages of the
+	 * site (the engine refuses until the site is switched on again, a new
+	 * `since`): the panel's switch, lost access and the policy only end the
+	 * runs, so a page works again when control comes back on.
+	 */
+	#end(tabs: Set<number>, why: string, pressed?: number): void {
+		for (const id of tabs) {
+			this.#running.get(id)?.stop.abort(new ControlError(why));
 			clearTimeout(this.#hides.get(id));
 			this.#hides.delete(id);
 			this.#framed.delete(id);
-			// The page where Stop was pressed took its frame away and stopped itself.
-			if (id !== tabId) void this.#deps.hideFrame?.(id, true).catch(() => {});
+			if (id !== pressed)
+				void this.#deps.hideFrame?.(id, why === STOPPED).catch(() => {});
 		}
-		await this.#deps.switchOff?.(origin);
 	}
 
-	/** Call the engine; the document it answered from is remembered under its key. */
+	/**
+	 * Call the engine; the document it answered from is remembered under its
+	 * key. The run ends with `signal` (the AI app's cancel, Stop, the site
+	 * switched off) or at its deadline (a page held by a dialog, a frozen
+	 * tab): the worker stops waiting, the page is told to end it, and a late
+	 * engine cannot act under the next call (the run's id).
+	 */
 	async #run(
 		tab: TargetTab,
 		page: PageTarget | undefined,
 		request: RunRequest,
+		signal?: AbortSignal,
 	): Promise<{ result: RunResult; page: PageTarget }> {
 		const call = this.#running.get(tab.id);
+		const ends = AbortSignal.any(
+			[call?.stop.signal, signal].filter(
+				(s): s is AbortSignal => s !== undefined,
+			),
+		);
 		// Stop came while the call was checking: nothing more reaches the page.
-		call?.stop.signal.throwIfAborted();
+		ends.throwIfAborted();
 		const app = call?.app;
 		if (call) call.origin = request.origin;
 		if (app !== undefined) this.#framed.set(tab.id, request.origin);
-		const ran = await this.#deps.run(page ?? { tabId: tab.id }, {
-			...request,
-			refsFrom: this.#nextRef.get(tab.id) ?? 1,
-			...(app === undefined ? {} : { frame: app }),
-		});
+		const run = crypto.randomUUID();
+		const deadline =
+			request.steps.length === 0
+				? READ_DEADLINE_MS
+				: (request.budget ?? ACT_BUDGET_MS) + RUN_MARGIN_MS;
+		const gaveUp = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let onEnd: (() => void) | undefined;
+		let ran: Ran<RunResult>;
+		try {
+			ran = await new Promise<Ran<RunResult>>((resolve, reject) => {
+				onEnd = () => reject(ends.reason);
+				ends.addEventListener("abort", onEnd, { once: true });
+				timer = setTimeout(() => reject(new ControlError(NO_ANSWER)), deadline);
+				this.#deps
+					.run(
+						page ?? { tabId: tab.id },
+						{
+							...request,
+							run,
+							refsFrom: this.#nextRef.get(tab.id) ?? 1,
+							...(app === undefined ? {} : { frame: app }),
+						},
+						gaveUp.signal,
+					)
+					.then(resolve, reject);
+			});
+		} catch (error) {
+			if (ends.aborted || error instanceof ControlError) {
+				gaveUp.abort();
+				void this.#deps.cancelRun?.(tab.id, run).catch(() => {});
+			}
+			throw error;
+		} finally {
+			clearTimeout(timer);
+			if (onEnd) ends.removeEventListener("abort", onEnd);
+		}
 		const last = ran.result.lastRef;
 		if (last !== undefined && last + 1 > (this.#nextRef.get(tab.id) ?? 1))
 			this.#nextRef.set(tab.id, last + 1);
@@ -486,12 +599,13 @@ export class BrowserControl {
 	 */
 	async snapshot(
 		options: { tab?: string; page?: string; app?: string } & SnapshotOptions,
+		signal?: AbortSignal,
 	): Promise<SnapshotOutcome> {
 		const { tab: tabArgument, page: key, app, ...what } = options;
 		const refs = what.ref === undefined ? [] : [what.ref];
 		const target = await this.#target(key, refs, tabArgument);
 		return this.#inTurn(target.tab.id, app, async (tab) => {
-			const read = await this.#read(tab, target.page, target.key, what);
+			const read = await this.#read(tab, target.page, target.key, what, signal);
 			return { tab: read.tab, snapshot: read.snapshot };
 		});
 	}
@@ -506,18 +620,24 @@ export class BrowserControl {
 		page: PageTarget | undefined,
 		key: string | undefined,
 		what: SnapshotOptions,
+		signal?: AbortSignal,
 	): Promise<{ tab: TargetTab; snapshot: Snapshot }> {
 		for (let moves = 0; ; moves++) {
 			const { origin, ask, since } = await this.check(tab);
-			const { result } = await this.#run(tab, page, {
-				...(key === undefined ? {} : { key }),
-				origin,
-				href: tab.url,
-				ask,
-				since,
-				steps: [],
-				snapshot: what,
-			});
+			const { result } = await this.#run(
+				tab,
+				page,
+				{
+					...(key === undefined ? {} : { key }),
+					origin,
+					href: tab.url,
+					ask,
+					since,
+					steps: [],
+					snapshot: what,
+				},
+				signal,
+			);
 			if (result.error) throw new ControlError(result.error.message);
 			if (result.snapshot) return { tab, snapshot: result.snapshot };
 			if (result.moved === undefined || moves >= MAX_MOVES)
@@ -612,7 +732,8 @@ export class BrowserControl {
 			if (opened.length > 0) outcome.opened = opened;
 			if (notOpened.length > 0) outcome.notOpened = notOpened;
 			// A new document's tools are its own, not a change of the page's.
-			const left = outcome.steps.some((step) => step.left);
+			const left =
+				outcome.lost !== undefined || outcome.steps.some((step) => step.left);
 			if (before !== undefined && !left) {
 				const after = await this.#pageTools(outcome.tab);
 				if (after !== undefined) {
@@ -691,30 +812,36 @@ export class BrowserControl {
 			let ran: { result: RunResult; page: PageTarget };
 			const runStart = Date.now();
 			try {
-				ran = await this.#run(tab, page, request);
+				ran = await this.#run(tab, page, request, signal);
 				spent += Date.now() - runStart;
 			} catch (error) {
+				if (signal.aborted) throw signal.reason;
 				if (error instanceof ControlError) throw error;
 				const now = await deps.getTab(tab.id);
 				if (!now) throw new ControlError(TAB_CLOSED);
 				const message = error instanceof Error ? error.message : String(error);
-				// Chrome: the document the refs name is gone, so nothing ran in it.
+				// Chrome: the document the refs name is gone before the run, so nothing ran in it.
 				if (
 					page?.documentId !== undefined &&
 					/no document with id/i.test(message)
 				)
 					throw new ControlError(PAGE_CHANGED);
-				// The document went away under the run: a navigation.
-				if (now.url !== tab.url) {
-					outcome.steps.push({
-						notes: [
-							"The page unloaded during this step, so what it did is not known.",
-						],
-						left: true,
-					});
+				// The document went away under the run (a navigation, a reload,
+				// a form posted to its own address): its answer is lost, so which
+				// of the run's steps ran is not known.
+				const gone =
+					now.url !== tab.url ||
+					(page !== undefined &&
+						(await deps.documentGone?.(page).catch(() => undefined)) === true);
+				const from = options.steps.length - pending.length;
+				const to = options.steps.length - 1;
+				if (gone && pending.length > 0) {
+					outcome.lost = { from, to };
 					return this.#after(outcome, tab.id, signal, read);
 				}
-				throw error;
+				throw new ControlError(
+					`The page stopped answering while ${pending.length === 0 ? "it was read" : `steps ${from + 1} to ${to + 1} ran`} (it may have reloaded or gone to another page), so what ran is not known. Call browser_snapshot to see the page. (${message.slice(0, 200)})`,
+				);
 			}
 			const result = ran.result;
 			first = false;
@@ -743,7 +870,7 @@ export class BrowserControl {
 				);
 				const said = asked.map((s) => options.element?.(s));
 				this.#asking.add(tab.id);
-				let yes: boolean;
+				let yes: boolean | "unanswered";
 				try {
 					yes = await deps.ask(
 						{
@@ -762,10 +889,11 @@ export class BrowserControl {
 				} finally {
 					this.#asking.delete(tab.id);
 				}
-				if (!yes) {
+				if (yes !== true) {
 					outcome.declined = {
 						verb: result.ask.verb,
-						target: result.ask.target,
+						step: options.steps.length - pending.length + index,
+						...(yes === "unanswered" ? { unanswered: true as const } : {}),
 					};
 					return outcome;
 				}
@@ -838,7 +966,7 @@ export class BrowserControl {
 		outcome.wentTo = tab.url;
 		try {
 			if (snapshot) {
-				const read = await this.#read(tab, undefined, undefined, {});
+				const read = await this.#read(tab, undefined, undefined, {}, signal);
 				outcome.tab = read.tab;
 				outcome.wentTo = read.tab.url;
 				outcome.snapshot = read.snapshot;

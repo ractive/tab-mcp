@@ -77,6 +77,33 @@ button:hover { background: #ffc640; }
 button:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
 `;
 
+const matches = (element: Element, selector: string): boolean => {
+	try {
+		return element.matches(selector);
+	} catch {
+		return false; // A browser without the selector.
+	}
+};
+
+/**
+ * Whether the page's `element` may be in the top layer: an open dialog
+ * (modal or not: a non-modal one under the frame is never what a press
+ * on the frame's place hits), an open popover, the fullscreen element.
+ */
+const layer = (element: Element): boolean =>
+	(element.localName === "dialog" && element.hasAttribute("open")) ||
+	matches(element, ":popover-open") ||
+	element.ownerDocument.fullscreenElement === element;
+
+/** The page's top-layer elements now (in the document's light tree), the frame's `own` host left out. */
+function layers(document: Document, own: Element): Set<Element> {
+	const found = new Set<Element>();
+	for (const element of document.querySelectorAll("dialog[open], [popover]"))
+		if (element !== own && layer(element)) found.add(element);
+	if (document.fullscreenElement) found.add(document.fullscreenElement);
+	return found;
+}
+
 /** The frame of one document. */
 export class Frame {
 	readonly #document: Document;
@@ -86,10 +113,79 @@ export class Frame {
 	#stop: HTMLElement | undefined;
 	#expiry: ReturnType<typeof setTimeout> | undefined;
 
+	/** Until when the click that follows a Stop pressed by `pointerdown` is swallowed. */
+	#swallowUntil = 0;
+
+	/** The page's top-layer elements at the frame's last show: the frame is drawn above them. */
+	#below = new Set<Element>();
+
 	/** `onStop`: the user pressed Stop (a trusted click). */
 	constructor(document: Document, onStop: () => void) {
 		this.#document = document;
 		this.#onStop = onStop;
+		const view = document.defaultView;
+		if (!view) return;
+		/**
+		 * Stop also by a trusted press at its place, heard on the window in
+		 * the capture phase: while the page shows a modal dialog everything
+		 * outside it, the frame included, is inert and takes no click, and a
+		 * page's capture-phase click stopper (a focus trap's) keeps the click
+		 * from the button. The press is the extension's, so the page gets
+		 * neither it nor the click after it.
+		 */
+		view.addEventListener("pointerdown", (event) => this.#pressed(event), {
+			capture: true,
+		});
+		for (const type of ["mousedown", "pointerup", "mouseup", "click"])
+			view.addEventListener(
+				type,
+				(event) => {
+					if (!event.isTrusted || Date.now() > this.#swallowUntil) return;
+					event.stopImmediatePropagation();
+					event.preventDefault();
+					if (type === "click") this.#swallowUntil = 0;
+				},
+				{ capture: true },
+			);
+	}
+
+	/** A trusted press of the main button inside Stop's box while the frame shows: Stop. */
+	#pressed(event: Event): void {
+		const press = event as PointerEvent;
+		if (!press.isTrusted || press.button !== 0 || !this.shown || !this.#stop)
+			return;
+		const box = this.#stop.getBoundingClientRect();
+		if (
+			box.width <= 0 ||
+			box.height <= 0 ||
+			press.clientX < box.left ||
+			press.clientX > box.right ||
+			press.clientY < box.top ||
+			press.clientY > box.bottom
+		)
+			return;
+		// Not on the frame (it is inert, or covered): a dialog, popover or
+		// fullscreen element the page opened since the frame's last show is
+		// drawn above it, and a press on what it holds is the page's. A press
+		// on a modal dialog itself (its backdrop, which lets Stop show
+		// through) is still Stop.
+		const path = press.composedPath();
+		if (
+			!path.includes(this.#host as HTMLElement) &&
+			path.some(
+				(node) =>
+					(node as Node).nodeType === 1 &&
+					layer(node as Element) &&
+					!this.#below.has(node as Element) &&
+					!(node === path[0] && (node as Element).localName === "dialog"),
+			)
+		)
+			return;
+		event.stopImmediatePropagation();
+		event.preventDefault();
+		this.#swallowUntil = Date.now() + 1_000;
+		this.hide();
+		this.#onStop();
 	}
 
 	/** Whether the frame is in the page now. */
@@ -118,6 +214,7 @@ export class Frame {
 				if (host.matches(":popover-open")) popover.hidePopover?.();
 				popover.showPopover();
 			}
+			this.#below = layers(this.#document, host);
 		} catch {
 			// The page or the document does not allow it (an XML document).
 		}
@@ -172,8 +269,9 @@ export class Frame {
 		const stop = document.createElement("button");
 		stop.type = "button";
 		stop.textContent = "Stop";
+		// A click without a press before it (the keyboard: Enter or Space on Stop).
 		stop.addEventListener("click", (event) => {
-			if (!event.isTrusted) return;
+			if (!event.isTrusted || !this.shown) return;
 			event.stopPropagation();
 			this.hide();
 			this.#onStop();

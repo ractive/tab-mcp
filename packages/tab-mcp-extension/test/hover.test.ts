@@ -280,7 +280,7 @@ describe("controls shown on hover: the click", () => {
 		);
 		expect(asked.ask).toMatchObject({
 			verb: "click",
-			target: "button “Delete”",
+			target: "button “Delete” in “Eggs”",
 		});
 		expect(removed).toEqual(["1"]);
 	});

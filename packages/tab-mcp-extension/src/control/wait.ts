@@ -94,34 +94,61 @@ export const WAITS: Waits = {
 	waitFor: WAIT_FOR_MS,
 };
 
+/** What a watch observes: everything. */
+const OPTIONS: MutationObserverInit = {
+	subtree: true,
+	childList: true,
+	attributes: true,
+	characterData: true,
+};
+
 /** Mutations in the document while a step and its wait run: how many, the last one's time. */
 export class Mutations {
 	count = 0;
 	last = 0;
 	readonly #observer: MutationObserver | undefined;
+	/** What is observed (once each). */
+	readonly #observed = new Set<Node>();
 
 	/**
-	 * Of the document, and of the shadow roots `target` is in (a component
-	 * that draws again inside its own root): a document's observer does not
-	 * see into them.
+	 * Of the document, of `roots` (the open shadow roots and same-origin
+	 * frames' documents the last walk went into: a change in another
+	 * component or in a frame is the page's reaction too), and of the roots
+	 * `target` is in (a component that draws again inside its own root): a
+	 * document's observer does not see into them.
 	 */
-	constructor(document: Document, target?: Element) {
+	constructor(
+		document: Document,
+		target?: Element,
+		roots: Iterable<Document | ShadowRoot> = [],
+	) {
 		const Observer = document.defaultView?.MutationObserver;
 		this.#observer = Observer
 			? new Observer((records) => this.#count(records))
 			: undefined;
-		const options = {
-			subtree: true,
-			childList: true,
-			attributes: true,
-			characterData: true,
-		};
-		this.#observer?.observe(document, options);
-		for (let node: Node | undefined = target; node; ) {
+		const observe = (root: Node) => this.observe(root);
+		observe(document);
+		for (const root of roots) observe(root);
+		for (let node: Node | undefined | null = target; node; ) {
 			const root = node.getRootNode();
-			if (root === node || root === document || !("host" in root)) break;
-			this.#observer?.observe(root, options);
-			node = (root as ShadowRoot).host;
+			if (root === node || root === document) break;
+			observe(root);
+			// Up through a shadow root's host, or a same-origin frame's element.
+			node =
+				"host" in root
+					? (root as ShadowRoot).host
+					: (root as Document).defaultView?.frameElement;
+		}
+	}
+
+	/** Watch `root` too (a shadow root or a frame's document found since). */
+	observe(root: Node): void {
+		if (this.#observed.has(root)) return;
+		this.#observed.add(root);
+		try {
+			this.#observer?.observe(root, OPTIONS);
+		} catch {
+			// A frame's document gone meanwhile.
 		}
 	}
 
