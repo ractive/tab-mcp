@@ -186,6 +186,8 @@ const permissionsChanged = () => {
 	withConnection((c) => c.syncFill());
 	// A tab no longer readable hears "off" (DEC-221).
 	withConnection((c) => c.hostAccessChanged());
+	// A site whose access went: browser control off there (iteration 57).
+	withConnection((c) => c.controlAccessChanged());
 	tabChanged();
 };
 chrome.permissions.onAdded.addListener(permissionsChanged);

@@ -480,6 +480,10 @@ async function connection(
 		 * (DEC-238); valid, it is the relay the connection starts with.
 		 */
 		seen?: ManagedRelay;
+		/** Browser control's sites as stored (iteration 57). */
+		controlSites?: Record<string, unknown>;
+		/** The organization turned browser control off. */
+		controlOff?: boolean;
 	} = {},
 ) {
 	const fake: Fake = {
@@ -525,6 +529,8 @@ async function connection(
 		await FillSetting.load(kv, async () => true),
 		await SignIn.stored(kv),
 		options.seen,
+		options.controlSites ?? {},
+		options.controlOff ?? false,
 	);
 	return { c, kv, fake };
 }
@@ -2940,5 +2946,132 @@ describe("with browser control off everywhere, the AI app sees 0.5.1 (iteration 
 		expect(tools).toEqual(fixture.tools);
 		expect(INSTRUCTIONS).toBe(fixture.instructions);
 		expect(kv.data.has("browserControlSites")).toBe(false);
+	});
+});
+
+describe("browser control's tools, announced while a site is on (iteration 57)", () => {
+	/** The `browser_*` tools registered since `from`, with their options. */
+	const controlRegistered = (from: number) =>
+		registered.mock.calls
+			.slice(from)
+			.filter(([tool]) =>
+				(tool as ModelContextTool).name.startsWith("browser_"),
+			)
+			.map(([tool, options]) => ({
+				tool: tool as ModelContextTool,
+				signal: (options as { signal?: AbortSignal } | undefined)?.signal,
+			}));
+
+	test("the first site switched on adds browser_snapshot and browser_screenshot, once; alwaysLoad on the snapshot", async () => {
+		const before = registered.mock.calls.length;
+		const { c, kv } = await connection({ aiOn: true });
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		await Bun.sleep(10);
+		expect(controlRegistered(before)).toEqual([]);
+		receive({ type: "set-control", origin: SITE, on: true, requested: true });
+		await until(() => controlRegistered(before).length === 2, "the tools");
+		const [snapshot, screenshot] = controlRegistered(before).map((r) => r.tool);
+		expect(snapshot?.name).toBe("browser_snapshot");
+		expect(snapshot?._meta).toEqual({ "anthropic/alwaysLoad": true });
+		expect(snapshot?.annotations).toEqual({
+			readOnlyHint: true,
+			untrustedContentHint: true,
+		});
+		expect(screenshot?.name).toBe("browser_screenshot");
+		expect(screenshot?._meta).toBeUndefined();
+		expect(kv.data.get("browserControlSites")).toMatchObject({
+			[SITE]: { ask: "risky", requested: true },
+		});
+		await until(
+			() => panel.state()?.controlSites?.includes(SITE) === true,
+			"the panel's list",
+		);
+		// A second site adds nothing more.
+		receive({
+			type: "set-control",
+			origin: "https://other.example",
+			on: true,
+		});
+		await until(
+			() => panel.state()?.controlSites?.length === 2,
+			"the second site",
+		);
+		expect(controlRegistered(before)).toHaveLength(2);
+	});
+
+	test("the last site off leaves them until a connection is made anew; a call meanwhile hears why", async () => {
+		const before = registered.mock.calls.length;
+		const { c } = await connection({
+			aiOn: true,
+			controlSites: { [SITE]: { ask: "risky", requested: false, since: 1 } },
+		});
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		await until(() => controlRegistered(before).length === 2, "the tools");
+		receive({ type: "set-control", origin: SITE, on: false });
+		await until(
+			() => panel.state()?.controlSites?.length === 0,
+			"switched off",
+		);
+		const tools = controlRegistered(before);
+		expect(tools.every((t) => t.signal?.aborted === false)).toBe(true);
+		const result = (await callTool("browser_snapshot").catch(
+			(error: Error) => error,
+		)) as Error;
+		expect(result.message).toBe(
+			"Browser control is off on shop.example. Ask the user to turn it on for this site in the tab-mcp side panel.",
+		);
+		// AI access off: taken back.
+		receive({ type: "stop" });
+		await until(
+			() => tools.every((t) => t.signal?.aborted === true),
+			"taken back",
+		);
+	});
+
+	test("off by policy: no tools, no switch, the sites kept", async () => {
+		const before = registered.mock.calls.length;
+		const sites = { [SITE]: { ask: "every", requested: true, since: 1 } };
+		const { c, kv } = await connection({
+			aiOn: true,
+			controlSites: sites,
+			controlOff: true,
+			stored: { browserControlSites: sites },
+		});
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		receive({
+			type: "set-control",
+			origin: "https://other.example",
+			on: true,
+		});
+		await until(() => panel.state()?.controlOff === true, "the state");
+		await Bun.sleep(20);
+		expect(controlRegistered(before)).toEqual([]);
+		expect(panel.state()?.controlSites).toBeUndefined();
+		expect(panel.state()?.tab?.control).toBeUndefined();
+		expect(kv.data.get("browserControlSites")).toEqual(sites);
+	});
+
+	test("the panel's view of the tab: the switch, how it asks, whether the browser asks first", async () => {
+		const { c } = await connection({ aiOn: true });
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		await until(() => panel.state()?.tab?.control !== undefined, "the view");
+		expect(panel.state()?.tab?.control).toEqual({
+			origin: SITE,
+			host: "shop.example",
+			on: false,
+			ask: "risky",
+			granted: true,
+		});
+		receive({ type: "set-control", origin: SITE, on: true });
+		receive({ type: "set-control-ask", origin: SITE, ask: "every" });
+		await until(
+			() => panel.state()?.tab?.control?.ask === "every",
+			"asks before every action",
+		);
+		expect(panel.state()?.tab?.control?.on).toBe(true);
 	});
 });

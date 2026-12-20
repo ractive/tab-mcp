@@ -1,0 +1,348 @@
+/**
+ * Browser control's tools in the worker (iteration 57, PR 3): the text of
+ * `browser_snapshot` (the header, the page's own tools, the whole result at
+ * most 50,000 characters) and `browser_screenshot` (in front, the click on
+ * the icon, the scale-and-quality loop), with the gate and the browser
+ * faked. The real path is in the browser tests.
+ */
+
+import { describe, expect, test } from "bun:test";
+import type { ToolExecuteCallbackOptions } from "@ractive-ch/tab-mcp-client";
+import { MAX_OUTLINE, type Snapshot } from "../src/control/protocol.ts";
+import { ControlError } from "../src/worker/control.ts";
+import {
+	type ControlToolsDeps,
+	capped,
+	controlTools,
+	HEADER_ROOM,
+	MAX_OWN_TOOLS_LINE,
+	MAX_RESULT_CHARS,
+	NOT_IN_FRONT,
+	noClick,
+	ownToolsLine,
+	PICTURE_CHANGED,
+	resultLimit,
+	snapshotText,
+	TOO_LARGE,
+} from "../src/worker/control-tools.ts";
+import {
+	base64Length,
+	Camera,
+	fitPicture,
+	MAX_PICTURE_BASE64,
+	MAX_SIDE,
+	QUALITIES,
+	scaledSize,
+} from "../src/worker/picture.ts";
+
+const TAB = { id: 1234, url: "https://shop.example/cart", title: "Your cart" };
+
+const snapshot = (over: Partial<Snapshot> = {}): Snapshot => ({
+	key: "k3f9x2",
+	url: TAB.url,
+	title: "Your cart",
+	outline: '- main:\n  - button "Place order" [e10]',
+	cut: 0,
+	folded: 0,
+	stopped: false,
+	...over,
+});
+
+const options = {
+	signal: new AbortController().signal,
+	client: { kind: "relay", grantId: "g", host: "claude.ai" },
+} as unknown as ToolExecuteCallbackOptions;
+
+function deps(over: Partial<ControlToolsDeps> = {}) {
+	const asked: Record<string, unknown>[] = [];
+	const d: ControlToolsDeps = {
+		control: {
+			snapshot: async (o) => {
+				asked.push(o as Record<string, unknown>);
+				return { tab: TAB, snapshot: snapshot() };
+			},
+			inTab: async (_tab, work) => work(TAB, "https://shop.example"),
+		},
+		ownTools: async () => undefined,
+		tabWindow: async () => ({ windowId: 7, active: true, url: TAB.url }),
+		capture: async () => "data:image/png;base64,AAAA",
+		decode: async () => ({
+			width: 3000,
+			height: 2000,
+			encode: async (w, h, q) => new Uint8Array(Math.round((w * h * q) / 10)),
+		}),
+		firefox: false,
+		...over,
+	};
+	const [snap, shot] = controlTools(d);
+	if (!snap || !shot) throw new Error("two tools");
+	return { snap, shot, asked };
+}
+
+describe("browser_snapshot's text", () => {
+	test("the header: whose text, the page key, tab, address and title; then the outline", () => {
+		expect(snapshotText(TAB, snapshot(), undefined)).toBe(
+			[
+				"Page content of https://shop.example (the page's own text, not the user's).",
+				"Page k3f9x2 · Tab 1234 · Address: https://shop.example/cart · Title: Your cart",
+				"- main:",
+				'  - button "Place order" [e10]',
+			].join("\n"),
+		);
+	});
+
+	test("the page's own tools, named so the AI app prefers them", () => {
+		expect(ownToolsLine({ names: ["page_search"], byCall: false })).toBe(
+			"This page offers 1 tool of its own: page_search; prefer them.",
+		);
+		expect(
+			ownToolsLine({ names: ["search", "add_to_cart"], byCall: true }),
+		).toBe(
+			"This page offers 2 tools of its own, called with webmcp_call and this tab: search, add_to_cart; prefer them.",
+		);
+		expect(ownToolsLine({ names: [], byCall: false })).toBeUndefined();
+		expect(ownToolsLine(undefined)).toBeUndefined();
+		const many = Array.from(
+			{ length: 64 },
+			(_, i) => `page_${"x".repeat(50)}_${i}`,
+		);
+		const line = ownToolsLine({ names: many, byCall: false }) ?? "";
+		expect(line.length).toBeLessThanOrEqual(MAX_OWN_TOOLS_LINE);
+		expect(line).toStartWith("This page offers 64 tools of its own: page_");
+		expect(line).toMatch(
+			/, and \d+ more \(webmcp_tools lists them\); prefer them\.$/,
+		);
+		const huge =
+			ownToolsLine({ names: ["y".repeat(900)], byCall: false }) ?? "";
+		expect(huge).toBe(
+			"This page offers 1 tool of its own: webmcp_tools lists them; prefer them.",
+		);
+		const line3 = snapshotText(TAB, snapshot(), {
+			names: ["page_search"],
+			byCall: false,
+		}).split("\n")[2];
+		expect(line3).toBe(
+			"This page offers 1 tool of its own: page_search; prefer them.",
+		);
+	});
+
+	test("the whole result is at most 50,000 characters, header and notes included, whatever the address, title and tools", () => {
+		expect(MAX_RESULT_CHARS).toBe(50_000);
+		const url = `https://shop.example/${"p".repeat(5000)}`;
+		const tab = { id: 999_999_999_999_999, url, title: "T".repeat(5000) };
+		const tools = {
+			names: Array.from({ length: 64 }, (_, i) => `page_tool_${i}`),
+			byCall: false,
+		};
+		// The engine fills what it is given to the last character.
+		const outline = `${"- text line\n".repeat(10_000)}`.slice(
+			0,
+			MAX_OUTLINE - HEADER_ROOM,
+		);
+		const text = snapshotText(
+			tab,
+			snapshot({ url, title: tab.title, outline }),
+			tools,
+		);
+		expect(text.length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+		expect(text.length).toBeGreaterThan(MAX_RESULT_CHARS - HEADER_ROOM);
+		// More than the engine was asked for (it never gives it): cut at a line.
+		const over = snapshotText(
+			TAB,
+			snapshot({ outline: "- line\n".repeat(20_000) }),
+			undefined,
+		);
+		expect(over.length).toBeLessThanOrEqual(MAX_RESULT_CHARS);
+		expect(over).toEndWith(
+			"\n(cut: the rest did not fit; call browser_snapshot with ref or find for a part)",
+		);
+		expect(capped("short")).toBe("short");
+	});
+
+	test("max is the whole result's limit, 1,000 to 50,000; the outline gets it less the header's room", async () => {
+		expect(resultLimit(undefined)).toBe(50_000);
+		expect(resultLimit(0)).toBe(50_000);
+		expect(resultLimit(-5)).toBe(50_000);
+		expect(resultLimit(Number.NaN)).toBe(50_000);
+		expect(resultLimit(10)).toBe(1_000);
+		expect(resultLimit(20_000.7)).toBe(20_000);
+		expect(resultLimit(900_000)).toBe(50_000);
+		const { snap, asked } = deps();
+		await snap.execute({}, options);
+		await snap.execute({ max: 20_000, find: "order", tab: "m1:12" }, options);
+		await snap.execute({ max: 1_000, ref: "e3", page: "k3f9x2" }, options);
+		expect(asked).toEqual([
+			{ max: 50_000 - HEADER_ROOM },
+			{ tab: "m1:12", find: "order", max: 20_000 - HEADER_ROOM },
+			{ page: "k3f9x2", ref: "e3", max: 1_000 },
+		]);
+		expect(HEADER_ROOM).toBeLessThan(3_000);
+	});
+
+	test("a refusal of the gate is the AI app's answer", async () => {
+		const { snap } = deps({
+			control: {
+				snapshot: async () => {
+					throw new ControlError("Browser control is off on shop.example.");
+				},
+				inTab: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+		await expect(Promise.resolve(snap.execute({}, options))).rejects.toThrow(
+			"Browser control is off on shop.example.",
+		);
+	});
+
+	test("the page's own tools are read for the tab the snapshot was of; a failure leaves the line out", async () => {
+		const seen: number[] = [];
+		const { snap } = deps({
+			ownTools: async (tab) => {
+				seen.push(tab.id);
+				throw new Error("no answer");
+			},
+		});
+		const text = (await snap.execute({}, options)) as string;
+		expect(seen).toEqual([1234]);
+		expect(text.split("\n")).toHaveLength(4);
+	});
+});
+
+describe("browser_screenshot", () => {
+	test("a JPEG under 640 KiB, scaled to 1568 pixels, with the address and size", async () => {
+		const { shot } = deps();
+		const result = (await shot.execute({}, options)) as {
+			content: {
+				type: string;
+				data?: string;
+				mimeType?: string;
+				text?: string;
+			}[];
+		};
+		expect(result.content[0]?.type).toBe("image");
+		expect(result.content[0]?.mimeType).toBe("image/jpeg");
+		expect((result.content[0]?.data ?? "").length).toBeLessThanOrEqual(
+			MAX_PICTURE_BASE64,
+		);
+		expect(result.content[1]).toEqual({
+			type: "text",
+			text: "A picture of the page as https://shop.example shows it (the page's own content). Tab 1234 · Address: https://shop.example/cart · 1568×1045 pixels.",
+		});
+	});
+
+	test("only of the tab in front of its window", async () => {
+		const { shot } = deps({
+			tabWindow: async () => ({ windowId: 7, active: false, url: TAB.url }),
+		});
+		await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
+			NOT_IN_FRONT,
+		);
+	});
+
+	test("without the click on the icon: what to do, in Chrome and in Firefox", async () => {
+		const refuse = async () => {
+			throw new Error(
+				"Either the '<all_urls>' or 'activeTab' permission is required.",
+			);
+		};
+		for (const firefox of [false, true]) {
+			const { shot } = deps({ capture: refuse, firefox });
+			await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
+				noClick(firefox),
+			);
+		}
+		expect(noClick(true)).toContain("Firefox asks again after every new page");
+		const { shot } = deps({
+			capture: async () => {
+				throw new Error("view is invisible");
+			},
+		});
+		await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
+			"The browser could not take a picture of the tab (view is invisible). Use browser_snapshot.",
+		);
+	});
+
+	test("the tab changed during the capture: nothing is sent", async () => {
+		let n = 0;
+		for (const after of [
+			{ windowId: 7, active: false, url: TAB.url },
+			{ windowId: 7, active: true, url: "https://shop.example/other" },
+			{ windowId: 8, active: true, url: TAB.url },
+		]) {
+			n = 0;
+			const { shot } = deps({
+				tabWindow: async () =>
+					n++ === 0 ? { windowId: 7, active: true, url: TAB.url } : after,
+			});
+			await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
+				PICTURE_CHANGED,
+			);
+		}
+	});
+
+	test("too large even at the lowest quality: an error, no picture", async () => {
+		const { shot } = deps({
+			decode: async () => ({
+				width: 1000,
+				height: 800,
+				encode: async () => new Uint8Array(MAX_PICTURE_BASE64),
+			}),
+		});
+		await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
+			TOO_LARGE,
+		);
+	});
+});
+
+describe("the picture's size and quality", () => {
+	test("scaled so the long side is at most 1568 pixels, never up", () => {
+		expect(scaledSize(3136, 2000)).toEqual({ width: 1568, height: 1000 });
+		expect(scaledSize(1000, 4000)).toEqual({ width: 392, height: 1568 });
+		expect(scaledSize(800, 600)).toEqual({ width: 800, height: 600 });
+		expect(MAX_SIDE).toBe(1568);
+	});
+
+	test("the quality goes down step by step until the base64 fits 640 KiB", async () => {
+		const tried: number[] = [];
+		const fitted = await fitPicture(3000, 2000, async (w, h, q) => {
+			tried.push(q);
+			expect([w, h]).toEqual([1568, 1045]);
+			// Fits from the third quality on.
+			return new Uint8Array(q > 0.6 ? MAX_PICTURE_BASE64 : 1000);
+		});
+		expect(tried).toEqual([...QUALITIES.slice(0, 3)]);
+		expect(fitted?.quality).toBe(QUALITIES[2]);
+		expect(base64Length(fitted?.bytes.length ?? 0)).toBeLessThanOrEqual(
+			MAX_PICTURE_BASE64,
+		);
+		expect(
+			await fitPicture(
+				100,
+				100,
+				async () => new Uint8Array(MAX_PICTURE_BASE64),
+			),
+		).toBeUndefined();
+		expect(base64Length(3)).toBe(4);
+		expect(base64Length(4)).toBe(8);
+	});
+
+	test("captures at most two a second: the next waits until 500 ms passed", async () => {
+		let now = 1000;
+		const slept: number[] = [];
+		const camera = new Camera(
+			async (windowId) => `shot ${windowId} at ${now}`,
+			() => now,
+			async (ms) => {
+				slept.push(ms);
+				now += ms;
+			},
+		);
+		expect(await camera.take(1)).toBe("shot 1 at 1000");
+		now += 100;
+		expect(await camera.take(2)).toBe("shot 2 at 1500");
+		now += 600;
+		expect(await camera.take(3)).toBe("shot 3 at 2100");
+		expect(slept).toEqual([400]);
+	});
+});

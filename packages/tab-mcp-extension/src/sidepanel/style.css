@@ -1354,6 +1354,38 @@ button.pin[data-pinned="true"] .pin-slash {
 }
 
 /* Host access: what it is, then its button. */
+/* Browser control (iteration 57): under the tools, between rules as they are. */
+.control {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--s2);
+	margin-top: var(--s2);
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
+}
+
+.control h3,
+.control p {
+	margin: 0;
+}
+
+.control-on {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--s2);
+}
+
+/* A checkout or a bank: the warning's colours, as the access notice. */
+.control-money {
+	padding: var(--s2) var(--s3);
+	border: 1px solid var(--warn-edge);
+	border-radius: var(--r-card);
+	background: var(--warn-bg);
+	color: var(--ink);
+}
+
 .host-access {
 	display: flex;
 	flex-direction: column;
