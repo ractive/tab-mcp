@@ -244,6 +244,7 @@ describe("manifest", () => {
 
 /** A document as far as `pageInfo` reads it. */
 function fakeDocument(options: {
+	href?: string;
 	lang?: string;
 	title?: string;
 	tools?: number | Error;
@@ -258,7 +259,7 @@ function fakeDocument(options: {
 					},
 				};
 	return {
-		location: { href: "https://example.com/a" },
+		location: { href: options.href ?? "https://example.com/a" },
 		title: options.title ?? "Example",
 		documentElement: { lang: options.lang ?? "" },
 		...(context ? { modelContext: context } : {}),
@@ -272,6 +273,13 @@ describe("pageInfo", () => {
 			title: "Example",
 			webmcp: { available: false, tools: 0 },
 		});
+	});
+
+	test("an address with a password in its query is reported without it", async () => {
+		const info = await pageInfo(
+			fakeDocument({ href: "https://example.com/login?pass=hunter2&next=%2F" }),
+		);
+		expect(info.url).toBe("https://example.com/login?pass=hidden&next=%2F");
 	});
 
 	test("Firefox: a page without WebMCP says to reload it (it loaded before tab-mcp had access)", async () => {

@@ -1429,11 +1429,16 @@ later and add their own limits here):
   (text in the background's colour, 1 px, off screen); names not in the visible text are
   marked `(label)` and cut at 200 characters.
 - **No secrets in the outline**: the values of password and payment card fields are left
-  out. Cross-origin frames are one line, not read.
+  out (a password field stays one after a "show password" toggle makes it text; names
+  such as `newpassword` or `user_pass` count), and the address in the header hides the
+  values of query parameters named as passwords or card numbers. Cross-origin frames are
+  one line, not read.
 - **No way to widen its own permissions**: no tool changes a setting; the panel is the
   extension's page, out of a content script's reach. The relay's pages (pairing), the
-  connected AI apps' own sites, AI vendors' consoles, sign-in and consent pages and
-  password manager vaults are blocked and cannot be switched on.
+  connected AI apps' own sites, AI vendors' consoles, sign-in and consent pages (with
+  GitHub's and GitLab's sign-in and settings paths, matched on the path as the server
+  reads it: escapes decoded, repeated slashes and case ignored) and password manager
+  vaults are blocked and cannot be switched on.
 - **References bound to a document**: a reference from a snapshot names the document it
   came from and means nothing in another page or tab.
 - **The picture needs a click**: only after the user clicked the extension's icon on

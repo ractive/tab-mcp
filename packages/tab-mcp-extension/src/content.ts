@@ -14,6 +14,7 @@
 import { PANEL } from "./browser.ts";
 import { canonicalJson } from "./canonical.ts";
 import { connectPolyfill } from "./chrome/webmcp-port.ts";
+import { hideSecretParameters } from "./control/fields.ts";
 import { installWebMCP } from "./firefox/webmcp.ts";
 import type {
 	CallResult,
@@ -264,7 +265,7 @@ export async function pageInfo(doc: Document = document): Promise<PageInfo> {
 	}
 	const language = cutText(doc.documentElement.lang.trim(), MAX_LANGUAGE);
 	return {
-		url: doc.location.href,
+		url: hideSecretParameters(doc.location.href),
 		title: cutText(doc.title, MAX_PAGE_TITLE),
 		...(language ? { language } : {}),
 		webmcp,

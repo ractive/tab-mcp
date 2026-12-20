@@ -69,6 +69,8 @@ function world(
 		confirm?: () => Promise<void>;
 		/** After a navigation step, before the tab is read again. */
 		afterGo?: (tabId: number) => void;
+		/** The docs tab's address. */
+		docsUrl?: string;
 	} = {},
 ) {
 	const tabs: FakeTab[] = [
@@ -81,7 +83,7 @@ function world(
 		},
 		{
 			id: 2,
-			url: "https://docs.example/a",
+			url: more.docsUrl ?? "https://docs.example/a",
 			title: "Docs",
 			readable: true,
 			tools: [readOnly("lookup")],
@@ -551,6 +553,15 @@ describe("list_tabs and use_tab", () => {
 		expect(text).not.toContain("bank");
 		expect(text).not.toContain("Secret");
 		expect(text).not.toContain('"3"');
+	});
+
+	test("an address with a password in its query is listed without it", async () => {
+		const list = (await world(undefined, {
+			docsUrl: "https://docs.example/login?user=ada&password=hunter2",
+		}).call("list_tabs")) as TabList;
+		expect(list.tabs[1]?.url).toBe(
+			"https://docs.example/login?user=ada&password=hidden",
+		);
 	});
 
 	test("says where calls go: nothing pinned, the pinned tab, a pinned tab that was closed", async () => {

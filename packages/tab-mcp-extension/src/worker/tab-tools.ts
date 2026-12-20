@@ -13,6 +13,7 @@
 
 import type { ModelContextTool } from "@ractive-ch/tab-mcp-client";
 import { PANEL, PRODUCT } from "../browser.ts";
+import { hideSecretParameters } from "../control/fields.ts";
 import type { PageInfo } from "../messages.ts";
 import { mayList, type TargetTab } from "../tabs.ts";
 import { type Targets, tabArgument } from "./targets.ts";
@@ -109,7 +110,7 @@ export function tabTools(
 					(tab): ListedTab => ({
 						tab: tabArgument(tab.id),
 						title: cut(tab.title, MAX_TAB_TITLE),
-						url: cut(tab.url, MAX_TAB_URL),
+						url: cut(hideSecretParameters(tab.url), MAX_TAB_URL),
 						...(tab.id === front?.id ? { inFront: true as const } : {}),
 						...(tab.id === pin ? { pinned: true as const } : {}),
 					}),

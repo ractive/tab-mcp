@@ -64,18 +64,83 @@ const CODE_WORDS = [
 
 /**
  * Words that say password, for a field that is not `type="password"` (a
- * "show password" toggle makes it text). After the code words: "one time
+ * "show password" toggle makes it text), found inside a longer word too
+ * ("newpassword", "Passwortbestätigung"). After the code words: "one time
  * password" is a code.
  */
-const PASSWORD_WORDS = [
+const PASSWORD_PARTS = [
 	"password",
 	"passwd",
-	"pwd",
-	"passcode",
 	"passwort",
+	"passcode",
+	"passphrase",
+	"motdepasse",
 	"kennwort",
-	"mot de passe",
-].map(normalize);
+	"wachtwoord",
+	"wachtwort",
+	"passord",
+	"losenord",
+	"adgangskode",
+	"salasana",
+	"haslo",
+	"hasło",
+	"heslo",
+	"jelszo",
+	"lozinka",
+	"contrasena",
+	"senha",
+	"sifre",
+	"пароль",
+	"密码",
+	"密碼",
+	"パスワード",
+	"비밀번호",
+	"pwd",
+].map((word) => normalize(word).trim());
+
+/** Words with a password word inside that are not one. */
+const NOT_PASSWORD = ["passwordless"];
+
+/**
+ * A whole name or id, lower case and without separators, that is "pass"
+ * or "pw" with a usual prefix or suffix ("user_pass", "newPass", "pass2",
+ * "pwConfirm"), but not a longer word or another kind of pass
+ * ("passport", "bypass", "boardingPass", "pass_id", "passType"). Names
+ * only: a label's "Boarding pass" is not a password.
+ */
+const PASS_NAME =
+	/^(new|old|cur|current|confirm|conf|re|repeat|retype|verify|user|usr|my|login|admin|db|account|acct|txt|input)?(pass|pw)(w|\d+|new|old|confirm|conf|again|repeat|retype|verify|check)?$/;
+
+/** Whether a field's name or id (`PASS_NAME`) says password. */
+function passName(name: string | null): boolean {
+	return (
+		name !== null &&
+		PASS_NAME.test(name.toLowerCase().replace(/[\s_.[\]-]+/g, ""))
+	);
+}
+
+/** Whether `words` (normalized) hold a password word (`PASSWORD_PARTS`). */
+function saysPassword(words: string): boolean {
+	if (words.includes(" mot de passe ")) return true;
+	return words
+		.trim()
+		.split(" ")
+		.some(
+			(token) =>
+				!NOT_PASSWORD.some((word) => token.includes(word)) &&
+				PASSWORD_PARTS.some((part) => token.includes(part)),
+		);
+}
+
+/** Names like "cardNumber" and "card_number" as words, normalized. */
+const asWords = (parts: (string | null | undefined)[]) =>
+	normalize(
+		parts
+			.filter((p): p is string => typeof p === "string")
+			.join(" ")
+			.replace(/([a-z])([A-Z])/g, "$1 $2")
+			.replace(/[_-]+/g, " "),
+	);
 
 /** The words a field is known by: its name, id, placeholder, labels, aria-label. */
 function fieldWords(field: Element): string {
@@ -92,18 +157,62 @@ function fieldWords(field: Element): string {
 	if (labelledBy)
 		for (const id of labelledBy.split(/\s+/))
 			parts.push(field.ownerDocument.getElementById(id)?.textContent ?? null);
-	// Names like "cardNumber" and "card_number" as words.
-	return normalize(
-		parts
-			.filter((p): p is string => typeof p === "string")
-			.join(" ")
-			.replace(/([a-z])([A-Z])/g, "$1 $2")
-			.replace(/[_-]+/g, " "),
-	);
+	return asWords(parts);
 }
 
 const has = (words: string, list: readonly string[]) =>
 	list.some((needle) => words.includes(needle));
+
+/**
+ * Fields seen with `type="password"`: they stay password fields for the
+ * document's life, whatever a "show password" toggle makes them.
+ */
+const WAS_PASSWORD = new WeakSet<Element>();
+
+/**
+ * Whether a query parameter named `name` holds a secret (a password, a
+ * card's number or code): its value is not shown in an address.
+ */
+export function secretParameter(name: string): boolean {
+	const words = asWords([name]);
+	return saysPassword(words) || passName(name) || has(words, CARD_WORDS);
+}
+
+/**
+ * `url` with the values of its secret query parameters (`secretParameter`)
+ * replaced by "hidden": a form sent with GET puts its fields into the
+ * address, a password included.
+ */
+export function hideSecretParameters(url: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return url;
+	}
+	if (parsed.search === "") return url;
+	// In place, in the address as written: the rest keeps its order and escapes.
+	let hidden = false;
+	const pairs = parsed.search
+		.slice(1)
+		.split("&")
+		.map((pair) => {
+			const equals = pair.indexOf("=");
+			const raw = equals < 0 ? pair : pair.slice(0, equals);
+			let name = raw;
+			try {
+				name = decodeURIComponent(raw.replace(/\+/g, " "));
+			} catch {
+				// A malformed escape: the name as written.
+			}
+			if (!secretParameter(name)) return pair;
+			hidden = true;
+			return `${raw}=hidden`;
+		});
+	if (!hidden) return url;
+	parsed.search = `?${pairs.join("&")}`;
+	return parsed.href;
+}
 
 /** Whether `element` takes text: an input of a text kind, a textarea, an editing host. */
 export function isTextField(element: Element): boolean {
@@ -152,7 +261,11 @@ export function secretKind(field: Element): SecretKind | undefined {
 		if ((field as HTMLElement).isContentEditable !== true) return undefined;
 	}
 	const type = (field.getAttribute("type") ?? "").toLowerCase();
-	if (tag === "input" && type === "password") return "password";
+	if (tag === "input" && type === "password") {
+		WAS_PASSWORD.add(field);
+		return "password";
+	}
+	if (WAS_PASSWORD.has(field)) return "password";
 	const autocomplete = (field.getAttribute("autocomplete") ?? "")
 		.toLowerCase()
 		.split(/\s+/);
@@ -166,6 +279,11 @@ export function secretKind(field: Element): SecretKind | undefined {
 	const words = fieldWords(field);
 	if (has(words, CARD_WORDS)) return "card";
 	if (has(words, CODE_WORDS)) return "code";
-	if (has(words, PASSWORD_WORDS)) return "password";
+	if (
+		saysPassword(words) ||
+		passName(field.getAttribute("name")) ||
+		passName(field.getAttribute("id"))
+	)
+		return "password";
 	return undefined;
 }
