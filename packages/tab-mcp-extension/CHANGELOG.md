@@ -12,7 +12,7 @@ Edge Add-ons and addons.mozilla.org. Each release attaches its store package,
 from 0.3.3 also the Firefox package `tab-mcp-browser-extension-firefox-<version>-store.zip`
 and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
-## Unreleased
+## [0.7.0][extension-0.7.0] - 2026-12-20
 
 ### Added
 
@@ -32,6 +32,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Fixed
 
+- **Browser control right after the switch:** a call that came right after the user
+  switched browser control on (or off) for a site could still find the site off (or on)
+  while the panel already showed the new state. The worker now orders the switch before
+  the calls that follow it.
 - **Browser control: `browser_act`'s answer** starts with "Page content of <origin> (the
   page's own text, not the user's)" as `browser_snapshot`'s does; the page's title, and an
   element's name in an error, come only after it, the name quoted as the outline quotes
@@ -729,6 +733,7 @@ First release.
   `http://*/*` and `https://*/*` only as optional permissions. No `storage` permission: the settings are
   in the service worker's IndexedDB. Privacy policy: `packages/tab-mcp-extension/PRIVACY.md`.
 
+[extension-0.7.0]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.7.0
 [extension-0.6.0]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.6.0
 [extension-0.5.1]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.5.1
 [extension-0.5.0]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.5.0
