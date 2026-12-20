@@ -88,13 +88,16 @@ export function linkTarget(element: Element, page: string): URL | undefined {
 	if (element.localName !== "a" && element.localName !== "area")
 		return undefined;
 	const href = element.getAttribute("href");
-	if (href === null || href.trim().startsWith("#")) return undefined;
+	if (href === null) return undefined;
+	// Resolved first, as the browser does: under a `<base>`, "#top" is another page.
 	const url = parse(href, element.baseURI || page);
 	if (!url || (url.protocol !== "http:" && url.protocol !== "https:"))
 		return undefined;
 	const withoutHash = (u: URL) => u.href.split("#")[0];
 	const here = parse(page, page);
-	if (here && url.hash !== "" && withoutHash(url) === withoutHash(here))
+	const sameDocument =
+		here !== undefined && withoutHash(url) === withoutHash(here);
+	if (sameDocument && (url.hash !== "" || href.trim().startsWith("#")))
 		return undefined;
 	return url;
 }
@@ -318,6 +321,7 @@ export function clickRisk(
 	reasons.push(...wordReasons(targetWords(target, targetName, page), target));
 	// A plain link to this site, or within this page, is not a checkout action.
 	const inPage =
+		address === undefined &&
 		(target.getAttribute("href") ?? "").trim().length > 1 &&
 		(target.getAttribute("href") ?? "").trim().startsWith("#");
 	if (checkoutPage(page) && !(link && link.origin === origin) && !inPage)

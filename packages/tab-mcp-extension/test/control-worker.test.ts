@@ -814,6 +814,57 @@ describe("the gate, in order", () => {
 		]);
 	});
 
+	test("tabs the browser opened (Chrome) for such links are marked why; an address one step reached unchanged is checked; no openTab, nothing listed", async () => {
+		const steps = [
+			{
+				notes: [],
+				opens: "https://tracker.example/",
+				opensChanged: true as const,
+			},
+			{ notes: [], opens: "https://accounts.google.com/signin" },
+			{ notes: [], opens: `${SITE}/help`, opensChanged: true as const },
+			{ notes: [], opens: `${SITE}/help` },
+		];
+		const clicks = steps.map((_, i) => ({
+			op: "click" as const,
+			ref: `e${i + 1}`,
+		}));
+		const f = fake({
+			watchOpened: () => async () => [
+				{ tab: 7, url: "https://tracker.example/" },
+				{ tab: 8, url: "https://accounts.google.com/signin" },
+				{ tab: 9, url: `${SITE}/help` },
+			],
+		});
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.answers.push({ key: "p1aaaa", url: `${SITE}/cart`, steps });
+		const outcome = await control.act(
+			{ page: "p1aaaa", steps: clicks },
+			new AbortController().signal,
+		);
+		expect(outcome.opened).toEqual([
+			{ tab: 7, url: "https://tracker.example/", unchecked: OPENS_CHANGED },
+			{
+				tab: 8,
+				url: "https://accounts.google.com/signin",
+				unchecked: blocked("https://accounts.google.com/signin") as string,
+			},
+			{ tab: 9, url: `${SITE}/help` },
+		]);
+		expect(outcome.notOpened).toBeUndefined();
+		const g = fake({ watchOpened: () => async () => [] });
+		const firefoxWithout = new BrowserControl(g.deps);
+		await firefoxWithout.snapshot({});
+		g.answers.push({ key: "p1aaaa", url: `${SITE}/cart`, steps });
+		const none = await firefoxWithout.act(
+			{ page: "p1aaaa", steps: clicks },
+			new AbortController().signal,
+		);
+		expect(none.opened).toBeUndefined();
+		expect(none.notOpened).toBeUndefined();
+	});
+
 	test("tabs the steps opened, and the page's own tools when they changed", async () => {
 		const tools = [["b_search"], ["a_order", "b_search"]];
 		const f = fake({

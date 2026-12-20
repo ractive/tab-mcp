@@ -94,6 +94,11 @@ export interface OpenedTab {
 	tab: number;
 	/** Its address, where the browser tells it. */
 	url?: string;
+	/**
+	 * The browser opened it (Chrome) where the worker would not have:
+	 * `OPENS_CHANGED`, or why browser control does not work there.
+	 */
+	unchecked?: string;
 }
 
 /** A tab opened from the call's tab, with the address it was opened with (Chrome's `pendingUrl`). */
@@ -198,7 +203,7 @@ const MAX_MOVES = 3;
 const OPEN_WAIT_MS = 300;
 /** Why the worker did not open a link whose address the page changed during the click. */
 export const OPENS_CHANGED =
-	"The page changed the link's address when it was clicked, after the check; its tab was not opened.";
+	"The page changed the link's address when it was clicked, after the check; browser control did not open its tab.";
 
 export class BrowserControl {
 	readonly #deps: ControlDeps;
@@ -431,11 +436,16 @@ export class BrowserControl {
 			const links = outcome.steps.flatMap((step) =>
 				step.opens === undefined ? [] : [step.opens],
 			);
-			const changed = new Set(
+			const checkedLinks = new Set(
 				outcome.steps.flatMap((step) =>
-					step.opens !== undefined && step.opensChanged ? [step.opens] : [],
+					step.opens !== undefined && !step.opensChanged ? [step.opens] : [],
 				),
 			);
+			/** Why the worker would not open `url`: not the address checked, or a blocked site. */
+			const refused = (url: string) =>
+				checkedLinks.has(url)
+					? blockedReason(url, deps.blocked())
+					: OPENS_CHANGED;
 			// A tab the browser opens comes a moment after the click.
 			if (links.length > 0)
 				await new Promise((r) => setTimeout(r, OPEN_WAIT_MS));
@@ -449,18 +459,18 @@ export class BrowserControl {
 			for (const url of new Set(links)) {
 				const tab = watched.find((t) => t.created === url || t.url === url);
 				if (tab) {
-					if (!opened.some((o) => o.tab === tab.tab))
-						opened.push(
-							tab.url === undefined
-								? { tab: tab.tab }
-								: { tab: tab.tab, url: tab.url },
-						);
+					if (!opened.some((o) => o.tab === tab.tab)) {
+						const unchecked = refused(url);
+						opened.push({
+							tab: tab.tab,
+							...(tab.url === undefined ? {} : { url: tab.url }),
+							...(unchecked === undefined ? {} : { unchecked }),
+						});
+					}
 					continue;
 				}
 				if (deps.openTab === undefined) continue;
-				const why = changed.has(url)
-					? OPENS_CHANGED
-					: blockedReason(url, deps.blocked());
+				const why = refused(url);
 				if (why !== undefined) {
 					notOpened.push({ url, why });
 					continue;
