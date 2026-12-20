@@ -442,7 +442,7 @@ export class BrowserControl {
 		work: (tab: TargetTab, origin: string) => Promise<T>,
 	): Promise<T> {
 		const target = await this.#target(undefined, [], tab);
-		return this.#inTurn(target.tab.id, async (now) => {
+		return this.#inTurn(target.tab.id, undefined, async (now) => {
 			const { origin } = await this.check(now);
 			return work(now, origin);
 		});
