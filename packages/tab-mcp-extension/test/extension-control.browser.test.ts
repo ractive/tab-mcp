@@ -349,6 +349,65 @@ describe.skipIf(chrome === undefined)(
 			).toBe(1);
 		});
 
+		test("a link to a new tab is reported; a page's own pop-up opens nothing", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			const linked = await act([
+				{ op: "click", ref: refOf(text, "Help in a new tab") },
+			]);
+			expect(linked.error).toBeUndefined();
+			expect(linked.steps[0]?.notes).toEqual([]);
+			expect(linked.opened).toEqual([
+				{ tab: expect.any(Number), url: `${SITE}/frame.html` },
+			]);
+			await worker.eval(
+				`chrome.tabs.remove(${linked.opened?.[0]?.tab}).then(() => true)`,
+			);
+			await page.activate();
+			const popup = await act([
+				{ op: "click", ref: refOf(text, "Open a window") },
+			]);
+			expect(popup.opened).toBeUndefined();
+			expect(await page.eval<number>("window.controlState.popups")).toBe(0);
+		});
+
+		test("wait_for waits for a text; with Ask before every action one question covers the batch", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			await page.eval(
+				'document.getElementById("count").addEventListener("click", () => setTimeout(() => { document.getElementById("status").textContent = "Counted"; }, 300), { once: true }); true',
+			);
+			await worker.eval(
+				`tabMcpControlTest.setSite(${JSON.stringify(SITE)}, "every")`,
+			);
+			try {
+				const asked = worker.eval<number>("tabMcpControlTest.questions.length");
+				const before = await asked;
+				await worker.eval("tabMcpControlTest.answers.push(true)");
+				const outcome = await act([
+					{ op: "type", ref: refOf(text, "Name"), text: "Batch" },
+					{ op: "click", ref: refOf(text, "Add one") },
+					{ op: "wait_for", text: "Counted" },
+				]);
+				expect(outcome.error).toBeUndefined();
+				expect(outcome.steps).toHaveLength(3);
+				const questions = await worker.eval<
+					{ verb: string; target: string; steps?: unknown[] }[]
+				>("tabMcpControlTest.questions");
+				expect(questions.length).toBe(before + 1);
+				expect(questions.at(-1)).toMatchObject({
+					verb: "do",
+					target: "2 actions",
+				});
+				expect(questions.at(-1)?.steps).toHaveLength(3);
+				expect(
+					await page.eval<string>(
+						'document.getElementById("status").textContent',
+					),
+				).toBe("Counted");
+			} finally {
+				await worker.eval(`tabMcpControlTest.setSite(${JSON.stringify(SITE)})`);
+			}
+		});
+
 		test("after a reload the old references are refused: the page changed", async () => {
 			const before = (await snapshot()).snapshot;
 			const ref = refOf(before.outline, "Add one");

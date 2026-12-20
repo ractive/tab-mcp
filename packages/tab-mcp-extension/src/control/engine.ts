@@ -24,9 +24,11 @@ import {
 import {
 	type AskAnswer,
 	type AskMode,
+	type AskStep,
 	DEFAULT_OUTLINE,
 	MAX_CHANGES,
 	MAX_OUTLINE,
+	MAX_WAIT_TEXT,
 	MIN_OUTLINE,
 	type RunRequest,
 	type RunResult,
@@ -34,11 +36,13 @@ import {
 	type SnapshotOptions,
 	type Step,
 	type StepResult,
+	TIME_UP,
 } from "./protocol.ts";
 import {
 	activated,
 	clickRisk,
 	closestFlat,
+	EVERY,
 	flatParent,
 	type Key,
 	keyRisk,
@@ -61,6 +65,16 @@ export const ALLOWED_ONE =
 /** A step the page did not react to ends the batch. */
 export const NO_REACTION =
 	"The page did not react, so the steps after it were not done.";
+/** A batch the user allowed as a whole stops after its first risky step (decision 5). */
+export const ALLOWED_BATCH =
+	"The user allowed these steps; the run stops after the first one that looked risky, so the steps after it were not done. Call again for them.";
+/** The same step again right after the page did not react to it. */
+export const DID_NOTHING =
+	"This did nothing a moment ago. Take a snapshot and choose another way.";
+/** A step that did not react is answered without acting for this long after. */
+const DEAD_MS = 60_000;
+const CHANGED_WHILE_ASKED =
+	"The page changed while the user was asked; nothing was done.";
 
 /** Events of the user's own in the page (the engine's own events are not trusted). */
 const USER_EVENTS = ["pointerdown", "mousedown", "touchstart", "keydown"];
@@ -176,6 +190,8 @@ function waitKind(
 			return "none";
 		case "scroll":
 			return "frame";
+		case "wait_for":
+			return "none";
 		case "key":
 			// Enter submits or sends; other keys move or edit, which the next step's wait covers.
 			return step.key === "Enter" ? "reaction" : "none";
@@ -191,6 +207,8 @@ function waitKind(
 				isTextField(target)
 			)
 				return "none";
+			// A link to another tab or window: its effect is the new tab (the worker sees it).
+			if (opensElsewhere(target)) return "none";
 			return "reaction";
 		}
 	}
@@ -218,6 +236,23 @@ function pageState(document: Document, own?: Element): string {
 	return JSON.stringify([fields, view?.scrollX, view?.scrollY, popovers]);
 }
 
+/** A link's address, where it opens in another tab or window (`target`), http(s) only. */
+function opensElsewhere(target: Element): string | undefined {
+	if (target.localName !== "a" && target.localName !== "area") return undefined;
+	const opens = (target.getAttribute("target") ?? "").trim().toLowerCase();
+	if (["", "_self", "_top", "_parent"].includes(opens)) return undefined;
+	const href = (target as HTMLAnchorElement).href;
+	if (!href) return undefined;
+	try {
+		const url = new URL(href);
+		return url.protocol === "https:" || url.protocol === "http:"
+			? url.href
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** What the page did not react to, where that ends the batch. */
 function unanswered(step: Step): string | undefined {
 	if (step.op === "click") return "the click";
@@ -239,6 +274,28 @@ function actionable(element: Element, layout: boolean): boolean {
 	return rect.width > 0 || rect.height > 0;
 }
 
+/**
+ * What a question about a whole batch allows, per step: its JSON, and for
+ * a risky one the page's state, without the values of the fields the
+ * batch's earlier steps fill (the question shows what they type).
+ */
+interface AskedBatch {
+	steps: string[];
+	risky: boolean[];
+	states: (string | undefined)[];
+	/** Per step, the elements the steps before it act on. */
+	filled: Element[][];
+}
+
+const newToken = () =>
+	Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
+		b.toString(16).padStart(2, "0"),
+	).join("");
+
+/** Text as `wait_for` compares it: spaces collapsed, case ignored. */
+const plainText = (text: string) =>
+	text.replace(/\s+/g, " ").trim().toLocaleLowerCase();
+
 /** A page's lines (for the changes after an action), and whether the walk ran out of time. */
 interface Lines {
 	tree: Rendered[];
@@ -252,6 +309,13 @@ export class Engine {
 	readonly #options: EngineOptions;
 	/** Questions asked: token → what the page was when asked. */
 	readonly #asked = new Map<string, string>();
+	/** Questions about a whole batch ("Ask before every action"): token → what each step was. */
+	readonly #askedBatches = new Map<string, AskedBatch>();
+	/**
+	 * The last step the page did not react to, when, and the page then:
+	 * the same step again, with the page unchanged, is not done.
+	 */
+	#dead: { step: string; at: number; page: string } | undefined;
 	/**
 	 * Batches that asked for their changes: id → the page's lines before
 	 * their first step, kept while a question or an address move splits
@@ -412,34 +476,82 @@ export class Engine {
 			}
 		};
 		const started = Date.now();
+		/** A question about the whole batch that the user allowed, and where this run is in it. */
+		const allowedBatch =
+			request.allowed === undefined
+				? undefined
+				: this.#askedBatches.get(request.allowed.token);
+		const offset = request.allowed?.offset ?? 0;
+		/** An Allow for one step (not a whole batch's). */
+		const single = allowedBatch === undefined ? request.allowed : undefined;
+		// "Ask before every action": one question for the call (decision 5).
+		if (request.ask === "every" && request.allowed === undefined && !moved()) {
+			baseline();
+			const asked = this.#batchQuestion(request.steps);
+			if (asked && "ask" in asked) {
+				result.ask = asked.ask;
+				return result;
+			}
+			if (asked) result.error = asked.error;
+		}
 		for (const [index, step] of request.steps.entries()) {
+			if (result.error) break;
 			if (moved()) break;
 			baseline();
 			if (index > 0 && this.#userInput >= started) {
 				result.ended = { index, message: USER_ACTED };
 				break;
 			}
+			if (
+				index > 0 &&
+				request.budget !== undefined &&
+				Date.now() - started >= request.budget
+			) {
+				result.ended = { index, message: TIME_UP };
+				break;
+			}
+			/** A step the user allowed as part of the batch that looked risky: the batch ends after it. */
+			let riskyInBatch = false;
 			try {
+				const dead = this.#dead;
+				if (
+					dead !== undefined &&
+					Date.now() - dead.at < DEAD_MS &&
+					dead.step === this.#stepKey(step) &&
+					dead.page === this.#pageNow()
+				) {
+					result.error = { index, message: DID_NOTHING };
+					break;
+				}
 				const risk = this.#risk(step, request.ask);
 				if (risk.refuse) {
 					result.error = { index, message: risk.refuse };
 					break;
 				}
-				if (risk.reasons.length > 0) {
-					const allowed = request.allowed;
+				const only = risk.reasons.length === 1 && risk.reasons[0] === EVERY;
+				const listed =
+					allowedBatch?.steps[offset + index] === JSON.stringify(step);
+				if (risk.reasons.length > 0 && !(listed && only)) {
 					const state = this.#state(step);
-					if (allowed?.index === index) {
-						const asked = this.#asked.get(allowed.token);
-						this.#asked.delete(allowed.token);
+					if (listed && allowedBatch?.risky[offset + index]) {
+						const filled = new Set(allowedBatch.filled[offset + index]);
+						if (
+							allowedBatch.states[offset + index] !==
+							this.#state(step, undefined, filled)
+						) {
+							result.error = { index, message: CHANGED_WHILE_ASKED };
+							break;
+						}
+						riskyInBatch = true;
+					} else if (single?.index === index) {
+						const asked = this.#asked.get(single.token);
+						this.#asked.delete(single.token);
 						if (asked !== state) {
-							result.error = {
-								index,
-								message:
-									"The page changed while the user was asked; nothing was done.",
-							};
+							result.error = { index, message: CHANGED_WHILE_ASKED };
 							break;
 						}
 					} else {
+						// Not risky when the batch was asked about, but now: a question of its own.
 						result.ask = this.#question(index, step, risk, state);
 						break;
 					}
@@ -466,7 +578,7 @@ export class Engine {
 				let done: StepResult;
 				let reacted: boolean | undefined;
 				try {
-					done = await this.#do(step, context.href);
+					done = await this.#do(step, context.href, started);
 					result.steps.push(done);
 					if (!done.left && !this.#left && request.settle !== false) {
 						const waited = await this.#wait(
@@ -494,16 +606,23 @@ export class Engine {
 					done.notes.push(
 						`The page did not react to ${what} (no change seen).`,
 					);
+					this.#dead = {
+						step: this.#stepKey(step),
+						at: Date.now(),
+						page: this.#pageNow(),
+					};
 					if (index + 1 < request.steps.length)
 						result.ended = { index: index + 1, message: NO_REACTION };
 					break;
 				}
+				this.#dead = undefined;
 				// One Allow, one step: the steps after it were planned before its effect.
-				if (
-					request.allowed?.index === index &&
-					index + 1 < request.steps.length
-				) {
+				if (single?.index === index && index + 1 < request.steps.length) {
 					result.ended = { index: index + 1, message: ALLOWED_ONE };
+					break;
+				}
+				if (riskyInBatch && index + 1 < request.steps.length) {
+					result.ended = { index: index + 1, message: ALLOWED_BATCH };
 					break;
 				}
 			} catch (error) {
@@ -518,6 +637,9 @@ export class Engine {
 		// in another document: its changes come at its end, or not at all.
 		if (result.moved !== undefined || result.ask || result.steps.at(-1)?.left)
 			return result;
+		// The batch is over here: its Allow is used up.
+		if (allowedBatch && request.allowed)
+			this.#askedBatches.delete(request.allowed.token);
 		// Nothing is read at an address the worker has not checked.
 		if (withoutHash(location.href) !== withoutHash(request.href)) {
 			if (!result.error) moved();
@@ -719,9 +841,11 @@ export class Engine {
 		return resolved;
 	}
 
-	#risk(step: Step, ask: AskMode): Risk {
+	#risk(step: Step, ask: AskMode, focus?: Element): Risk {
 		const context = { href: this.#document.location.href, ask };
 		switch (step.op) {
+			case "wait_for":
+				return { reasons: [] };
 			case "click": {
 				const { element, name } = this.#resolve(step.ref);
 				return clickRisk(element, context, name);
@@ -749,7 +873,7 @@ export class Engine {
 				const key = this.#key(step.key);
 				const focused = step.ref
 					? this.#resolve(step.ref).element
-					: deepActive(this.#document);
+					: (focus ?? deepActive(this.#document));
 				const name = focused ? this.#describe(focused).name : "";
 				return keyRisk(key, focused, context, name);
 			}
@@ -759,16 +883,32 @@ export class Engine {
 		}
 	}
 
-	/** The element a step acts on: its ref's, or for a key without one the focused element. */
-	#target(step: Step): Element | undefined {
+	/**
+	 * The element a step acts on: its ref's, or for a key without one the
+	 * focused element (`focus`: the one an earlier step of a batch will
+	 * have focused, for a question asked before it runs).
+	 */
+	#target(step: Step, focus?: Element): Element | undefined {
 		const ref = "ref" in step ? step.ref : undefined;
 		if (ref) {
 			const resolved = this.refs.resolve(ref);
 			return "problem" in resolved ? undefined : resolved.element;
 		}
 		if (step.op !== "key") return undefined;
-		const focused = deepActive(this.#document);
+		const focused = focus ?? deepActive(this.#document);
 		return focused && focused !== this.#document.body ? focused : undefined;
+	}
+
+	/** The page, roughly, for "did nothing a moment ago": its controls' state and how many elements. */
+	#pageNow(): string {
+		const document = this.#document;
+		return `${pageState(document)} ${document.getElementsByTagName("*").length}`;
+	}
+
+	/** A step and the element it acts on, for "did nothing a moment ago". */
+	#stepKey(step: Step): string {
+		const element = this.#target(step);
+		return `${JSON.stringify(step)} ${element ? this.#idOf(element) : ""}`;
 	}
 
 	/** A number per element, so a question's state names the very element. */
@@ -786,9 +926,9 @@ export class Engine {
 	 * the element it acts on (for a key without ref, the focused one), its
 	 * form's values.
 	 */
-	#state(step: Step): string {
+	#state(step: Step, focus?: Element, filled?: Set<Element>): string {
 		const parts: unknown[] = [this.#document.location.href, step];
-		const element = this.#target(step);
+		const element = this.#target(step, focus);
 		parts.push(element ? this.#idOf(element) : null);
 		if (element) {
 			const target = activated(element);
@@ -797,21 +937,23 @@ export class Engine {
 				(target.closest("form") as HTMLFormElement | null);
 			if (form)
 				parts.push(
-					Array.from(form.elements).map((field) => [
-						field.getAttribute("name"),
-						(field as HTMLInputElement).type,
-						(field as HTMLInputElement).value,
-						(field as HTMLInputElement).checked,
-					]),
+					Array.from(form.elements).map((field) =>
+						filled?.has(field)
+							? [field.getAttribute("name"), (field as HTMLInputElement).type]
+							: [
+									field.getAttribute("name"),
+									(field as HTMLInputElement).type,
+									(field as HTMLInputElement).value,
+									(field as HTMLInputElement).checked,
+								],
+					),
 				);
 		}
 		return JSON.stringify(parts);
 	}
 
 	#question(index: number, step: Step, risk: Risk, state: string): AskAnswer {
-		const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
-			b.toString(16).padStart(2, "0"),
-		).join("");
+		const token = newToken();
 		this.#asked.set(token, state);
 		// A page could make questions forever: keep the last few.
 		while (this.#asked.size > 8) {
@@ -819,8 +961,19 @@ export class Engine {
 			if (oldest === undefined) break;
 			this.#asked.delete(oldest);
 		}
+		return { index, ...this.#asking(step, risk), token };
+	}
+
+	/** A step as a question names it: verb, target, reasons, the text typed. */
+	#asking(step: Step, risk: Risk, focus?: Element): AskStep {
+		if (step.op === "wait_for")
+			return {
+				verb: step.gone ? "wait until this is gone:" : "wait for",
+				target: `“${step.text}”`,
+				reasons: [],
+			};
 		let target = "the page";
-		const element = this.#target(step);
+		const element = this.#target(step, focus);
 		if (element) {
 			const { role, name } = this.#describe(element);
 			target = describe(role, name);
@@ -836,12 +989,82 @@ export class Engine {
 							? `press ${step.key} in`
 							: "scroll";
 		return {
-			index,
 			verb,
 			target,
 			reasons: risk.reasons,
 			...(step.op === "type" ? { text: step.text } : {}),
-			token,
+		};
+	}
+
+	/**
+	 * "Ask before every action": one question for the batch, each step with
+	 * its reasons from the page as it is now (decision 5). A step that would
+	 * be refused, or whose reference no longer holds, ends the batch before
+	 * anything is asked. A key without ref is judged where an earlier step
+	 * puts the focus. Nothing to ask (only waits): undefined.
+	 */
+	#batchQuestion(
+		steps: Step[],
+	):
+		| { ask: AskAnswer }
+		| { error: { index: number; message: string } }
+		| undefined {
+		const items: AskStep[] = [];
+		const batch: AskedBatch = { steps: [], risky: [], states: [], filled: [] };
+		/** The elements the steps so far act on (their values are the batch's doing). */
+		const filled: Element[] = [];
+		let actions = 0;
+		let stopsAfter: number | undefined;
+		let focus: Element | undefined;
+		for (const [index, step] of steps.entries()) {
+			let risk: Risk;
+			try {
+				risk = this.#risk(step, "risky", focus);
+			} catch (error) {
+				return {
+					error: {
+						index,
+						message: error instanceof Error ? error.message : String(error),
+					},
+				};
+			}
+			if (risk.refuse) return { error: { index, message: risk.refuse } };
+			const risky = risk.reasons.length > 0;
+			items.push(this.#asking(step, risk, focus));
+			batch.steps.push(JSON.stringify(step));
+			batch.risky.push(risky);
+			batch.states.push(
+				risky ? this.#state(step, focus, new Set(filled)) : undefined,
+			);
+			batch.filled.push([...filled]);
+			const acted = this.#target(step, focus);
+			if (acted && step.op !== "wait_for" && step.op !== "scroll")
+				filled.push(acted, activated(acted));
+			if (step.op !== "wait_for") actions++;
+			if (risky && stopsAfter === undefined) stopsAfter = index;
+			if (step.op === "type" || step.op === "click")
+				focus = this.#target(step) ?? focus;
+		}
+		if (actions === 0) return undefined;
+		const token = newToken();
+		this.#askedBatches.set(token, batch);
+		while (this.#askedBatches.size > 4) {
+			const oldest = this.#askedBatches.keys().next().value;
+			if (oldest === undefined) break;
+			this.#askedBatches.delete(oldest);
+		}
+		return {
+			ask: {
+				index: 0,
+				verb: "do",
+				target: actions === 1 ? "1 action" : `${actions} actions`,
+				reasons: [],
+				steps: items,
+				...(stopsAfter !== undefined && stopsAfter < steps.length - 1
+					? { stopsAfter }
+					: {}),
+				token,
+			},
 		};
 	}
 
@@ -880,8 +1103,10 @@ export class Engine {
 		return chosen;
 	}
 
-	async #do(step: Step, href: string): Promise<StepResult> {
+	async #do(step: Step, href: string, started: number): Promise<StepResult> {
 		switch (step.op) {
+			case "wait_for":
+				return this.#waitFor(step.text, step.gone === true, started);
 			case "click":
 				return this.#click(
 					this.#resolve(step.ref).element,
@@ -906,6 +1131,47 @@ export class Engine {
 				);
 			case "scroll":
 				return this.#scroll(step);
+		}
+	}
+
+	/**
+	 * Until `text` shows in the page (`gone`: no longer does), at most
+	 * `waitFor`; the page's visible text (`innerText`), spaces collapsed and
+	 * case ignored. The user's own input ends the wait (the batch ends
+	 * before its next step).
+	 */
+	async #waitFor(
+		text: string,
+		gone: boolean,
+		started: number,
+	): Promise<StepResult> {
+		const wanted = plainText(text);
+		if (wanted === "") throw new StepError("wait_for needs a text.");
+		if (text.length > MAX_WAIT_TEXT)
+			throw new StepError(
+				`A wait_for text is at most ${MAX_WAIT_TEXT} characters.`,
+			);
+		const document = this.#document;
+		const layout = this.#options.layout !== false;
+		const shows = () => {
+			const body = document.body ?? document.documentElement;
+			const all = layout
+				? (body as HTMLElement).innerText
+				: (body.textContent ?? "");
+			return plainText(all).includes(wanted);
+		};
+		const start = Date.now();
+		for (;;) {
+			if (shows() !== gone) return { notes: [] };
+			if (this.#left) return { notes: [], left: true };
+			if (this.#userInput >= started) return { notes: [] };
+			if (Date.now() - start >= this.#waits.waitFor)
+				throw new StepError(
+					gone
+						? `“${text}” still showed after ${this.#waits.waitFor / 1000} s.`
+						: `“${text}” did not show within ${this.#waits.waitFor / 1000} s.`,
+				);
+			await this.#tick(this.#waits.poll);
 		}
 	}
 
@@ -964,20 +1230,23 @@ export class Engine {
 			);
 		const mouse = (type: string, detail: number) =>
 			element.dispatchEvent(new view.MouseEvent(type, { ...init, detail }));
+		/** The page let the click's default happen. */
+		let followed = false;
 		const once = (detail: number) => {
 			pointer("pointerdown");
 			mouse("mousedown", detail);
 			(element as HTMLElement).focus?.({ preventScroll: true });
 			pointer("pointerup");
 			mouse("mouseup", detail);
-			mouse("click", detail);
+			followed = mouse("click", detail);
 		};
 		once(1);
 		if (double) {
 			once(2);
 			mouse("dblclick", 2);
 		}
-		return { notes: [] };
+		const opens = followed ? opensElsewhere(activated(element)) : undefined;
+		return opens === undefined ? { notes: [] } : { notes: [], opens };
 	}
 
 	async #type(

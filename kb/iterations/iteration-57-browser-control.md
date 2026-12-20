@@ -531,12 +531,15 @@ The risk check looks at what the click **activates**, not only the element hit: 
 and a submit button its form with the button's own `form`, `formaction` and
 `formmethod`.
 
-A link with `target="_blank"` opens a new tab even from a synthetic click (PR 0, in
-Chrome; PR 4's browser tests check Firefox). The result says so ("It opened a new tab: <address>."), with the new tab's id from
-`tabs.onCreated` with that `openerTabId`; the new tab is under the per-site rule like
-any other. `window.open` from a synthetic click is blocked by the browser (no user
-activation; seen in Chrome, Firefox in PR 4's tests), so a page's own popups do not
-open.
+A link with `target="_blank"` opens a new tab from a synthetic click in Chrome (PR 0);
+Firefox's pop-up blocker blocks that tab (PR 4a), so where no tab came within 300 ms of
+a click the page did not cancel, the worker opens the link's address itself, next to
+the tab and not in front. The result says so ("It opened a new tab: <address>."), with
+the new tab's id from `tabs.onCreated` with that `openerTabId`; the new tab is under
+the per-site rule like any other. `window.open` from a synthetic click is blocked by
+the browser (no user activation; PR 4a's tests in both browsers), so a page's own
+popups do not open. The test Firefox needs `dom.disable_open_during_load` set back
+to true: Firefox's automation prefs turn the pop-up blocker off.
 
 ### The `type` step
 
@@ -1305,23 +1308,65 @@ Releasable as "read-only browser control".
 
 ### PR 4: extension, the actions
 
+Split in three, each its own pull request and review: 4a the engine and the worker
+without a tool, 4b the tool, the question and the frame (on PR 3's tool module and
+panel switch), 4c the texts and the model runs.
+
+**PR 4a: the batch's rules in the engine and the worker**
+
+- [x] The `wait_for` step: until the text shows in the page's visible text
+      (`innerText`, spaces collapsed, case ignored), or with `gone` no longer does, at
+      most 5 s; else the batch ends with "“…” did not show within 5 s." (an error, so
+      the changes so far still come). It never asks, also not in "Ask before every
+      action". Text in open shadow roots is not seen (`innerText` does not enter them).
+- [x] "Ask before every action" with its one question per batch (decision 5): the
+      engine answers the first run with one question listing every step (verb,
+      target, the text typed, the reasons of the risky ones), "do N actions", and
+      `stopsAfter`, the first risky step. A key without ref is judged where the
+      batch's earlier steps put the focus. Allow runs the steps; a risky one runs if
+      the page is as it was when asked, the values of the fields the batch's own
+      earlier steps fill left out of that comparison (the question shows what they
+      type), and the run ends after it ("The user allowed these steps; the run stops
+      after the first one that looked risky …"). A step that was not risky when asked
+      but is now asks on its own. A step that would be refused, or whose reference no
+      longer holds, ends the batch before anything is asked. The Allow holds across an
+      address move within the batch (the worker sends how many of its steps ran).
+- [x] The same step on the same element, within 60 s of "the page did not react" and
+      with the page unchanged (its controls' state and number of elements), is
+      answered without acting: "This did nothing a moment ago. Take a snapshot and
+      choose another way."
+- [x] At most 16 steps (more: nothing runs); 30 s for a call's steps, the user's
+      answers not counted: the worker sends what is left with each run, the engine
+      ends before a step past it ("The steps took 30 s in all …").
+- [x] A link to another tab (above): `opens` in the step's result, no wait for a
+      reaction; the worker reports the tabs a call opened (`opened`) and opens the
+      link's tab where the browser did not (Firefox).
+- [x] The page's own WebMCP tools before and after a batch: the worker compares the
+      names (a `pageTools` dependency, wired with the tool in 4b) and the outcome
+      carries the tools it offers now and those gone (`tools`), only when they
+      changed.
+
+**PR 4b: the tool, the question, the frame**
+
 - [ ] `browser_act` with its kinds of step (click, type, select, key, scroll,
-      `wait_for`), `alwaysLoad` on it; the waits; the answer with what changed.
+      `wait_for`), `alwaysLoad` on it; the answer with what changed, "Not done: steps
+      5 to 7", "It opened a new tab: …".
 - [ ] The page's own WebMCP tools changed during the batch (a single-page app adds or
       removes tools after a sign-in): one line in the answer, "The page now offers:
       …" (and the ones it no longer offers, if any), in the header's form (owner,
       2026-12-20). `tools/list_changed` reaches the AI app, not the model, and not
       every app acts on it; the line reaches the model when it matters, in every app.
       `tools/list_changed` stays as it is. The worker knows the page's tools, so it
-      compares them before and after the batch.
-- [ ] Questions with `action`, notifications' texts, the question within a batch,
-      "Ask before every action" with its one question per batch, the page frame and
-      its Stop, the user's own input ending a batch.
+      compares them before and after the batch (4a).
+- [ ] Questions with `action` (one step, and the batch's list), notifications' texts,
+      "Stop asking on <host>", the page frame and its Stop.
+- [ ] Browser tests for the actions, Chrome and Firefox; in both, a tab hidden while
+      acting (Enter, submit, select, the settle wait).
+
+**PR 4c: texts and measurements**
+
 - [ ] PRIVACY.md and the store texts (actions), A19 complete, the store description
       paragraph, AMO notes.
-- [ ] Browser tests for the actions, Chrome and Firefox; in Firefox also a
-      `target="_blank"` link (new tab reported) and `window.open` (blocked); in both, a
-      tab hidden while acting (Enter, submit, select, the settle wait).
 - [ ] The performance plan's model runs before the release (Claude Code automated, at
       most 3 runs per task and arm until the owner has seen the first numbers;
       claude.ai and ChatGPT once each by hand).

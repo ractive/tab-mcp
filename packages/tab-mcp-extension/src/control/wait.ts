@@ -66,6 +66,9 @@ export const SCROLL_MS = 50;
 /** A step followed by another: until the next one's element can be acted on, at most this. */
 export const READY_MS = 2_000;
 
+/** A `wait_for` step: until its text shows (or no longer does), at most this. */
+export const WAIT_FOR_MS = 5_000;
+
 /** The waits' times (tests shorten them). */
 export interface Waits {
 	reaction: number;
@@ -75,6 +78,7 @@ export interface Waits {
 	scroll: number;
 	ready: number;
 	poll: number;
+	waitFor: number;
 }
 
 export const WAITS: Waits = {
@@ -85,6 +89,7 @@ export const WAITS: Waits = {
 	scroll: SCROLL_MS,
 	ready: READY_MS,
 	poll: POLL_MS,
+	waitFor: WAIT_FOR_MS,
 };
 
 /** Mutations in the document while a step and its wait run: how many, the last one's time. */
