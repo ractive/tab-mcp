@@ -183,8 +183,8 @@ behaves differently are [listed below](#where-registertool-differs-from-the-draf
   `true` or `false`: `registerTool` rejects any other value with a `TypeError` (below). MCP has
   no `untrustedContentHint`: every result of such a tool carries a marker in its `_meta`
   ([untrusted results](#untrusted-results)).
-- `_meta` (optional, tab-mcp's own): an object listed to AI apps as the tool's MCP
-  `_meta` (`tools/list`), for keys such as `anthropic/alwaysLoad` (Claude Code then loads
+- `_meta` (optional, tab-mcp's own): an object listed as the tool's MCP `_meta` in
+  `tools/list` (to AI apps through the relay and on a served port), for keys such as `anthropic/alwaysLoad` (Claude Code then loads
   the tool without a tool search). Copied as JSON; not passed on to WebMCP. The key
   `ch.ractive.tab-mcp/annotations` is the library's: a value given for it is replaced by
   the library's own, or left out.

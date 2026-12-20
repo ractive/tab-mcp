@@ -207,7 +207,7 @@ const STRING_PROBE = "Step by step, and what to do when it fails";
  * while `./react` imported the whole table, 13.2 KB with the button's few
  * texts inline (review of PR 181), 13.6 KB with registerTool's checks as the
  * WebMCP draft has them (DEC-227), 13.8 KB with a tool's own `_meta`
- * (iteration 57: 43 bytes in the core).
+ * (iteration 57: 57 bytes in the core).
  */
 const REACT_CLOSURE_LIMIT = 14 * 1024;
 

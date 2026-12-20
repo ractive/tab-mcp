@@ -509,6 +509,15 @@ describe("ToolRegistry (WebMCP rules)", () => {
 		expect(() =>
 			r.register({ ...tool(), name: "cyclic", _meta: cyclic }),
 		).toThrow("registerTool: the _meta of cyclic must be JSON");
+		// The copy is checked: a toJSON that gives no object is refused.
+		for (const made of [["x", "y"], "ab"])
+			expect(() =>
+				r.register({
+					...tool(),
+					name: "made",
+					_meta: { toJSON: () => made },
+				}),
+			).toThrow("registerTool: the _meta of made must be an object");
 	});
 
 	test("exposedTo is kept as origins for the native registration", () => {

@@ -917,6 +917,21 @@ describe("PageToolBridge", () => {
 		);
 	});
 
+	test("a page cannot give its page_<name> tool a _meta (anthropic/alwaysLoad stays the extension's)", async () => {
+		const reg = registrar();
+		const smuggled = {
+			...pageTool("search"),
+			_meta: { "anthropic/alwaysLoad": true },
+		} as PageTool;
+		const { chrome } = fakeChrome(page([smuggled]));
+		const bridge = new PageToolBridge(reg, chrome);
+		await bridge.refresh();
+		expect(reg.tools.has("page_search")).toBe(true);
+		expect(Object.hasOwn(reg.tools.get("page_search") ?? {}, "_meta")).toBe(
+			false,
+		);
+	});
+
 	test("destructiveHint is the page's consequentialHint, true when it said nothing (DEC-214)", async () => {
 		const reg = registrar();
 		const { state, chrome } = fakeChrome(

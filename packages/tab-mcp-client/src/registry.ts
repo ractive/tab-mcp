@@ -234,7 +234,7 @@ export class ToolRegistry {
 			else if (value !== undefined && /Hint$|^debugging$/.test(key))
 				fail(`${key} of ${name} must be a boolean`);
 		}
-		// tab-mcp's own `_meta` is listed to AI apps as it is: copied below.
+		// tab-mcp's own `_meta` is listed as it is: copied below.
 		if (_meta !== undefined && !isPlainObject(_meta))
 			fail(`the _meta of ${name} must be an object`);
 		// WebIDL takes `null` options as none.
@@ -289,6 +289,10 @@ export class ToolRegistry {
 			if (problem !== undefined) fail(`the ${what} of ${name}: ${problem}`);
 			return copied;
 		};
+		// The copy is what is listed: a `toJSON` may make it no object.
+		const meta = _meta && json<Record<string, unknown>>(_meta, "_meta");
+		if (meta !== undefined && !isPlainObject(meta))
+			fail(`the _meta of ${name} must be an object`);
 		const checked: RegisteredTool = {
 			name,
 			title: heading,
@@ -302,7 +306,7 @@ export class ToolRegistry {
 					? undefined
 					: copy(outputSchema, "outputSchema"),
 			annotations: hints,
-			meta: _meta && json(_meta, "_meta"),
+			meta,
 			execute,
 			callers,
 		};
