@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bench: a todo list</title>
+<style>
+	body { font: 16px sans-serif; margin: 20px; max-width: 40em; }
+	li { margin: 6px 0; }
+	li.done .text { text-decoration: line-through; color: #555; }
+</style>
+</head>
+<body>
+<h1>Todos</h1>
+<form id="add"><label>New todo <input id="new" autocomplete="off"></label> <button type="submit">Add</button></form>
+<ul id="todos"></ul>
+<p id="left"></p>
+<script>
+	"use strict";
+	// The agent benchmark's local page: the same list through the page (for
+	// browser control and Claude in Chrome) and through WebMCP tools. Nothing
+	// is kept: a reload starts empty.
+	let todos = [];
+	let next = 1;
+	function render() {
+		const list = document.getElementById("todos");
+		list.replaceChildren(
+			...todos.map((todo) => {
+				const li = document.createElement("li");
+				li.dataset.id = todo.id;
+				li.classList.toggle("done", todo.done);
+				const label = document.createElement("label");
+				const box = document.createElement("input");
+				box.type = "checkbox";
+				box.checked = todo.done;
+				box.addEventListener("change", () => complete(todo.id, box.checked));
+				const text = document.createElement("span");
+				text.className = "text";
+				text.textContent = todo.text;
+				label.append(box, " ", text);
+				const remove = document.createElement("button");
+				remove.type = "button";
+				remove.textContent = "Delete";
+				remove.setAttribute("aria-label", `Delete ${todo.text}`);
+				remove.addEventListener("click", () => removeAll([todo.id]));
+				li.append(label, " ", remove);
+				return li;
+			}),
+		);
+		const left = todos.filter((t) => !t.done).length;
+		document.getElementById("left").textContent = `${left} open, ${todos.length - left} done`;
+	}
+	function add(text) {
+		const clean = String(text).trim();
+		if (clean === "") throw new Error("A todo needs a text.");
+		const todo = { id: `t${next++}`, text: clean, done: false };
+		todos = [...todos, todo];
+		render();
+		return todo;
+	}
+	function complete(id, done) {
+		if (!todos.some((t) => t.id === id)) throw new Error(`No todo with id ${id}`);
+		todos = todos.map((t) => (t.id === id ? { ...t, done } : t));
+		render();
+		return todos.find((t) => t.id === id);
+	}
+	function removeAll(ids) {
+		const before = todos.length;
+		todos = todos.filter((t) => !ids.includes(t.id));
+		render();
+		return { deleted: before - todos.length };
+	}
+	document.getElementById("add").addEventListener("submit", (event) => {
+		event.preventDefault();
+		const input = document.getElementById("new");
+		if (input.value.trim() === "") return;
+		add(input.value);
+		input.value = "";
+	});
+	render();
+
+	const register = (tool) => document.modelContext?.registerTool(tool);
+	register({
+		name: "list_todos",
+		description: "List the todos with their ids and whether they are done.",
+		inputSchema: { type: "object" },
+		annotations: { readOnlyHint: true },
+		async execute() {
+			return { todos };
+		},
+	});
+	register({
+		name: "add_todo",
+		description: "Add a todo (a short text). Returns it with its id.",
+		inputSchema: {
+			type: "object",
+			properties: { text: { type: "string", minLength: 1 } },
+			required: ["text"],
+		},
+		async execute({ text }) {
+			return add(text);
+		},
+	});
+	register({
+		name: "complete_todo",
+		description: "Mark a todo as done, or as not done with done: false.",
+		inputSchema: {
+			type: "object",
+			properties: { id: { type: "string" }, done: { type: "boolean" } },
+			required: ["id"],
+		},
+		async execute({ id, done }) {
+			return complete(id, done !== false);
+		},
+	});
+	register({
+		name: "delete_todos",
+		description: "Delete one or more todos by their ids, in one call.",
+		inputSchema: {
+			type: "object",
+			properties: { ids: { type: "array", items: { type: "string" }, minItems: 1 } },
+			required: ["ids"],
+		},
+		async execute({ ids }) {
+			return removeAll(ids);
+		},
+	});
+</script>
+</body>
+</html>
