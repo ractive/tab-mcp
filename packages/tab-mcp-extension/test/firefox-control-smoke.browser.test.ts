@@ -152,6 +152,26 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		expect([now.searches, now.slotted]).toEqual([1, 1]);
 	});
 
+	test("a link to a new tab: Firefox blocks the click's tab, the worker opens it; a page's own pop-up opens nothing", async () => {
+		const text = (await snapshot()).snapshot.outline;
+		const linked = await act([
+			{ op: "click", ref: refOf(text, "Help in a new tab") },
+		]);
+		expect(linked.error).toBeUndefined();
+		expect(linked.opened).toEqual([
+			{ tab: expect.any(Number), url: `${stack.site}/frame.html` },
+		]);
+		const site = await stack.panel.eval<number>(
+			`browser.tabs.remove(${linked.opened?.[0]?.tab}).then(() => browser.tabs.query({})).then((all) => { const site = all.find((t) => t.url?.startsWith(${JSON.stringify(stack.site)})); return browser.tabs.update(site.id, { active: true }).then(() => site.id); })`,
+		);
+		expect(site).toEqual(expect.any(Number));
+		const popup = await act([
+			{ op: "click", ref: refOf(text, "Open a window") },
+		]);
+		expect(popup.opened).toBeUndefined();
+		expect(await stack.tab.eval<number>("window.controlState.popups")).toBe(0);
+	});
+
 	test("in a tab not in front, the wait after a click runs on the background's clock", async () => {
 		const text = (await snapshot()).snapshot.outline;
 		const before = (await state()).count;

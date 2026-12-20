@@ -342,6 +342,23 @@ messages while the page's timers are slowed. Two ways were measured:
 - In (A), Firefox reported `document.hidden` false at the first look right after the switch.
   The page's timers were already slowed then (1,007 ms for 300 ms of quiet).
 
+## PR 4a: a link to another tab, and pop-ups
+
+In Chrome for Testing and in the test Firefox (160), on the test page, with the
+engine's synthetic click:
+
+| | Chrome | Firefox, pop-up blocker on | Firefox, automation's prefs |
+| --- | --- | --- | --- |
+| `<a target="_blank">` | opens the tab | blocked | opens the tab |
+| `window.open` in a click handler | blocked (`null`) | blocked (`null`) | opens the tab |
+
+- Firefox's automation prefs (applied when Firefox starts for remote control) set
+  `dom.disable_open_during_load` to false, so the test Firefox opened both at first.
+  Users have the blocker on; the test profiles now set it back to true.
+- So the worker opens a link's tab itself where no tab came within 300 ms of a click
+  the page did not cancel: Firefox then behaves as Chrome, except that the tab opens
+  behind the current one. A page's own pop-ups stay blocked in both.
+
 # Citations
 
 - [Iteration 57: browser control](/iterations/iteration-57-browser-control.md)

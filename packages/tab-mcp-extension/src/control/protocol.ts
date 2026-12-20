@@ -37,6 +37,16 @@ export const MIN_OUTLINE = 1_000;
 /** The changes after an action: at most this many characters, else the outline. */
 export const MAX_CHANGES = 4_000;
 
+/** Steps in one call at most (decision 4); more and nothing runs. */
+export const MAX_STEPS = 16;
+/** A `wait_for` text at most. */
+export const MAX_WAIT_TEXT = 200;
+/** A call's steps may take this long in all, questions not counted. */
+export const ACT_BUDGET_MS = 30_000;
+/** The batch ended because its time ran out. */
+export const TIME_UP =
+	"The steps took 30 s in all, so the rest were not done. Call again for them.";
+
 /** What a snapshot shows. */
 export interface SnapshotOptions {
 	/** Only this element and what is in it. */
@@ -68,6 +78,13 @@ export type Step =
 			ref?: string;
 			direction?: "up" | "down" | "left" | "right";
 			pages?: number;
+	  }
+	| {
+			op: "wait_for";
+			/** A text that shows in the page (`MAX_WAIT_TEXT` at most). */
+			text: string;
+			/** Wait until it no longer shows. */
+			gone?: boolean;
 	  };
 
 /** How a site asks: before risky actions, or before every one. */
@@ -85,8 +102,13 @@ export interface RunRequest {
 	/**
 	 * The user allowed step `index` in a question: its token from the
 	 * `ask` answer. The step runs if the page is as it was when asked.
+	 * For a question about the whole batch (`AskAnswer.steps`) the token
+	 * allows its steps; `offset`: how many of them ran in earlier runs
+	 * (an address move splits a batch into runs).
 	 */
-	allowed?: { index: number; token: string };
+	allowed?: { index: number; token: string; offset?: number };
+	/** The steps may take this many milliseconds in all; then the batch ends (`TIME_UP`). */
+	budget?: number;
 	/** A snapshot at the end; none if absent. */
 	snapshot?: SnapshotOptions;
 	/** Wait for the page to settle after each step (default true). */
@@ -116,6 +138,22 @@ export interface StepResult {
 	left?: boolean;
 	/** Whether the settle wait ended at its cap. */
 	stillChanging?: boolean;
+	/**
+	 * A click on a link to another tab (`target="_blank"`): its address.
+	 * Chrome opens it from the engine's click, Firefox's pop-up blocker does
+	 * not, so the worker opens it where no tab came.
+	 */
+	opens?: string;
+}
+
+/** One step in a question about a whole batch. */
+export interface AskStep {
+	verb: string;
+	target: string;
+	/** Why it looks risky; empty: it does not. */
+	reasons: string[];
+	/** For typing: the text. */
+	text?: string;
 }
 
 /** A question the worker must put to the user before step `index`. */
@@ -129,6 +167,18 @@ export interface AskAnswer {
 	reasons: string[];
 	/** For typing: the text. */
 	text?: string;
+	/**
+	 * "Ask before every action": one question for the whole batch from
+	 * `index` (decision 5), each step with its verb, target and reasons.
+	 * `verb` and `target` then say "do" and how many actions.
+	 */
+	steps?: AskStep[];
+	/**
+	 * With `steps`: the run stops after this step (the first risky one,
+	 * counted in `steps`) to show the AI app the page; absent when that is
+	 * the last step or none is risky.
+	 */
+	stopsAfter?: number;
 	/** For `allowed`: names this question in the page's memory. */
 	token: string;
 }

@@ -42,6 +42,8 @@
 
 <a id="away" href="https://other.example/control.html">Partner site</a>
 
+<a id="help" href="/frame.html" target="_blank">Help in a new tab</a> <button type="button" id="popup">Open a window</button> <p id="status">Idle</p>
+
 <label>Comment <textarea id="comment"></textarea></label>
 
 <iframe id="same" title="Same frame" src="/frame.html" width="300" height="80"></iframe>
@@ -56,7 +58,7 @@
 	const other = location.hostname === "localhost" ? `${location.protocol}//127.0.0.1:${location.port}` : "https://other.example";
 	document.getElementById("away").href = `${other}/control.html`;
 	document.getElementById("cross").src = `${other}/frame.html`;
-	const state = { count: 0, names: [], size: "S", searches: 0, logins: 0, orders: 0, widget: 0, slotted: 0, covered: 0, sent: [], locked: 0 };
+	const state = { count: 0, names: [], size: "S", searches: 0, logins: 0, orders: 0, widget: 0, slotted: 0, covered: 0, sent: [], locked: 0, popups: 0 };
 	window.controlState = state;
 	document.getElementById("count").addEventListener("click", () => {
 		state.count++;
@@ -68,6 +70,10 @@
 	document.getElementById("search").addEventListener("submit", (e) => { e.preventDefault(); state.searches++; });
 	document.getElementById("login").addEventListener("submit", (e) => { e.preventDefault(); state.logins++; });
 	document.getElementById("order").addEventListener("click", () => state.orders++);
+	// A page's own pop-up: the browser blocks it without the user's click.
+	document.getElementById("popup").addEventListener("click", () => {
+		if (window.open("/frame.html", "_blank")) state.popups++;
+	});
 	document.getElementById("covered").addEventListener("click", () => state.covered++);
 	// Enabled 1.5 s after its neighbour's click: a batch's wait for the next step.
 	document.getElementById("unlock").addEventListener("click", (e) => {
