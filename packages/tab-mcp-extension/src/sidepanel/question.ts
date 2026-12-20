@@ -11,9 +11,9 @@
  */
 
 import {
-	actionAsk,
 	actionTitle,
 	batchLine,
+	gerund,
 	reasonsLine,
 	saidLine,
 	stepPhrase,
@@ -125,6 +125,25 @@ export function expiredText(
 	return `Not answered in time: ${q.tool} did not run.`;
 }
 
+/** A sentence of the card's own with parts in `<bdi>` (another's text). */
+function isolated(
+	parts: (string | { bdi: string })[],
+	className: string,
+): HTMLElement {
+	const p = document.createElement("p");
+	p.className = className;
+	for (const part of parts) {
+		if (typeof part === "string") {
+			p.append(part);
+			continue;
+		}
+		const bdi = document.createElement("bdi");
+		bdi.textContent = part.bdi;
+		p.append(bdi);
+	}
+	return p;
+}
+
 /**
  * A question of browser control (iteration 57, "The question"): what the
  * AI app wants to do and where, the site on a line of its own, why it
@@ -133,10 +152,32 @@ export function expiredText(
  */
 function actionLines(q: QuestionView, action: ActionView): HTMLElement[] {
 	const host = hostOf(q.origin ?? "");
-	const lines = [
-		paragraph(actionTitle(action, host), "ask"),
-		paragraph(actionAsk(q.app, action, host), "action-ask"),
-	];
+	// The page's text and the AI app's name each isolated: right-to-left
+	// letters in them cannot reorder the sentence, the host included.
+	const lines =
+		action.steps === undefined
+			? [
+					isolated(
+						["Allow ", `${gerund(action.verb)} `, { bdi: action.target }, "?"],
+						"ask",
+					),
+					isolated(
+						[
+							{ bdi: q.app },
+							` wants to ${action.verb} `,
+							{ bdi: action.target },
+							` on ${host}.`,
+						],
+						"action-ask",
+					),
+				]
+			: [
+					paragraph(actionTitle(action, host), "ask"),
+					isolated(
+						[{ bdi: q.app }, ` wants to do ${action.target} on ${host}:`],
+						"action-ask",
+					),
+				];
 	if (action.steps !== undefined) {
 		const list = document.createElement("ol");
 		list.className = "action-steps small";

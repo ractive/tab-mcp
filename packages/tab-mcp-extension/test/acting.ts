@@ -194,6 +194,20 @@ export async function actsInAHiddenTab(h: Acting): Promise<void> {
 		expect(await h.page<boolean>("document.hidden")).toBe(true);
 	} finally {
 		await show();
+		// In front again, and the panel on its tab, before the next scenario.
+		await until(
+			"the page in front again",
+			() => h.page<boolean>("document.hidden"),
+			(hidden) => !hidden,
+		);
+		await until(
+			"the panel on the page's site",
+			() =>
+				h.panel<string>(
+					`document.getElementById("control-label")?.textContent ?? ""`,
+				),
+			(label) => label.endsWith(new URL(h.site).host),
+		);
 	}
 }
 

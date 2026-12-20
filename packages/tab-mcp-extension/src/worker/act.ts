@@ -67,6 +67,9 @@ export interface ParsedSteps {
 
 class StepError extends Error {}
 
+/** A text's length as the schema counts it: in code points. */
+const chars = (text: string) => Array.from(text).length;
+
 const quote = (value: unknown) => JSON.stringify(value)?.slice(0, 60) ?? "";
 
 function refOf(value: unknown, what: string): string {
@@ -106,7 +109,7 @@ function oneStep(raw: unknown): { step: Step; element?: string } {
 	const words = fields["element"];
 	if (
 		words !== undefined &&
-		(typeof words !== "string" || words.length > MAX_ELEMENT)
+		(typeof words !== "string" || chars(words) > MAX_ELEMENT)
 	)
 		throw new StepError(
 			`element is a text of at most ${MAX_ELEMENT} characters.`,
@@ -124,7 +127,7 @@ function oneStep(raw: unknown): { step: Step; element?: string } {
 			}
 			case "type": {
 				const text = fields["text"];
-				if (typeof text !== "string" || text.length > MAX_TYPE_TEXT)
+				if (typeof text !== "string" || chars(text) > MAX_TYPE_TEXT)
 					throw new StepError(
 						`type takes text, at most ${MAX_TYPE_TEXT.toLocaleString("en")} characters.`,
 					);
@@ -157,7 +160,7 @@ function oneStep(raw: unknown): { step: Step; element?: string } {
 			}
 			case "key": {
 				const key = fields["key"];
-				if (typeof key !== "string" || key === "" || key.length > MAX_KEY)
+				if (typeof key !== "string" || key === "" || chars(key) > MAX_KEY)
 					throw new StepError(
 						`key takes a key name such as "Enter", "Tab" or "Shift+Tab".`,
 					);
@@ -204,7 +207,7 @@ function oneStep(raw: unknown): { step: Step; element?: string } {
 				if (
 					typeof text !== "string" ||
 					text.trim() === "" ||
-					text.length > MAX_WAIT_TEXT
+					chars(text) > MAX_WAIT_TEXT
 				)
 					throw new StepError(
 						`wait_for takes a text the page shows, at most ${MAX_WAIT_TEXT} characters.`,
@@ -307,13 +310,19 @@ function whyNotDone(
 		return outcome.declined.verb === "do"
 			? "The user did not allow these steps."
 			: `The user did not allow step ${ran + 1}: ${outcome.declined.verb} ${outcome.declined.target}.`;
-	// After the last step: the reading at the end failed, no step did.
-	if (outcome.error)
-		return ran < steps
-			? `Step ${ran + 1} failed: ${outcome.error}`
+	// The engine's own count names the step (a batch question refuses a
+	// later step before any runs); past the last step, the reading at the end failed.
+	if (outcome.error) {
+		const failed = outcome.failed ?? ran;
+		return failed < steps
+			? `Step ${failed + 1} failed: ${outcome.error}`
 			: outcome.error;
+	}
 	if (outcome.stoppedThere) return outcome.stoppedThere;
-	return outcome.ended;
+	if (outcome.ended) return outcome.ended;
+	if (outcome.steps.at(-1)?.left && ran < steps)
+		return "It went to another page, so the steps after it, planned for the old one, were not done.";
+	return undefined;
 }
 
 /**

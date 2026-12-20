@@ -14,7 +14,9 @@ import {
 	ControlHost,
 	type ControlHostDeps,
 	looksLikeMoney,
+	NEEDS_APP,
 	patternOf,
+	TOO_MANY_QUESTIONS,
 } from "../src/worker/control-host.ts";
 import type { ControlSites } from "../src/worker/control-sites.ts";
 import { memoryKv } from "../src/worker/kv.ts";
@@ -37,7 +39,7 @@ function setup(
 	const changed = { count: 0 };
 	const asked: { question: ControlQuestion; action: ActionView }[] = [];
 	const runs: RunRequest[] = [];
-	const answers: (Answer | "timeout")[] = [];
+	const answers: (Answer | "timeout" | "busy")[] = [];
 	const kv = memoryKv(
 		options.sites ? { browserControlSites: options.sites } : {},
 	);
@@ -449,6 +451,48 @@ describe("browser control's questions (PR 4b)", () => {
 		expect(
 			((await kv.get("browserControlSites")) as ControlSites)[SHOP]?.ask,
 		).toBe("every");
+	});
+
+	test("the cap of waiting questions, or no AI app to ask for: not the user's no", async () => {
+		const ask: AskAnswer = {
+			index: 0,
+			verb: "click",
+			target: "x",
+			reasons: ["r"],
+			token: "t1",
+		};
+		const busy = setup({
+			sites: { [SHOP]: site(false) },
+			granted: [patternOf(SHOP)],
+			run: asksOnce(ask),
+		});
+		busy.answers.push("busy");
+		await expect(act(busy.host)).rejects.toThrow(TOO_MANY_QUESTIONS);
+		const none = setup({
+			sites: { [SHOP]: site(false) },
+			granted: [patternOf(SHOP)],
+			run: asksOnce(ask),
+		});
+		const { snapshot } = await none.host.control.snapshot({});
+		await expect(
+			none.host.control.act(
+				{ page: snapshot.key, steps: STEPS },
+				new AbortController().signal,
+			),
+		).rejects.toThrow(NEEDS_APP);
+		expect(none.asked).toEqual([]);
+	});
+
+	test("Stop and Stop asking at once: Stop wins, the site stays off", async () => {
+		const { host, kv } = setup({
+			sites: { [SHOP]: site(false, "every") },
+			granted: [patternOf(SHOP)],
+		});
+		await Promise.all([host.setAsk(SHOP, "risky"), host.control.stop(1, SHOP)]);
+		expect(host.sites).toEqual([]);
+		expect(
+			((await kv.get("browserControlSites")) as ControlSites)[SHOP],
+		).toBeUndefined();
 	});
 
 	test("Stop in a page: browser control goes off for the site, the panel told", async () => {

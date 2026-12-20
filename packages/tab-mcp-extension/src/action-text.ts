@@ -24,7 +24,7 @@ export const stepPhrase = (step: Pick<ActionStepView, "verb" | "target">) =>
 /** The question's title: "Allow clicking button “Place order”?", "Allow these 6 actions on shop.example?". */
 export function actionTitle(action: ActionView, host: string): string {
 	if (action.steps !== undefined)
-		return action.steps.length === 1 && action.target === "1 action"
+		return action.target === "1 action"
 			? `Allow this action on ${host}?`
 			: `Allow these ${action.target} on ${host}?`;
 	return `Allow ${gerund(action.verb)} ${action.target}?`;

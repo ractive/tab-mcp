@@ -152,6 +152,10 @@ export interface SnapshotOutcome {
 
 export interface ActOutcome {
 	tab: TargetTab;
+	/** The origin of the page the call started on (what "Recent activity" names). */
+	origin?: string;
+	/** With `error`: the step that failed, counted in the call's steps from 0. */
+	failed?: number;
 	/** The page key of the document the last run answered from (a new page's: `snapshot`'s). */
 	key?: string;
 	/** What each step that ran did. */
@@ -540,6 +544,7 @@ export class BrowserControl {
 		const target = await this.#target(options.page, refs, options.tab);
 		return this.#inTurn(target.tab.id, options.app, async (tab, stopped) => {
 			const deps = this.#deps;
+			const origin = originOf(tab.url);
 			const before = await this.#pageTools(tab);
 			const stop = deps.watchOpened?.(tab.id);
 			let outcome: ActOutcome;
@@ -603,6 +608,7 @@ export class BrowserControl {
 					.catch(() => undefined);
 				if (made) opened.push(made);
 			}
+			outcome.origin = origin;
 			if (opened.length > 0) outcome.opened = opened;
 			if (notOpened.length > 0) outcome.notOpened = notOpened;
 			// A new document's tools are its own, not a change of the page's.
@@ -721,6 +727,8 @@ export class BrowserControl {
 			if (result.snapshot) outcome.snapshot = result.snapshot;
 			if (result.error) {
 				outcome.error = result.error.message;
+				outcome.failed =
+					options.steps.length - pending.length + result.error.index;
 				return outcome;
 			}
 			// No more steps; an address move still gets its check and its reading below.

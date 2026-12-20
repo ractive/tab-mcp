@@ -226,11 +226,20 @@ export async function pictures(
  */
 export async function removeInSettings(h: Reading): Promise<void> {
 	await h.panel(`document.querySelector("details.settings").open = true`);
+	// The panel's window in front first: after a scenario that brought the
+	// page's window forward, Firefox takes the first click into another
+	// window for its focus.
+	await h.panel(
+		"chrome.windows.getCurrent().then((w) => chrome.windows.update(w.id, { focused: true })).then(() => true)",
+	);
 	await h.click("#control-sites-list button");
 	await until(
 		"switched off",
-		() => h.panel<boolean>(`document.getElementById("control-switch").checked`),
-		(on) => !on,
+		() =>
+			h.panel<string>(
+				`JSON.stringify({ on: document.getElementById("control-switch").checked, sites: document.getElementById("control-sites-list").textContent })`,
+			),
+		(seen) => (JSON.parse(seen) as { on: boolean }).on === false,
 	);
 	const names = await h.toolNames();
 	expect(BROWSER_TOOLS.every((n) => names.includes(n))).toBe(true);

@@ -73,9 +73,9 @@ only in a new conversation. On a site that is not switched on a call is answered
 to do. Some sites cannot be switched on: the relay's own, your connected AI apps' sites
 and AI vendors' consoles, sign-in and consent pages, and password manager vaults.
 
-Before a step that looks risky (a form sent with POST or to another site, a payment or
-login form, a link to another site, words such as "order", "delete" or "send", Enter in
-a field, a keyboard shortcut) `browser_act` asks you, in the panel or a notification:
+Before a step that looks risky (for example submitting a form other than a search, a link
+or form to another site, a checkout or account settings page, a download, a one-time code,
+words such as "order", "delete" or "send", Enter in a field, a keyboard shortcut) `browser_act` asks you, in the panel or a notification:
 what the AI app wants to do and on which site, why you are asked, the AI app's own words
 for the element, and the text it would type. Allow once runs that step and ends the
 call there; Don't allow, or no answer in 60 s, runs nothing more. There is no "Always

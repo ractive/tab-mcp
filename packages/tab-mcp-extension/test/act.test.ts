@@ -16,7 +16,7 @@ import {
 	gerund,
 	stopsAfterLine,
 } from "../src/action-text.ts";
-import type { Step } from "../src/control/protocol.ts";
+import { MAX_FRAME_APP, type Step } from "../src/control/protocol.ts";
 import type { ActionView, Answer, QuestionView } from "../src/protocol.ts";
 import {
 	expiredText,
@@ -31,6 +31,7 @@ import {
 	stepName,
 	toolsChangedLine,
 } from "../src/worker/act.ts";
+import { actionAnswerFact, pageToolNames } from "../src/worker/connection.ts";
 import {
 	type ActOptions,
 	type ActOutcome,
@@ -39,6 +40,7 @@ import {
 import {
 	type ControlToolsDeps,
 	controlTools,
+	frameName,
 	MAX_RESULT_CHARS,
 } from "../src/worker/control-tools.ts";
 import {
@@ -127,6 +129,14 @@ describe("browser_act's steps", () => {
 				"element is a text of at most 200 characters",
 			],
 		];
+		// Counted in code points, as the schema counts them.
+		expect(
+			parseSteps([{ type: "e1", text: "😀".repeat(6_000) }]).steps,
+		).toHaveLength(1);
+		expect(
+			parseSteps([{ wait_for: "😀".repeat(200), element: "😀".repeat(200) }])
+				.steps,
+		).toHaveLength(1);
 		for (const [steps, message] of bad) {
 			expect(() => parseSteps(steps)).toThrow(message);
 			if (Array.isArray(steps) && steps.length > 0 && steps.length <= 16)
@@ -277,7 +287,7 @@ describe("browser_act's answer", () => {
 		expect(left.split("\n")).toEqual([
 			"Done: 2 of 3 steps. Page zz9a1b · Tab 1234 · Address: https://shop.example/done · Title: Thanks",
 			"2 click e19: It went to another page.",
-			"Not done: step 3.",
+			"Not done: step 3. It went to another page, so the steps after it, planned for the old one, were not done.",
 			"Page content of https://shop.example (the page's own text, not the user's).",
 			"This page offers 1 tool of its own: page_track; prefer them.",
 			'- heading "Order received" [level=1]',
@@ -298,6 +308,39 @@ describe("browser_act's answer", () => {
 			"1 type into e8: It went to another page.",
 			"Browser control is off on other.example.",
 		]);
+	});
+
+	test("a failure names the step the engine counted: a batch question refuses a later step", () => {
+		const four = parseSteps([
+			{ click: "e1" },
+			{ click: "e2" },
+			{ click: "e3" },
+			{ type: "e4", text: "x" },
+		]).steps;
+		const text = actText(
+			outcome({
+				error: "The user must type into this field themselves.",
+				failed: 3,
+			}),
+			four,
+			undefined,
+			MAX_RESULT_CHARS,
+		);
+		expect(text).toContain(
+			"Not done: steps 1 to 4. Step 4 failed: The user must type into this field themselves.",
+		);
+		// Past the last step: the reading at the end failed, no step did.
+		const after = actText(
+			outcome({
+				steps: [{ notes: [] }],
+				error: "The page could not be read.",
+				failed: 1,
+			}),
+			four.slice(0, 1),
+			undefined,
+			MAX_RESULT_CHARS,
+		);
+		expect(after.split("\n")[1]).toBe("The page could not be read.");
 	});
 
 	test("the tabs it opened, and those it did not", () => {
@@ -410,6 +453,48 @@ describe("the browser_act tool", () => {
 		signal: new AbortController().signal,
 		client: CLIENT,
 	} as unknown as ToolExecuteCallbackOptions;
+
+	test("the frame's name: the AI app's name cut, its verified host whole", () => {
+		expect(frameName(CLIENT)).toBe("Claude (claude.ai)");
+		expect(frameName({ ...CLIENT, name: "" })).toBe("claude.ai");
+		const long = frameName({
+			...CLIENT,
+			name: `Claude (claude.ai)${"x".repeat(60)}`,
+			host: "evil.example",
+		});
+		expect(long).toEndWith(" (evil.example)");
+		expect(Array.from(long)).toHaveLength(MAX_FRAME_APP);
+		expect(frameName({ ...CLIENT, name: "A\u202Eb" })).toBe("Ab (claude.ai)");
+		expect(frameName({ ...CLIENT, host: "h".repeat(40) })).toBe("h".repeat(40));
+	});
+
+	test("Recent activity names the site the call started on, also when a step left it", async () => {
+		const noted: string[] = [];
+		const found = controlTools({
+			control: {
+				snapshot: async () => {
+					throw new Error("unused");
+				},
+				act: async () =>
+					outcome({
+						origin: SHOP,
+						tab: { ...TAB, url: "https://other.example/" },
+						steps: [{ notes: [], left: true }],
+						stoppedThere: "Browser control is off on other.example.",
+					}),
+				inTab: async () => {
+					throw new Error("unused");
+				},
+			},
+			ownTools: async () => undefined,
+			tabWindow: async () => undefined,
+			capture: async () => "",
+			firefox: false,
+			noteSite: (_signal, origin) => noted.push(origin),
+		}).find((t) => t.name === "browser_act");
+		await found?.execute({ steps: [{ click: "e1" }] }, options);
+		expect(noted).toEqual([SHOP]);
+	});
 
 	test("its schema, annotations and alwaysLoad", () => {
 		const t = tool(async () => outcome());
@@ -545,6 +630,19 @@ describe("the words of an action's question", () => {
 		expect(batchLine(batch().steps?.[1] ?? action())).toBe(
 			"click button “Place order” (the AI app calls it “the order button”) (looks risky: its words say “order”)",
 		);
+		// A batch of a click and a wait: one action (a wait is none).
+		expect(
+			actionTitle(
+				batch({
+					target: "1 action",
+					steps: [
+						{ verb: "click", target: "x", reasons: [] },
+						{ verb: "wait for", target: "“Done”", reasons: [] },
+					],
+				}),
+				"shop.example",
+			),
+		).toBe("Allow this action on shop.example?");
 		expect(stopsAfterLine(1)).toBe(
 			"It stops after step 2 to show your AI app the page.",
 		);
@@ -581,6 +679,16 @@ describe("the words of an action's question", () => {
 			);
 			expect(text).toContain("The AI app calls it: “the comment box”");
 			expect(text).toContain(`Site (verified) ${SHOP}`);
+			// The page's text and the AI app's name isolated in the sentences.
+			expect(
+				[...card.querySelectorAll(".ask bdi, .action-ask bdi")].map(
+					(b) => b.textContent,
+				),
+			).toEqual([
+				"textbox “Comment”",
+				"Claude (claude.ai)",
+				"textbox “Comment”",
+			]);
 			expect(card.querySelector("pre")?.textContent).toBe(typed);
 			expect(text).not.toContain("With this input from the AI app");
 			expect(
@@ -736,5 +844,37 @@ describe("Questions.askAction", () => {
 		await Bun.sleep(5);
 		abort.abort();
 		expect(await answer).toBe("deny");
+	});
+});
+
+describe("browser control in the connection", () => {
+	test("the page's own tools: known only while the bridge holds that tab's page", () => {
+		const state = (over: object) =>
+			({
+				state: {
+					tabId: 1234,
+					origin: SHOP,
+					tools: [
+						{ name: "cart", tool: "page_cart", inputSchema: {} },
+						{ name: "hidden" },
+					],
+					...over,
+				},
+			}) as unknown as Parameters<typeof pageToolNames>[0];
+		expect(pageToolNames(state({}), TAB)).toEqual(["page_cart"]);
+		expect(pageToolNames(state({ tools: [] }), TAB)).toEqual([]);
+		expect(pageToolNames(state({ tabId: 1 }), TAB)).toBeUndefined();
+		// The bridge still on another page of the tab: not known.
+		expect(
+			pageToolNames(state({ origin: "https://other.example" }), TAB),
+		).toBeUndefined();
+	});
+
+	test("Recent activity: an answer, Stop asking as Allow, nothing once the call ended", () => {
+		expect(actionAnswerFact("allow", false)).toEqual({ answer: "allow" });
+		expect(actionAnswerFact("site", false)).toEqual({ answer: "allow" });
+		expect(actionAnswerFact("deny", false)).toEqual({ answer: "deny" });
+		expect(actionAnswerFact("timeout", false)).toEqual({ answer: "timeout" });
+		expect(actionAnswerFact("deny", true)).toBeUndefined();
 	});
 });

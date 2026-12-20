@@ -24,6 +24,7 @@ import { type BlockedContext, blockedKind } from "./blocked.ts";
 import {
 	BrowserControl,
 	type ControlDeps,
+	ControlError,
 	type ControlQuestion,
 } from "./control.ts";
 import {
@@ -113,6 +114,13 @@ export function actionView(
 	};
 }
 
+/** A step asks, but the call came from no AI app the user can be asked for. */
+export const NEEDS_APP =
+	"This step needs the user's answer, which only an AI app connected through the relay can ask for; nothing more was done.";
+/** The cap of waiting questions was reached: the user was not asked. */
+export const TOO_MANY_QUESTIONS =
+	"Too many questions are waiting for the user, so this one was not asked and nothing more was done. Try again once they are answered.";
+
 /** The host pattern of `origin`'s access. */
 export const patternOf = (origin: string) => `${origin}/*`;
 
@@ -155,6 +163,8 @@ export class ControlHost {
 	#policyOff: boolean;
 	/** Hosts switched off because the browser took their access away. */
 	#lost: string[] = [];
+	/** The end of the last change to the sites (`#serial`). */
+	#writes: Promise<void> = Promise.resolve();
 	readonly control: BrowserControl;
 
 	constructor(
@@ -197,6 +207,8 @@ export class ControlHost {
 	 * of which looks risky: it allows them and turns that mode off for the site.
 	 */
 	async #ask(question: ControlQuestion, signal: AbortSignal): Promise<boolean> {
+		// Nobody to name in the question: no answer to get (not the user's no).
+		if (question.client === undefined) throw new ControlError(NEEDS_APP);
 		const stopAsking =
 			this.#sites[question.origin]?.ask === "every" && !risky(question);
 		const answer = await this.#deps.askAction(
@@ -204,6 +216,7 @@ export class ControlHost {
 			actionView(question, stopAsking),
 			signal,
 		);
+		if (answer === "busy") throw new ControlError(TOO_MANY_QUESTIONS);
 		if (answer === "site" && stopAsking) {
 			await this.setAsk(question.origin, "risky");
 			return true;
@@ -242,13 +255,35 @@ export class ControlHost {
 	 * browser for the origin's access for it.
 	 */
 	async switchOn(origin: string, requested: boolean): Promise<void> {
+		return this.#serial(() => this.#switchOn(origin, requested));
+	}
+
+	/**
+	 * The sites are read and written one change after the other: Stop in a
+	 * page and an answer's "Stop asking" at once cannot write a stale copy
+	 * back (Stop must win).
+	 */
+	#serial<T>(change: () => Promise<T>): Promise<T> {
+		const next = this.#writes.then(change);
+		this.#writes = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		return next;
+	}
+
+	async #switchOn(origin: string, requested: boolean): Promise<void> {
 		if (this.#policyOff || !allowable(origin)) return;
 		this.#sites = await setControlSite(this.#kv, origin, { requested });
 		this.#lost = this.#lost.filter((host) => host !== hostOf(origin));
 		this.#deps.changed();
 	}
 
-	async setAsk(origin: string, ask: AskMode): Promise<void> {
+	setAsk(origin: string, ask: AskMode): Promise<void> {
+		return this.#serial(() => this.#setAsk(origin, ask));
+	}
+
+	async #setAsk(origin: string, ask: AskMode): Promise<void> {
 		if (!controlOn(this.#sites, origin)) return;
 		this.#sites = await setControlSite(this.#kv, origin, { ask });
 		this.#deps.changed();
@@ -258,7 +293,11 @@ export class ControlHost {
 	 * Switch browser control off for `origin`. The origin's access goes back
 	 * only if the extension asked for it and nothing else uses it.
 	 */
-	async switchOff(origin: string): Promise<void> {
+	switchOff(origin: string): Promise<void> {
+		return this.#serial(() => this.#switchOff(origin));
+	}
+
+	async #switchOff(origin: string): Promise<void> {
 		const { sites, removed } = await removeControlSite(this.#kv, origin);
 		this.#sites = sites;
 		if (removed?.requested && !this.#deps.usesPattern(patternOf(origin)))
@@ -272,7 +311,11 @@ export class ControlHost {
 	 * A permission was removed (or added): a site whose origin the browser no
 	 * longer grants is switched off, and the panel says why.
 	 */
-	async accessChanged(): Promise<void> {
+	accessChanged(): Promise<void> {
+		return this.#serial(() => this.#accessChanged());
+	}
+
+	async #accessChanged(): Promise<void> {
 		let changed = false;
 		for (const origin of this.sites) {
 			const granted = await this.#permissions

@@ -114,7 +114,7 @@ import { goInTab, navigationTools, settledPage } from "./navigation.ts";
 import { notificationApi } from "./notifications.ts";
 import { camera } from "./picture.ts";
 import { argsToSend, Questions, type QuestionsHost } from "./questions.ts";
-import { RecentCalls } from "./recent.ts";
+import { type CallFact, RecentCalls } from "./recent.ts";
 import { CachedSecretStorage } from "./secret.ts";
 import {
 	loadAiOn,
@@ -323,7 +323,7 @@ function withSite(
  * the tools offered to AI apps.
  */
 function ownToolsOf(
-	bridge: PageToolBridge,
+	bridge: Pick<PageToolBridge, "state">,
 	tab: TargetTab,
 ): OwnTools | undefined {
 	let origin: string;
@@ -340,6 +340,39 @@ function ownToolsOf(
 		names: offered.map((t) => t.tool ?? t.name),
 		byCall: offered.every((t) => t.tool === undefined),
 	};
+}
+
+/**
+ * The names of the page's own WebMCP tools in `tab`, as the AI app calls
+ * them, for browser control's "The page now offers": known only while the
+ * bridge holds that tab's page (its tab and origin); none: `[]`.
+ */
+export function pageToolNames(
+	bridge: Pick<PageToolBridge, "state">,
+	tab: TargetTab,
+): string[] | undefined {
+	let origin: string;
+	try {
+		origin = new URL(tab.url).origin;
+	} catch {
+		return undefined;
+	}
+	const { state } = bridge;
+	if (state.tabId !== tab.id || state.origin !== origin) return undefined;
+	return ownToolsOf(bridge, tab)?.names ?? [];
+}
+
+/**
+ * What "Recent activity" notes of an action's question: nothing when the
+ * call ended meanwhile (Stop, AI access off: the call's end says why), and
+ * "Stop asking on <host>" as an Allow (an action is never always allowed).
+ */
+export function actionAnswerFact(
+	answer: Answer | "timeout" | "busy",
+	aborted: boolean,
+): CallFact | undefined {
+	if (aborted) return undefined;
+	return { answer: answer === "site" ? "allow" : answer };
 }
 
 export class Connection {
@@ -514,11 +547,7 @@ export class Connection {
 			},
 			askAction: (question, action, signal) =>
 				this.#askAction(question, action, signal),
-			// Known only for the tab AI apps work in (the bridge's).
-			pageTools: async (tab) =>
-				this.#bridge.state.tabId === tab.id
-					? (ownToolsOf(this.#bridge, tab)?.names ?? [])
-					: undefined,
+			pageTools: async (tab) => pageToolNames(this.#bridge, tab),
 		});
 		[this.#mcp, this.#bridge] = this.#create(relay);
 		this.#watch(this.#mcp);
@@ -781,7 +810,8 @@ export class Connection {
 			action,
 			signal,
 		);
-		this.#recent.note(call, { answer });
+		const fact = actionAnswerFact(answer, signal.aborted);
+		if (fact) this.#recent.note(call, fact);
 		return answer;
 	}
 

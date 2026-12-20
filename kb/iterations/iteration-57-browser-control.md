@@ -1453,8 +1453,11 @@ left out after the page left without a reading of the new one); the changes come
 under "Page content of …. Changes:". The frame names the AI app as the panel does
 ("Claude (claude.ai)"), for `browser_snapshot` too. "Stop asking on <host>" is offered
 only in "Ask before every action" and only when no step of the question looks risky;
-its answer allows the steps and turns that mode off. A question needs the relay's AI
-app (its grant counts the cap of 5): without one the step is not allowed. Stop in a
+its answer allows the steps and turns that mode off (Recent activity notes it as an
+Allow). A question needs the relay's AI app (its grant counts the cap of 5): without one,
+or with 5 waiting, the call ends with an error, not as the user's no. The frame cuts only
+the AI app's name, never its verified host. Site writes run one after the other, so Stop
+wins over a "Stop asking" at the same moment. Stop in a
 page reaches the connection's browser control from `background.ts`
 (`Connection.controlStop`), and the test build's gate as before. The test page's
 search now shows its results, so its submit is a reaction the engine sees.
