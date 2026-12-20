@@ -412,11 +412,11 @@ so a relay is exactly one process.
 
 ## Status
 
-**0.26.0-rc.1**. Until 1.0, a new minor version can still change
+**0.26.0**. Until 1.0, a new minor version can still change
 settings, the protocol or the API; the [changelogs](CHANGELOG.md) say what changed.
 
 - Released: relay `@ractive-ch/tab-mcp` 0.16.0 (npm and Docker) and browser library
-  `@ractive-ch/tab-mcp-client` 0.26.0-rc.1, on the npm tag `latest`.
+  `@ractive-ch/tab-mcp-client` 0.26.0, on the npm tag `latest`.
 - The tab-mcp browser extension 0.5.1 is in the [Chrome Web Store](https://chromewebstore.google.com/detail/tab-mcp-browser-extension/jjhddplkjikmbpcobcnfebnglgjomfgh) (public since
   2026-11-16), for Edge in
   [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tabmcp-browser-extension/dajcihibbfmlghajafpckpgefkkjgogn)
