@@ -64,11 +64,67 @@ const SIGN_IN_HOSTS = [
 	"appleid.apple.com",
 ];
 
-/** Sign-in and settings paths on hosts that are otherwise fine. */
+/** The end of a path segment's name: anything but a letter, digit, `_` or `-` (`/login.html`, `/login;x`, `/login/`). */
+const END = String.raw`(?![\w-])`;
+
+/**
+ * Sign-in and settings paths on hosts that are otherwise fine, matched on
+ * the path as the server reads it (`serverPath`): GitHub's sign-in, the
+ * account's, an organization's and a repository's settings; GitLab's
+ * sign-in, OAuth, the user's settings and profile, a group's and a
+ * project's settings, General settings (`/edit`) and members. A project's
+ * `/edit` is the last segment after its namespace, no `-` segment before
+ * it (an issue's or wiki page's is under `/-/`).
+ */
 const SIGN_IN_PATHS: readonly (readonly [string, RegExp])[] = [
-	["github.com", /^\/(login|session|sessions)(\/|$)|^\/settings(\/|$)/],
-	["gitlab.com", /^\/oauth(\/|$)|^\/users\/sign_in/],
+	[
+		"github.com",
+		new RegExp(
+			[
+				`^/(login|session|sessions|password_reset|settings)${END}`,
+				`^/(organizations|enterprises)/[^/]+/settings${END}`,
+				`^/[^/]+/[^/]+/settings${END}`,
+			].join("|"),
+		),
+	],
+	[
+		"gitlab.com",
+		new RegExp(
+			[
+				`^/(oauth|profile|admin)${END}`,
+				`^/users/(sign_in|password|auth|unlock|confirmation)${END}`,
+				`^/-/(profile|user_settings)${END}`,
+				`/-/(settings|edit|project_members|group_members)${END}`,
+				`^/(?:[^/-][^/]*/){2,}edit${END}`,
+			].join("|"),
+		),
+	],
 ];
+
+/**
+ * A path as a server reads it, for the path rules: escapes of ASCII
+ * characters decoded (again while any is left: `%2573` is `s`), `\` as `/`,
+ * `.` and `..` segments resolved, empty segments (repeated and trailing
+ * slashes) dropped, lower case. More addresses match than a server takes
+ * as the page, never fewer.
+ */
+export function serverPath(pathname: string): string {
+	let path = pathname;
+	for (let round = 0; round < 5; round++) {
+		const decoded = path.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) =>
+			String.fromCharCode(Number.parseInt(hex, 16)),
+		);
+		if (decoded === path) break;
+		path = decoded;
+	}
+	const segments: string[] = [];
+	for (const segment of path.replace(/\\/g, "/").split("/")) {
+		if (segment === "" || segment === ".") continue;
+		if (segment === "..") segments.pop();
+		else segments.push(segment);
+	}
+	return `/${segments.join("/")}`.toLowerCase();
+}
 
 /** Password manager vaults: host, and a path where only part of the site is the vault. */
 const VAULTS: readonly (readonly [string, RegExp | undefined])[] = [
@@ -109,7 +165,9 @@ export function blockedKind(
 ): BlockedKind | undefined {
 	const address = parse(url);
 	if (!address || !mayList(url)) return { kind: "page" };
-	const host = address.hostname.toLowerCase();
+	// "github.com." is github.com.
+	const host = address.hostname.toLowerCase().replace(/\.$/, "");
+	const path = serverPath(address.pathname);
 	const relay = parse(context.relay);
 	if (relay && address.origin === relay.origin) return { kind: "relay" };
 	for (const appHost of context.appHosts) {
@@ -122,8 +180,8 @@ export function blockedKind(
 	if (CONSOLES.some((console) => onDomain(host, console)))
 		return { kind: "console" };
 	if (SIGN_IN_HOSTS.some((h) => host === h)) return { kind: "sign-in" };
-	for (const [h, path] of SIGN_IN_PATHS)
-		if (onDomain(host, h) && path.test(address.pathname))
+	for (const [h, rule] of SIGN_IN_PATHS)
+		if (onDomain(host, h) && rule.test(path))
 			return { kind: "sign-in", settings: true };
 	// An OAuth authorisation on any host (best effort: Okta, Auth0 and
 	// Keycloak drop these after their first redirect).
@@ -133,11 +191,8 @@ export function blockedKind(
 		(query.has("redirect_uri") || query.has("response_type"))
 	)
 		return { kind: "sign-in" };
-	for (const [h, path] of VAULTS)
-		if (
-			onDomain(host, h) &&
-			(path === undefined || path.test(address.pathname))
-		)
+	for (const [h, rule] of VAULTS)
+		if (onDomain(host, h) && (rule === undefined || rule.test(path)))
 			return { kind: "vault" };
 	return undefined;
 }

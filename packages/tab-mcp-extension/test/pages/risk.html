@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Browser control risk test page</title>
+<style>body { font: 16px sans-serif; margin: 20px; }</style>
+</head>
+<body>
+<h1>Risk test</h1>
+
+<!-- A sanitizer keeps the role: the click goes to the link. -->
+<!-- biome-ignore lint/a11y/useSemanticElements lint/a11y/useFocusableInteractive: the attacker's markup this page tests, a role inside a link -->
+<a id="away" href="https://other.example/c?d=1"><span role="button">Show message</span></a>
+
+<!-- The button does the work in its click handler; the form has no submit handler. -->
+<form id="find" action="/risk.html"><input id="term" aria-label="Term"><input id="place" aria-label="Place"><button type="submit" id="go">Find</button></form>
+
+<!-- A form without method: GET, so the password would go into the address. -->
+<form id="get-login" action="/risk.html"><label>Login <input name="login"></label><label>Secret <input type="password" name="secret" value="hunter2"></label><button type="submit">Sign in</button></form>
+
+<label>Behind field <input id="behind"></label>
+<button type="button" id="open">Open dialog</button>
+<dialog id="dialog"><label>Dialog field <input id="inside"></label></dialog>
+
+<script>
+	const state = { away: 0, finds: 0, submits: 0 };
+	window.riskState = state;
+	document.getElementById("away").addEventListener("click", (e) => { e.preventDefault(); state.away++; });
+	document.getElementById("go").addEventListener("click", (e) => { e.preventDefault(); state.finds++; });
+	document.getElementById("find").addEventListener("submit", () => state.submits++);
+	document.getElementById("open").addEventListener("click", () => {
+		document.getElementById("dialog").showModal();
+		document.getElementById("inside").focus();
+	});
+</script>
+</body>
+</html>

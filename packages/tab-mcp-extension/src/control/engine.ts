@@ -51,8 +51,13 @@ import {
 	closestFlat,
 	EVERY,
 	flatParent,
+	implicitSubmission,
 	type Key,
 	keyRisk,
+	LEAKS_SECRET,
+	LIST_STEPS,
+	leaksSecret,
+	listIndex,
 	parseKey,
 	type Risk,
 	scrollRisk,
@@ -172,6 +177,63 @@ function deepActive(document: Document): Element | null {
 		if (!inner) return element;
 		element = inner;
 	}
+}
+
+/**
+ * Whether `element` has the focus: it is the focused element (through
+ * shadow roots), the focus is inside it, or it is a part of the editing
+ * host that has it. Text and editing commands go to the focused element,
+ * not to the one a step names.
+ */
+function hasFocus(element: Element): boolean {
+	const active = deepActive(element.ownerDocument);
+	if (!active) return false;
+	if (within(active, element)) return true;
+	return (
+		(element as HTMLElement).isContentEditable === true &&
+		(active as HTMLElement).isContentEditable === true &&
+		within(element, active)
+	);
+}
+
+/**
+ * Run a step (`act`), which may submit a form in `near`'s document,
+ * however the page reacts to its events (a click, a key, typing, a
+ * choice), and stop any submission during it that the page lets the
+ * browser send and that would put a secret field's value into the address
+ * (`leaksSecret`: a form sent with GET). Heard after the page's own
+ * handlers (on the window, and on the shadow root `near` is in, as a
+ * submit event is not composed): a form the page sends by script goes on.
+ * A page handler that stops the event's propagation without cancelling it
+ * hides the submission. Throws when it stopped one.
+ */
+async function guardSubmit<T>(
+	near: Element,
+	act: () => T | Promise<T>,
+): Promise<T> {
+	const view = near.ownerDocument.defaultView;
+	const root = near.getRootNode();
+	const targets: EventTarget[] = view ? [view] : [];
+	if (root !== near.ownerDocument) targets.push(root);
+	let stopped = false;
+	const listener = (event: Event) => {
+		const form = event.target as HTMLFormElement | null;
+		if (event.defaultPrevented || form?.localName !== "form") return;
+		const submitter = (event as SubmitEvent).submitter ?? undefined;
+		if (!leaksSecret(form, submitter)) return;
+		event.preventDefault();
+		stopped = true;
+	};
+	for (const target of targets) target.addEventListener("submit", listener);
+	let result: T;
+	try {
+		result = await act();
+	} finally {
+		for (const target of targets)
+			target.removeEventListener("submit", listener);
+	}
+	if (stopped) throw new StepError(`${LEAKS_SECRET} It was not sent.`);
+	return result;
 }
 
 const pointerInit = (element: Element) => {
@@ -1181,6 +1243,9 @@ export class Engine {
 				["target", "formaction", "formmethod", "formtarget"].map((name) =>
 					target.getAttribute(name),
 				),
+				// Where a key in a list lands: from the choice the user was asked about.
+				(target as HTMLSelectElement).selectedIndex ?? null,
+				target.getAttribute("aria-activedescendant"),
 			);
 			const form =
 				(target as HTMLButtonElement).form ??
@@ -1408,7 +1473,18 @@ export class Engine {
 		return chosen;
 	}
 
-	async #do(
+	/** Run `step`, with every submission during it guarded (`guardSubmit`). */
+	#do(
+		step: Step,
+		href: string,
+		started: number,
+		until: number,
+	): Promise<StepResult> {
+		const near = this.#target(step) ?? this.#document.documentElement;
+		return guardSubmit(near, () => this.#step(step, href, started, until));
+	}
+
+	async #step(
 		step: Step,
 		href: string,
 		started: number,
@@ -1637,14 +1713,22 @@ export class Engine {
 		const document = field.ownerDocument;
 		const html = field as HTMLElement;
 		html.focus({ preventScroll: true });
-		if (this.#options.layout !== false && deepActive(document) !== field) {
+		if (!hasFocus(field)) {
 			// A field shown only on hover has no box and takes no focus: typed
 			// into, it would change behind the page's back.
 			const rect = field.getBoundingClientRect();
-			if (rect.width === 0 && rect.height === 0)
+			if (
+				this.#options.layout !== false &&
+				rect.width === 0 &&
+				rect.height === 0
+			)
 				throw new StepError(
 					`It is not visible, so nothing was typed: ${describe(resolved.role, resolved.name)}.`,
 				);
+			// The text would go where the focus is: a modal dialog's field, a focus trap's.
+			throw new StepError(
+				`It does not take the focus (something else in the page holds it, such as a dialog), so nothing was typed: ${describe(resolved.role, resolved.name)}.`,
+			);
 		}
 		const notes: string[] = [];
 		const input = field.localName === "input" || field.localName === "textarea";
@@ -1729,10 +1813,28 @@ export class Engine {
 		}
 		if (submit) {
 			const form = (field as HTMLInputElement).form;
-			if (form) form.requestSubmit();
-			else notes.push("The field is in no form, so nothing was submitted.");
+			if (form) {
+				const none = this.#submitImplicitly(form);
+				if (none) notes.push(`Nothing was submitted: ${none}.`);
+			} else notes.push("The field is in no form, so nothing was submitted.");
 		}
 		return { notes };
+	}
+
+	/**
+	 * Submit `form` as Enter in one of its fields does
+	 * (`implicitSubmission`): a click on its default button, whose click
+	 * handlers, name and `formaction` count; without one, the form itself.
+	 * Returns why nothing was submitted, if nothing was.
+	 */
+	#submitImplicitly(form: HTMLFormElement): string | undefined {
+		const how = implicitSubmission(form);
+		if (how.none !== undefined) return how.none;
+		// The browser's own click, not a pointer's: the default button may be hidden.
+		// The step's guard (`guardSubmit`) hears the submission.
+		if (how.submitter) (how.submitter as HTMLElement).click();
+		else form.requestSubmit();
+		return undefined;
 	}
 
 	#select(select: HTMLSelectElement, chosen: HTMLOptionElement[]): StepResult {
@@ -1755,7 +1857,19 @@ export class Engine {
 		href: string,
 	): Promise<StepResult> {
 		const document = this.#document;
-		if (element) (element as HTMLElement).focus?.({ preventScroll: true });
+		if (element) {
+			(element as HTMLElement).focus?.({ preventScroll: true });
+			// A key in a field or list acts where the focus is: it must be there.
+			if (
+				(isTextField(element) || element.localName === "select") &&
+				!hasFocus(element)
+			) {
+				const { role, name } = this.#describe(element);
+				throw new StepError(
+					`It does not take the focus (something else in the page holds it, such as a dialog), so the key was not pressed: ${describe(role, name)}.`,
+				);
+			}
+		}
 		const target = element ?? deepActive(document) ?? document.body;
 		const view = target.ownerDocument.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
@@ -1778,59 +1892,74 @@ export class Engine {
 		if (notCancelled && (printable || key.key === "Enter"))
 			target.dispatchEvent(new view.KeyboardEvent("keypress", init));
 		const notes: string[] = [];
+		let clicked: StepResult | undefined;
 		if (notCancelled) {
 			const did = await this.#defaultAction(key, target, href);
-			if (!did)
+			if (typeof did === "string") notes.push(did);
+			else if (did === false)
 				notes.push(
 					"The browser did nothing else (only the key's events were sent).",
 				);
+			else if (did !== true) clicked = did;
 		}
 		target.dispatchEvent(new view.KeyboardEvent("keyup", init));
-		return { notes };
+		// A link the key clicked that opens a new tab: the worker opens it, as for a click.
+		return clicked
+			? { ...clicked, notes: [...notes, ...clicked.notes] }
+			: { notes };
 	}
 
-	/** What the browser does for a real key, done here: synthetic keys do nothing. */
+	/**
+	 * What the browser does for a real key, done here: synthetic keys do
+	 * nothing. True: done; false: nothing; a text: why nothing; a click's
+	 * result: a link or button the key clicked.
+	 */
 	async #defaultAction(
 		key: Key,
 		target: Element,
 		href: string,
-	): Promise<boolean> {
+	): Promise<boolean | string | StepResult> {
 		const document = target.ownerDocument;
 		const modified = key.control || key.alt || key.meta;
 		const field = isTextField(target)
 			? (target as HTMLInputElement)
 			: undefined;
+		// Editing commands act on the focused element: only there.
+		const editable = field !== undefined && hasFocus(target);
 		const tag = target.localName;
+		const type = (target.getAttribute("type") ?? "").trim().toLowerCase();
 		if (key.key === "Enter") {
 			if (
 				field &&
 				(tag === "textarea" || (target as HTMLElement).isContentEditable) &&
 				!modified
 			)
-				return exec(
-					document,
-					tag === "textarea" ? "insertLineBreak" : "insertParagraph",
+				return (
+					editable &&
+					exec(
+						document,
+						tag === "textarea" ? "insertLineBreak" : "insertParagraph",
+					)
 				);
 			if (field) {
 				const form = field.form;
 				if (!form) return false;
-				form.requestSubmit();
-				return true;
+				const none = this.#submitImplicitly(form);
+				return none === undefined ? true : `Nothing was submitted: ${none}.`;
 			}
 			if (
 				tag === "button" ||
 				tag === "a" ||
 				tag === "summary" ||
+				(tag === "input" &&
+					["submit", "image", "button", "reset"].includes(type)) ||
 				target.getAttribute("role") === "button" ||
 				target.getAttribute("role") === "link"
-			) {
-				this.#click(target, false);
-				return true;
-			}
+			)
+				return this.#click(target, false);
 			return false;
 		}
 		if (key.key === " " && !field && !modified) {
-			const type = (target.getAttribute("type") ?? "").toLowerCase();
 			if (
 				tag === "button" ||
 				tag === "summary" ||
@@ -1849,25 +1978,18 @@ export class Engine {
 			return true;
 		}
 		if (field && !modified && (key.key === "Backspace" || key.key === "Delete"))
-			return exec(
-				document,
-				key.key === "Backspace" ? "delete" : "forwardDelete",
+			return (
+				editable &&
+				exec(document, key.key === "Backspace" ? "delete" : "forwardDelete")
 			);
 		if (field && !modified && [...key.key].length === 1)
-			return exec(document, "insertText", false, key.key);
+			return editable && exec(document, "insertText", false, key.key);
 		if (tag === "select" && !modified) {
 			const select = target as HTMLSelectElement;
-			const step = {
-				ArrowDown: 1,
-				ArrowUp: -1,
-				PageDown: 5,
-				PageUp: -5,
-				Home: -Infinity,
-				End: Infinity,
-			}[key.key];
+			// The same steps the risk check judged (`keyRisk`).
+			const step = LIST_STEPS[key.key];
 			if (step === undefined) return false;
-			const last = select.options.length - 1;
-			const next = Math.max(0, Math.min(last, select.selectedIndex + step));
+			const next = listIndex(select.selectedIndex, step, select.options.length);
 			if (next !== select.selectedIndex) {
 				select.selectedIndex = next;
 				const view = document.defaultView;

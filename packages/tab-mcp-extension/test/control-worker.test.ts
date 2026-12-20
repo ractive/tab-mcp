@@ -112,6 +112,54 @@ describe("blocked sites, one test per row", () => {
 		expect(blocked("https://shop.example/?client_id=a")).toBeUndefined();
 	});
 
+	test("sign-in and settings paths as the server reads them: escapes, slashes, case, suffixes", () => {
+		for (const url of [
+			"https://github.com//settings/tokens",
+			"https://github.com/%73ettings/tokens",
+			"https://github.com/%2573ettings/tokens",
+			"https://github.com//login",
+			"https://github.com/%6Cogin",
+			"https://github.com/login.html",
+			"https://github.com/login;x=1",
+			"https://github.com/LOGIN",
+			"https://github.com/settings/",
+			"https://github.com/x/..%2F%2E%2E/settings/keys",
+			"https://github.com./settings",
+			"https://github.com//login/oauth/authorize?client_id=X&scope=repo",
+			"https://github.com/organizations/acme/settings/personal-access-tokens",
+			"https://github.com/acme/app/settings/keys",
+			"https://gitlab.com/-/user_settings/personal_access_tokens",
+			"https://gitlab.com/-/profile/password/edit",
+			"https://gitlab.com//users/sign_in",
+			"https://gitlab.com/users/password/new",
+			"https://gitlab.com/acme/app/-/settings/repository",
+			"https://gitlab.com/groups/acme/-/settings/access_tokens",
+			"https://gitlab.com/acme/app/edit",
+			"https://gitlab.com/acme/sub/app/edit",
+			"https://gitlab.com/groups/acme/-/edit",
+			"https://gitlab.com/acme/app/-/project_members",
+			"https://gitlab.com/groups/acme/-/group_members",
+		])
+			expect([url, blocked(url)]).toEqual([
+				url,
+				expect.stringContaining("sign-in"),
+			]);
+		for (const url of [
+			"https://github.com/loginfo/repo",
+			"https://github.com/settings-sync/app",
+			"https://github.com/acme/app/blob/main/settings/x.json",
+			"https://gitlab.com/acme/app/-/issues",
+			"https://gitlab.com/acme/app/-/issues/1/edit",
+			"https://gitlab.com/acme/app/-/wikis/home/edit",
+			"https://gitlab.com/acme/app/-/editor",
+			"https://lastpass.com/pricing",
+		])
+			expect([url, blocked(url)]).toEqual([url, undefined]);
+		expect(blocked("https://lastpass.com//Vault/")).toContain(
+			"password manager",
+		);
+	});
+
 	test("password manager vaults", () => {
 		for (const url of [
 			"https://vault.bitwarden.com/#/vault",
