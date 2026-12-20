@@ -327,7 +327,7 @@ describe("the picture's size and quality", () => {
 		expect(base64Length(4)).toBe(8);
 	});
 
-	test("captures at most two a second: the next waits until 500 ms passed", async () => {
+	test("captures under two a second: the next waits until 600 ms passed", async () => {
 		let now = 1000;
 		const slept: number[] = [];
 		const camera = new Camera(
@@ -340,9 +340,35 @@ describe("the picture's size and quality", () => {
 		);
 		expect(await camera.take(1)).toBe("shot 1 at 1000");
 		now += 100;
-		expect(await camera.take(2)).toBe("shot 2 at 1500");
-		now += 600;
-		expect(await camera.take(3)).toBe("shot 3 at 2100");
-		expect(slept).toEqual([400]);
+		expect(await camera.take(2)).toBe("shot 2 at 1600");
+		now += 700;
+		expect(await camera.take(3)).toBe("shot 3 at 2300");
+		expect(slept).toEqual([500]);
+	});
+
+	test("refused for Chrome's quota all the same: once more a second later; other errors at once", async () => {
+		let now = 0;
+		let calls = 0;
+		const slept: number[] = [];
+		const camera = new Camera(
+			async () => {
+				calls++;
+				if (calls === 1)
+					throw new Error(
+						"This request exceeds the MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND quota.",
+					);
+				if (calls === 3) throw new Error("Cannot access contents of the page.");
+				return `shot at ${now}`;
+			},
+			() => now,
+			async (ms) => {
+				slept.push(ms);
+				now += ms;
+			},
+		);
+		expect(await camera.take(1)).toBe("shot at 1000");
+		expect(slept).toEqual([1000]);
+		await expect(camera.take(1)).rejects.toThrow("Cannot access");
+		expect(calls).toBe(3);
 	});
 });

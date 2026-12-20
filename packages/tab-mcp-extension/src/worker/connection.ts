@@ -109,7 +109,7 @@ import {
 } from "./managed.ts";
 import { goInTab, navigationTools, settledPage } from "./navigation.ts";
 import { notificationApi } from "./notifications.ts";
-import { Camera } from "./picture.ts";
+import { camera } from "./picture.ts";
 import { argsToSend, Questions, type QuestionsHost } from "./questions.ts";
 import { RecentCalls } from "./recent.ts";
 import { CachedSecretStorage } from "./secret.ts";
@@ -432,7 +432,6 @@ export class Connection {
 	/** The `browser_*` tools as registered on a connection, until taken back. */
 	#controlTools: { mcp: TabMcp; abort: AbortController } | undefined;
 	/** Pictures, at most two a second. */
-	readonly #camera = new Camera();
 	/** Signed in at the relay, and the group (DEC-233). */
 	readonly #signIn: SignIn;
 	/** Sends the sign-in's messages on the session now (`relayMessages`). */
@@ -2258,7 +2257,7 @@ export class Connection {
 					? undefined
 					: { windowId: tab.windowId, active: tab.active, url: tab.url ?? "" };
 			},
-			capture: (windowId) => this.#camera.take(windowId),
+			capture: (windowId) => camera.take(windowId),
 			firefox: FIREFOX,
 		}))
 			void mcp

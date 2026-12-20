@@ -38,11 +38,11 @@ call, the first and the median. Tokens: characters / 3.6 for text; (width × hei
 | long article (~110,000 characters), whole | 29 | 11 | 47,971 | 13,326 | 50,000 |
 | long article, find the fact | 22 | 11 | 715 | 199 | 1,000 |
 | control page, whole, tab behind | 12 | 5 | 987 | 275 | 1,300 |
-| control page, picture | 36 | 503 | 46,900 | 774 | 655,360 |
+| control page, picture | 24 | 598 | 46,900 | 774 | 655,360 |
 
 - What the tools do is not where the time goes: every snapshot under 30 ms, so a task's
   time stays the model's turns, as the plan says.
-- The picture's median is the spacing of captures (Chrome takes two a second); one
+- The picture's median is the spacing of captures (600 ms: Chrome takes under two a second); one
   picture alone takes about 20 ms.
 - A hidden tab reads as fast as one in front.
 - The long article's whole snapshot is over Claude Code's 10,000-token warning; that

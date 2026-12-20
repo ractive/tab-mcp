@@ -15,10 +15,16 @@ export const MAX_PICTURE_BASE64 = 640 * 1024;
 /** The JPEG qualities tried, best first. */
 export const QUALITIES = [0.85, 0.7, 0.55, 0.4, 0.25] as const;
 /**
- * Captures at most two a second: Chrome refuses more
- * (`MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND`); Firefox is spaced the same.
+ * Captures under two a second: Chrome refuses more
+ * (`MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND`, counted per extension, its
+ * window's edge not exact); Firefox is spaced the same.
  */
-export const CAPTURE_SPACING_MS = 500;
+export const CAPTURE_SPACING_MS = 600;
+
+/** After Chrome's refusal for the quota all the same: one more try, this much later. */
+export const CAPTURE_RETRY_MS = 1000;
+
+const QUOTA = "MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND";
 
 /** The size `width` × `height` scaled down to fit `max` on its long side. */
 export function scaledSize(
@@ -100,7 +106,9 @@ export async function decoded(
 
 /**
  * `tabs.captureVisibleTab`, at most one every `CAPTURE_SPACING_MS`: a
- * capture waits until that much time passed since the one before.
+ * capture waits until that much time passed since the one before; refused
+ * for the quota, it tries once more after `CAPTURE_RETRY_MS`. One for the
+ * whole worker (`camera`): the quota is the extension's, not a connection's.
  */
 export class Camera {
 	#last = Number.NEGATIVE_INFINITY;
@@ -127,9 +135,19 @@ export class Camera {
 			const wait = this.#last + CAPTURE_SPACING_MS - this.#now();
 			if (wait > 0) await this.#sleep(wait);
 			this.#last = this.#now();
-			return this.#capture(windowId);
+			try {
+				return await this.#capture(windowId);
+			} catch (error) {
+				if (!String(error).includes(QUOTA)) throw error;
+				await this.#sleep(CAPTURE_RETRY_MS);
+				this.#last = this.#now();
+				return this.#capture(windowId);
+			}
 		});
 		this.#queue = mine.catch(() => undefined);
 		return mine;
 	}
 }
+
+/** The worker's one camera (`Camera`). */
+export const camera = new Camera();
