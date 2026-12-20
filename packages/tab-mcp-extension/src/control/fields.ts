@@ -115,6 +115,21 @@ const TEXT_TYPES = new Set([
 	"week",
 ]);
 
+/** The value format of a date or time field; the browser empties any other. */
+const DATE_FORMATS: Readonly<Record<string, string>> = {
+	date: "YYYY-MM-DD",
+	time: "HH:MM",
+	"datetime-local": "YYYY-MM-DDTHH:MM",
+	month: "YYYY-MM",
+	week: "YYYY-Www",
+};
+
+/** The format a date or time `input` takes its value in; undefined for any other element. */
+export function dateFormat(element: Element): string | undefined {
+	if (element.localName !== "input") return undefined;
+	return DATE_FORMATS[(element.getAttribute("type") ?? "").toLowerCase()];
+}
+
 /** Why the value of `field` is hidden, or `undefined` if it is not. */
 export function secretKind(field: Element): SecretKind | undefined {
 	const tag = field.localName;

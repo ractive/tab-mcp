@@ -16,7 +16,7 @@
  */
 
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
-import { secretKind } from "./fields.ts";
+import { dateFormat, secretKind } from "./fields.ts";
 import { DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
 import { normalize } from "./words.ts";
 
@@ -74,9 +74,6 @@ const LEAF = new Set([
 	"combobox",
 	"listbox",
 ]);
-
-/** Input types without an ARIA role, shown as text boxes. */
-const DATE_TYPES = new Set(["date", "time", "datetime-local", "month", "week"]);
 
 /** Roles that only group: their children move up a level. */
 const GENERIC = new Set(["generic", "none", "presentation", ""]);
@@ -304,7 +301,7 @@ export function roleOf(element: Element, style?: CSSStyleDeclaration): string {
 	if (explicit) return explicit === "img" ? "img" : explicit;
 	if (tag === "input" && type === "password") return "textbox";
 	// No role in ARIA: a date or time field takes its value as text.
-	if (tag === "input" && DATE_TYPES.has(type)) return "textbox";
+	if (dateFormat(element) !== undefined) return "textbox";
 	if (tag === "summary") return "button";
 	let role = getRole(element) ?? "";
 	if (role === "presentation") role = "none";
@@ -386,6 +383,17 @@ function clickable(element: Element, style: CSSStyleDeclaration): boolean {
 	return view?.getComputedStyle(parent).cursor !== "pointer";
 }
 
+/** Whether `inner` is `outer` or inside it, through shadow roots. */
+function inFlatTree(inner: Element, outer: Element): boolean {
+	for (
+		let node: Element | null = inner;
+		node;
+		node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
+	)
+		if (node === outer) return true;
+	return false;
+}
+
 /** Whether `element` and every element it is in are shown (not left out, not hidden). */
 function shows(element: Element, options: OutlineOptions): boolean {
 	for (
@@ -450,14 +458,24 @@ function childrenOf(element: Element): ChildNode[] {
 	return [...(root ?? element).childNodes];
 }
 
-/** The text in `element` as shown: slotted content counts, a shadow root's own text too. */
-function flatText(element: Element, max = VISIBLE_TEXT_MAX): string {
+/**
+ * The text in `element` that shows (slotted content and a shadow root's own
+ * text count), without what `seen`
+ * leaves out (`display: none`, `opacity: 0`, screen-reader-only text) and
+ * without the own text of what it hides (`visibility: hidden`).
+ */
+function shownWords(
+	element: Element,
+	options: OutlineOptions,
+	max = VISIBLE_TEXT_MAX,
+): string {
 	const parts: string[] = [];
 	let size = 0;
-	const walk = (node: Element) => {
+	const walk = (node: Element, textShows: boolean) => {
 		for (const child of childrenOf(node)) {
 			if (size > max) return;
 			if (child.nodeType === 3) {
+				if (!textShows) continue;
 				const piece = child.textContent ?? "";
 				parts.push(piece);
 				size += piece.length;
@@ -465,22 +483,25 @@ function flatText(element: Element, max = VISIBLE_TEXT_MAX): string {
 				child.nodeType === 1 &&
 				!SKIP.has((child as Element).localName)
 			) {
-				// Elements are words apart: "<a>News</a><a>new</a>" is "News new".
+				const visibility = seen(child as Element, options);
+				if (visibility === "skip") continue;
 				parts.push(" ");
-				walk(child as Element);
+				walk(child as Element, visibility === "show");
 				parts.push(" ");
 			}
 		}
 	};
-	walk(element);
+	walk(element, true);
 	return parts.join("");
 }
 
 /** The text a user sees in `element`, for the `(label)` mark. */
 function visibleWords(element: Element, options: OutlineOptions): string {
-	const parts = [flatText(element)];
+	const parts = [shownWords(element, options)];
 	const labels = (element as HTMLInputElement).labels;
-	if (labels) for (const label of labels) parts.push(flatText(label));
+	if (labels)
+		for (const label of labels)
+			if (shows(label, options)) parts.push(shownWords(label, options));
 	// Text that `aria-labelledby` names, where it shows (a hidden one stays a label).
 	const root = element.getRootNode() as Document | ShadowRoot;
 	for (const id of (element.getAttribute("aria-labelledby") ?? "").split(
@@ -488,7 +509,7 @@ function visibleWords(element: Element, options: OutlineOptions): string {
 	)) {
 		const named = id ? root.getElementById?.(id) : null;
 		if (named && named !== element && shows(named, options))
-			parts.push(flatText(named));
+			parts.push(shownWords(named, options));
 	}
 	const placeholder = element.getAttribute("placeholder");
 	if (placeholder) parts.push(placeholder);
@@ -531,6 +552,8 @@ function fieldValue(element: Element, role: string): string | undefined {
 function marks(element: Element, role: string): string[] {
 	const out: string[] = [];
 	const input = element as HTMLInputElement;
+	const format = dateFormat(element);
+	if (format !== undefined) out.push(format);
 	if (role === "heading") {
 		const level =
 			element.getAttribute("aria-level") ??
@@ -581,9 +604,13 @@ class Walker {
 	/** The time budget ran out: the rest of the page was not walked. */
 	stopped = false;
 
-	constructor(refs: Refs, options: OutlineOptions) {
+	/** The element the outline is of: a label's field outside it is not in the answer. */
+	readonly #root: Element;
+
+	constructor(refs: Refs, options: OutlineOptions, root: Element) {
 		this.#refs = refs;
 		this.#options = options;
+		this.#root = root;
 		this.#deadline = performance.now() + options.budgetMs;
 	}
 
@@ -655,7 +682,7 @@ class Walker {
 		const text = normalize(
 			children.map((c) => ("text" in c ? c.text : " ")).join(""),
 		);
-		if (text === "") return children;
+		if (text.trim() === "") return children;
 		const inside = lines.find((c) => "line" in c && c.element === control);
 		if (inside && "line" in inside) {
 			const name = normalize(inside.name ?? "");
@@ -663,8 +690,17 @@ class Walker {
 				? children.filter((c) => !("text" in c))
 				: children;
 		}
-		if (lines.length > 0 || !shows(control, this.#options)) return children;
-		const name = normalize(nameOf(control, roleOf(control)));
+		// The field elsewhere: only one with a line of its own (not a file or
+		// colour field, which have none), shown, and in the part walked.
+		const role = roleOf(control);
+		if (
+			lines.length > 0 ||
+			!(INTERACTIVE.has(role) || LEAF.has(role)) ||
+			!shows(control, this.#options) ||
+			!inFlatTree(control, this.#root)
+		)
+			return children;
+		const name = normalize(nameOf(control, role));
 		return name.includes(text) ? [] : children;
 	}
 
@@ -960,10 +996,13 @@ function controlsOnly(nodes: OutlineNode[]): OutlineNode[] {
 function findLines(
 	{ lines, words, roles }: Lines,
 	query: string,
+	max: number,
 ): { lines: string[]; matches: number } {
 	const wanted = normalize(query);
 	const depth = (line: string) => line.length - line.trimStart().length;
 	const keep = new Set<number>();
+	/** The items the matches are in, as [first, last] lines: added as room allows. */
+	const items: [number, number][] = [];
 	let matches = 0;
 	for (const [index, line] of lines.entries()) {
 		if (wanted.trim() === "" || !normalize(words[index] ?? "").includes(wanted))
@@ -984,15 +1023,22 @@ function findLines(
 		}
 		if (item >= 0) {
 			const top = depth(lines[item] as string);
-			for (
-				let below = item + 1;
-				below < lines.length &&
-				below <= item + MAX_ITEM_LINES &&
-				depth(lines[below] as string) > top;
-				below++
-			)
-				keep.add(below);
+			let last = item;
+			while (last + 1 < lines.length && depth(lines[last + 1] as string) > top)
+				last++;
+			// A short item only, whole: a page-wide article is not one.
+			if (last - item <= MAX_ITEM_LINES) items.push([item, last]);
 		}
+	}
+	let size = 0;
+	for (const index of keep) size += (lines[index] as string).length + 1;
+	for (const [first, last] of items) {
+		let more = 0;
+		for (let i = first; i <= last; i++)
+			if (!keep.has(i)) more += (lines[i] as string).length + 1;
+		if (size + more > max) continue;
+		size += more;
+		for (let i = first; i <= last; i++) keep.add(i);
 	}
 	return {
 		lines: [...keep].sort((a, b) => a - b).map((i) => lines[i] as string),
@@ -1054,7 +1100,7 @@ export function outline(
 	// A search's answer is small: it may look longer before it stops.
 	const budget = find === "" ? all.budgetMs : all.budgetMs * 4;
 	refs.prune();
-	const walker = new Walker(refs, { ...all, budgetMs: budget });
+	const walker = new Walker(refs, { ...all, budgetMs: budget }, root);
 	const whole =
 		root === root.ownerDocument.body ||
 		root === root.ownerDocument.documentElement;
@@ -1079,7 +1125,7 @@ export function outline(
 	let lines = written.lines;
 	let matches: number | undefined;
 	if (find !== "") {
-		const found = findLines(written, find);
+		const found = findLines(written, find, all.maxChars);
 		lines = found.lines;
 		matches = found.matches;
 	}
@@ -1125,7 +1171,7 @@ export function outlineTree(
 ): { tree: Rendered[]; stopped: boolean } {
 	const all: OutlineOptions = { ...DEFAULTS, ...options, distill: true };
 	refs.prune();
-	const walker = new Walker(refs, all);
+	const walker = new Walker(refs, all, root);
 	const nodes = walker.children(root, true);
 	return {
 		tree: render(nodes, { refs, fold: false, folded: 0 }),

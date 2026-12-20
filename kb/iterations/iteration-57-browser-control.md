@@ -1366,17 +1366,22 @@ panel switch), 4c the texts and the model runs.
 **Between 4a and 4b: the outline, from PR 3's scripted benchmark**
 
 - [x] Date and time fields (`type=date`, `time`, `datetime-local`, `month`, `week`)
-      are text boxes with a reference (ARIA gives them no role; typed as text, through
-      the value setter).
+      are text boxes with a reference and their format as a mark (`[YYYY-MM-DD]`;
+      ARIA gives them no role). Typing sets the value; a value in another format is
+      refused ("It takes YYYY-MM-DD: …. Nothing was typed.") and the field keeps what it
+      had. They are not a search's text field in the risk check: a search form with a
+      from and to date still asks nothing.
 - [x] A custom list box (`role=listbox`, not a `select`) shows its options, each with a
       reference, folded when long; a name from `aria-labelledby` text that shows is
-      not marked `(label)` (a hidden one still is).
+      not marked `(label)` (a hidden one, or hidden text inside a shown one, still is).
 - [x] A label's text that only repeats its field's name is left out (the field's line
       has it), in the plain outline: inside the label, or a label for a field
-      elsewhere that is shown. A label for a field that is not shown (a styled
-      checkbox) stays, as the user clicks it. About a fifth of a form's characters.
+      elsewhere that is shown. A label stays when its field has no line (a styled
+      checkbox, a file or colour field) or lies outside the part asked for with `ref`.
+      About a fifth of a form's characters.
 - [x] `find`: a matching line in a list item, row or article brings the item's other
-      lines (at most 20): a product's price and stars beside its link.
+      lines (items of at most 20 lines, as room allows, after the matches): a product's
+      price and stars beside its link.
 
 **PR 4b: the tool, the question, the frame**
 
