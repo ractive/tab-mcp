@@ -84,7 +84,7 @@ export function libraryBundle(): Promise<string> {
 	return libraryScript;
 }
 
-/** The test pages, on http://localhost (a secure context). */
+/** The test pages (and hover.html's stylesheet), on http://localhost (a secure context). */
 export function serve() {
 	return Bun.serve({
 		port: 0,
@@ -103,10 +103,14 @@ export function serve() {
 					headers: { "content-type": "text/javascript; charset=utf-8" },
 				});
 			const file = Bun.file(join(import.meta.dir, "pages", name));
-			if (!/^[a-z]+\.html$/.test(name) || !(await file.exists()))
+			if (!/^[a-z]+\.(html|css)$/.test(name) || !(await file.exists()))
 				return new Response("not found", { status: 404 });
 			return new Response(file, {
-				headers: { "content-type": "text/html; charset=utf-8" },
+				headers: {
+					"content-type": name.endsWith(".css")
+						? "text/css; charset=utf-8"
+						: "text/html; charset=utf-8",
+				},
 			});
 		},
 	});

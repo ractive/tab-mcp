@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hover test</title>
+<script>
+	// Another site's stylesheet (the mail list's), whose rules the page cannot
+	// read: from ?css=<origin>, by default https://other.example.
+	window.hoverCss = new Promise((resolve) => {
+		const link = document.createElement("link");
+		link.rel = "stylesheet";
+		link.href = `${new URLSearchParams(location.search).get("css") ?? "https://other.example"}/hover.css`;
+		link.onload = () => resolve("loaded");
+		link.onerror = () => resolve("failed");
+		document.head.append(link);
+	});
+</script>
+<style>
+	/* TodoMVC's rules (todomvc-app-css): the delete button shows only while
+	   its row is under the pointer; the check box is transparent over the
+	   picture its title draws (TodoMVC has a label without a control there). */
+	body { font: 16px sans-serif; margin: 0; padding: 20px; }
+	.todo-list { list-style: none; margin: 0; padding: 0; width: 420px; }
+	.todo-list li { position: relative; font-size: 20px; border-bottom: 1px solid #ddd; }
+	.todo-list li .toggle {
+		text-align: center; width: 40px; height: auto; position: absolute;
+		top: 0; bottom: 0; margin: auto 0; border: none; appearance: none;
+	}
+	.todo-list li .toggle { opacity: 0; }
+	.todo-list li .title {
+		display: block; padding: 12px 60px; line-height: 1.2;
+		background: radial-gradient(circle, transparent 8px, #999 9px, transparent 10px) no-repeat 10px center / 20px 20px;
+	}
+	.todo-list li.completed .title { text-decoration: line-through; }
+	.todo-list li .destroy {
+		display: none; position: absolute; top: 0; right: 10px; bottom: 0;
+		width: 40px; height: 40px; margin: auto 0; font-size: 30px;
+		border: 0; background: none;
+	}
+	.todo-list li .destroy::after { content: "×"; }
+	.todo-list li:hover .destroy { display: block; }
+	.todo-list li .edit { display: none; }
+	.todo-list li.editing .edit { display: block; }
+	.mail { border-collapse: collapse; width: 420px; margin-top: 20px; }
+	.mail td { border-bottom: 1px solid #ddd; padding: 8px; }
+</style>
+</head>
+<body>
+<h1>Hover test</h1>
+<div id="app">
+	<ul class="todo-list">
+		<li data-id="milk"><div class="view"><input class="toggle" type="checkbox"><span class="title">Milk</span><button type="button" class="destroy"></button></div><input class="edit" value="Milk"></li>
+		<li data-id="eggs"><div class="view"><input class="toggle" type="checkbox"><span class="title">Eggs</span><button type="button" class="destroy"></button></div><input class="edit" value="Eggs"></li>
+	</ul>
+</div>
+<table class="mail">
+	<tr class="message"><td>Invoice 7</td><td><span class="tools"><button type="button">Archive</button> <button type="button">Delete</button></span></td></tr>
+</table>
+<script>
+	window.hoverState = { removed: [], toggled: [], archived: 0, deleted: 0 };
+	// One listener at the root for each kind of event, as React 17 and later
+	// have it: the event's target decides.
+	const app = document.getElementById("app");
+	app.addEventListener("click", (event) => {
+		const button = event.target.closest(".destroy");
+		if (!button) return;
+		const item = button.closest("li");
+		hoverState.removed.push(item.dataset.id);
+		item.remove();
+	});
+	app.addEventListener("change", (event) => {
+		if (!event.target.matches(".toggle")) return;
+		const item = event.target.closest("li");
+		item.classList.toggle("completed", event.target.checked);
+		hoverState.toggled.push(item.dataset.id);
+	});
+	document.querySelector(".mail").addEventListener("click", (event) => {
+		const button = event.target.closest("button");
+		if (button?.textContent === "Archive") hoverState.archived++;
+		if (button?.textContent === "Delete") hoverState.deleted++;
+	});
+</script>
+</body>
+</html>

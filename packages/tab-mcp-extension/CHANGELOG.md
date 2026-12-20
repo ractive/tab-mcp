@@ -20,8 +20,11 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   a site: a "Browser control" switch in the panel (it asks the browser for that site's
   access unless the extension has it), and "Sites AI apps can control" under Settings, with Remove. Two tools,
   announced only while it is on for at least one site: `browser_snapshot` (an outline of
-  the page's visible elements with references, under a header with the page key, tab,
-  address, title and the page's own WebMCP tools; the whole result at most 50,000
+  the page's visible elements with references, controls the page shows only while the
+  pointer is over their row marked `[hover]` (their text left out), a transparent check box
+  or radio button over the picture the page draws for it as a control, under a header with
+  the page key, tab, address, title and the page's own WebMCP tools with how to call
+  them (`webmcp_call`); the whole result at most 50,000
   characters; password and payment card values left out; a frame of another origin one
   line) and `browser_screenshot` (a JPEG of the visible part of the tab, after a click on
   the extension's icon on that tab, under 640 KiB as base64). `browser_snapshot` is marked
@@ -33,7 +36,7 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Browser control, the actions (iteration 57).** A third tool, `browser_act`
   (`anthropic/alwaysLoad`, destructive): up to 16 steps in one call (`click`, `type`,
   `select`, `key`, `scroll`, `wait_for`), each naming its element by a reference
-  from `browser_snapshot`; it stops at the first step that fails, that the page did not
+  from `browser_snapshot` (a click reaches a `[hover]` control while it is hidden); it stops at the first step that fails, that the page did not
   react to, that left the page, or that asked the user, and answers with what each step
   did, the steps not done and why, the tabs opened, "The page now offers: …" when the
   page's own WebMCP tools changed, and what changed in the page. A risky step asks the

@@ -10,6 +10,7 @@
 
 import { changes } from "./diff.ts";
 import { dateFormat, isTextField } from "./fields.ts";
+import { hoverRow } from "./hover.ts";
 import {
 	nameOf,
 	type Outline,
@@ -284,7 +285,8 @@ function actionable(element: Element, layout: boolean): boolean {
 		return false;
 	if (!layout) return true;
 	const rect = element.getBoundingClientRect();
-	return rect.width > 0 || rect.height > 0;
+	// One the page shows only on hover is there while its row is.
+	return rect.width > 0 || rect.height > 0 || hoverRow(element) !== undefined;
 }
 
 /**
@@ -1342,21 +1344,37 @@ export class Engine {
 		}
 	}
 
-	/** Checks a click needs: enabled, visible, not covered. */
-	#clickable(element: Element): void {
+	/**
+	 * Checks a click needs: enabled, visible, not covered. The element the
+	 * pointer is over: `element`, or for one the page shows only on hover
+	 * (`hover.ts`) its row, which must show and not be covered.
+	 */
+	#clickable(element: Element): Element {
 		const { role, name } = this.#describe(element);
 		if (
 			(element as HTMLButtonElement).disabled === true ||
 			element.getAttribute("aria-disabled") === "true"
 		)
 			throw new StepError(`It is disabled: ${describe(role, name)}.`);
-		element.scrollIntoView({
+		let target = element;
+		let rect = element.getBoundingClientRect();
+		if (
+			this.#options.layout !== false &&
+			rect.width === 0 &&
+			rect.height === 0
+		) {
+			const row = hoverRow(element);
+			if (!row)
+				throw new StepError(`It is not visible: ${describe(role, name)}.`);
+			target = row;
+		}
+		target.scrollIntoView({
 			block: "center",
 			inline: "center",
 			behavior: "instant",
 		});
-		const rect = element.getBoundingClientRect();
-		if (this.#options.layout === false) return;
+		if (this.#options.layout === false) return target;
+		rect = target.getBoundingClientRect();
 		if (rect.width === 0 && rect.height === 0)
 			throw new StepError(`It is not visible: ${describe(role, name)}.`);
 		const document = element.ownerDocument;
@@ -1365,12 +1383,13 @@ export class Engine {
 			rect.left + rect.width / 2,
 			rect.top + rect.height / 2,
 		);
-		if (hit && !within(hit, element) && !within(element, hit)) {
+		if (hit && !within(hit, target) && !within(target, hit)) {
 			const cover = this.#describe(hit);
 			throw new StepError(
 				`Another element covers it: ${describe(cover.role, cover.name)}.`,
 			);
 		}
+		return target;
 	}
 
 	#describe(element: Element): { role: string; name: string } {
@@ -1382,10 +1401,11 @@ export class Engine {
 	}
 
 	#click(element: Element, double: boolean): StepResult {
-		this.#clickable(element);
+		// The events go to the element; their point is where the pointer is (its row's, while hidden).
+		const over = this.#clickable(element);
 		const view = element.ownerDocument.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
-		const init = pointerInit(element);
+		const init = pointerInit(over);
 		// The address the risk check saw: a handler may rewrite it during the click.
 		const checked = addressOf(activated(element));
 		const pointer = (type: string) =>

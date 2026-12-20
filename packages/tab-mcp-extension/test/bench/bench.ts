@@ -67,7 +67,8 @@ export const BENCH_CALLS: BenchCall[] = [
 		page: "bench/form.html?webmcp",
 		tool: "browser_snapshot",
 		budget: 1_400,
-		expect: "This page offers 1 tool of its own: page_fill_form; prefer them.",
+		expect:
+			"This page offers 1 tool of its own: fill_form; call them with webmcp_call (arguments: webmcp_tools); prefer them.",
 	},
 	{
 		task: "catalogue (70 of 200 items), whole",

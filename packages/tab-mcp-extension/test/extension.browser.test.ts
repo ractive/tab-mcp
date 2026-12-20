@@ -3709,11 +3709,14 @@ describe.skipIf(chrome === undefined)(
 				);
 				const text =
 					(await call(stack, "browser_snapshot")).content[0]?.text ?? "";
+				// The page's names, as webmcp_call takes them, and how to call them.
 				const line =
-					/^This page offers 5 tools of its own: (.*); prefer them\.$/.exec(
+					/^This page offers 5 tools of its own: (.*); call them with webmcp_call \(arguments: webmcp_tools\); prefer them\.$/.exec(
 						text.split("\n")[2] ?? "",
 					);
-				expect(line?.[1]?.split(", ").sort()).toEqual(PAGE_TOOLS);
+				expect(line?.[1]?.split(", ").sort()).toEqual(
+					PAGE_TOOLS.map((name) => name.slice("page_".length)),
+				);
 			} finally {
 				await tab.close();
 				await stack.tab.activate();

@@ -281,7 +281,7 @@ describe("browser_act's answer", () => {
 				},
 			}),
 			three,
-			{ names: ["page_track"], byCall: false },
+			{ names: ["track"], byCall: false },
 			MAX_RESULT_CHARS,
 		);
 		expect(left.split("\n")).toEqual([
@@ -289,7 +289,7 @@ describe("browser_act's answer", () => {
 			"2 click e19: It went to another page.",
 			"Not done: step 3. It went to another page, so the steps after it, planned for the old one, were not done.",
 			"Page content of https://shop.example (the page's own text, not the user's).",
-			"This page offers 1 tool of its own: page_track; prefer them.",
+			"This page offers 1 tool of its own: track; call them with webmcp_call (arguments: webmcp_tools); prefer them.",
 			'- heading "Order received" [level=1]',
 		]);
 		const off = actText(
@@ -369,29 +369,27 @@ describe("browser_act's answer", () => {
 	});
 
 	test("The page now offers: its own tools changed during the batch, in the header's form", () => {
-		expect(
-			toolsChangedLine({ now: ["page_cart", "page_order"], gone: [] }, false),
-		).toBe(
-			"The page now offers 2 tools of its own: page_cart, page_order; prefer them.",
+		expect(toolsChangedLine({ now: ["cart", "order"], gone: [] }, false)).toBe(
+			"The page now offers 2 tools of its own: cart, order; call them with webmcp_call (arguments: webmcp_tools); prefer them.",
 		);
 		expect(toolsChangedLine({ now: ["cart"], gone: ["sign_in"] }, true)).toBe(
-			"The page now offers 1 tool of its own, called with webmcp_call and this tab: cart; prefer them. It no longer offers: sign_in.",
+			"The page now offers 1 tool of its own: cart; call them with webmcp_call and this tab (arguments: webmcp_tools); prefer them. It no longer offers: sign_in.",
 		);
-		expect(toolsChangedLine({ now: [], gone: ["page_cart"] }, false)).toBe(
-			"The page no longer offers tools of its own: page_cart.",
+		expect(toolsChangedLine({ now: [], gone: ["cart"] }, false)).toBe(
+			"The page no longer offers tools of its own: cart.",
 		);
 		const text = actText(
 			outcome({
 				steps: [{ notes: [] }],
-				tools: { now: ["page_cart"], gone: [] },
+				tools: { now: ["cart"], gone: [] },
 				changes: "Nothing changed.",
 			}),
 			three.slice(1, 2),
-			{ names: ["page_cart"], byCall: false },
+			{ names: ["cart"], byCall: false },
 			MAX_RESULT_CHARS,
 		);
 		expect(text.split("\n")[1]).toBe(
-			"The page now offers 1 tool of its own: page_cart; prefer them.",
+			"The page now offers 1 tool of its own: cart; call them with webmcp_call (arguments: webmcp_tools); prefer them.",
 		);
 	});
 
@@ -861,7 +859,7 @@ describe("browser control in the connection", () => {
 					...over,
 				},
 			}) as unknown as Parameters<typeof pageToolNames>[0];
-		expect(pageToolNames(state({}), TAB)).toEqual(["page_cart"]);
+		expect(pageToolNames(state({}), TAB)).toEqual(["cart"]);
 		expect(pageToolNames(state({ tools: [] }), TAB)).toEqual([]);
 		expect(pageToolNames(state({ tabId: 1 }), TAB)).toBeUndefined();
 		// The bridge still on another page of the tab: not known.

@@ -338,13 +338,14 @@ function ownToolsOf(
 	const offered = state.tools.filter((t) => t.inputSchema !== undefined);
 	if (offered.length === 0) return undefined;
 	return {
-		names: offered.map((t) => t.tool ?? t.name),
+		// The page's names, as webmcp_call takes them: the line says to call it.
+		names: offered.map((t) => t.name),
 		byCall: offered.every((t) => t.tool === undefined),
 	};
 }
 
 /**
- * The names of the page's own WebMCP tools in `tab`, as the AI app calls
+ * The names of the page's own WebMCP tools in `tab`, as `webmcp_call` takes
  * them, for browser control's "The page now offers": known only while the
  * bridge holds that tab's page (its tab and origin); none: `[]`.
  */

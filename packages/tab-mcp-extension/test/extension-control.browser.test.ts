@@ -58,13 +58,17 @@ async function serve(url: string): Promise<Served> {
 	const file = Bun.file(join(import.meta.dir, "pages", name));
 	if (
 		![SITE, OTHER].includes(origin) ||
-		!["control.html", "frame.html"].includes(name) ||
+		!["control.html", "frame.html", "hover.html", "hover.css"].includes(name) ||
 		!(await file.exists())
 	)
 		return { status: 404, body: "not found" };
 	return {
 		status: 200,
-		headers: { "content-type": "text/html; charset=utf-8" },
+		headers: {
+			"content-type": name.endsWith(".css")
+				? "text/css; charset=utf-8"
+				: "text/html; charset=utf-8",
+		},
 		body: await file.bytes(),
 	};
 }
@@ -449,6 +453,62 @@ describe.skipIf(chrome === undefined)(
 				);
 			} finally {
 				await worker.eval(`tabMcpControlTest.setSite(${JSON.stringify(SITE)})`);
+			}
+		});
+
+		test("controls shown only on hover (TodoMVC's delete button, a mail row's tools from another site's stylesheet) get [hover] and take the click; the transparent check box too; a risky one asks", async () => {
+			const hover = await browser.newPage(`${SITE}/hover.html`);
+			await hover.activate();
+			const hoverState = () =>
+				hover.eval<{
+					removed: string[];
+					toggled: string[];
+					archived: number;
+					deleted: number;
+				}>("window.hoverState");
+			try {
+				expect(await hover.eval("window.hoverCss")).toBe("loaded");
+				const text = (await snapshot()).snapshot.outline;
+				const rows = text.split("\n");
+				const item = rows.findIndex((l) => l.endsWith("text: Milk"));
+				expect(rows[item - 1]).toMatch(/^ {4}- checkbox \[e\d+\]$/);
+				expect(rows[item + 1]).toMatch(/^ {4}- button \[hover\] \[e\d+\]$/);
+				expect(text).toMatch(/button "Archive" \[hover\] \[e\d+\]/);
+				// The edit fields, shown by a class and not on hover, stay out.
+				expect(text).not.toContain("textbox");
+				const ref = (line: string | undefined) =>
+					/\[(e\d+)\]$/.exec(line ?? "")?.[1] as string;
+				const toggle = ref(rows[item - 1]);
+				const eggs = rows.findIndex((l) => l.endsWith("text: Eggs"));
+				const destroy = ref(rows[eggs + 1]);
+				const done = await act(
+					[
+						{ op: "click", ref: toggle },
+						{ op: "click", ref: destroy },
+						{ op: "click", ref: refOf(text, "Archive") },
+					],
+					false,
+					true,
+				);
+				expect(done.error).toBeUndefined();
+				expect(done.steps).toHaveLength(3);
+				expect(await hoverState()).toMatchObject({
+					toggled: ["milk"],
+					removed: ["eggs"],
+					archived: 1,
+				});
+				// The questions as for a button that shows: Don't allow leaves it.
+				const declined = await act([
+					{ op: "click", ref: refOf(text, "Delete") },
+				]);
+				expect(declined.declined).toEqual({
+					verb: "click",
+					target: "button “Delete”",
+				});
+				expect((await hoverState()).deleted).toBe(0);
+			} finally {
+				await hover.close();
+				await page.activate();
 			}
 		});
 
