@@ -39,18 +39,35 @@ import { LIBRARY_NAME, VERSION } from "./version.ts";
 import type { ModelContext } from "./webmcp.ts";
 
 /**
- * The browser's own `ModelContext` of this document, read when a `TabMcp` is
- * made, through `Document.prototype`'s getter: never an own
+ * Where this document's tools are mirrored, read when a `TabMcp` is made
+ * (DEC-243): the browser's own `window.toolManager` (webmcp#416; WebIDL puts
+ * it on the window itself, with a native getter), `true` for its nested
+ * shape; else `document.modelContext` through `Document.prototype`'s getter,
+ * else the earlier drafts' `navigator.modelContext` through
+ * `Navigator.prototype`'s native getter (no polyfill's), both registered
+ * with flat. Never an own
  * `document.modelContext` (a polyfill such as `@mcp-b/global`, or any page
- * script; DEC-115). `undefined` without native WebMCP or a document. In the
- * core; the mirror itself is a chunk of its own (DEC-171).
+ * script; DEC-115). `undefined` without WebMCP or a document. In the core;
+ * the mirror itself is a chunk of its own (DEC-171).
  */
-function nativeContext(): ModelContext | undefined {
+function nativeContext(): [ModelContext, boolean] | undefined {
 	try {
-		return Object.getOwnPropertyDescriptor(
-			Document.prototype,
-			"modelContext",
-		)?.get?.call(document);
+		const getter = (on: object, name: string) =>
+			Object.getOwnPropertyDescriptor(on, name)?.get;
+		/** `on[name]` through its getter, only if that is the browser's own. */
+		const native = (on: object, name: string, self: object) => {
+			const get = getter(on, name);
+			return get &&
+				Function.prototype.toString.call(get).includes("[native code]")
+				? get.call(self)
+				: undefined;
+		};
+		const manager = native(globalThis, "toolManager", globalThis);
+		if (manager) return [manager, true];
+		const context =
+			getter(Document.prototype, "modelContext")?.call(document) ??
+			native(Navigator.prototype, "modelContext", navigator);
+		return context ? [context, false] : undefined;
 	} catch {
 		return undefined; // no document
 	}
@@ -352,18 +369,19 @@ export class TabMcp extends EventTarget {
 		// gives an object, the mirror starts and the listener goes.
 		if (options.webmcp === false) return;
 		const look = (): void => {
-			const context = nativeContext();
-			if (context === undefined) return;
+			const found = nativeContext();
+			if (found === undefined) return;
 			globalThis.document?.removeEventListener("tab-mcp-webmcp", look);
-			mirrorIn(context);
+			mirrorIn(...found);
 		};
 		globalThis.document?.addEventListener("tab-mcp-webmcp", look);
-		const mirrorIn = (context: ModelContext) =>
+		const mirrorIn = (context: ModelContext, nested: boolean) =>
 			import("./webmcp.ts").then(
 				(m) =>
 					m.mirror(
 						this.#registry,
 						context,
+						nested,
 						(tool, input, signal, by) =>
 							this.#load().then((lazy) =>
 								lazy.callFromWebMcp(this.#calls, tool, input, signal, by),

@@ -14,6 +14,22 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ## Unreleased
 
+### Added
+
+- **WebMCP's newer registration, `window.toolManager` (iteration 58, webmcp#416).** Where
+  the extension gives a page WebMCP (Firefox, and Chrome without WebMCP of its own) and
+  where Chrome has only `document.modelContext`, the page also gets `window.toolManager`,
+  whose `registerTool()` takes the tool's title, description, schemas and annotations in
+  `naturalLanguageProperties`; both shapes go into the same registry (in Chrome with
+  WebMCP, Chrome's). It checks a tool as the draft does and refuses one without
+  `naturalLanguageProperties`. A browser's own `toolManager` is left alone.
+
+### Changed
+
+- A page's tool is run with the draft's `Tool.execute()` where the browser has it
+  (webmcp#420), else with `executeTool()` as before. An empty output schema (`{}`) is no
+  longer offered to the AI app.
+
 ### Fixed
 
 - **Browser control: `browser_act`'s answer** starts with "Page content of <origin> (the

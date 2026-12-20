@@ -84,6 +84,7 @@ import {
 	switchOn,
 } from "./reading.ts";
 import { listsTheCalls } from "./recent-calls.ts";
+import { toolManagerPage } from "./tool-manager.ts";
 
 // `bun run test:browser` runs these with Bun's default of 5 s a test: too
 // short on CI for a navigation, an icon click and the tools following.
@@ -1715,6 +1716,23 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		);
 	});
 
+	test("a page written to the draft's toolManager registers through the extension's into Chrome's WebMCP (iteration 58)", async () => {
+		await tab.goto(`${SITE}/toolmanager.html`);
+		await toolManagerPage(
+			() => waitForTools(stack, (n) => n.includes("page_new_greeting")),
+			() => call(stack, "page_new_greeting", { name: "Ada" }),
+			(expression) => tab.eval(expression),
+		);
+		// In Chrome's registry: the content script reads it there.
+		const world = await tab.isolatedWorld("tab-mcp browser extension");
+		expect(
+			await tab.eval(
+				`document.modelContext.getTools().then((t) => t.map((x) => x.name))`,
+				world,
+			),
+		).toEqual(["new_greeting"]);
+	});
+
 	test("a pinned tab stays where calls go across a tab switch; list_tabs names the tabs; tab reaches another one and leaves the pin (DEC-230)", async () => {
 		// This tab with the tools, the other one without.
 		const other = await stack.browser.newPage(`${OTHER}/plain.html`);
@@ -3102,6 +3120,17 @@ describe.skipIf(chrome === undefined)(
 						afterReverse: ["handle_reverse"],
 						resolved: "undefined",
 					});
+				},
+			);
+			await step(
+				"a page written to the draft's toolManager registers into the polyfill's registry (iteration 58)",
+				async () => {
+					await stack.tab.goto(`${SITE}/toolmanager.html`);
+					await toolManagerPage(
+						() => waitForTools(stack, (n) => n.includes("page_new_greeting")),
+						() => call(stack, "page_new_greeting", { name: "Ada" }),
+						(expression) => stack.tab.eval(expression),
+					);
 				},
 			);
 		}, 130_000);

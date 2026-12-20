@@ -7023,3 +7023,24 @@ run, at most one browser of each kind at a time instead of one browser.
   of average CPU, a few points of load, about 2 GB more resident memory (RSS summed over
   processes, shared pages counted twice), no memory pressure.
 - **If it is too much:** `--serial` per run; making it the default is one line.
+
+## DEC-243: the mirror registers with the browser's toolManager first; the extension gives pages one
+
+2026-12-20, [iteration 58](/iterations/iteration-58-webmcp-tool-manager.md). The WebMCP
+draft moved registration to `window.toolManager` with the tool's description nested in
+`naturalLanguageProperties` (webmcp#416) and `executeTool()` to `Tool.execute()`
+(webmcp#420); Chrome 159 still has only the older API. Keeps DEC-115 (only the browser's
+own object) and DEC-188.
+
+- **Client mirror:** the browser's own `toolManager` (an accessor on the window itself
+  with a native getter, as WebIDL puts a `Window` attribute), nested, with
+  `outputSchema: {}` for a tool without one; else `document.modelContext` through
+  `Document.prototype`'s getter; else `navigator.modelContext` through
+  `Navigator.prototype`'s; both flat. A page's or polyfill's own `toolManager` is passed by.
+- **Extension, reading:** `Tool.execute()` where the tool has it, else `executeTool()`,
+  the value as `executeTool()`'s string; tools from `document.modelContext` while it has
+  `getTools()`. An empty output schema is not offered.
+- **Extension, for pages:** `window.toolManager` on `Window.prototype` wherever the window
+  has none: over the extension's registry (Firefox, Chrome without WebMCP) and over
+  Chrome's older `document.modelContext`. It checks a tool as the draft does and refuses one
+  without `naturalLanguageProperties`, which the draft would not expose to an agent.

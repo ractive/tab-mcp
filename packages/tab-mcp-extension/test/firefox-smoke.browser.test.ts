@@ -49,6 +49,7 @@ import {
 import { glowsWhileCalling } from "./glow.ts";
 import { picturesThroughTheExtension } from "./pictures.ts";
 import { listsTheCalls } from "./recent-calls.ts";
+import { toolManagerPage } from "./tool-manager.ts";
 
 setDefaultTimeout(30_000);
 
@@ -552,6 +553,16 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 			});
 		expect(seen["total"]).toBe(1024);
 	});
+
+	// Last: another page, the earlier tests' tools and getters gone with it.
+	test("a page written to the draft's toolManager registers through the extension's (iteration 58)", async () => {
+		await stack.tab.navigate(`${stack.site}/toolmanager.html`);
+		await toolManagerPage(
+			() => waitForTools(stack, (n) => n.includes("page_new_greeting")),
+			() => call(stack, "page_new_greeting", { name: "Ada" }),
+			(expression) => stack.tab.eval(expression),
+		);
+	});
 });
 
 describe.skipIf(!firefoxOk)("an extension reload or update", () => {
@@ -570,17 +581,18 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 	test("the page's tools outlive the content script: a new one takes them over at once", async () => {
 		// A registration's handle (MCP-B's unregister()), kept across the update.
 		await stack.tab.eval(
-			`(window.handle = document.modelContext.registerTool({ name: "handled", description: "d", execute: () => "x" })).then(() => true)`,
+			`(window.handle = document.modelContext.registerTool({ name: "handled", description: "d", execute: () => "x" })).then(() => window.toolManager.registerTool({ name: "nested_kept", naturalLanguageProperties: { description: "d", inputSchema: { type: "object" }, outputSchema: { type: "object" } }, execute: () => "kept" })).then(() => true)`,
 		);
 		const before = await stack.tab.eval<string[]>(
 			`document.modelContext.getTools().then((t) => t.map((x) => x.name))`,
 		);
-		expect(before).toHaveLength(6);
+		expect(before).toHaveLength(7);
 		// What the page holds: its object, and handlers on it. A handler
 		// runs for an event the page dispatches itself too.
 		expect(
 			await stack.tab.eval(`(() => {
 				window.held = document.modelContext;
+				window.heldManager = window.toolManager;
 				window.changes = 0;
 				window.activated = 0;
 				document.modelContext.ontoolchange = () => { window.changes++; };
@@ -613,7 +625,7 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 			const [tab] = await chrome.tabs.query({ url: "http://localhost/*" });
 			return chrome.tabs.sendMessage(tab.id, { type: "page-info" });
 		})()`);
-		expect(info.webmcp).toEqual({ available: true, tools: 6 });
+		expect(info.webmcp).toEqual({ available: true, tools: 7 });
 		expect(
 			await stack.tab.eval(`(async () => {
 				const context = document.modelContext;
@@ -625,9 +637,14 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 				const handled = (await context.getTools()).some((t) => t.name === "handled");
 				await context.registerTool({ name: "after_reload", description: "d", execute: () => "x" });
 				context.dispatchEvent(new Event("toolactivated"));
+				// The page's toolManager: the same object, its tool kept, its methods the new script's.
+				const nestedRuns = await context.executeTool({ name: "nested_kept" }, {});
+				const nestedAfter = await window.toolManager.registerTool({ name: "nested_after", naturalLanguageProperties: { description: "d", inputSchema: { type: "object" }, outputSchema: { type: "object" } }, execute: () => "x" }).then(() => "registered", (e) => String(e));
 				return {
 					activated: window.activated,
-					same: context === window.held && navigator.modelContext === context,
+					same: context === window.held && navigator.modelContext === context && window.toolManager === window.heldManager,
+					nestedRuns,
+					nestedAfter,
 					greeting,
 					handle,
 					handled,
@@ -639,12 +656,14 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 		).toEqual({
 			activated: 2,
 			same: true,
+			nestedRuns: "kept",
+			nestedAfter: "registered",
 			greeting: "Hello, Ada!",
 			handle: "worked",
 			handled: false,
-			changes: 2,
+			changes: 3,
 			handler: "function",
-			tools: 6,
+			tools: 8,
 		});
 	}, 60_000);
 });
