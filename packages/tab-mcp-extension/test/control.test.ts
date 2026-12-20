@@ -2348,6 +2348,8 @@ describe("the actions' batch (PR 4a)", () => {
 		expect(stopped.steps[0]?.notes).toEqual([
 			"The user is using the page, so this stopped before the text showed.",
 		]);
+		// The user's input counts from a run's start, to the millisecond: a later run.
+		await Bun.sleep(5);
 		const editor = $(document, "#m");
 		editor.textContent = "Hello world";
 		(editor as HTMLElement).focus();
