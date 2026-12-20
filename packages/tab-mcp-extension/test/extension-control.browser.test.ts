@@ -23,10 +23,11 @@ import { join } from "node:path";
 import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { build } from "../scripts/build.ts";
-import type {
-	Snapshot,
-	SnapshotOptions,
-	Step,
+import {
+	type Snapshot,
+	type SnapshotOptions,
+	STOPPED,
+	type Step,
 } from "../src/control/protocol.ts";
 import type { ActOutcome } from "../src/worker/control.ts";
 import {
@@ -403,6 +404,49 @@ describe.skipIf(chrome === undefined)(
 						'document.getElementById("status").textContent',
 					),
 				).toBe("Counted");
+			} finally {
+				await worker.eval(`tabMcpControlTest.setSite(${JSON.stringify(SITE)})`);
+			}
+		});
+
+		test("the frame while an AI app's call acts, out of the snapshot, gone after the hold; Stop (a real click) ends the call and switches the site off", async () => {
+			const frame = () =>
+				page.eval<boolean>(
+					'document.querySelector("[data-tab-mcp-frame]") !== null',
+				);
+			const appAct = (steps: Step[]) =>
+				worker.eval<ActOutcome>(
+					`tabMcpControlTest.control.act(${JSON.stringify({ page: pageKey, steps, app: "Claude" })}, new AbortController().signal)`,
+				);
+			await snapshot();
+			expect(await frame()).toBe(false);
+			await appAct([{ op: "scroll", direction: "down" }]);
+			expect(await frame()).toBe(true);
+			expect((await snapshot()).snapshot.outline).not.toContain("tab-mcp");
+			// The test build's hold: 1.5 s after the last call.
+			await page.waitFor(
+				'document.querySelector("[data-tab-mcp-frame]") === null',
+				5_000,
+			);
+			try {
+				const acting = appAct([
+					{ op: "wait_for", text: "A text this page never shows" },
+				]).then(
+					// The page's batch may answer before the worker hears Stop.
+					(outcome) => outcome.ended ?? "",
+					(error: unknown) => String(error),
+				);
+				const at = await page.waitFor<{ x: number; y: number }>(
+					'(() => { const host = document.querySelector("[data-tab-mcp-frame]"); if (!host) return null; const xs = [], ys = []; for (let y = innerHeight - 2; y > innerHeight - 90; y -= 2) for (let x = innerWidth - 2; x > innerWidth - 260; x -= 2) if (document.elementFromPoint(x, y) === host) { xs.push(x); ys.push(y); } if (xs.length === 0) return null; return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }; })()',
+					3_000,
+				);
+				// Held as a person holds it: the press is not the user using the page.
+				await page.clickAt(at.x, at.y, 150);
+				expect(await acting).toContain(STOPPED);
+				expect(await frame()).toBe(false);
+				await expect(snapshot()).rejects.toThrow(
+					"Browser control is off on control.example",
+				);
 			} finally {
 				await worker.eval(`tabMcpControlTest.setSite(${JSON.stringify(SITE)})`);
 			}

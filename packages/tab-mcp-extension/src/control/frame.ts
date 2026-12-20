@@ -1,0 +1,188 @@
+/**
+ * The frame around a page while an AI app uses it through browser control
+ * (iteration 57, "The visible stop"): a coloured edge and a small label,
+ * "tab-mcp: <AI app> is using this page", with Stop. Drawn in a closed
+ * shadow root (the page cannot reach into it, and snapshots do not walk
+ * it), with `pointer-events: none` but on Stop, and marked as the
+ * extension's own (`own.ts`). Stop counts only a click with `isTrusted`:
+ * neither the page nor a `click` step can press it. A page can hide the
+ * frame; it is a courtesy, the panel is the authority.
+ */
+
+import { markOwn } from "./own.ts";
+
+/** The attribute that marks the frame's element (a plain `div`: no page's custom element can take it over). */
+export const FRAME_ATTRIBUTE = "data-tab-mcp-frame";
+
+/** The frame takes itself away this long after it was last shown: a worker that restarted no longer will. */
+export const FRAME_MAX_MS = 120_000;
+
+/** An AI app's name at most this long in the label. */
+const MAX_APP = 40;
+
+/** `app` as the label shows it: no control or bidi characters, cut. */
+export function appLabel(app: string): string {
+	const clean = app
+		.replace(/[\p{Cc}\p{Cf}]/gu, "")
+		.replace(/\s+/g, " ")
+		.trim();
+	const chars = Array.from(clean);
+	const name =
+		chars.length > MAX_APP ? `${chars.slice(0, MAX_APP - 1).join("")}…` : clean;
+	return name || "An AI app";
+}
+
+const STYLE = `
+:host { all: initial; }
+.edge {
+	position: fixed;
+	inset: 0;
+	box-sizing: border-box;
+	border: 3px solid transparent;
+	border-image: linear-gradient(90deg, #2fd4c0, #4c7dff, #a14dff, #ff4da0, #ff9838) 1;
+	pointer-events: none;
+}
+.label {
+	position: fixed;
+	right: 12px;
+	bottom: 12px;
+	max-width: calc(100vw - 24px);
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 6px 6px 12px;
+	border-radius: 8px;
+	background: #1d1d22;
+	color: #ffffff;
+	font: 13px/1.3 system-ui, sans-serif;
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+	pointer-events: none;
+}
+.text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app { unicode-bidi: isolate; font-weight: 600; }
+button {
+	pointer-events: auto;
+	flex: none;
+	font: inherit;
+	font-weight: 600;
+	color: #1d1d22;
+	background: #ffb000;
+	border: 0;
+	border-radius: 6px;
+	padding: 4px 12px;
+	cursor: pointer;
+}
+button:hover { background: #ffc640; }
+button:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+`;
+
+/** The frame of one document. */
+export class Frame {
+	readonly #document: Document;
+	readonly #onStop: () => void;
+	#host: HTMLElement | undefined;
+	#app: HTMLElement | undefined;
+	#stop: HTMLElement | undefined;
+	#expiry: ReturnType<typeof setTimeout> | undefined;
+
+	/** `onStop`: the user pressed Stop (a trusted click). */
+	constructor(document: Document, onStop: () => void) {
+		this.#document = document;
+		this.#onStop = onStop;
+	}
+
+	/** Whether the frame is in the page now. */
+	get shown(): boolean {
+		return this.#host?.isConnected === true;
+	}
+
+	/**
+	 * Show the frame with `app`'s name (again, if the page removed it), in
+	 * the top layer where the browser has one: above the page's dialogs.
+	 * Never throws: the frame is a courtesy, a run must not fail for it.
+	 */
+	show(app: string): void {
+		try {
+			const host = this.#host ?? this.#build();
+			const name = appLabel(app);
+			(this.#app as HTMLElement).textContent = name;
+			this.#stop?.setAttribute("aria-label", `Stop ${name} using this page`);
+			if (!host.isConnected) this.#document.documentElement.append(host);
+			// Again on every show: above a dialog the page opened since.
+			const popover = host as HTMLElement & {
+				showPopover?: () => void;
+				hidePopover?: () => void;
+			};
+			if (typeof popover.showPopover === "function") {
+				if (host.matches(":popover-open")) popover.hidePopover?.();
+				popover.showPopover();
+			}
+		} catch {
+			// The page or the document does not allow it (an XML document).
+		}
+		clearTimeout(this.#expiry);
+		this.#expiry = setTimeout(() => this.hide(), FRAME_MAX_MS);
+	}
+
+	hide(): void {
+		clearTimeout(this.#expiry);
+		this.#expiry = undefined;
+		this.#host?.remove();
+	}
+
+	#build(): HTMLElement {
+		const document = this.#document;
+		const host = document.createElementNS(
+			"http://www.w3.org/1999/xhtml",
+			"div",
+		) as HTMLElement;
+		markOwn(host);
+		host.setAttribute(FRAME_ATTRIBUTE, "");
+		host.setAttribute("popover", "manual");
+		for (const [name, value] of [
+			["all", "initial"],
+			["position", "fixed"],
+			["inset", "0"],
+			["width", "auto"],
+			["height", "auto"],
+			["margin", "0"],
+			["padding", "0"],
+			["border", "0"],
+			["background", "transparent"],
+			["overflow", "visible"],
+			["display", "block"],
+			["pointer-events", "none"],
+			["z-index", "2147483647"],
+		])
+			host.style.setProperty(name as string, value as string, "important");
+		const root = host.attachShadow({ mode: "closed" });
+		const style = document.createElement("style");
+		style.textContent = STYLE;
+		const edge = document.createElement("div");
+		edge.className = "edge";
+		const label = document.createElement("div");
+		label.className = "label";
+		label.setAttribute("role", "status");
+		const text = document.createElement("span");
+		text.className = "text";
+		const app = document.createElement("bdi");
+		app.className = "app";
+		text.append("tab-mcp: ", app, " is using this page");
+		const stop = document.createElement("button");
+		stop.type = "button";
+		stop.textContent = "Stop";
+		stop.addEventListener("click", (event) => {
+			if (!event.isTrusted) return;
+			event.stopPropagation();
+			this.hide();
+			this.#onStop();
+		});
+		label.append(text, stop);
+		root.append(style, edge, label);
+		this.#host = host;
+		this.#app = app;
+		this.#stop = stop;
+		return host;
+	}
+}

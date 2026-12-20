@@ -26,10 +26,12 @@ import {
 	type RunResult,
 	type Snapshot,
 	type SnapshotOptions,
+	STOPPED,
 	type Step,
 	type StepResult,
 	TIME_UP,
 } from "../control/protocol.ts";
+import { glowAfterMs } from "../sidepanel/glow.ts";
 import type { TargetTab } from "../tabs.ts";
 import { type BlockedContext, blockedReason } from "./blocked.ts";
 import { type ControlSites, controlOn } from "./control-sites.ts";
@@ -87,6 +89,14 @@ export interface ControlDeps {
 	openTab?(url: string, openerTabId: number): Promise<OpenedTab | undefined>;
 	/** The names of the WebMCP tools the page in the tab offers; undefined: not known. */
 	pageTools?(tab: TargetTab): Promise<string[] | undefined>;
+	/**
+	 * Take the page's frame away in the tab (`frame.ts`): the hold after
+	 * the last call ended; `stop`: Stop in another tab of its site, so the
+	 * page's batch ends too.
+	 */
+	hideFrame?(tabId: number, stop?: boolean): Promise<void>;
+	/** The user pressed Stop in a page of `origin`: browser control goes off there. */
+	switchOff?(origin: string): Promise<void>;
 }
 
 /** A tab a call's step opened. */
@@ -201,6 +211,8 @@ const MAX_PAGES = 500;
 const MAX_MOVES = 3;
 /** After a click on a link to another tab: how long the browser has to open it. */
 const OPEN_WAIT_MS = 300;
+/** The page's frame stays this long after the last call in its tab, as the switch's glow does. */
+export const FRAME_HOLD_MS = glowAfterMs;
 /** Why the worker did not open a link whose address the page changed during the click. */
 export const OPENS_CHANGED =
 	"The page changed the link's address when it was clicked, after the check; browser control did not open its tab.";
@@ -219,6 +231,15 @@ export class BrowserControl {
 	 * Starts again at 1 when the worker restarts.
 	 */
 	readonly #nextRef = new Map<number, number>();
+	/** Per tab, the call running there: its AI app (the page's frame names it), its Stop, its site. */
+	readonly #running = new Map<
+		number,
+		{ app: string | undefined; stop: AbortController; origin: string }
+	>();
+	/** Per tab, the timer that takes the frame away after the last call. */
+	readonly #hides = new Map<number, ReturnType<typeof setTimeout>>();
+	/** Tabs whose page may show the frame, and its site: a call named its AI app there, and it has not been taken away. */
+	readonly #framed = new Map<number, string>();
 
 	constructor(deps: ControlDeps) {
 		this.#deps = deps;
@@ -227,7 +248,7 @@ export class BrowserControl {
 	/** Steps 2-4: may browser control work on the page in `tab`; how does it ask there. */
 	async check(
 		tab: TargetTab,
-	): Promise<{ origin: string; ask: "risky" | "every" }> {
+	): Promise<{ origin: string; ask: "risky" | "every"; since: number }> {
 		const deps = this.#deps;
 		if (deps.policyOff()) throw new ControlError(POLICY_OFF);
 		const blocked = blockedReason(tab.url, deps.blocked());
@@ -242,7 +263,11 @@ export class BrowserControl {
 			throw new ControlError(
 				`tab-mcp no longer has access to ${hostOf(tab.url)}, so browser control is off there. Ask the user to turn it on again in the tab-mcp ${PANEL}.`,
 			);
-		return { origin, ask: sites[origin]?.ask ?? "risky" };
+		return {
+			origin,
+			ask: sites[origin]?.ask ?? "risky",
+			since: sites[origin]?.since ?? 0,
+		};
 	}
 
 	/** Remember which tab and document `key` is; a key known for another page is refused. */
@@ -306,14 +331,31 @@ export class BrowserControl {
 	 */
 	async #inTurn<T>(
 		tabId: number,
-		work: (tab: TargetTab) => Promise<T>,
+		app: string | undefined,
+		work: (tab: TargetTab, stopped: AbortSignal) => Promise<T>,
 	): Promise<T> {
 		if (this.#asking.has(tabId)) throw new ControlError(BEING_ASKED);
 		const before = this.#queues.get(tabId) ?? Promise.resolve();
 		const mine = before.then(async () => {
-			const tab = await this.#deps.getTab(tabId);
-			if (!tab) throw new ControlError(TAB_CLOSED);
-			return work(tab);
+			const stop = new AbortController();
+			const call = { app, stop, origin: "" };
+			this.#running.set(tabId, call);
+			clearTimeout(this.#hides.get(tabId));
+			this.#hides.delete(tabId);
+			try {
+				const tab = await this.#deps.getTab(tabId);
+				if (!tab) throw new ControlError(TAB_CLOSED);
+				call.origin = originOf(tab.url);
+				const value = await work(tab, stop.signal);
+				stop.signal.throwIfAborted();
+				return value;
+			} finally {
+				if (this.#running.get(tabId)?.stop === stop)
+					this.#running.delete(tabId);
+				// Any call's end starts the hold again, one without an AI app too.
+				if (this.#framed.has(tabId) && !stop.signal.aborted)
+					this.#holdFrame(tabId);
+			}
 		});
 		const end = mine.then(
 			() => undefined,
@@ -327,15 +369,60 @@ export class BrowserControl {
 		}
 	}
 
+	/** The frame goes `FRAME_HOLD_MS` after the last call in the tab, unless another call comes. */
+	#holdFrame(tabId: number): void {
+		const hide = this.#deps.hideFrame;
+		if (hide === undefined) return;
+		clearTimeout(this.#hides.get(tabId));
+		this.#hides.set(
+			tabId,
+			setTimeout(() => {
+				this.#hides.delete(tabId);
+				if (this.#running.has(tabId)) return;
+				this.#framed.delete(tabId);
+				void hide(tabId).catch(() => {});
+			}, FRAME_HOLD_MS),
+		);
+	}
+
+	/**
+	 * The user pressed Stop in the frame of the page in `tabId` (a page of
+	 * `origin`): the call running there ends (`STOPPED`), and browser
+	 * control goes off for the site. The calls queued after it find it off.
+	 */
+	async stop(tabId: number, origin: string): Promise<void> {
+		const site = new Set<number>([tabId]);
+		for (const [id, call] of this.#running)
+			if (call.origin === origin) site.add(id);
+		for (const [id, framed] of this.#framed)
+			if (framed === origin) site.add(id);
+		for (const id of site) {
+			this.#running.get(id)?.stop.abort(new ControlError(STOPPED));
+			clearTimeout(this.#hides.get(id));
+			this.#hides.delete(id);
+			this.#framed.delete(id);
+			// The page where Stop was pressed took its frame away and stopped itself.
+			if (id !== tabId) void this.#deps.hideFrame?.(id, true).catch(() => {});
+		}
+		await this.#deps.switchOff?.(origin);
+	}
+
 	/** Call the engine; the document it answered from is remembered under its key. */
 	async #run(
 		tab: TargetTab,
 		page: PageTarget | undefined,
 		request: RunRequest,
 	): Promise<{ result: RunResult; page: PageTarget }> {
+		const call = this.#running.get(tab.id);
+		// Stop came while the call was checking: nothing more reaches the page.
+		call?.stop.signal.throwIfAborted();
+		const app = call?.app;
+		if (call) call.origin = request.origin;
+		if (app !== undefined) this.#framed.set(tab.id, request.origin);
 		const ran = await this.#deps.run(page ?? { tabId: tab.id }, {
 			...request,
 			refsFrom: this.#nextRef.get(tab.id) ?? 1,
+			...(app === undefined ? {} : { frame: app }),
 		});
 		const last = ran.result.lastRef;
 		if (last !== undefined && last + 1 > (this.#nextRef.get(tab.id) ?? 1))
@@ -367,12 +454,12 @@ export class BrowserControl {
 	 * `only` the controls.
 	 */
 	async snapshot(
-		options: { tab?: string; page?: string } & SnapshotOptions,
+		options: { tab?: string; page?: string; app?: string } & SnapshotOptions,
 	): Promise<SnapshotOutcome> {
-		const { tab: tabArgument, page: key, ...what } = options;
+		const { tab: tabArgument, page: key, app, ...what } = options;
 		const refs = what.ref === undefined ? [] : [what.ref];
 		const target = await this.#target(key, refs, tabArgument);
-		return this.#inTurn(target.tab.id, async (tab) => {
+		return this.#inTurn(target.tab.id, app, async (tab) => {
 			const read = await this.#read(tab, target.page, target.key, what);
 			return { tab: read.tab, snapshot: read.snapshot };
 		});
@@ -390,12 +477,13 @@ export class BrowserControl {
 		what: SnapshotOptions,
 	): Promise<{ tab: TargetTab; snapshot: Snapshot }> {
 		for (let moves = 0; ; moves++) {
-			const { origin, ask } = await this.check(tab);
+			const { origin, ask, since } = await this.check(tab);
 			const { result } = await this.#run(tab, page, {
 				...(key === undefined ? {} : { key }),
 				origin,
 				href: tab.url,
 				ask,
+				since,
 				steps: [],
 				snapshot: what,
 			});
@@ -420,6 +508,8 @@ export class BrowserControl {
 			steps: Step[];
 			snapshot?: boolean;
 			changes?: boolean;
+			/** The AI app's name, for the page's frame. */
+			app?: string;
 		},
 		signal: AbortSignal,
 	): Promise<ActOutcome> {
@@ -432,7 +522,7 @@ export class BrowserControl {
 			"ref" in step && step.ref !== undefined ? [step.ref] : [],
 		);
 		const target = await this.#target(options.page, refs, options.tab);
-		return this.#inTurn(target.tab.id, async (tab) => {
+		return this.#inTurn(target.tab.id, options.app, async (tab, stopped) => {
 			const deps = this.#deps;
 			const before = await this.#pageTools(tab);
 			const stop = deps.watchOpened?.(tab.id);
@@ -443,7 +533,7 @@ export class BrowserControl {
 					target.page,
 					target.key,
 					options,
-					signal,
+					AbortSignal.any([signal, stopped]),
 				);
 			} catch (error) {
 				await stop?.();
@@ -561,12 +651,13 @@ export class BrowserControl {
 				outcome.stoppedThere = error.message;
 				return outcome;
 			}
-			const { origin, ask } = checked;
+			const { origin, ask, since } = checked;
 			const request: RunRequest = {
 				...(key === undefined ? {} : { key }),
 				origin,
 				href: tab.url,
 				ask,
+				since,
 				steps: pending,
 				...(allowed ? { allowed } : {}),
 				budget: Math.max(0, ACT_BUDGET_MS - spent),

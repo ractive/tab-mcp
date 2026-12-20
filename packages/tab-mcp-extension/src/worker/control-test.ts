@@ -9,7 +9,9 @@ import type { AskMode } from "../control/protocol.ts";
 import { getTab, tabInFront } from "../tabs.ts";
 import { BrowserControl, type ControlQuestion } from "./control.ts";
 import type { ControlSites } from "./control-sites.ts";
-import { openTab, runInTab, watchOpened } from "./control-tab.ts";
+import { hideFrame, openTab, runInTab, watchOpened } from "./control-tab.ts";
+
+export type ControlForTests = ReturnType<typeof controlForTests>;
 
 export function controlForTests() {
 	const sites: ControlSites = {};
@@ -33,6 +35,10 @@ export function controlForTests() {
 		run: runInTab,
 		watchOpened,
 		openTab,
+		hideFrame,
+		switchOff: async (origin) => {
+			delete sites[origin];
+		},
 		ask: async (question) => {
 			questions.push(question);
 			return answers.shift() ?? false;

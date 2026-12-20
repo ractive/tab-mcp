@@ -4,11 +4,12 @@
  * the page faked.
  */
 
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, jest, spyOn, test } from "bun:test";
 import {
 	type RunRequest,
 	type RunResult,
 	type Snapshot,
+	STOPPED,
 	type Step,
 	TIME_UP,
 } from "../src/control/protocol.ts";
@@ -19,6 +20,7 @@ import {
 	BrowserControl,
 	type ControlDeps,
 	type ControlQuestion,
+	FRAME_HOLD_MS,
 	KEY_CLASH,
 	localTab,
 	NEEDS_PAGE,
@@ -1179,5 +1181,216 @@ describe("the gate, in order", () => {
 		f.front = 2;
 		await control.snapshot({});
 		expect(f.runs[2]?.request.refsFrom).toBe(1);
+	});
+
+	test("the page's frame: a call with the AI app's name shows it in each run; it goes FRAME_HOLD_MS after the last call, not while another comes", async () => {
+		jest.useFakeTimers();
+		try {
+			const hidden: number[] = [];
+			const f = fake({
+				hideFrame: async (tabId) => {
+					hidden.push(tabId);
+				},
+			});
+			const control = new BrowserControl(f.deps);
+			await control.snapshot({});
+			expect(f.runs[0]?.request.frame).toBeUndefined();
+			jest.advanceTimersByTime(FRAME_HOLD_MS + 1);
+			// No app named: no frame, nothing to take away.
+			expect(hidden).toEqual([]);
+			await control.snapshot({ app: "Claude" });
+			expect(f.runs[1]?.request.frame).toBe("Claude");
+			jest.advanceTimersByTime(FRAME_HOLD_MS - 100);
+			await control.act(
+				{
+					page: "p1aaaa",
+					steps: [{ op: "click", ref: "e1" }],
+					app: "Claude",
+				},
+				new AbortController().signal,
+			);
+			expect(f.runs[2]?.request.frame).toBe("Claude");
+			jest.advanceTimersByTime(200);
+			// The second call started the hold again.
+			expect(hidden).toEqual([]);
+			jest.advanceTimersByTime(FRAME_HOLD_MS - 300);
+			// A call without the app's name meanwhile starts it again too.
+			await control.snapshot({});
+			expect(f.runs[3]?.request.frame).toBeUndefined();
+			jest.advanceTimersByTime(FRAME_HOLD_MS - 100);
+			expect(hidden).toEqual([]);
+			jest.advanceTimersByTime(200);
+			expect(hidden).toEqual([1]);
+			// Taken away: a later call without the app's name holds nothing.
+			await control.snapshot({});
+			jest.advanceTimersByTime(FRAME_HOLD_MS * 2);
+			expect(hidden).toEqual([1]);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	test("Stop in the page ends the call running there (a question too) and switches the site off; nothing is held", async () => {
+		const off: string[] = [];
+		const hidden: number[] = [];
+		const f = fake({
+			switchOff: async (origin) => {
+				off.push(origin);
+			},
+			hideFrame: async (tabId) => {
+				hidden.push(tabId);
+			},
+			ask: (_question, signal) =>
+				new Promise<boolean>((_, reject) =>
+					signal.addEventListener("abort", () => reject(signal.reason)),
+				),
+		});
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [],
+			ask: {
+				index: 0,
+				verb: "click",
+				target: "button “Place order”",
+				reasons: ["it submits a form"],
+				token: "t1",
+			},
+		});
+		const acting = control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], app: "Claude" },
+			new AbortController().signal,
+		);
+		await Bun.sleep(1);
+		await control.stop(1, SITE);
+		await expect(acting).rejects.toThrow(STOPPED);
+		expect(off).toEqual([SITE]);
+		// A snapshot that ends after the Stop says so too.
+		let release!: () => void;
+		const g = fake({
+			run: async (target, request) => {
+				await new Promise<void>((resolve) => (release = resolve));
+				return {
+					result: {
+						key: "p1aaaa",
+						url: request.href,
+						steps: [],
+						snapshot: snapshotOf("p1aaaa", request.href),
+					},
+					documentId: `doc${target.tabId}`,
+				};
+			},
+		});
+		const other = new BrowserControl(g.deps);
+		const reading = other.snapshot({ app: "Claude" });
+		await Bun.sleep(1);
+		await other.stop(1, SITE);
+		release();
+		await expect(reading).rejects.toThrow(STOPPED);
+	});
+
+	test("after Stop nothing is held; a Stop while the call checks lets nothing reach the page; the run carries when the site was switched on", async () => {
+		jest.useFakeTimers();
+		try {
+			const hidden: number[] = [];
+			let release: (() => void) | undefined;
+			let holding = false;
+			const f = fake({
+				hideFrame: async (tabId) => {
+					hidden.push(tabId);
+				},
+				granted: async () => {
+					if (holding)
+						await new Promise<void>((resolve) => (release = resolve));
+					return true;
+				},
+			});
+			const control = new BrowserControl(f.deps);
+			await control.snapshot({ app: "Claude" });
+			expect(f.runs[0]?.request.since).toBe(1);
+			holding = true;
+			const acting = control
+				.act(
+					{
+						page: "p1aaaa",
+						steps: [{ op: "click", ref: "e1" }],
+						app: "Claude",
+					},
+					new AbortController().signal,
+				)
+				.catch((error: unknown) => String(error));
+			// Until the call waits on the browser's answer about the site's access.
+			for (let i = 0; i < 100 && release === undefined; i++)
+				await Promise.resolve();
+			expect(release).toBeDefined();
+			await control.stop(1, SITE);
+			release?.();
+			expect(await acting).toContain(STOPPED);
+			expect(f.runs).toHaveLength(1);
+			jest.advanceTimersByTime(FRAME_HOLD_MS * 2);
+			expect(hidden).toEqual([]);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	test("Stop in one tab ends the site's calls in its other tabs and takes their frames away, their batches stopped; another site's tab goes on", async () => {
+		const hidden: [number, boolean | undefined][] = [];
+		const releases: (() => void)[] = [];
+		const f = fake({
+			hideFrame: async (tabId, stop) => {
+				hidden.push([tabId, stop]);
+			},
+			sites: async () => ({
+				[SITE]: { ask: "risky", requested: false, since: 1 },
+				"https://off.example": { ask: "risky", requested: false, since: 1 },
+			}),
+			run: async (target, request) => {
+				f.runs.push({ target, request });
+				if (request.steps.length > 0)
+					await new Promise<void>((resolve) => releases.push(resolve));
+				const key = request.key ?? `p${target.tabId}aaaa`;
+				return {
+					result: {
+						key,
+						url: request.href,
+						steps: request.steps.map(() => ({ notes: [] })),
+						...(request.snapshot
+							? { snapshot: snapshotOf(key, request.href) }
+							: {}),
+					},
+					documentId: `doc${target.tabId}`,
+				};
+			},
+		});
+		const control = new BrowserControl(f.deps);
+		for (const tab of ["1", "2", "3"])
+			await control.snapshot({ tab, app: "Claude" });
+		const signal = new AbortController().signal;
+		const settle = (p: Promise<unknown>) =>
+			p.then(
+				() => "done",
+				(error: unknown) => String(error),
+			);
+		const inTwo = settle(
+			control.act(
+				{ page: "p2aaaa", steps: [{ op: "click", ref: "e1" }], app: "Claude" },
+				signal,
+			),
+		);
+		const inThree = settle(
+			control.act(
+				{ page: "p3aaaa", steps: [{ op: "click", ref: "e1" }], app: "Claude" },
+				signal,
+			),
+		);
+		await Bun.sleep(1);
+		await control.stop(1, SITE);
+		for (const release of releases) release();
+		expect(await inTwo).toContain(STOPPED);
+		expect(await inThree).toBe("done");
+		expect(hidden).toEqual([[2, true]]);
 	});
 });
