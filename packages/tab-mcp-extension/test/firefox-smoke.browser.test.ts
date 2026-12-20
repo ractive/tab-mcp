@@ -447,6 +447,62 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 		expect(names).not.toContain("short_lived");
 	});
 
+	test("registerTool's promise has unregister() (the MCP-B handle): it removes that registration only", async () => {
+		const seen = await stack.tab.eval<Record<string, unknown>>(`(async () => {
+			const context = navigator.modelContext;
+			const names = async () => (await context.getTools()).map((t) => t.name).filter((n) => n.startsWith("handle_"));
+			const tool = (name) => ({ name, description: "d", execute: () => name });
+			const first = context.registerTool(tool("handle_one"));
+			const second = context.registerTool(tool("handle_one"));
+			const duplicate = await second.then(() => "none", (e) => e.name);
+			second.unregister();
+			const afterDuplicate = await names();
+			first.unregister();
+			const afterFirst = await names();
+			// A handle ends its own registration, not a later one of the same tool.
+			const same = tool("handle_same");
+			const stale = context.registerTool(same);
+			await stale;
+			context.unregisterTool("handle_same");
+			await context.registerTool(same);
+			stale.unregister();
+			const afterStale = await names();
+			context.unregisterTool("handle_same");
+			// A signal that is no AbortSignal; the page's own signal; both ends of one registration.
+			const badSignal = await context.registerTool(tool("handle_bad"), { signal: {} }).then(() => "none", (e) => (e instanceof TypeError ? "TypeError" : "other " + e));
+			const page = new AbortController();
+			const signalled = context.registerTool(tool("handle_signal"), { signal: page.signal });
+			await signalled;
+			page.abort();
+			const afterPageAbort = await names();
+			signalled.unregister();
+			await context.registerTool(tool("handle_signal"));
+			signalled.unregister();
+			const afterBoth = await names();
+			context.unregisterTool("handle_signal");
+			const reverse = new AbortController();
+			const handle = context.registerTool(tool("handle_reverse"), { signal: reverse.signal });
+			await handle;
+			handle.unregister();
+			await context.registerTool(tool("handle_reverse"));
+			reverse.abort();
+			const afterReverse = await names();
+			context.unregisterTool("handle_reverse");
+			return { duplicate, afterDuplicate, afterFirst, afterStale, badSignal, afterPageAbort, afterBoth, afterReverse, resolved: String(await first) };
+		})()`);
+		expect(seen).toEqual({
+			duplicate: "InvalidStateError",
+			afterDuplicate: ["handle_one"],
+			afterFirst: [],
+			afterStale: ["handle_same"],
+			badSignal: "TypeError",
+			afterPageAbort: [],
+			afterBoth: ["handle_signal"],
+			afterReverse: ["handle_reverse"],
+			resolved: "undefined",
+		});
+	});
+
 	// Last in this block: it leaves the page with 1024 tools. The registry's
 	// rules are unit tests (unit.test.ts); here, that provideContext works
 	// across Firefox's worlds and its errors reach the page as the page's
@@ -512,10 +568,14 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 	});
 
 	test("the page's tools outlive the content script: a new one takes them over at once", async () => {
+		// A registration's handle (MCP-B's unregister()), kept across the update.
+		await stack.tab.eval(
+			`(window.handle = document.modelContext.registerTool({ name: "handled", description: "d", execute: () => "x" })).then(() => true)`,
+		);
 		const before = await stack.tab.eval<string[]>(
 			`document.modelContext.getTools().then((t) => t.map((x) => x.name))`,
 		);
-		expect(before).toHaveLength(5);
+		expect(before).toHaveLength(6);
 		// What the page holds: its object, and handlers on it. A handler
 		// runs for an event the page dispatches itself too.
 		expect(
@@ -553,17 +613,24 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 			const [tab] = await chrome.tabs.query({ url: "http://localhost/*" });
 			return chrome.tabs.sendMessage(tab.id, { type: "page-info" });
 		})()`);
-		expect(info.webmcp).toEqual({ available: true, tools: 5 });
+		expect(info.webmcp).toEqual({ available: true, tools: 6 });
 		expect(
 			await stack.tab.eval(`(async () => {
 				const context = document.modelContext;
 				const greeting = await context.executeTool({ name: "get_greeting" }, { name: "Ada" });
+				// The handle is the page's own function: it works on, the new
+				// script hears its signal.
+				let handle;
+				try { window.handle.unregister(); handle = "worked"; } catch (e) { handle = String(e); }
+				const handled = (await context.getTools()).some((t) => t.name === "handled");
 				await context.registerTool({ name: "after_reload", description: "d", execute: () => "x" });
 				context.dispatchEvent(new Event("toolactivated"));
 				return {
 					activated: window.activated,
 					same: context === window.held && navigator.modelContext === context,
 					greeting,
+					handle,
+					handled,
 					changes: window.changes,
 					handler: typeof context.ontoolchange,
 					tools: (await context.getTools()).length,
@@ -573,7 +640,9 @@ describe.skipIf(!firefoxOk)("an extension reload or update", () => {
 			activated: 2,
 			same: true,
 			greeting: "Hello, Ada!",
-			changes: 1,
+			handle: "worked",
+			handled: false,
+			changes: 2,
 			handler: "function",
 			tools: 6,
 		});

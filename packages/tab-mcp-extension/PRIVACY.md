@@ -22,7 +22,8 @@ browser shows it those of no other tab (the extension has no `tabs` permission),
 the others it only counts them. Apart
 from that, what the page's own tools return when the AI app calls them, and the two
 cases below (a page that uses the tab-mcp library, and the relay's pairing page with
-"Fill in the code for me" on), it reads nothing of the page: no page text, no form
+"Fill in the code for me" on), it reads nothing of the page, unless browser
+control is on for the site (below): no page text, no form
 fields, no cookies, no screenshots. It
 reads no browsing history, with one exception: when the AI app asks to go back or forward
 in the tab, it checks, in the page, whether the page before or after is on the same
@@ -33,7 +34,9 @@ After the user clicks "Give access to all sites", every https page (and localhos
 tell that it is installed. Where the browser has no WebMCP of its own (Firefox, and
 Chrome or Edge without their WebMCP flag or a site's origin trial), the extension then
 gives each page `document.modelContext` as it starts loading, so that it can register
-its tools. While AI access is on, a page in a tab the user gave it by clicking its icon
+its tools. Where the browser has its own, the extension adds `navigator.modelContext`
+over it as the page starts loading, for pages written to earlier drafts of WebMCP,
+which had it there. While AI access is on, a page in a tab the user gave it by clicking its icon
 gets it too, at that moment (in Chrome and Edge also each later page of the same origin
 in that tab, when the extension reads it), and is told so with a page event, so that a
 page with the tab-mcp library offers its tools then; such a page can tell that the
@@ -52,8 +55,8 @@ in front), learns from the extension while it is open and AI access is on: the
 extension's name, that AI access is on, and the names and verified hosts of the AI apps
 connected to the extension. While AI access is off, the extension answers no page and
 sends it nothing. A page can still see that the extension is installed where it gives
-the page WebMCP as the page loads (in browsers without their own, with access to all
-sites, above), and could try to time
+the page WebMCP, or `navigator.modelContext` over the browser's own, as the page loads
+(with access to all sites, above), and could try to time
 its own events, which the extension still listens to. A page it told that AI access is
 on is told once that it went off. Right before one of its own
 tools runs for one of those AI apps, it also learns that tool's name, the arguments the
@@ -85,6 +88,19 @@ turned this on, and for which relay, and the hosts chosen for "Always allow" (se
 below); or, when it went off because the user took the relay's site away in the
 browser's settings, for which relay, so that the panel can say why it is off.
 
+## Browser control
+
+Off until the user switches it on for a site. On a site where it is on, and only while
+AI access is on, the extension reads the page when the AI app asks: the text and
+elements you can see (buttons, links, form fields and what is in them; the values of
+password and payment card fields left out) and, on a tab you clicked the extension's
+icon on, a picture of the part of the page the tab shows, which shows everything visible
+there, card fields included. That is whatever the page shows, personal or not. What it
+reads goes only through the relay the user chose to the AI app; nothing of it is stored.
+The extension stores the sites the user switched on and asks the browser for access to
+each, which also lets AI apps see that site's tabs without a click. An organization can
+turn browser control off by policy.
+
 ## What it stores
 
 In the extension's own IndexedDB in the browser, used by its service worker only (the
@@ -107,6 +123,8 @@ pinned tab's id alone in the browser's session storage, as said below):
 - the tools the user allowed to run without asking, per site: the site's origin and the
   tool names; and the sites all of whose tools the user allowed ("Always allow all tools
   on <host>"): their origins;
+- the sites the user switched browser control on for: each site's origin, whether it
+  asks before every action, and whether the extension asked the browser for its access;
 - while a tab is pinned (where AI apps' calls go), the browser's id of that tab (a
   number, nothing of its page), kept in the browser's session storage
   (`storage.session`), which the browser empties when it starts again;

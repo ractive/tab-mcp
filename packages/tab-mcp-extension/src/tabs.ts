@@ -251,11 +251,7 @@ export const mayList = (url: string): boolean =>
  * Chrome Web Store, or no http(s) page.
  */
 export type NoAccessReason =
-	| "hidden"
-	| "no-grant"
-	| "browser-page"
-	| "web-store"
-	| "not-site";
+	"hidden" | "no-grant" | "browser-page" | "web-store" | "not-site";
 
 /**
  * The extension may not run on this tab. The message is for the AI app;

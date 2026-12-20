@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bench: a catalogue</title>
+<style>
+	body { font: 16px sans-serif; margin: 20px; }
+	li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<header><nav aria-label="Main"><a href="/">Home</a> <a href="/offers">Offers</a> <a href="/help">Help</a> <a href="/cart">Cart</a></nav></header>
+<h1>Catalogue</h1>
+<search><form id="search"><label>Search <input id="q" type="search"></label> <button type="submit">Search</button></form></search>
+<p id="count"></p>
+<ul id="items"></ul>
+<nav aria-label="Pages" id="pages"></nav>
+<script>
+	"use strict";
+	// 200 items, fixed by their number: the same page on every run.
+	const kinds = ["Lamp", "Chair", "Table", "Shelf", "Rug", "Mirror", "Clock", "Vase"];
+	const items = Array.from({ length: 200 }, (_, i) => ({
+		name: `${kinds[i % kinds.length]} model ${100 + i}`,
+		number: `A-${(10007 * (i + 1)) % 90000 + 10000}`,
+		price: ((i * 37) % 300) + 9.9,
+		stars: ((i * 7) % 5) + 1,
+	}));
+	let query = "";
+	let page = 0;
+	const PER_PAGE = 70;
+	function render() {
+		const shown = items.filter((i) => i.name.toLowerCase().includes(query));
+		const pages = Math.max(1, Math.ceil(shown.length / PER_PAGE));
+		page = Math.min(page, pages - 1);
+		document.getElementById("count").textContent = `${shown.length} items`;
+		const list = document.getElementById("items");
+		list.replaceChildren(
+			...shown.slice(page * PER_PAGE, (page + 1) * PER_PAGE).map((item) => {
+				const li = document.createElement("li");
+				const link = document.createElement("a");
+				link.href = `#${item.number}`;
+				link.textContent = item.name;
+				li.append(link, ` · CHF ${item.price.toFixed(2)} · ${"★".repeat(item.stars)} · `);
+				const add = document.createElement("button");
+				add.type = "button";
+				add.textContent = "Add to cart";
+				li.append(add);
+				return li;
+			}),
+		);
+		const nav = document.getElementById("pages");
+		nav.replaceChildren(
+			...Array.from({ length: pages }, (_, i) => {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.textContent = `Page ${i + 1}`;
+				if (i === page) button.setAttribute("aria-current", "page");
+				button.addEventListener("click", () => {
+					page = i;
+					render();
+				});
+				return button;
+			}),
+		);
+	}
+	document.getElementById("search").addEventListener("submit", (event) => {
+		event.preventDefault();
+		query = document.getElementById("q").value.toLowerCase();
+		page = 0;
+		render();
+	});
+	render();
+</script>
+</body>
+</html>

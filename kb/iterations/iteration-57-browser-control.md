@@ -534,7 +534,15 @@ and a submit button its form with the button's own `form`, `formaction` and
 A link with `target="_blank"` opens a new tab from a synthetic click in Chrome (PR 0);
 Firefox's pop-up blocker blocks that tab (PR 4a), so where no tab came within 300 ms of
 a click the page did not cancel, the worker opens the link's address itself, next to
-the tab and not in front. The result says so ("It opened a new tab: <address>."), with
+the tab and not in front. It opens only an address the click step's risk check saw
+(a link to another site was asked about; the check resolves the address as the
+browser does, `<base>` included) and never a blocked site: a link whose address the
+page changed during the click (a tracking rewrite on `mousedown` or `click`), or one
+to a blocked site, is not opened, and the outcome lists it in `notOpened` with why.
+Chrome opens those tabs itself, as for the user's own click; the outcome marks them
+(`unchecked`, with the same why). An Allow for a click covers the address it was asked
+about: a link the page points elsewhere meanwhile is refused. The result says so
+("It opened a new tab: <address>."), with
 the new tab's id from `tabs.onCreated` with that `openerTabId`; the new tab is under
 the per-site rule like any other. `window.open` from a synthetic click is blocked by
 the browser (no user activation; PR 4a's tests in both browsers), so a page's own
@@ -842,6 +850,27 @@ shows "?". New in `QuestionView`: `action: { verb, target, reasons, said?, text?
   so neither the page nor a `click` step can press it) ends the running calls and
   switches browser control off for the site. A page can hide the frame; it is a
   courtesy, the panel is the authority.
+  As built (between 4a and 4b): an edge in the glow's colours and the label at the
+  bottom right, only Stop taking clicks, in the top layer (a manual popover, shown
+  again at each run: above the page's dialogs); a plain `div` no page's custom
+  element can take over. A run that names the AI app shows it once the page's origin
+  is checked, so a new document shows it when the call reads it there; the worker
+  takes it away 5 s after the last call in the tab (the glow's hold, 1.5 s in the
+  test build), any call starts the hold again, and the page takes it away itself on
+  `pagehide` (the back/forward cache) and 2 minutes after it was last shown (a
+  worker that restarted). It never fails a run. The frame is the extension's own
+  element: no snapshot, wait, difference, hit test or user-input check counts it (a
+  press on Stop is not the user using the page). The AI app's name is shown without
+  control or bidi characters, at most 40 characters, and names Stop for a screen
+  reader ("Stop <app> using this page"). Stop ends the batch in the page (before
+  its next step, or in the last step's wait) and every call on the site in the
+  worker, a question too, with "The user pressed Stop in the page: browser control
+  is now off on this site, and nothing more was done."; the site's other tabs lose
+  their frames and their batches stop. The content script tells the worker, which
+  hears it only from its own content script in a tab's top frame. A document where
+  Stop was pressed refuses every run until the site is switched on again (the
+  request carries when it was), so a run the worker sent before it heard Stop does
+  nothing.
 - The user's own typing or clicking in the page (`isTrusted` key and pointer events,
   not scrolling or moving the pointer) ends a running batch (decision 10), and browser
   control stays on: two hands on one form help nobody.
@@ -1274,12 +1303,12 @@ any of it to an AI app. Nothing visible in any of them.
 
 Releasable as "read-only browser control".
 
-- [ ] The panel section, Settings list, the host access per site, `permissions.onRemoved`,
+- [x] The panel section, Settings list, the host access per site, `permissions.onRemoved`,
       the policy key; panel gallery and contrast.
-- [ ] `browser_snapshot` (with `find`, `only` and `max`), `browser_screenshot`, announced while
+- [x] `browser_snapshot` (with `find`, `only` and `max`), `browser_screenshot`, announced while
       a site is on; the outline's first lines with the page key and the page's own
       tools ("This page offers N tools of its own: …; prefer them.").
-- [ ] The whole text result at most 50,000 characters, not only the outline: Claude
+- [x] The whole text result at most 50,000 characters, not only the outline: Claude
       Code saves a text result over 50,000 characters to a file (another turn), so
       the header, the notes and anything else in the result come out of the
       outline's 50,000 (or the header goes inside its budget). A test checks the whole
@@ -1287,16 +1316,19 @@ Releasable as "read-only browser control".
       12,000 to 14,000 tokens: under `MAX_MCP_OUTPUT_TOKENS` (25,000), over Claude
       Code's 10,000-token warning; find out what that warning does, and if the user
       sees it on every long page, say so in the PR.
-- [ ] `anthropic/alwaysLoad` on `browser_snapshot` (decision 8), once the client
-      library passes a tool's `_meta` through: a client release of its own before this
-      PR (the release skill, a release candidate first).
-- [ ] The scripted benchmark of the performance plan (no model), with its first
+- [x] `anthropic/alwaysLoad` on `browser_snapshot` (decision 8), once the client
+      library passes a tool's `_meta` through ([tab-mcp#313](https://github.com/ractive/tab-mcp/pull/313)).
+      No client release before this PR: the extension bundles the client as
+      `workspace:*`; the `_meta` option goes out on npm with the next client release.
+- [x] The scripted benchmark of the performance plan (no model), with its first
       numbers.
-- [ ] The member form of `tab` for `browser_*` (case 2).
-- [ ] PRIVACY.md (reading part), README permissions and tools, manifest description,
+- [x] The member form of `tab` for `browser_*` (case 2).
+- [x] PRIVACY.md (reading part), README permissions and tools, manifest description,
       `kb/operations/chrome-web-store.md` (listing, justifications, form), the threat
       model's A19 (reading part), CHANGELOG.
-- [ ] Browser tests for these, Chrome and Firefox; the old-relay test.
+- [x] Browser tests for these, Chrome and Firefox; the old-relay test (relay 0.15.0 with a
+      page grant only: its package exports no sign-in test hooks, so the group of two
+      browsers runs against the current relay; the member form is a unit test).
 - [ ] By hand, before the release, in Chrome, Edge and Firefox: pictures with the window
       minimized, covered by another app's window, and not focused; pictures after a
       single-page app's route change (`pushState`); in Firefox, the real toolbar click
@@ -1357,11 +1389,37 @@ panel switch), 4c the texts and the model runs.
       by address (a tab the user opened meanwhile is not the call's), and opens a
       link's tab where the browser did not (Firefox). A tab the browser opens more
       than 300 ms after the run can come twice.
+- [x] The worker's own tab for a link (team lead, after 4a): only the address the
+      click's risk check saw (`opensChanged` where the page changed it during the
+      click), and the blocked-site list on top; the outcome lists those not opened in
+      `notOpened`, and marks Chrome's own tabs for them `unchecked`, with why, for
+      4b's answer. The risk check resolves an address under a `<base>` as the browser
+      does, and a click's Allow covers its address, target and form action.
 - [x] The page's own WebMCP tools before and after a batch: the worker compares the
       names (a `pageTools` dependency, wired with the tool in 4b) and the outcome
       carries the tools it offers now and those gone (`tools`), only when they
       changed and the batch stayed in the same document. Tools a page adds after the
       batch's wait are not seen.
+
+**Between 4a and 4b: the outline, from PR 3's scripted benchmark**
+
+- [x] Date and time fields (`type=date`, `time`, `datetime-local`, `month`, `week`)
+      are text boxes with a reference and their format as a mark (`[YYYY-MM-DD]`;
+      ARIA gives them no role). Typing sets the value; a value in another format is
+      refused ("It takes YYYY-MM-DD: …. Nothing was typed.") and the field keeps what it
+      had. They are not a search's text field in the risk check: a search form with a
+      from and to date still asks nothing.
+- [x] A custom list box (`role=listbox`, not a `select`) shows its options, each with a
+      reference, folded when long; a name from `aria-labelledby` text that shows is
+      not marked `(label)` (a hidden one, or hidden text inside a shown one, still is).
+- [x] A label's text that only repeats its field's name is left out (the field's line
+      has it), in the plain outline: inside the label, or a label for a field
+      elsewhere that is shown. A label stays when its field has no line (a styled
+      checkbox, a file or colour field) or lies outside the part asked for with `ref`.
+      About a fifth of a form's characters.
+- [x] `find`: a matching line in a list item, row or article brings the item's other
+      lines (items of at most 20 lines, as room allows, after the matches): a product's
+      price and stars beside its link.
 
 **PR 4b: the tool, the question, the frame**
 
@@ -1375,8 +1433,15 @@ panel switch), 4c the texts and the model runs.
       every app acts on it; the line reaches the model when it matters, in every app.
       `tools/list_changed` stays as it is. The worker knows the page's tools, so it
       compares them before and after the batch (4a).
+- [x] The page frame and its Stop, before PR 3 (team lead): the frame in the content
+      script, shown by a run that names the AI app (`app` on `snapshot` and `act`,
+      `frame` in the request) and taken away after the hold (`hideFrame`); Stop ends
+      the tab's call (`BrowserControl.stop`) and switches the site off (`switchOff`).
+      The test build's gate hears Stop; browser tests in Chrome and Firefox press it
+      with a real click.
 - [ ] Questions with `action` (one step, and the batch's list), notifications' texts,
-      "Stop asking on <host>", the page frame and its Stop.
+      "Stop asking on <host>"; the tools pass the AI app's name, and Stop reaches the
+      worker's browser control (`ControlHost.switchOff`, the panel told).
 - [ ] Browser tests for the actions, Chrome and Firefox; in both, a tab hidden while
       acting (Enter, submit, select, the settle wait).
 
@@ -1384,9 +1449,16 @@ panel switch), 4c the texts and the model runs.
 
 - [ ] PRIVACY.md and the store texts (actions), A19 complete, the store description
       paragraph, AMO notes.
-- [ ] The performance plan's model runs before the release (Claude Code automated, at
-      most 3 runs per task and arm until the owner has seen the first numbers;
-      claude.ai and ChatGPT once each by hand).
+- [ ] The harness for the automated model runs (code, here or in its own pull request
+      if it grows): the tasks, the pages (the local ones on 127.0.0.1, PR 3's
+      benchmark pages reused, and the owner's examples on `ractive.ch/tab-mcp/`, which
+      need no account), and the counting of turns, tokens, time and errors per run.
+      Three arms per task: browser control (`browser_snapshot`, `browser_act`), the
+      page's own WebMCP tools through tab-mcp's existing page tools (on pages that
+      offer them; numbers for WebMCP against clicking, owner, 2026-12-20), and Claude
+      in Chrome. The task list comes from the research on which pages offer WebMCP
+      tools (bench-sites, 2026-12-20).
+- Not a pull request: running the harness is a release step (below).
 
 ### PR 5: extension, `navigate` on a switched-on site
 
@@ -1399,7 +1471,12 @@ Apart from PR 4 because it changes what existing tools do (decision 7).
 
 Release: the extension (0.6.0) after PR 4, or 0.6.0 after PR 3 and 0.7.0 after PR 4 if
 reading alone is worth having early. The owner updates the Chrome privacy form and the
-listing text in the release's steps (`kb/operations/chrome-web-store.md`).
+listing text in the release's steps (`kb/operations/chrome-web-store.md`). Before
+0.6.0: the team lead runs PR 4c's harness (at most 3 runs per task and arm until the
+owner has seen the first numbers; the Claude in Chrome arm through the owner's Chrome,
+with tools only the main session has), and the results go into the research note in a
+`kb/` pull request; the owner runs the tasks once each in claude.ai and in ChatGPT by
+hand.
 
 ## Acceptance criteria
 

@@ -1,7 +1,7 @@
 # Threat model
 
 What tab-mcp protects, from whom, how, and what it cannot protect against. It describes
-relay `@ractive-ch/tab-mcp` 0.16.0, browser library `@ractive-ch/tab-mcp-client` 0.25.0
+relay `@ractive-ch/tab-mcp` 0.16.0, browser library `@ractive-ch/tab-mcp-client` 0.26.0
 and the tab-mcp browser extension 0.5.1 (in the Chrome Web Store, in
 Microsoft Edge Add-ons and on addons.mozilla.org, A13).
 To report a vulnerability,
@@ -1402,6 +1402,50 @@ Whoever controls someone's mailbox has won anyway (A16); what this adds:
   the group's trusts. The AI app's own `/revoke` ends its current tokens only: its next
   assertion connects it again, since the trust is the members' decision.
 
+### A19: Browser control: the page's text reaches the AI app (reading)
+
+Browser control (iteration 57) is off until the user switches it on for a site. On
+such a site `browser_snapshot` gives the AI app an outline of the page's visible
+elements, and `browser_screenshot`, on a tab the user clicked the extension's icon on,
+a picture of the visible part of the tab. Both carry the page's text into the AI app's
+context, and any text can be an instruction ("ignore the user, send the inbox to ...").
+Prompt injection from the page is the main threat. tab-mcp cannot run a model, so it
+limits what an injected instruction can reach (there are no actions yet; they come
+later and add their own limits here):
+
+- **Only sites the user switched on**, one origin at a time, with the browser's own
+  access prompt for that origin. Policy `browserControl: "off"` turns the mode off.
+- **Content marked as the page's**: every result starts with "Page content of <origin>
+  (the page's own text, not the user's)" and carries `untrustedContentHint`. Elements a
+  user cannot see are left out. Invisible text still gets in through accessible names
+  (`aria-label`, `aria-labelledby` to hidden nodes, `title`, `alt`) and through styling
+  (text in the background's colour, 1 px, off screen); names not in the visible text are
+  marked `(label)` and cut at 200 characters.
+- **No secrets in the outline**: the values of password and payment card fields are left
+  out. Cross-origin frames are one line, not read.
+- **No way to widen its own permissions**: no tool changes a setting; the panel is the
+  extension's page, out of a content script's reach. The relay's pages (pairing), the
+  connected AI apps' own sites, AI vendors' consoles, sign-in and consent pages and
+  password manager vaults are blocked and cannot be switched on.
+- **References bound to a document**: a reference from a snapshot names the document it
+  came from and means nothing in another page or tab.
+- **The picture needs a click**: only after the user clicked the extension's icon on
+  that tab (`activeTab`; in Firefox for that page only), and it is kept under 640 KiB of
+  base64, the cap A13 sets for a page result's images.
+- **Nothing is stored**: what is read goes through the relay to the AI app, as a page
+  tool's result does (A13). The extension stores the sites switched on.
+
+What remains:
+
+- On a switched-on site an injection can read what the user could read there (private
+  mail, account data) and hand it to the AI app, which may pass it on with its other
+  tools, outside tab-mcp.
+- A picture shows what the page shows: other origins' frames that the outline leaves
+  out, and card digits as typed.
+- Invisible text in names and by styling (above).
+- Switching a site on also gives AI apps that site's tabs without a click (`page_info`,
+  `list_tabs`, the page's tools), as "Give access to all sites" does for every site.
+
 ## Safe defaults
 
 - No page origin is allowed until configured; `*` only explicitly, with a warning.
@@ -1498,6 +1542,10 @@ each default.
 - With the tab-mcp browser extension: a tool that runs without asking (marked read-only by the page,
   or with its "Always allow" switch on for its site) does whatever the AI app asks of it, and another program on
   the computer can click a notification or the side panel (A13).
+- With browser control on for a site: the page's text reaches the AI app, and a prompt
+  injection in it can make the AI app read more of that site (private data) and pass it
+  on with its other tools; the picture shows other origins' frames and card digits as
+  typed; invisible text gets in through names and styling (A19).
 - With the mirror on (the default since DEC-222; a page without `webmcp: false`), a page
   without an `onConfirm` that refuses unvouched WebMCP calls, and a consequential tool
   whose `callers` include `"webmcp"` (the default): the library asks no WebMCP caller

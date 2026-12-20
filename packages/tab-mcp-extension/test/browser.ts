@@ -118,6 +118,12 @@ export interface LaunchOptions {
 	 */
 	serve?: Serve;
 	/**
+	 * The requests `serve` answers, as a Fetch domain URL pattern
+	 * (`http://127.0.0.1:8765/*`); the others go to the network. By default
+	 * every request.
+	 */
+	serveOnly?: string;
+	/**
 	 * The profile to use and keep (a restart of the same browser); by
 	 * default a new one, removed on `close()`.
 	 */
@@ -269,6 +275,8 @@ export class Browser {
 	readonly #pending = new Map<number, Pending>();
 	readonly #listeners = new Set<Listener>();
 	readonly serve: Serve | undefined;
+	/** The Fetch domain pattern of the requests `serve` answers. */
+	readonly servePattern: string;
 	/** The extension loaded at launch, if one was. */
 	extensionId: string | undefined;
 	/**
@@ -286,10 +294,12 @@ export class Browser {
 		toChrome: number,
 		fromChrome: number,
 		serve: Serve | undefined,
+		servePattern = "*",
 	) {
 		this.#proc = proc;
 		this.#profile = profile;
 		this.serve = serve;
+		this.servePattern = servePattern;
 		this.#transport = pipe(
 			toChrome,
 			fromChrome,
@@ -408,6 +418,7 @@ export class Browser {
 				toChrome as number,
 				fromChrome as number,
 				options.serve,
+				options.serveOnly,
 			);
 			browser.#keepLog(output);
 			await Promise.race([
@@ -934,7 +945,9 @@ export class Page extends Target {
 		const send = (method: string, params: Record<string, unknown> = {}) =>
 			this.browser.send(method, params, sessionId);
 		if (this.#served && this.browser.serve)
-			await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+			await send("Fetch.enable", {
+				patterns: [{ urlPattern: this.browser.servePattern }],
+			});
 		await send("Runtime.enable");
 		// Frames attach as they come, never held: a held target the page waits
 		// on (released a moment late, or not at all) stalls its load.
@@ -959,14 +972,21 @@ export class Page extends Target {
 			`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) throw new Error("no element " + ${JSON.stringify(selector)}); e.scrollIntoView({ block: "center", inline: "center" }); const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && innerWidth > 0 && innerHeight > 0 && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
 			5_000,
 		);
-		for (const type of ["mousePressed", "mouseReleased"])
+		await this.clickAt(box.x, box.y);
+	}
+
+	/** A real mouse click at a point of the page's viewport (an element the page cannot name: a closed root's). */
+	async clickAt(x: number, y: number, holdMs = 0): Promise<void> {
+		for (const type of ["mousePressed", "mouseReleased"]) {
+			if (type === "mouseReleased" && holdMs > 0) await Bun.sleep(holdMs);
 			await this.send("Input.dispatchMouseEvent", {
 				type,
-				x: box.x,
-				y: box.y,
+				x,
+				y,
 				button: "left",
 				clickCount: 1,
 			});
+		}
 	}
 
 	/**

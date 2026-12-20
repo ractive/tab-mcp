@@ -17,10 +17,11 @@
 		"test": "bun test",
 		"conformance": "bun packages/tab-mcp-client/test/conformance.ts",
 		"example:react": "bun examples/react-todo/dev.ts",
-		"e2e:claude": "bun test/e2e/test/claude-code.ts"
+		"e2e:claude": "bun test/e2e/test/claude-code.ts",
+		"bench:agent": "bun packages/tab-mcp-extension/test/agent-bench/run.ts"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.10",
+		"@biomejs/biome": "2.6.11",
 		"@types/bun": "1.4.5",
 		"typescript": "7.0.2"
 	}

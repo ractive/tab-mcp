@@ -9,7 +9,7 @@
  */
 
 import { changes } from "./diff.ts";
-import { isTextField } from "./fields.ts";
+import { dateFormat, isTextField } from "./fields.ts";
 import {
 	nameOf,
 	type Outline,
@@ -21,6 +21,7 @@ import {
 	type Rendered,
 	roleOf,
 } from "./outline.ts";
+import { isOwn } from "./own.ts";
 import {
 	type AskAnswer,
 	type AskMode,
@@ -34,6 +35,7 @@ import {
 	type RunResult,
 	type Snapshot,
 	type SnapshotOptions,
+	STOPPED,
 	type Step,
 	type StepResult,
 	TIME_UP,
@@ -88,13 +90,13 @@ const PAGE_CHANGED =
 const describe = (role: string, name: string) =>
 	name ? `${role} “${name}”` : role;
 
-/** The element at the deepest point through open shadow roots. */
+/** The element at the deepest point through open shadow roots; the extension's frame is not one. */
 function deepElementFromPoint(
 	document: Document,
 	x: number,
 	y: number,
 ): Element | null {
-	let element = document.elementFromPoint(x, y);
+	let element = document.elementsFromPoint(x, y).find((e) => !isOwn(e)) ?? null;
 	while (element?.shadowRoot) {
 		const inner = element.shadowRoot.elementFromPoint(x, y);
 		if (!inner || inner === element) break;
@@ -176,6 +178,8 @@ export interface EngineOptions extends Partial<OutlineOptions> {
 	waits?: Partial<Waits>;
 	/** The clock of the waits: the worker's in a hidden tab (`control.ts`). */
 	tick?: Tick;
+	/** A request whose origin is checked is about to run (`control.ts` shows the frame). */
+	onRun?: (request: RunRequest) => void;
 }
 
 /** How a step's wait goes: none, a frame, or a reaction and then quiet. */
@@ -228,12 +232,20 @@ function pageState(document: Document, own?: Element): string {
 	}
 	let popovers = 0;
 	try {
-		popovers = document.querySelectorAll(":popover-open").length;
+		popovers = Array.from(document.querySelectorAll(":popover-open")).filter(
+			(popover) => !isOwn(popover),
+		).length;
 	} catch {
 		popovers = 0;
 	}
 	const view = document.defaultView;
 	return JSON.stringify([fields, view?.scrollX, view?.scrollY, popovers]);
+}
+
+/** A link's address as the browser resolves it (`<base>` included); undefined: not a link. */
+function addressOf(target: Element): string | undefined {
+	if (target.localName !== "a" && target.localName !== "area") return undefined;
+	return (target as HTMLAnchorElement).href || undefined;
 }
 
 /** A link's address, where it opens in a new tab (`target="_blank"`), http(s) only. */
@@ -339,6 +351,8 @@ export class Engine {
 	readonly #tick: Tick;
 	/** When the user last clicked or pressed a key in the page. */
 	#userInput = 0;
+	/** When the user last pressed Stop in the frame. */
+	#stoppedAt = 0;
 
 	constructor(
 		document: Document,
@@ -354,7 +368,9 @@ export class Engine {
 			document.defaultView?.addEventListener(
 				type,
 				(event) => {
-					if (event.isTrusted) this.#userInput = Date.now();
+					// A press on the extension's own frame (its Stop) is not the user using the page.
+					if (event.isTrusted && !isOwn(event.target as Node | null))
+						this.#userInput = Date.now();
 				},
 				{ capture: true, passive: true },
 			);
@@ -368,6 +384,12 @@ export class Engine {
 
 	get key(): string {
 		return this.refs.key;
+	}
+
+	/** The user pressed Stop in the frame: a running batch ends as for their own input, saying so. */
+	stop(): void {
+		this.#stoppedAt = Date.now();
+		this.#userInput = Math.max(this.#userInput, this.#stoppedAt);
 	}
 
 	/** The outline of the page, or of `ref`'s element; `max`, `find`, `only` as the request asks. */
@@ -440,6 +462,13 @@ export class Engine {
 						"The page in the tab is now of another site. Call browser_snapshot again.",
 				},
 			};
+		// Stop holds in this document until the site is switched on again after it.
+		if (
+			this.#stoppedAt > 0 &&
+			!(request.since !== undefined && request.since > this.#stoppedAt)
+		)
+			return { ...result, error: { index: 0, message: STOPPED } };
+		this.#options.onRun?.(request);
 		// A download or a cancelled navigation fires `beforeunload` and stays.
 		this.#left = false;
 		const context = { href: location.href, ask: request.ask };
@@ -512,7 +541,10 @@ export class Engine {
 			if (moved()) break;
 			baseline();
 			if (index > 0 && this.#userInput >= started) {
-				result.ended = { index, message: USER_ACTED };
+				result.ended = {
+					index,
+					message: this.#stoppedAt >= started ? STOPPED : USER_ACTED,
+				};
 				break;
 			}
 			if (
@@ -648,6 +680,14 @@ export class Engine {
 				break;
 			}
 		}
+		// Stop during the last step's wait: the batch ended by it, though no step was left.
+		if (
+			this.#stoppedAt >= started &&
+			!result.error &&
+			!result.ended &&
+			!result.ask
+		)
+			result.ended = { index: result.steps.length, message: STOPPED };
 		// The batch goes on in another run (a question, an address move) or
 		// in another document: its changes come at its end, or not at all.
 		if (result.moved !== undefined || result.ask || result.steps.at(-1)?.left)
@@ -961,10 +1001,20 @@ export class Engine {
 		parts.push(element ? this.#idOf(element) : null);
 		if (element) {
 			const target = activated(element);
+			// Where it goes: an Allow is for the address the user was asked about.
+			parts.push(
+				addressOf(target) ?? null,
+				["target", "formaction", "formmethod", "formtarget"].map((name) =>
+					target.getAttribute(name),
+				),
+			);
 			const form =
 				(target as HTMLButtonElement).form ??
 				(target.closest("form") as HTMLFormElement | null);
-			if (form)
+			if (form) {
+				parts.push(
+					["action", "method", "target"].map((name) => form.getAttribute(name)),
+				);
 				parts.push(
 					Array.from(form.elements).map((field) => [
 						field.getAttribute("name"),
@@ -973,6 +1023,7 @@ export class Engine {
 						(field as HTMLInputElement).checked,
 					]),
 				);
+			}
 		}
 		return JSON.stringify(parts);
 	}
@@ -1335,6 +1386,8 @@ export class Engine {
 		const view = element.ownerDocument.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
 		const init = pointerInit(element);
+		// The address the risk check saw: a handler may rewrite it during the click.
+		const checked = addressOf(activated(element));
 		const pointer = (type: string) =>
 			element.dispatchEvent(
 				new view.PointerEvent(type, {
@@ -1362,7 +1415,10 @@ export class Engine {
 			mouse("dblclick", 2);
 		}
 		const opens = followed ? opensElsewhere(activated(element)) : undefined;
-		return opens === undefined ? { notes: [] } : { notes: [], opens };
+		if (opens === undefined) return { notes: [] };
+		return opens === checked
+			? { notes: [], opens }
+			: { notes: [], opens, opensChanged: true };
 	}
 
 	async #type(
@@ -1395,7 +1451,26 @@ export class Engine {
 		html.focus({ preventScroll: true });
 		const notes: string[] = [];
 		const input = field.localName === "input" || field.localName === "textarea";
-		if (input) {
+		const format = dateFormat(field);
+		if (format !== undefined) {
+			// No insertText in a date field: its value, which the browser empties unless well formed.
+			const control = field as HTMLInputElement;
+			const before = control.value;
+			setValue(control, text);
+			if (control.value !== text) {
+				setValue(control, before);
+				throw new StepError(
+					`It takes ${format}: ${describe(resolved.role, resolved.name)}. Nothing was typed.`,
+				);
+			}
+			const view = document.defaultView;
+			if (view) {
+				control.dispatchEvent(
+					new view.Event("input", { bubbles: true, composed: true }),
+				);
+				control.dispatchEvent(new view.Event("change", { bubbles: true }));
+			}
+		} else if (input) {
 			const control = field as HTMLInputElement;
 			if (clear) control.select();
 			else {

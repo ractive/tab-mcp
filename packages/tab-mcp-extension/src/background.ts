@@ -13,6 +13,7 @@
 
 import { PAIRING_PORT, pagePort } from "@ractive-ch/tab-mcp-client/extension";
 import { FIREFOX, openPanel } from "./browser.ts";
+import { isControlStopMessage } from "./control/protocol.ts";
 import { isTickMessage, MAX_TICK_MS } from "./control/wait.ts";
 import {
 	CONTENT_SCRIPT,
@@ -31,7 +32,10 @@ import {
 } from "./protocol.ts";
 import { ALL_SITES, injectInto, isSitePage, SITE_MATCHES } from "./tabs.ts";
 import { ALARM, Connection } from "./worker/connection.ts";
-import { controlForTests } from "./worker/control-test.ts";
+import {
+	type ControlForTests,
+	controlForTests,
+} from "./worker/control-test.ts";
 import {
 	notificationRecorder,
 	useNotificationApi,
@@ -187,6 +191,8 @@ const permissionsChanged = () => {
 	withConnection((c) => c.syncFill());
 	// A tab no longer readable hears "off" (DEC-221).
 	withConnection((c) => c.hostAccessChanged());
+	// A site whose access went: browser control off there (iteration 57).
+	withConnection((c) => c.controlAccessChanged());
 	tabChanged();
 };
 chrome.permissions.onAdded.addListener(permissionsChanged);
@@ -240,6 +246,23 @@ chrome.runtime.onMessage.addListener(
 				Math.min(Math.max(message.tabMcpTick, 0), MAX_TICK_MS),
 			);
 			return true; // answers asynchronously
+		}
+		// The user pressed Stop in browser control's frame (iteration 57). Until the
+		// tools do it (PR 4b), only the test build's gate hears it.
+		if (
+			isControlStopMessage(message) &&
+			sender.id === chrome.runtime.id &&
+			sender.tab?.id !== undefined &&
+			sender.frameId === 0 &&
+			sender.url !== undefined
+		) {
+			const { control } =
+				(globalThis as { tabMcpControlTest?: ControlForTests })
+					.tabMcpControlTest ?? {};
+			void control
+				?.stop(sender.tab.id, new URL(sender.url).origin)
+				.catch(() => {});
+			return false;
 		}
 		const signInTab = signInPageTab(
 			message,

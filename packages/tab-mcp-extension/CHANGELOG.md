@@ -14,8 +14,37 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ## Unreleased
 
+### Added
+
+- **Browser control, reading part (iteration 57).** Off until the user switches it on for
+  a site: a "Browser control" switch in the panel (it asks the browser for that site's
+  access unless the extension has it), and "Sites AI apps can control" under Settings, with Remove. Two tools,
+  announced only while it is on for at least one site: `browser_snapshot` (an outline of
+  the page's visible elements with references, under a header with the page key, tab,
+  address, title and the page's own WebMCP tools; the whole result at most 50,000
+  characters; password and payment card values left out; a frame of another origin one
+  line) and `browser_screenshot` (a JPEG of the visible part of the tab, after a click on
+  the extension's icon on that tab, under 640 KiB as base64). `browser_snapshot` is marked
+  `anthropic/alwaysLoad`. Some AI apps see the new tools only in a new conversation.
+  The relay's site, connected AI apps' sites and AI vendors' consoles, sign-in and consent
+  pages and password manager vaults cannot be switched on. The managed policy key
+  `browserControl: "off"` turns it off. No new permission. `PRIVACY.md` has a "Browser
+  control" section. Existing tools are unchanged.
+
 ### Fixed
 
+- **Pages written to the earlier WebMCP drafts.** Where Chrome has WebMCP of its own as the
+  page loads (its flag, or an origin trial token in a response header), it has only
+  `document.modelContext`, and pages that register through `navigator.modelContext` (as
+  the drafts had it, and the MCP-B polyfill) offered no tools. After "Give access to all
+  sites" the extension now gives `navigator.modelContext` over Chrome's object, with
+  `unregisterTool`, `provideContext` and `clearContext` for what is registered there, so
+  their tools reach Chrome's registry and the AI app; a page can tell from it that the
+  extension is installed (`PRIVACY.md`). `registerTool()`'s promise, everywhere the
+  extension gives the API, has an `unregister()` method too (MCP-B's handle): the MCP-B
+  React hook called it when a component re-rendered, after a tool call, and took the
+  whole page down. A `signal` that is no `AbortSignal` is now refused with a `TypeError`,
+  as Chrome refuses it, also where the extension gives WebMCP itself.
 - **Firefox: a click on a notification shows the panel.** Firefox does not count a
   click on a notification as the user's action, so it refused to open the sidebar and the
   click did nothing but bring the notification back. Now the click brings the question's

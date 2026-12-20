@@ -18,6 +18,7 @@
 import {
 	afterAll,
 	afterEach,
+	beforeAll,
 	beforeEach,
 	describe,
 	expect,
@@ -36,6 +37,11 @@ import {
 	tokenFor,
 } from "@ractive-ch/tab-mcp/testing";
 import { TabMcp } from "@ractive-ch/tab-mcp-client";
+import {
+	type TestRelay as OldTestRelay,
+	tokenFor as oldTokenFor,
+	startTestRelay as startOldRelay,
+} from "tab-mcp-relay-0-15/testing";
 import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
@@ -44,6 +50,13 @@ import { TEST_CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
 import { LOAD_TIMEOUT_MS } from "../src/worker/navigation.ts";
 import { TEST_NOTIFICATION_GUARD_MS } from "../src/worker/questions.ts";
 import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
+import {
+	BENCH_CALLS,
+	type BenchRow,
+	median,
+	sizeOf,
+	table,
+} from "./bench/bench.ts";
 import {
 	Browser,
 	chromeMajor,
@@ -54,6 +67,15 @@ import {
 } from "./browser.ts";
 import { glowsWhileCalling } from "./glow.ts";
 import { picturesThroughTheExtension } from "./pictures.ts";
+import {
+	atMostTheLimit,
+	offByDefault,
+	pictures,
+	type Reading,
+	readsThePage,
+	removeInSettings,
+	switchOn,
+} from "./reading.ts";
 import { listsTheCalls } from "./recent-calls.ts";
 
 // `bun run test:browser` runs these with Bun's default of 5 s a test: too
@@ -79,6 +101,8 @@ const OTHER = "https://other.test";
 const PLAIN = "http://plain.test";
 /** Same site as SITE, another origin. */
 const SUBDOMAIN = "https://www.site.test";
+/** The other origin of `pages/control.html`'s cross-origin frame in Chrome. */
+const CONTROL_OTHER = "https://other.example";
 
 const found = browserTests ? findChromeForTesting() : undefined;
 const chrome =
@@ -121,9 +145,20 @@ async function serve(url: string): Promise<Served> {
 			headers: { "content-type": "text/javascript; charset=utf-8" },
 			body: await libraryBundle(),
 		};
+	// The scripted benchmark's pages (iteration 57): test/bench/pages.
+	const bench = /^bench\/([a-z]+\.html)$/.exec(name)?.[1];
+	if (origin === SITE && bench !== undefined) {
+		const page = Bun.file(join(import.meta.dir, "bench", "pages", bench));
+		if (await page.exists())
+			return {
+				status: 200,
+				headers: { "content-type": "text/html; charset=utf-8" },
+				body: await page.bytes(),
+			};
+	}
 	const file = Bun.file(join(import.meta.dir, "pages", name));
 	if (
-		![SITE, OTHER, SUBDOMAIN].includes(origin) ||
+		![SITE, OTHER, SUBDOMAIN, CONTROL_OTHER].includes(origin) ||
 		!/^[a-z]+\.html$/.test(name) ||
 		!(await file.exists())
 	)
@@ -243,8 +278,14 @@ async function setRelay(panel: Page, relay: string): Promise<void> {
 }
 
 /** An MCP client (the AI app) with a token for `address`. */
-async function mcpClient(relay: TestRelay, address: string): Promise<Client> {
-	const token = await tokenFor(relay, address);
+async function mcpClient(
+	relay: TestRelay,
+	address: string,
+	old = false,
+): Promise<Client> {
+	const token = old
+		? await oldTokenFor(relay as unknown as OldTestRelay, address)
+		: await tokenFor(relay, address);
 	const client = new Client(
 		{ name: "extension-e2e", version: "1.0.0" },
 		{ versionNegotiation: { mode: { pin: "2026-07-28" } } },
@@ -389,12 +430,16 @@ async function start(
 		profile?: string;
 		webmcp?: boolean;
 		own?: boolean;
+		/** Relay 0.15.0, of before browser control (the dev dependency `tab-mcp-relay-0-15`). */
+		oldRelay?: boolean;
 	},
 	first: string,
 ): Promise<Stack> {
 	const webmcp = options.webmcp ?? true;
 	const own = options.own === true || options.profile !== undefined;
-	const relay = startTestRelay();
+	const relay = options.oldRelay
+		? (startOldRelay() as unknown as TestRelay)
+		: startTestRelay();
 	let browser: Browser | undefined;
 	const stop = async () => {
 		if (own) await browser?.close();
@@ -424,7 +469,7 @@ async function start(
 			15_000,
 		);
 		const worker = await browser.serviceWorker(browser.extensionId as string);
-		const client = await mcpClient(relay, address);
+		const client = await mcpClient(relay, address, options.oldRelay);
 		// The one path that closes the client and the relay, once however
 		// often it is called.
 		let stopped: Promise<void> | undefined;
@@ -1533,6 +1578,134 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			url: `${SITE}/plain.html`,
 		});
 		await waitForTools(stack, (n) => !n.includes("page_get_greeting"));
+	});
+
+	test("a page written to the earlier drafts registers through navigator.modelContext into Chrome's WebMCP", async () => {
+		await tab.goto(`${SITE}/navigator.html`);
+		await step(
+			"its tools are in Chrome's registry and reach the AI app",
+			async () => {
+				const world = await tab.isolatedWorld("tab-mcp browser extension");
+				expect(
+					await tab.eval(
+						`"modelContext" in document && !("modelContext" in navigator)`,
+						world,
+					),
+				).toBe(true);
+				await waitForTools(
+					stack,
+					(n) =>
+						n.includes("page_old_greeting") && n.includes("page_old_provided"),
+				);
+				const result = await call(stack, "page_old_greeting", { name: "Ada" });
+				expect(result.content).toEqual([{ type: "text", text: "Hello, Ada!" }]);
+			},
+		);
+		await step(
+			"unregister(), unregisterTool, provideContext and clearContext, over Chrome's signals",
+			async () => {
+				const seen = await tab.eval<Record<string, unknown>>(`(async () => {
+					const context = navigator.modelContext;
+					const names = async () => (await document.modelContext.getTools()).map((t) => t.name).sort();
+					const tool = (name, text) => ({ name, description: "d", execute: () => text });
+					const handle = window.handles.old_greeting;
+					await handle;
+					handle.unregister();
+					const afterHandle = await names();
+					const first = context.registerTool(tool("twice", "first"));
+					await first;
+					const second = context.registerTool(tool("twice", "second"));
+					const duplicate = await second.then(() => "none", (e) => e.name);
+					second.unregister();
+					const afterDuplicate = await names();
+					context.unregisterTool("twice");
+					const afterUnregister = await names();
+					await context.provideContext({ tools: [tool("new_provided", "x")] });
+					const afterProvide = await names();
+					await context.registerTool(tool("kept", "x"));
+					context.clearContext();
+					const afterClear = await names();
+					// In one tick: a registration counts from the call on.
+					const ticked = context.registerTool(tool("tick", "x"));
+					context.unregisterTool("tick");
+					await ticked.catch(() => {});
+					const pending = context.provideContext({ tools: [tool("pc_one", "x")] });
+					context.clearContext();
+					await pending.catch(() => {});
+					const afterTicks = await names();
+					await context.provideContext({ tools: [tool("pc_two", "x")] });
+					const afterProvideAgain = await names();
+					// The page's own signal ends its registration.
+					const page = new AbortController();
+					await context.registerTool(tool("signalled", "x"), { signal: page.signal });
+					page.abort();
+					const afterSignal = await names();
+					const badSignal = await context.registerTool(tool("bad", "x"), { signal: {} }).then(() => "none", (e) => e.name);
+					// provideContext as the polyfill's: a registerTool name keeps its
+					// tool, a name twice gives the first, an invalid tool changes nothing.
+					await context.registerTool(tool("mine", "own"));
+					const overOwn = await context.provideContext({ tools: [tool("mine", "provided"), tool("pc_three", "a"), tool("pc_three", "b")] }).then(() => "resolved", (e) => e.name);
+					const afterOverOwn = await names();
+					const invalid = await context.provideContext({ tools: [tool("pc_four", "x"), { name: "broken" }] }).then(() => "none", (e) => e.name);
+					const afterInvalid = await names();
+					// A handle ends its own registration, not a later one of the same tool.
+					const same = tool("same_object", "x");
+					const stale = context.registerTool(same);
+					await stale;
+					context.unregisterTool("same_object");
+					await context.registerTool(same);
+					stale.unregister();
+					const afterStale = await names();
+					// Chrome's rules checked first: a name it refuses changes nothing.
+					const chromeOnly = await context.provideContext({ tools: [tool("pc_five", "x"), tool("a b", "x")] }).then(() => "none", (e) => e.name);
+					const afterChromeOnly = await names();
+					// Refused by Chrome all the same (registered on document itself):
+					// none of the new ones stays.
+					const direct = new AbortController();
+					await document.modelContext.registerTool(tool("direct", "x"), { signal: direct.signal });
+					const refused = await context.provideContext({ tools: [tool("pc_six", "x"), tool("direct", "x")] }).then(() => "none", (e) => e.name);
+					const afterRefused = await names();
+					direct.abort();
+					// What it passes on to Chrome's object: getTools, the handlers.
+					const viaAlias = (await context.getTools()).map((t) => t.name).sort().join() === (await names()).join();
+					let fired = 0;
+					context.ontoolchange = () => { fired++; };
+					await context.registerTool(tool("evented", "x"));
+					await new Promise((resolve) => setTimeout(resolve, 100));
+					context.ontoolchange = null;
+					context.clearContext();
+					return { afterHandle, duplicate, afterDuplicate, afterUnregister, afterProvide, afterClear, afterTicks, afterProvideAgain, afterSignal, badSignal, overOwn, afterOverOwn, invalid, afterInvalid, afterStale, chromeOnly, afterChromeOnly, refused, afterRefused, viaAlias, evented: fired > 0, end: await names() };
+				})()`);
+				expect(seen).toEqual({
+					afterHandle: ["old_provided"],
+					duplicate: "InvalidStateError",
+					afterDuplicate: ["old_provided", "twice"],
+					afterUnregister: ["old_provided"],
+					afterProvide: ["new_provided"],
+					afterClear: [],
+					afterTicks: [],
+					afterProvideAgain: ["pc_two"],
+					afterSignal: ["pc_two"],
+					badSignal: "TypeError",
+					overOwn: "resolved",
+					afterOverOwn: ["mine", "pc_three"],
+					invalid: "TypeError",
+					afterInvalid: ["mine", "pc_three"],
+					afterStale: ["mine", "pc_three", "same_object"],
+					chromeOnly: "InvalidStateError",
+					afterChromeOnly: ["mine", "pc_three", "same_object"],
+					refused: "InvalidStateError",
+					afterRefused: ["direct", "mine", "same_object"],
+					viaAlias: true,
+					evented: true,
+					end: [],
+				});
+				await waitForTools(
+					stack,
+					(n) => !n.some((name) => name.startsWith("page_old")),
+				);
+			},
+		);
 	});
 
 	test("a pinned tab stays where calls go across a tab switch; list_tabs names the tabs; tab reaches another one and leaves the pin (DEC-230)", async () => {
@@ -2864,6 +3037,66 @@ describe.skipIf(chrome === undefined)(
 				})`);
 				await waitForTools(stack, (n) => n.includes("page_registered_later"));
 			});
+			await step(
+				"registerTool's promise has unregister() (the MCP-B handle): it removes that registration only",
+				async () => {
+					const seen = await stack.tab.eval<
+						Record<string, unknown>
+					>(`(async () => {
+						const context = navigator.modelContext;
+						const names = async () => (await context.getTools()).map((t) => t.name).filter((n) => n.startsWith("handle_"));
+						const tool = (name) => ({ name, description: "d", execute: () => name });
+						const first = context.registerTool(tool("handle_one"));
+						const second = context.registerTool(tool("handle_one"));
+						const duplicate = await second.then(() => "none", (e) => e.name);
+						second.unregister();
+						const afterDuplicate = await names();
+						first.unregister();
+						const afterFirst = await names();
+			// A handle ends its own registration, not a later one of the same tool.
+			const same = tool("handle_same");
+			const stale = context.registerTool(same);
+			await stale;
+			context.unregisterTool("handle_same");
+			await context.registerTool(same);
+			stale.unregister();
+			const afterStale = await names();
+			context.unregisterTool("handle_same");
+			// A signal that is no AbortSignal; the page's own signal; both ends of one registration.
+			const badSignal = await context.registerTool(tool("handle_bad"), { signal: {} }).then(() => "none", (e) => (e instanceof TypeError ? "TypeError" : "other " + e));
+			const page = new AbortController();
+			const signalled = context.registerTool(tool("handle_signal"), { signal: page.signal });
+			await signalled;
+			page.abort();
+			const afterPageAbort = await names();
+			signalled.unregister();
+			await context.registerTool(tool("handle_signal"));
+			signalled.unregister();
+			const afterBoth = await names();
+			context.unregisterTool("handle_signal");
+			const reverse = new AbortController();
+			const handle = context.registerTool(tool("handle_reverse"), { signal: reverse.signal });
+			await handle;
+			handle.unregister();
+			await context.registerTool(tool("handle_reverse"));
+			reverse.abort();
+			const afterReverse = await names();
+			context.unregisterTool("handle_reverse");
+			return { duplicate, afterDuplicate, afterFirst, afterStale, badSignal, afterPageAbort, afterBoth, afterReverse, resolved: String(await first) };
+					})()`);
+					expect(seen).toEqual({
+						duplicate: "InvalidStateError",
+						afterDuplicate: ["handle_one"],
+						afterFirst: [],
+						afterStale: ["handle_same"],
+						badSignal: "TypeError",
+						afterPageAbort: [],
+						afterBoth: ["handle_signal"],
+						afterReverse: ["handle_reverse"],
+						resolved: "undefined",
+					});
+				},
+			);
 		}, 130_000);
 	},
 );
@@ -3406,5 +3639,216 @@ describe.skipIf(chrome === undefined)(
 				},
 			);
 		}, 150_000);
+	},
+);
+
+describe.skipIf(chrome === undefined)(
+	"browser control, reading (iteration 57, PR 3)",
+	() => {
+		let stack: Stack;
+		const h = (): Reading => ({
+			site: SITE,
+			other: CONTROL_OTHER,
+			firefox: false,
+			call: (name, args) => call(stack, name, args),
+			toolNames: () => toolNames(stack),
+			panel: (expression) => stack.panel.eval(expression),
+			click: (selector) => stack.panel.click(selector),
+			page: (expression) => stack.tab.eval(expression),
+		});
+		/** The tab id the snapshot's header names. */
+		const tabIdOf = async (args: Record<string, unknown> = {}) =>
+			/ · Tab (\d+) · /.exec(
+				(await call(stack, "browser_snapshot", args)).content[0]?.text ?? "",
+			)?.[1] ?? "";
+
+		beforeAll(async () => {
+			stack = await start({ store: false }, `${SITE}/control.html`);
+		}, 90_000);
+
+		afterAll(async () => {
+			await stack?.stop();
+		});
+
+		test("off by default: no browser_* tool, the panel's switch off", () =>
+			offByDefault(h()));
+
+		test("switched on in the panel: the two tools come; Settings lists the site", () =>
+			switchOn(h()));
+
+		test("browser_snapshot: the header, references, what is left out, find, only, ref, max, another browser's tab", () =>
+			readsThePage(h()));
+
+		test("the whole text result is at most 50,000 characters on a page that reaches the limit", () =>
+			atMostTheLimit(h()));
+
+		test("the header names the page's own WebMCP tools", async () => {
+			const tab = await stack.browser.newPage(`${SITE}/webmcp.html`);
+			try {
+				await waitForTools(stack, (names) =>
+					names.includes("page_get_greeting"),
+				);
+				const text =
+					(await call(stack, "browser_snapshot")).content[0]?.text ?? "";
+				const line =
+					/^This page offers 5 tools of its own: (.*); prefer them\.$/.exec(
+						text.split("\n")[2] ?? "",
+					);
+				expect(line?.[1]?.split(", ").sort()).toEqual(PAGE_TOOLS);
+			} finally {
+				await tab.close();
+				await stack.tab.activate();
+			}
+		});
+
+		test("browser_screenshot: the click on the icon, a JPEG under 640 KiB, not of a tab behind", async () => {
+			// The stack's tab had the click that opened the panel.
+			await stack.tab.activate();
+			const first = await tabIdOf();
+			const tab = await stack.browser.newPage(`${SITE}/control.html`);
+			try {
+				await pictures(
+					h(),
+					() => stack.browser.clickIcon(tab),
+					false,
+					async () => first,
+				);
+			} finally {
+				await tab.close();
+				await stack.tab.activate();
+			}
+		});
+
+		test("the relay's own site: refused, and the panel says why", async () => {
+			const tab = await stack.browser.newPage(`${stack.relay.url}/`);
+			try {
+				const result = await call(stack, "browser_snapshot");
+				expect(result.isError).toBe(true);
+				expect(result.content[0]?.text).toContain(
+					"Browser control never works on the relay's own pages",
+				);
+				await stack.panel.waitFor(
+					`document.getElementById("control-blocked").textContent === "AI apps cannot control this site: it is the relay's site." && !document.getElementById("control-blocked").hidden`,
+				);
+				expect(
+					await stack.panel.eval(
+						`document.getElementById("control-switch").getAttribute("aria-disabled")`,
+					),
+				).toBe("true");
+			} finally {
+				await tab.close();
+				await stack.tab.activate();
+			}
+		});
+
+		test("Remove in Settings: off for the site; a call hears why", async () => {
+			await stack.panel.waitFor(
+				`document.getElementById("control-switch").checked`,
+			);
+			await removeInSettings(h());
+		});
+	},
+);
+
+describe.skipIf(chrome === undefined)(
+	"browser control with relay 0.15.0, a page grant (iteration 57, case 1)",
+	() => {
+		let stack: Stack;
+		const h = (): Reading => ({
+			site: SITE,
+			other: CONTROL_OTHER,
+			firefox: false,
+			call: (name, args) => call(stack, name, args),
+			toolNames: () => toolNames(stack),
+			panel: (expression) => stack.panel.eval(expression),
+			click: (selector) => stack.panel.click(selector),
+			page: (expression) => stack.tab.eval(expression),
+		});
+
+		beforeAll(async () => {
+			stack = await start(
+				{ store: false, oldRelay: true },
+				`${SITE}/control.html`,
+			);
+		}, 90_000);
+
+		afterAll(async () => {
+			await stack?.stop();
+		});
+
+		test("the switch announces the tools; snapshot and picture go through the old relay as through the new", async () => {
+			await offByDefault(h());
+			await switchOn(h());
+			await readsThePage(h());
+			await pictures(h(), async () => {}, true);
+		});
+	},
+);
+
+describe.skipIf(chrome === undefined)(
+	"browser control: the scripted benchmark, reading (iteration 57, layer 1)",
+	() => {
+		let stack: Stack;
+		const RUNS = 5;
+
+		beforeAll(async () => {
+			stack = await start({ store: false }, `${SITE}/control.html`);
+			await stack.panel.waitFor(`!document.getElementById("control").hidden`);
+			await stack.panel.click("#control-switch");
+			await waitForTools(stack, (names) => names.includes("browser_snapshot"));
+		}, 90_000);
+
+		afterAll(async () => {
+			await stack?.stop();
+		});
+
+		test("each call within its budget in characters; the table printed", async () => {
+			const rows: BenchRow[] = [];
+			for (const bench of BENCH_CALLS) {
+				const tab = await stack.browser.newPage(`${SITE}/${bench.page}`);
+				let front: Page | undefined;
+				try {
+					if (bench.tool === "browser_screenshot")
+						await stack.browser.clickIcon(tab);
+					const args = { ...bench.args };
+					if (bench.behind) {
+						const header =
+							(await call(stack, "browser_snapshot", { max: 1000 })).content[0]
+								?.text ?? "";
+						args["tab"] = / · Tab (\d+) · /.exec(header)?.[1];
+						front = await stack.browser.newPage(`${SITE}/plain.html`);
+					}
+					const times: number[] = [];
+					let size = { chars: 0, tokens: 0 };
+					for (let run = 0; run < RUNS; run++) {
+						const begin = performance.now();
+						const result = await call(stack, bench.tool, args);
+						times.push(performance.now() - begin);
+						expect(
+							result.isError,
+							`${bench.task}: ${JSON.stringify(result.content)}`,
+						).toBeFalsy();
+						if (bench.expect)
+							expect(result.content[0]?.text ?? "").toContain(bench.expect);
+						size = sizeOf(result);
+					}
+					rows.push({
+						task: bench.task,
+						first: times[0] ?? 0,
+						ms: median(times),
+						...size,
+						budget: bench.budget,
+					});
+					expect(size.chars, bench.task).toBeLessThanOrEqual(bench.budget);
+				} finally {
+					await front?.close();
+					await tab.close();
+				}
+			}
+			const out = table(rows);
+			console.log(`\nThe scripted benchmark (${RUNS} runs a call):\n${out}\n`);
+			const file = process.env["TAB_MCP_BENCH_OUT"];
+			if (file) await Bun.write(file, `${out}\n`);
+		}, 120_000);
 	},
 );

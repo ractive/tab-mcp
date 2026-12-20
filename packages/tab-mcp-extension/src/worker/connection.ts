@@ -79,6 +79,9 @@ import {
 } from "./allowed.ts";
 import { type LookedUp, PageToolBridge } from "./bridge.ts";
 import { RunningCalls } from "./calls.ts";
+import { ControlHost } from "./control-host.ts";
+import { type ControlSites, loadControlSites } from "./control-sites.ts";
+import { controlTools, type OwnTools } from "./control-tools.ts";
 import { decide } from "./decide.ts";
 import {
 	codeWithPairingOn,
@@ -98,6 +101,7 @@ import { LateWebMCP, mayGiveLate } from "./late-webmcp.ts";
 import {
 	type ManagedRelay,
 	managedProblemText,
+	readControlPolicyOff,
 	readManagedRelay,
 	relayToUse,
 	sameManaged,
@@ -106,6 +110,7 @@ import {
 import { goInTab, navigationTools, settledPage } from "./navigation.ts";
 import { notificationApi } from "./notifications.ts";
 import { PanelWindows } from "./panel-window.ts";
+import { camera } from "./picture.ts";
 import { argsToSend, Questions, type QuestionsHost } from "./questions.ts";
 import { RecentCalls } from "./recent.ts";
 import { CachedSecretStorage } from "./secret.ts";
@@ -309,6 +314,32 @@ function withSite(
 	};
 }
 
+/**
+ * The page's own WebMCP tools in `tab` for `browser_snapshot`'s header: the
+ * bridge's last read, when it is of that tab and site; never a read of its
+ * own (each read is a moment for Chromium issue 585631961, DEC-177). Only
+ * the tools offered to AI apps.
+ */
+function ownToolsOf(
+	bridge: PageToolBridge,
+	tab: TargetTab,
+): OwnTools | undefined {
+	let origin: string;
+	try {
+		origin = new URL(tab.url).origin;
+	} catch {
+		return undefined;
+	}
+	const state = bridge.state;
+	if (state.tabId !== tab.id || state.origin !== origin) return undefined;
+	const offered = state.tools.filter((t) => t.inputSchema !== undefined);
+	if (offered.length === 0) return undefined;
+	return {
+		names: offered.map((t) => t.tool ?? t.name),
+		byCall: offered.every((t) => t.tool === undefined),
+	};
+}
+
 export class Connection {
 	readonly #storage: CachedSecretStorage;
 	readonly #icons: Icon[];
@@ -402,6 +433,10 @@ export class Connection {
 	#tabRead = 0;
 	/** Where calls go: the pinned tab, else the tab in front (DEC-230). */
 	readonly #targets: Targets;
+	/** Browser control (iteration 57): the sites, the policy, the gate. */
+	readonly #control: ControlHost;
+	/** The `browser_*` tools as registered on a connection, until taken back. */
+	#controlTools: { mcp: TabMcp; abort: AbortController } | undefined;
 	/** Signed in at the relay, and the group (DEC-233). */
 	readonly #signIn: SignIn;
 	/** Sends the sign-in's messages on the session now (`relayMessages`). */
@@ -437,6 +472,8 @@ export class Connection {
 		fill: FillSetting,
 		signedIn: StoredSignIn = {},
 		managed?: ManagedRelay,
+		controlSites: ControlSites = {},
+		controlPolicyOff = false,
 	) {
 		this.#kv = kv;
 		this.#managed = managed;
@@ -469,6 +506,25 @@ export class Connection {
 		);
 		this.#filler = new CodeFiller(this.#fillHost(), {
 			grants: grants.map((g) => g.grantId),
+		});
+		this.#control = new ControlHost(kv, controlSites, controlPolicyOff, {
+			forCall: (tab) => this.#targets.forCall(tab),
+			ownMember: () => this.#signIn.group?.self,
+			blocked: () => ({
+				relay: this.#relay,
+				appHosts: [...this.#grants, ...this.#groupGrants()].map((g) => g.host),
+			}),
+			appName: (host) =>
+				[...this.#grants, ...this.#groupGrants()].find((g) => g.host === host)
+					?.name,
+			usesPattern: (pattern) =>
+				this.#fillOn() &&
+				(fillAccess(this.#relay)?.origins ?? []).includes(pattern),
+			changed: () => {
+				this.#syncControlTools(false);
+				void this.#readTab();
+				this.#changed();
+			},
 		});
 		[this.#mcp, this.#bridge] = this.#create(relay);
 		this.#watch(this.#mcp);
@@ -518,6 +574,10 @@ export class Connection {
 			readManagedRelay(),
 			loadRelayInUse(kv),
 		]);
+		const [controlSites, controlPolicy] = await Promise.all([
+			loadControlSites(kv),
+			readControlPolicyOff(),
+		]);
 		// The relay the stored per-relay settings belong to (the paired apps,
 		// the sign-in, filling in): the one in use last; before the first
 		// change of relay, the one the settings then said.
@@ -534,6 +594,9 @@ export class Connection {
 			fill,
 			signedIn,
 			seen,
+			controlSites,
+			// Unreadable: off until it can be read (the alarm reads it again).
+			controlPolicy !== false,
 		);
 		connection.#allowedSites = allowedSites;
 		// The policy now (as seen last, where it cannot be read), and the
@@ -676,6 +739,9 @@ export class Connection {
 			() => bridge.refresh(),
 		))
 			void mcp.registerTool(recent.wrap(withSite(tool, recent, targets)));
+		// Browser control's tools, while a site is on (iteration 57).
+		this.#controlTools = undefined;
+		if (this.#control.announced) this.#registerControlTools(mcp, bridge);
 		// A new connection is not up yet: it reads the page once it is, or
 		// for a panel (`#readsWanted`).
 		if (this.#panels.size > 0) void bridge.refresh();
@@ -861,6 +927,8 @@ export class Connection {
 			return;
 		}
 		this.#problem = undefined;
+		// A connection made anew lists the browser_* tools only while a site is on.
+		this.#syncControlTools(true);
 		// The extension's rule, not the library's: only the panel's button or
 		// a start with AI access left on gets here.
 		this.#mcp.connect({ resume: true }).catch((error: unknown) => {
@@ -962,6 +1030,8 @@ export class Connection {
 
 	/** Read the policy, and apply it if it changed (or a switch to it is due). */
 	async #readManaged(): Promise<void> {
+		const control = await readControlPolicyOff();
+		if (control !== UNREADABLE) this.#control.setPolicy(control);
 		const next = await readManagedRelay();
 		if (next === UNREADABLE) {
 			this.#managedUnread = true;
@@ -1275,6 +1345,7 @@ export class Connection {
 				// A `statechange` with reason "user" comes only for a connection that was up.
 				await this.#setAiOn(false);
 				await this.#mcp.disconnect();
+				this.#syncControlTools(true);
 				this.#changed();
 				return;
 			case "pair":
@@ -1436,6 +1507,17 @@ export class Connection {
 				return;
 			case "dismiss-sign-in-notice":
 				this.#signIn.dismissNotice();
+				return;
+			case "set-control":
+				if (command.on)
+					await this.#control.switchOn(
+						command.origin,
+						command.requested === true,
+					);
+				else await this.#control.switchOff(command.origin);
+				return;
+			case "set-control-ask":
+				await this.#control.setAsk(command.origin, command.ask);
 				return;
 			case "show-pinned":
 				await this.#showPinned();
@@ -1947,6 +2029,12 @@ export class Connection {
 	 * the bridge offers the tools of the tab AI apps work in, the one shown.
 	 */
 	async #tabView(tab: TargetTab): Promise<TabView> {
+		const control = await this.#control.view(tab).catch(() => undefined);
+		const view = await this.#pageView(tab);
+		return control === undefined ? view : { ...view, control };
+	}
+
+	async #pageView(tab: TargetTab): Promise<TabView> {
 		let host = "";
 		let tabOrigin: string | undefined;
 		try {
@@ -2071,6 +2159,12 @@ export class Connection {
 				: {}),
 			...(this.#tab !== undefined ? { tab: this.#tab } : {}),
 			...(this.#target !== undefined ? { target: this.#target } : {}),
+			...(this.#control.policyOff
+				? { controlOff: true as const }
+				: { controlSites: this.#control.sites }),
+			...(this.#control.lost.length > 0
+				? { controlLost: this.#control.lost }
+				: {}),
 			...(signIn !== undefined ? { signIn } : {}),
 			questions: this.#questions.list.map(({ args: _, ...q }) => q),
 			expired: this.#questions.expired,
@@ -2148,6 +2242,54 @@ export class Connection {
 	/** Host access was granted or withdrawn: the pages hear the state again. */
 	hostAccessChanged(): void {
 		this.#tellPages(true);
+	}
+
+	/** A permission changed: browser control goes off where its access went (iteration 57). */
+	controlAccessChanged(): void {
+		this.#queue(() => this.#control.accessChanged()).catch(() => {});
+	}
+
+	/**
+	 * The `browser_*` tools on the connection now: registered while a site is
+	 * on; taken back only when a connection is made anew (`anew`) with none
+	 * on, or by policy, so that a site switched off and on again does not
+	 * change the list twice, and a call meanwhile hears why.
+	 */
+	#syncControlTools(anew: boolean): void {
+		const has = this.#controlTools?.mcp === this.#mcp;
+		if (this.#control.announced) {
+			if (!has) this.#registerControlTools(this.#mcp, this.#bridge);
+		} else if (has && (anew || this.#control.policyOff)) {
+			this.#controlTools?.abort.abort();
+			this.#controlTools = undefined;
+		}
+	}
+
+	#registerControlTools(mcp: TabMcp, bridge: PageToolBridge): void {
+		const abort = new AbortController();
+		this.#controlTools = { mcp, abort };
+		const recent = this.#recent;
+		for (const tool of controlTools({
+			control: this.#control.control,
+			ownTools: async (tab) => ownToolsOf(bridge, tab),
+			tabWindow: async (tabId) => {
+				const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+				return tab?.windowId === undefined
+					? undefined
+					: { windowId: tab.windowId, active: tab.active, url: tab.url ?? "" };
+			},
+			capture: (windowId) => camera.take(windowId),
+			firefox: FIREFOX,
+			inGroup: () => this.#signIn.group?.self !== undefined,
+			noteSite: (signal, origin) => {
+				if (origin !== "null") recent.note(signal, { site: origin });
+			},
+		}))
+			void mcp
+				.registerTool(recent.wrap(tool), {
+					signal: abort.signal,
+				})
+				.catch(() => {});
 	}
 
 	#status(): PanelState["status"] {

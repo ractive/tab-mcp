@@ -14,6 +14,28 @@ export const CONTROL_SCRIPT = "control.js";
 /** The global the content script installs in its isolated world. */
 export const CONTROL_GLOBAL = "__tabMcpControl";
 
+/** The global of the page's frame (`frame.ts`), beside the engine. */
+export const FRAME_GLOBAL = "__tabMcpControlFrame";
+
+/** Why a batch ended, or a call failed, when the user pressed Stop in the page's frame. */
+export const STOPPED =
+	"The user pressed Stop in the page: browser control is now off on this site, and nothing more was done.";
+
+/** The content script's message to the worker when the user pressed Stop (the sender names the tab). */
+export interface ControlStopMessage {
+	tabMcpControlStop: true;
+}
+
+export function isControlStopMessage(
+	message: unknown,
+): message is ControlStopMessage {
+	return (
+		typeof message === "object" &&
+		message !== null &&
+		(message as ControlStopMessage).tabMcpControlStop === true
+	);
+}
+
 /**
  * A page key: one per document, made by the content script when it
  * starts. A snapshot names it once; a call that uses references carries
@@ -126,6 +148,17 @@ export interface RunRequest {
 	 * compare, or a later run whose batch the page no longer has: the outline.
 	 */
 	changes?: { batch: string; first: boolean };
+	/**
+	 * The AI app's name: the page shows the frame with it (`frame.ts`)
+	 * once the request's origin is checked. The worker takes it away.
+	 */
+	frame?: string;
+	/**
+	 * When the user switched browser control on for the site (ms since the
+	 * epoch): a document where the user pressed Stop after that refuses
+	 * every run (`STOPPED`), also one the worker sent before it heard Stop.
+	 */
+	since?: number;
 }
 
 /** What one step did. */
@@ -144,6 +177,12 @@ export interface StepResult {
 	 * not, so the worker opens it where no tab came.
 	 */
 	opens?: string;
+	/**
+	 * The link's address changed during the click (a page's handler
+	 * rewrote it): the step's risk check saw another one, so the worker
+	 * does not open it.
+	 */
+	opensChanged?: true;
 }
 
 /** One step in a question about a whole batch. */
