@@ -506,28 +506,26 @@ describe.skipIf(chrome === undefined)(
 					),
 				).toBe(true);
 				await snapshot();
-				const acting = worker
-					.eval<ActOutcome>(
-						`(() => { const call = new AbortController(); tabMcpControlTest.calls.set(${JSON.stringify(id)}, call); return tabMcpControlTest.control.act(${JSON.stringify(
-							{
-								page: pageKey,
-								steps: [
-									{ op: "wait_for", text: "M10 later text" },
-									{ op: "scroll", direction: "down" },
-								],
-								app: "Claude",
-							},
-						)}, call.signal); })()`,
-					)
-					.then(
-						() => "done",
-						(error: unknown) => String(error),
-					);
+				// Not awaited in this eval: the worker's evals answer one after the other.
+				await worker.eval<boolean>(
+					`(() => { const call = new AbortController(); tabMcpControlTest.calls.set(${JSON.stringify(id)}, call); globalThis.m10Outcome = tabMcpControlTest.control.act(${JSON.stringify(
+						{
+							page: pageKey,
+							steps: [
+								{ op: "wait_for", text: "M10 later text" },
+								{ op: "scroll", direction: "down" },
+							],
+							app: "Claude",
+						},
+					)}, call.signal).then((outcome) => "done: " + JSON.stringify(outcome).slice(0, 600), (error) => String(error)); return true; })()`,
+				);
 				await page.waitFor(
 					'document.querySelector("[data-tab-mcp-frame]") !== null',
 					3_000,
 				);
-				return acting;
+				// The run is in its wait_for now.
+				await Bun.sleep(300);
+				return () => worker.eval<string>("globalThis.m10Outcome");
 			};
 			/** After the text showed: the run's scroll did not happen. */
 			const notScrolled = async () => {
@@ -543,7 +541,7 @@ describe.skipIf(chrome === undefined)(
 				await worker.eval(
 					`tabMcpControlTest.switchOff(${JSON.stringify(SITE)})`,
 				);
-				expect(await off).toContain(
+				expect(await off()).toContain(
 					"Browser control was switched off on this site",
 				);
 				await notScrolled();
@@ -552,7 +550,7 @@ describe.skipIf(chrome === undefined)(
 				await worker.eval(
 					'tabMcpControlTest.calls.get("cancel").abort(new Error("The AI app cancelled the call."))',
 				);
-				expect(await cancelled).toContain("The AI app cancelled the call.");
+				expect(await cancelled()).toContain("The AI app cancelled the call.");
 				await notScrolled();
 				// Unlike Stop, a cancel leaves the page usable: the next call acts.
 				await snapshot();
@@ -624,7 +622,7 @@ describe.skipIf(chrome === undefined)(
 					{ op: "type", ref: refOf(text, "Note"), text: "hi" },
 				]);
 				expect(typed.error).toBe(
-					"It is not visible, so nothing was typed: textbox “Note”.",
+					'It is not visible, so nothing was typed: textbox "Note".',
 				);
 				expect(
 					await hover.eval("document.querySelector('.note-text').value"),
