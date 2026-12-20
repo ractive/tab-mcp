@@ -505,6 +505,80 @@ describe("the gate, in order", () => {
 		expect(failed.changes).toBe("~ paragraph: 2 items");
 	});
 
+	test("a batch that ended early (no reaction, one Allow, the user's own input): why, and nothing more is sent", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [] }],
+			ended: {
+				index: 1,
+				message: "The user is using the page; nothing more was done.",
+			},
+		});
+		const outcome = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e2" },
+				],
+			},
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(1);
+		expect(outcome.steps).toHaveLength(1);
+		expect(outcome.ended).toBe(
+			"The user is using the page; nothing more was done.",
+		);
+		expect(outcome.error).toBeUndefined();
+	});
+
+	test("a batch that ended and moved: the new address is read, no step more is sent", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push(
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [] }],
+				moved: `${SITE}/cart/2`,
+				ended: {
+					index: 1,
+					message: "The user allowed this one step.",
+				},
+			},
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart/2`,
+				steps: [],
+				changes: "+ status: Ordered",
+			},
+		);
+		const outcome = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e2" },
+				],
+				changes: true,
+			},
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(2);
+		expect(f.runs[1]?.request.steps).toEqual([]);
+		expect(outcome.steps).toHaveLength(1);
+		expect(outcome.ended).toBe("The user allowed this one step.");
+		expect(outcome.changes).toBe("+ status: Ordered");
+		expect(outcome.error).toBeUndefined();
+	});
+
 	test("Don't allow ends the run there; nothing more is sent", async () => {
 		const f = fake();
 		f.answer = false;

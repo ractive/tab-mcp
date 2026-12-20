@@ -151,4 +151,28 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		const now = await state();
 		expect([now.searches, now.slotted]).toEqual([1, 1]);
 	});
+
+	test("in a tab not in front, the wait after a click runs on the background's clock", async () => {
+		const text = (await snapshot()).snapshot.outline;
+		const before = (await state()).count;
+		const tabs = await stack.panel.eval<{ site: number; other: number }>(
+			`browser.tabs.query({}).then(async (all) => { const site = all.find((t) => t.url?.startsWith(${JSON.stringify(stack.site)})); const other = await browser.tabs.create({ windowId: site.windowId, url: "about:blank", active: true }); return { site: site.id, other: other.id }; })`,
+		);
+		try {
+			await Bun.sleep(300);
+			expect(await stack.tab.eval("document.hidden")).toBe(true);
+			const ticked = await inControl<number>("bg.tabMcpTicks ?? 0");
+			const outcome = await act([{ op: "click", ref: refOf(text, "Add one") }]);
+			expect(outcome.error).toBeUndefined();
+			expect(outcome.steps[0]?.notes).toEqual([]);
+			expect((await state()).count).toBe(before + 1);
+			expect(await inControl<number>("bg.tabMcpTicks ?? 0")).toBeGreaterThan(
+				ticked,
+			);
+		} finally {
+			await stack.panel.eval(
+				`browser.tabs.remove(${tabs.other}).then(() => browser.tabs.update(${tabs.site}, { active: true })).then(() => true)`,
+			);
+		}
+	});
 });

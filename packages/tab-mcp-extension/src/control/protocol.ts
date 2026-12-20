@@ -157,6 +157,12 @@ export interface RunResult {
 	ask?: AskAnswer;
 	/** The run stopped at step `index` with an error for the AI app. */
 	error?: { index: number; message: string };
+	/**
+	 * The batch ended before step `index` (it and those after it not done)
+	 * though nothing failed: the page did not react, the user allowed one
+	 * step, or the user is using the page.
+	 */
+	ended?: { index: number; message: string };
 	snapshot?: Snapshot;
 	/** No snapshot: the address changed during the steps (the worker checks the new one). */
 	moved?: string;
