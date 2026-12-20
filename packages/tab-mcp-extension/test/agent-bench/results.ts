@@ -1,14 +1,18 @@
 /**
  * The agent benchmark's results: one JSON file a run, `<out>/<arm>/<task>-<n>.json`,
- * at most `MAX_RUNS` a task and arm; and the report over them.
+ * at most `MAX_RUNS` a task and arm in one `--out` folder; the tasks an arm
+ * could not run, in `<out>/<arm>/skipped.jsonl`; and the report over them.
  */
 
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Tokens } from "./stream.ts";
 import { ARMS, type Arm, missedIn, type Task, taskById } from "./tasks.ts";
 
-/** At most this many runs a task and arm until the owner has seen numbers (the plan). */
+/**
+ * At most this many runs a task and arm until the owner has seen numbers (the
+ * plan). Counted per `--out` folder: another folder starts again at 1.
+ */
 export const MAX_RUNS = 3;
 
 export interface PageCheck {
@@ -23,17 +27,27 @@ export interface RunRecord {
 	run: number;
 	/** ISO time of the start. */
 	at: string;
-	/** The model asked for (`--model`) and the one the session reported. */
+	/** The model the session reported (or, by hand, the one used). */
 	model: string;
 	effort?: string;
 	/** The command line, the token left out (it is in the environment only). */
 	command?: string[];
+	/** Variables set for the child (`PINNED_ENV`), and those left out of its environment, by name. */
+	env?: { pinned: Record<string, string>; dropped: string[] };
 	claudeVersion?: string;
 	exitCode?: number;
+	/** The run's tab-mcp tools at its start (init's `tools`). */
+	initTools?: string[];
+	/** From the harness's start of the process to its end. */
 	wallMs: number | null;
+	/** The session's own duration, as Claude Code counts it. */
+	durationMs?: number | null;
 	/** Time in the model's API, as Claude Code counts it. */
 	apiMs: number | null;
-	/** Wall time outside the model: tools, the page, the extension, the relay. */
+	/**
+	 * Time outside the model: the session's duration minus the API's time
+	 * (tools, the page, the extension, the relay, Claude Code itself).
+	 */
 	outsideMs: number | null;
 	turns: number | null;
 	toolCalls: number | null;
@@ -43,9 +57,9 @@ export interface RunRecord {
 	toolErrorTexts?: { tool: string; text: string }[];
 	/** Calls refused for want of permission. */
 	denied: number | null;
-	/** Calls of the other arm's tools (page tools in the control arm, say). */
+	/** Calls outside the arm: the other arm's tools, or not tab-mcp's. */
 	offArm?: string[];
-	/** Questions in the side panel the harness answered. */
+	/** Questions in the side panel the harness answered ("Allow", once each). */
 	questions?: number;
 	tokens: Tokens | null;
 	costUsd: number | null;
@@ -56,7 +70,17 @@ export interface RunRecord {
 	ok: boolean;
 	/** Why the run failed apart from the checks (a crash, a timeout). */
 	error?: string;
+	/** Claude in Chrome: whether it was a new session with nothing before. */
+	freshSession?: boolean;
 	notes?: string;
+}
+
+/** A task an arm could not run: no model ran, no run counted. */
+export interface Skip {
+	task: string;
+	arm: Arm;
+	at: string;
+	reason: string;
 }
 
 export const recordPath = (
@@ -83,11 +107,20 @@ export async function saveRecord(
 ): Promise<string> {
 	mkdirSync(join(out, record.arm), { recursive: true });
 	const path = recordPath(out, record.arm, record.task, record.run);
+	if (existsSync(path)) throw new Error(`${path} is there already`);
 	await Bun.write(path, `${JSON.stringify(record, null, "\t")}\n`);
 	return path;
 }
 
-/** Whether the run did the task: no failure, every check passed, no other arm's tools. */
+export function saveSkip(out: string, skip: Skip): void {
+	mkdirSync(join(out, skip.arm), { recursive: true });
+	appendFileSync(
+		join(out, skip.arm, "skipped.jsonl"),
+		`${JSON.stringify(skip)}\n`,
+	);
+}
+
+/** Whether the run did the task: no failure, every check passed, nothing outside the arm. */
 export function succeeded(
 	task: Task,
 	record: Pick<RunRecord, "page" | "missed" | "offArm" | "error">,
@@ -100,15 +133,13 @@ export function succeeded(
 	);
 }
 
-/** What the Claude in Chrome arm's file holds before the main session fills it in. */
-export function chromeTemplate(
-	task: Task,
-	model: string,
-): Record<string, unknown> {
+/** What the Claude in Chrome arm's file holds before the session's numbers are filled in. */
+export function chromeTemplate(task: Task): Record<string, unknown> {
 	return {
 		task: task.id,
 		arm: "chrome",
-		model,
+		model: "",
+		freshSession: null,
 		wallMs: null,
 		apiMs: null,
 		turns: null,
@@ -132,9 +163,33 @@ const nullableNumber = (value: unknown, name: string): number | null => {
 	return value;
 };
 
+function tokensOf(value: unknown): Tokens | null {
+	if (value === null || value === undefined) return null;
+	const t = value as Record<string, unknown>;
+	const keys = ["input", "cacheCreation", "cacheRead", "output"] as const;
+	if (
+		typeof value !== "object" ||
+		!keys.every(
+			(k) =>
+				typeof t[k] === "number" &&
+				Number.isFinite(t[k]) &&
+				(t[k] as number) >= 0,
+		)
+	)
+		throw new Error(
+			"tokens must be null or { input, cacheCreation, cacheRead, output }, each a number of 0 or more",
+		);
+	return {
+		input: t["input"] as number,
+		cacheCreation: t["cacheCreation"] as number,
+		cacheRead: t["cacheRead"] as number,
+		output: t["output"] as number,
+	};
+}
+
 /**
- * A Claude in Chrome run as the main session filled it in (`chromeTemplate`),
- * checked and completed: its run number, the answer patterns, success.
+ * A Claude in Chrome run as filled in (`chromeTemplate`), checked and
+ * completed: its run number, the answer patterns, success.
  */
 export function chromeRecord(
 	filled: Record<string, unknown>,
@@ -151,6 +206,12 @@ export function chromeRecord(
 		throw new Error(
 			`${task.id} has ${MAX_RUNS} Claude in Chrome runs already (at most ${MAX_RUNS} a task and arm)`,
 		);
+	if (typeof filled["model"] !== "string" || filled["model"].trim() === "")
+		throw new Error("model must name the model the session ran on");
+	if (typeof filled["freshSession"] !== "boolean")
+		throw new Error(
+			"freshSession must say whether the session was new, with nothing before the prompt",
+		);
 	if (typeof filled["answer"] !== "string")
 		throw new Error("answer must be the final answer's text");
 	const page = filled["page"] as PageCheck | undefined;
@@ -161,7 +222,6 @@ export function chromeRecord(
 		throw new Error(
 			"page must be the page check's result, { ok: boolean, detail: string }",
 		);
-	const tokens = filled["tokens"] as Tokens | null | undefined;
 	const wallMs = nullableNumber(filled["wallMs"], "wallMs");
 	const apiMs = nullableNumber(filled["apiMs"], "apiMs");
 	const record: RunRecord = {
@@ -169,7 +229,8 @@ export function chromeRecord(
 		arm: "chrome",
 		run,
 		at: typeof filled["at"] === "string" ? filled["at"] : now.toISOString(),
-		model: String(filled["model"] ?? ""),
+		model: filled["model"],
+		freshSession: filled["freshSession"],
 		wallMs,
 		apiMs,
 		outsideMs: wallMs !== null && apiMs !== null ? wallMs - apiMs : null,
@@ -177,7 +238,7 @@ export function chromeRecord(
 		toolCalls: nullableNumber(filled["toolCalls"], "toolCalls"),
 		toolErrors: nullableNumber(filled["toolErrors"], "toolErrors"),
 		denied: nullableNumber(filled["denied"], "denied"),
-		tokens: tokens ?? null,
+		tokens: tokensOf(filled["tokens"]),
 		costUsd: nullableNumber(filled["costUsd"], "costUsd"),
 		answer: filled["answer"],
 		...(task.check.page === undefined || page === undefined ? {} : { page }),
@@ -204,6 +265,18 @@ export async function loadRecords(out: string): Promise<RunRecord[]> {
 	return records;
 }
 
+/** Every skip in `out`. */
+export async function loadSkips(out: string): Promise<Skip[]> {
+	const skips: Skip[] = [];
+	for (const arm of ARMS) {
+		const file = Bun.file(join(out, arm, "skipped.jsonl"));
+		if (!(await file.exists())) continue;
+		for (const line of (await file.text()).split("\n"))
+			if (line.trim() !== "") skips.push(JSON.parse(line));
+	}
+	return skips;
+}
+
 const median = (values: number[]): number | undefined => {
 	if (values.length === 0) return undefined;
 	const sorted = [...values].sort((a, b) => a - b);
@@ -214,15 +287,21 @@ const median = (values: number[]): number | undefined => {
 };
 
 const known = (values: (number | null | undefined)[]): number[] =>
-	values.filter((v): v is number => typeof v === "number");
+	values.filter(
+		(v): v is number => typeof v === "number" && Number.isFinite(v),
+	);
 
-const show = (value: number | undefined, unit = ""): string =>
-	value === undefined
-		? "-"
-		: `${Math.round(value).toLocaleString("en-US")}${unit}`;
+const show = (value: number | undefined): string =>
+	value === undefined ? "-" : Math.round(value).toLocaleString("en-US");
 
-/** A markdown table: per task and arm, the successes and the medians. */
-export function report(records: RunRecord[]): string {
+/** Failed and refused calls; unknown when neither was counted. */
+const errorsOf = (r: RunRecord): number | null =>
+	r.toolErrors === null && r.denied === null
+		? null
+		: (r.toolErrors ?? 0) + (r.denied ?? 0);
+
+/** A markdown table: per task and arm, the successes and the medians; then the skips. */
+export function report(records: RunRecord[], skips: Skip[] = []): string {
 	const rows = [
 		"| Task | Arm | Runs | Right | Wall s | Outside model s | Turns | Tool calls | Errors | Input tokens | Output tokens |",
 		"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -246,8 +325,13 @@ export function report(records: RunRecord[]): string {
 				: null,
 		);
 		rows.push(
-			`| ${task} | ${arm} | ${runs.length} | ${runs.filter((r) => r.ok).length} | ${show(seconds(runs.map((r) => r.wallMs)))} | ${show(seconds(runs.map((r) => r.outsideMs)))} | ${show(median(known(runs.map((r) => r.turns))))} | ${show(median(known(runs.map((r) => r.toolCalls))))} | ${show(median(known(runs.map((r) => (r.toolErrors ?? 0) + (r.denied ?? 0)))))} | ${show(median(known(input)))} | ${show(median(known(runs.map((r) => r.tokens?.output))))} |`,
+			`| ${task} | ${arm} | ${runs.length} | ${runs.filter((r) => r.ok).length} | ${show(seconds(runs.map((r) => r.wallMs)))} | ${show(seconds(runs.map((r) => r.outsideMs)))} | ${show(median(known(runs.map((r) => r.turns))))} | ${show(median(known(runs.map((r) => r.toolCalls))))} | ${show(median(known(runs.map(errorsOf))))} | ${show(median(known(input)))} | ${show(median(known(runs.map((r) => r.tokens?.output))))} |`,
 		);
 	}
-	return `${rows.join("\n")}\n\nMedians over the runs; "Errors" counts failed and refused tool calls; input tokens include the cached ones.\n`;
+	const skipped = [
+		...new Map(skips.map((s) => [`${s.task} ${s.arm}`, s])).values(),
+	]
+		.sort((a, b) => `${a.task} ${a.arm}`.localeCompare(`${b.task} ${b.arm}`))
+		.map((s) => `- ${s.task} (${s.arm}): ${s.reason}`);
+	return `${rows.join("\n")}\n\nMedians over the runs ("-": not known); "Errors" counts failed and refused tool calls; input tokens include the cached ones.\n${skipped.length > 0 ? `\nNot run (the last reason each):\n\n${skipped.join("\n")}\n` : ""}`;
 }

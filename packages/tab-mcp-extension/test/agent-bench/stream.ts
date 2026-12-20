@@ -16,6 +16,8 @@ export interface StreamMetrics {
 	model?: string;
 	/** Each MCP server's status at the start ("connected", "failed", ...). */
 	mcpServers: Record<string, string>;
+	/** The tools the model had (from `system` init); `undefined` without an init. */
+	initTools?: string[];
 	/** Every tool call, in order, by name. */
 	toolCalls: string[];
 	/** The calls whose result came back with `is_error`. */
@@ -79,6 +81,8 @@ export function parseStream(output: string): StreamMetrics {
 			case "system":
 				if (event["subtype"] !== "init") break;
 				if (typeof event["model"] === "string") metrics.model = event["model"];
+				if (Array.isArray(event["tools"]))
+					metrics.initTools = (event["tools"] as unknown[]).map(String);
 				for (const server of (event["mcp_servers"] as Json[]) ?? [])
 					metrics.mcpServers[String(server["name"])] = String(server["status"]);
 				break;

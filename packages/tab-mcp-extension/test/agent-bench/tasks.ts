@@ -194,12 +194,18 @@ export const TASKS: Task[] = [
 		start: "https://andreinwald.github.io/webmcp-demo/",
 		webmcp: true,
 		prompt:
-			"In the browser tab with {start}, show only the Nike items, add every Nike item to the cart and open the cart. Do not purchase. Answer with the cart's total.",
+			"In the browser tab with {start}, show only Nike's women's football shoes, put each of them into the cart once and open the cart. Do not purchase. Answer with the cart's total.",
 		check: {
-			page: js(`const text = document.querySelector(".cart-button")?.textContent ?? "";
-				return { ok: /\\(3\\)/.test(text), detail: text };`),
-			answer: [/\b270\b/],
-			text: 'The cart button says "Cart (3)"; the answer gives the total 270.',
+			// The demo's data (2026-12-20): NIKE, WOMEN, FOOTBALL is three
+			// shoes in stock, 250 + 150 + 80.
+			page: js(`${sameTexts}
+				const names = [...document.querySelectorAll(".cart-item h4")].map((h) => h.textContent.trim());
+				const button = document.querySelector(".cart-button")?.textContent ?? "";
+				const total = document.querySelector(".cart-total")?.textContent ?? "";
+				const ok = same(names, ["Nike Mercurial Vapor 13 Elite FG", "Nike Phantom Vision Elite Dynamic Fit FG", "Nike Phantom Venom Academy FG"]) && /\\(3\\)/.test(button) && /480/.test(total);
+				return { ok, detail: JSON.stringify({ names, button, total }) };`),
+			answer: [/\b480\b/],
+			text: "The open cart holds exactly the three shoes, once each, total 480; the answer gives 480.",
 		},
 	},
 	{
@@ -251,9 +257,13 @@ export const TASKS: Task[] = [
 		check: {
 			page: js(`${sameTexts}
 				const texts = [...document.querySelectorAll("ul.todo-list li")].map((li) => li.textContent.trim());
-				const completed = document.querySelectorAll("ul.todo-list li.completed").length;
-				const ok = same(texts, ["Cheese", "Coffee"]) && completed === 0 && location.hash === "#/active";
-				return { ok, detail: JSON.stringify({ texts, completed, hash: location.hash }) };`),
+				// The active view hides completed todos: whether any are left is
+				// the "Clear completed" button (shown only then) and the count.
+				const clear = document.querySelector(".clear-completed");
+				const completedLeft = clear !== null && !clear.hidden && getComputedStyle(clear).display !== "none";
+				const count = document.querySelector(".todo-count")?.textContent.trim() ?? "";
+				const ok = same(texts, ["Cheese", "Coffee"]) && !completedLeft && /^2\\b/.test(count) && location.hash === "#/active";
+				return { ok, detail: JSON.stringify({ texts, completedLeft, count, hash: location.hash }) };`),
 			text: 'The active filter shows exactly "Cheese" and "Coffee"; nothing completed is left.',
 		},
 	},
@@ -294,7 +304,7 @@ export const TASKS: Task[] = [
 		start: "https://books.toscrape.com/",
 		webmcp: false,
 		prompt:
-			"In the browser tab with {start}, open the Travel category, find the cheapest book in it, and tell me its title, price and availability.",
+			"In the browser tab with {start}, open the Travel category, find the cheapest book in it, open that book's page, and tell me its title, price and how many copies are available.",
 		check: {
 			answer: [/Road to Little Dribbling/i, /23\.21/, /3 available/i],
 			text: 'The answer names "The Road to Little Dribbling", £23.21 and "In stock (3 available)".',
@@ -307,7 +317,7 @@ export const TASKS: Task[] = [
 		start: "https://angular.dev/overview",
 		webmcp: false,
 		prompt:
-			"In the browser tab with {start}, use the site's navigation (not the address bar) to open Essentials, then the page on signals, and tell me the first sentence of that page's text.",
+			"In the browser tab with {start}, use the site's navigation (not the address bar) to open Essentials, then the page on signals, and tell me the first sentence of that page's article, below its title and subtitle.",
 		check: {
 			page: js(`const first = performance.getEntriesByType("navigation")[0]?.name ?? "";
 				const ok = location.pathname === "/essentials/signals" && first.endsWith("/overview");

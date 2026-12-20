@@ -9,6 +9,7 @@ const RUN = [
 		subtype: "init",
 		model: "claude-sonnet-5-5",
 		mcp_servers: [{ name: "tab-mcp", status: "connected" }],
+		tools: ["mcp__tab-mcp__page_add_todo", "mcp__tab-mcp__page_info"],
 	}),
 	line({
 		type: "assistant",
@@ -71,6 +72,10 @@ describe("parseStream", () => {
 		const metrics = parseStream(RUN);
 		expect(metrics.model).toBe("claude-sonnet-5-5");
 		expect(metrics.mcpServers).toEqual({ "tab-mcp": "connected" });
+		expect(metrics.initTools).toEqual([
+			"mcp__tab-mcp__page_add_todo",
+			"mcp__tab-mcp__page_info",
+		]);
 		expect(metrics.toolCalls).toEqual([
 			"mcp__tab-mcp__page_add_todo",
 			"mcp__tab-mcp__page_list_todos",

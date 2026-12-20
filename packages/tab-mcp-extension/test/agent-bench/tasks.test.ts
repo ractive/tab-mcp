@@ -8,6 +8,7 @@ import {
 	chromeTemplate,
 	MAX_RUNS,
 	nextRun,
+	type RunRecord,
 	report,
 	saveRecord,
 } from "./results.ts";
@@ -35,6 +36,14 @@ async function load(name: string) {
 	window.document.write(
 		await Bun.file(join(import.meta.dir, "pages", name)).text(),
 	);
+	await window.happyDOM.waitUntilComplete();
+	return window;
+}
+
+/** A copy of a public page's end state (no script), at `url`. */
+async function fixture(url: string, html: string) {
+	const window = new Window({ url });
+	window.document.write(html);
 	await window.happyDOM.waitUntilComplete();
 	return window;
 }
@@ -143,11 +152,51 @@ describe("the tasks", () => {
 		expect(document.getElementById("number")?.textContent).toBe("ORD-2741");
 		await window.happyDOM.close();
 	});
+
+	// TodoMVC's markup (React build): the active view hides completed todos.
+	const todomvc = (clear: boolean, count: string) =>
+		fixture(
+			"https://todomvc.com/examples/react/dist/#/active",
+			`<section class="todoapp"><ul class="todo-list"><li><div class="view"><label>Cheese</label></div></li><li><div class="view"><label>Coffee</label></div></li></ul><footer class="footer"><span class="todo-count">${count}</span>${clear ? '<button class="clear-completed">Clear completed</button>' : ""}</footer></section>`,
+		);
+
+	test("todomvc's check: completed todos left in the active view fail it", async () => {
+		const left = await todomvc(true, "2 items left!");
+		expect((await check(left, "todomvc")).ok).toBe(false);
+		await left.happyDOM.close();
+		const cleared = await todomvc(false, "2 items left!");
+		expect((await check(cleared, "todomvc")).ok).toBe(true);
+		await cleared.happyDOM.close();
+	});
+
+	// The store demo's open cart.
+	const store = (names: string[], total: number) =>
+		fixture(
+			"https://andreinwald.github.io/webmcp-demo/",
+			`<button class="cart-button">🛒 Cart (${names.length})</button><div class="cart-sidebar"><div class="cart-items">${names.map((n) => `<div class="cart-item"><div class="cart-item-info"><h4>${n}</h4></div></div>`).join("")}</div><div class="cart-footer"><div class="cart-total">Total: ${total}</div></div></div>`,
+		);
+	const SHOES = [
+		"Nike Mercurial Vapor 13 Elite FG",
+		"Nike Phantom Vision Elite Dynamic Fit FG",
+		"Nike Phantom Venom Academy FG",
+	];
+
+	test("store's check: exactly the three shoes, total 480", async () => {
+		const right = await store(SHOES, 480);
+		expect((await check(right, "store")).ok).toBe(true);
+		await right.happyDOM.close();
+		const more = await store([...SHOES, "Nike Air Force 1"], 570);
+		expect((await check(more, "store")).ok).toBe(false);
+		await more.happyDOM.close();
+		expect(missedIn(taskById("store"), "The total is $480.")).toEqual([]);
+	});
 });
 
 describe("the results", () => {
 	const filled = (task: string, answer: string, page?: boolean) => ({
-		...chromeTemplate(taskById(task), "sonnet"),
+		...chromeTemplate(taskById(task)),
+		model: "claude-sonnet-5-5",
+		freshSession: true,
 		wallMs: 60_000,
 		apiMs: 40_000,
 		turns: 12,
@@ -209,6 +258,66 @@ describe("the results", () => {
 			expect(() =>
 				chromeRecord({ ...filled("books", "x"), turns: "12" }, out),
 			).toThrow("turns must be");
+			expect(() =>
+				chromeRecord({ ...filled("books", "x"), model: "" }, out),
+			).toThrow("model must");
+			expect(() =>
+				chromeRecord({ ...filled("books", "x"), freshSession: null }, out),
+			).toThrow("freshSession must");
+			expect(() =>
+				chromeRecord(
+					{ ...filled("books", "x"), tokens: { input: 1, output: 2 } },
+					out,
+				),
+			).toThrow("tokens must be");
+		} finally {
+			rmSync(out, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("the report", () => {
+	const run = (over: Partial<RunRecord>): RunRecord => ({
+		task: "books",
+		arm: "chrome",
+		run: 1,
+		at: "2026-12-20T00:00:00Z",
+		model: "m",
+		wallMs: null,
+		apiMs: null,
+		outsideMs: null,
+		turns: null,
+		toolCalls: null,
+		toolErrors: null,
+		denied: null,
+		tokens: null,
+		costUsd: null,
+		answer: "",
+		missed: [],
+		ok: false,
+		...over,
+	});
+
+	test("unknown counts stay unknown, skips are listed", () => {
+		const table = report(
+			[run({}), run({ run: 2 })],
+			[
+				{ task: "kanban", arm: "webmcp", at: "x", reason: "first" },
+				{ task: "kanban", arm: "webmcp", at: "y", reason: "no page tools" },
+			],
+		);
+		expect(table).toContain(
+			"| books | chrome | 2 | 0 | - | - | - | - | - | - | - |",
+		);
+		expect(table).toContain("- kanban (webmcp): no page tools");
+		expect(table).not.toContain("first");
+	});
+
+	test("a run is never saved over another", async () => {
+		const out = mkdtempSync(join(tmpdir(), "agent-bench-test-"));
+		try {
+			await saveRecord(out, run({}));
+			await expect(saveRecord(out, run({}))).rejects.toThrow("there already");
 		} finally {
 			rmSync(out, { recursive: true, force: true });
 		}

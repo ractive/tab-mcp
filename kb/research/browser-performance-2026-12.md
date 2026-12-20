@@ -688,10 +688,18 @@ an order form), ractive.ch's todo and diagram, the pizza maker, the kanban and s
 demos, allbirds.com up to the cart (opt-in), and without WebMCP httpbin's form,
 TodoMVC, Wikipedia at a fixed revision, MDN, books.toscrape and angular.dev. Each has
 a page check (an expression run in the tab at the end) or answer patterns, or both.
-Sonnet at Claude Code's default effort, as this plan names no other. `--dry-run`
-does the whole setup without a model and runs each check on its start page. The rule
-above holds for the `chrome` arm: it prints only the local tasks unless
-`--allow-public` is given, which is the owner's call.
+Sonnet at Claude Code's default effort, as this plan names no other; MCP tool
+schemas loaded up front in both arms (`ENABLE_TOOL_SEARCH=false`), and the variables
+that would change model, effort or endpoint unseen left out of the child's
+environment. Per run a new token, the browser's cache and the site's data cleared,
+the panel's questions answered "Allow" once each (so every run sees the same ones).
+The control arm starts no model without `browser_act` (PR 4); a task an arm cannot
+run is noted, not counted. `--dry-run` does the whole setup without a model and runs
+each check on its start page: in Chrome for Testing 156 the kanban and store demos
+show the extension no page tools (they register through a `navigator.modelContext`
+polyfill), so their WebMCP arm is skipped. The rule above holds for the `chrome` arm:
+it prints only the local tasks unless `--allow-public` is given, which is the owner's
+call.
 
 **What would count as the goal reached** (proposed): B's median under half of C's on
 Form and SPA, under two thirds on the others, as many right answers, and no task
