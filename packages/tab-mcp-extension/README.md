@@ -47,8 +47,8 @@ Privacy policy: [PRIVACY.md](PRIVACY.md).
 | `reload` | Reloads the page in that tab, with its `page_info`. |
 | `list_tabs` | The tabs the extension may read (a click on its icon there, or "Give access to all sites"), in the browser's normal windows: each one's id, title and address (the pages' own text, cut to 200 and 2048 characters, at most 100 tabs), which one is in front and which one is pinned, and where calls without `tab` go. Of every other tab only how many there are: the browser gives the extension no address or title of a tab it may not read, and the AI app gets none. Read-only. |
 | `use_tab` | Pins a tab from `list_tabs`: calls without `tab` go there from now on, wherever you are, until another tab is pinned or you unpin it in the panel (which shows the pin). Only a tab `list_tabs` would list, else it fails as an id that names no tab. Answers with the tab's `page_info`. |
-| `browser_snapshot` | Browser control (below): an outline of the page's visible elements, each with a reference (`[hover]`: a control the page shows only while the pointer is over its row, which a click reaches as it is), under a header with the page key, the tab, address and title and the page's own WebMCP tools (called with `webmcp_call`). The whole result is at most 50,000 characters; the values of password and payment card fields are left out; a frame of another origin is one line. Its text is the page's own (untrusted). Takes `tab`. Read-only. |
-| `browser_act` | Browser control: up to 16 steps in the page in one call, each naming its element by a reference from `browser_snapshot` (with the page key): `click`, `type` (replaces the text, or adds to it; may submit its form), `select` (a native list), `key`, `scroll`, `wait_for` (a text, at most 5 s). It stops at the first step that fails, that the page did not react to, that left the page, or that asked you. The answer says what each step did, which steps were not done and why, the tabs a step opened, the page's own WebMCP tools when they changed, and what changed in the page (or a new page's outline), at most 50,000 characters. Never types into password or payment card fields. Takes `tab`. Marked destructive. |
+| `browser_snapshot` | Browser control (below): an outline of the page's visible elements, each with a reference (`[hover]`: a control the page shows only while the pointer is over its row, which a click reaches as it is), under a header with the page key, the tab, address and title and the page's own WebMCP tools (called with `webmcp_call`). The whole result is at most 50,000 characters; the values of the fields it recognises as password, payment card or one-time code fields are left out; a frame of another origin is one line. Its text is the page's own (untrusted). Takes `tab`. Read-only. |
+| `browser_act` | Browser control: up to 16 steps in the page in one call, each naming its element by a reference from `browser_snapshot` (with the page key): `click`, `type` (replaces the text, or adds to it; may submit its form), `select` (a native list), `key`, `scroll`, `wait_for` (a text, at most 5 s). It stops at the first step that fails, that the page did not react to, that left the page, or that asked you. The answer says what each step did, which steps were not done and why, the tabs a step opened, the page's own WebMCP tools when they changed, and what changed in the page (or a new page's outline), at most 50,000 characters. Never types into fields it recognises as password or payment card fields, nor chooses in a card's expiry list. Takes `tab`. Marked destructive. |
 | `browser_screenshot` | Browser control: a JPEG of the visible part of the tab, in front of its window, under 640 KiB as base64. Only on a tab you clicked the extension's icon on (`activeTab`; in Firefox for that page only). Takes `tab`. Read-only. |
 
 Every tool above that acts on a tab but `list_tabs` and `use_tab` takes an optional `tab`
@@ -72,11 +72,11 @@ this browser (and the policy below does not turn it off). Once announced they st
 AI access goes off. Some AI apps read the tool list once per conversation and see them
 only in a new conversation. On a site that is not switched on a call is answered with what
 to do. Some sites cannot be switched on: the relay's own, your connected AI apps' sites
-and AI vendors' consoles, sign-in and consent pages, and password manager vaults.
+and AI vendors' consoles, the sign-in and consent pages of the big identity providers (Google, Microsoft, Apple, GitHub, GitLab) and OAuth sign-ins on any site, and known password manager vaults.
 
 Before a step that looks risky (for example submitting a form other than a search, a link
 or form to another site, a checkout or account settings page, a download, a one-time code,
-words such as "order", "delete" or "send", Enter in a field, a keyboard shortcut) `browser_act` asks you, in the panel or a notification:
+words such as "buy", "delete" or "send", Enter in a field, a keyboard shortcut) `browser_act` asks you, in the panel or a notification:
 what the AI app wants to do and on which site, why you are asked, the AI app's own words
 for the element, and the text it would type. Allow once runs that step and ends the
 call there; Don't allow, or no answer in 60 s, runs nothing more. There is no "Always
@@ -647,7 +647,7 @@ itself once, for "Signed in as <address> with <provider>".
 | Permission | Why |
 |---|---|
 | `activeTab` | Read the tab you click the icon on (its WebMCP tools), without access to other sites; and a picture of the tab in front (`browser_screenshot`). |
-| `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none (DEC-223). And, on sites where you turned on browser control, the script that reads the page's elements. |
+| `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none (DEC-223). And, on sites where you turned on browser control, the script that reads the page's elements and clicks and types in it. |
 | `sidePanel` | The side panel: the connection's state, pairing, the tab's tools, the questions. |
 | `notifications` | Ask before a tool that is not read-only runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
@@ -663,7 +663,8 @@ neither the relay's origin nor the providers' alone will do. At its static addre
 
 The relay address, whether AI access is on, the tools allowed per site, the secret by
 which the relay knows this installation, the connected AI apps as the relay last listed
-them, the "Fill in the code for me" setting with its hosts, where AI apps work and, signed
+them, the "Fill in the code for me" setting with its hosts, where AI apps work, the sites
+switched on for browser control and, signed
 in, the provider, the e-mail address and the ids of the group's browsers it saw (the
 full list is in [PRIVACY.md](PRIVACY.md#what-it-stores)) are in IndexedDB, used by the
 service worker only, which content scripts (in the page's origin) cannot reach. The

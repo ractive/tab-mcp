@@ -267,18 +267,24 @@ On failure the log shows AMO's answer.
 
 ## Listing
 
-**To apply at the release that brings browser control's reading part (iteration 57,
-PR 3)**: the summary, the browser control paragraph of the description, the single
-purpose, the justifications that mention browser control, the privacy form's ticks
-and the review notes below. Until then the dashboard keeps the current texts.
+**To apply at the release that brings browser control (0.6.0, iteration 57)**: the
+summary, the browser control paragraph and the last paragraph of the description, the
+single purpose, the justifications that mention browser control, the remote code
+answer, the privacy form's ticks (Website content, and Personal communications,
+Financial and payment information and Health information, all with the browser control
+limit) and the review notes below. Until then the dashboard keeps the current texts.
+The Edge and AMO review notes are in the release workflows and go out with the release
+by themselves.
 
 - **Name:** tab-mcp browser extension (from the manifest)
 - **Summary:** the manifest's `description`, set in `createManifest`
   (`scripts/build.ts`): "Lets AI apps outside the browser use your tabs: call a page's
-  WebMCP tools, open pages, and read pages where you allow it." (122 characters; at most
-  132, which `test/unit.test.ts` checks; before browser control: "Lets an AI app outside
-  the browser call the WebMCP tools of the page in front and open pages in that tab,
-  through a tab-mcp relay.")
+  WebMCP tools, open pages, and read, click and type where you allow it." (132 characters;
+  at most 132, which `test/unit.test.ts` checks; before browser control: "Lets an AI app
+  outside the browser call the WebMCP tools of the page in front and open pages in that
+  tab, through a tab-mcp relay.") Firefox's manifest has its own (`createFirefoxManifest`):
+  "Gives pages the WebMCP Firefox lacks. Lets AI apps outside the browser call a page's
+  tools, open pages, and read, click and type in them where you allow it."
 - **Category:** Developer Tools
 - **Language:** English
 - **Homepage:** <https://ractive.ch/tab-mcp/>
@@ -308,8 +314,11 @@ and the review notes below. Until then the dashboard keeps the current texts.
 > and language.
 >
 > Browser control (off until you switch it on for a site): your AI app can read the page
-> as a list of elements and see a picture of the tab. Some sites, such as your AI app's
-> own, sign-in pages and password managers, cannot be controlled.
+> as a list of elements, see a picture of the tab, and click, type, choose and scroll. It
+> asks you before actions that look risky, such as buying, deleting or sending, and never
+> types into fields it recognises as password or card fields. Some sites, such as your AI
+> app's own, the sign-in pages of Google, Microsoft and others, and password manager
+> vaults, cannot be controlled.
 >
 > The relay is https://tab-mcp.ractive.ch by default; you can run your own (the relay is
 > open source, MIT) and enter its address in the settings.
@@ -347,14 +356,15 @@ and the review notes below. Until then the dashboard keeps the current texts.
 >
 > The extension reads only tabs you give it, only pages of http(s) sites and no Incognito
 > tabs, and only the page's address, title, language and its WebMCP tools (and what a
-> page with the tab-mcp client library tells it about itself). It sends your AI app's
+> page with the tab-mcp client library tells it about itself), unless you switched browser
+> control on for the site: there, what the page shows, when your AI app asks. It sends your AI app's
 > requests and the page's answers only while AI access is on, only to the relay you
 > chose, and only what your AI app asks for; a page with the tab-mcp client library gets,
 > inside the browser, what is said above. No analytics.
 
-**Single purpose** (the owner's wording, the reading part): Lets AI apps use your
-browser tabs: passing on the page's WebMCP tools, opening pages, and, on sites the user
-switches on, reading the page. (Before browser control: "Letting an AI app outside the
+**Single purpose** (the owner's wording): Lets AI apps use your browser tabs: passing
+on the page's WebMCP tools, opening pages, and, on sites the user switches on, reading
+and operating the page. (Before browser control: "Letting an AI app outside the
 browser that the user connected work with the page in front, through a tab-mcp relay:
 passing on the WebMCP tools the page registered, and opening pages in that tab.")
 
@@ -363,12 +373,12 @@ passing on the WebMCP tools the page registered, and opening pages in that tab."
 | Permission | Justification |
 |---|---|
 | `activeTab` | Read the tab the user clicked the icon on: its address, title, language and the WebMCP tools the page registered, also after the AI app opened another page of the same origin in it. No access to other tabs; another origin in that tab needs another click (or the optional host access). Opening pages in the tab (an address, back, forward, reload) needs no permission; to another origin it asks the user first. Also a picture of the tab in front (`browser_screenshot`), only after the user's click on the icon there. |
-| `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none, so that a page with the tab-mcp client library offers its tools (DEC-223); and, on sites where the user turned on browser control, the script that reads the page's elements. |
+| `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none, so that a page with the tab-mcp client library offers its tools (DEC-223); and, on sites where the user turned on browser control, the script that reads the page's elements and clicks and types in it. |
 | `sidePanel` | The side panel shows the connection's state, the pairing address and code, the tab's tools and the questions before a tool runs or the tab goes to another site. |
 | `notifications` | Ask the user before a tool that is not read-only runs, or the tab goes to another site, while the side panel is not in front ("Allow once"; closing it declines). |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session` only: the id of the tab the user (or the AI app, with the user's setting) pinned as the one AI apps work in, for the current browser session. Nothing is stored in `storage.local` or `storage.sync`; every other setting is in the extension's IndexedDB. |
-| `http://*/*`, `https://*/*` (optional) | Asked for only when the user clicks "Give access to all sites": read every http(s) tab's WebMCP tools without a click on the icon. Or only the relay's site, when the user turns on the "Fill in the code for me" switch (off by default): on the relay's pairing page, read the AI app's name and host and the request's id from the form and, after the user allows it (or, for an AI app's host the user chose "Always allow" for, with a notification instead of a question), fill in the extension's pairing code and submit the form. Or one site's origin, when the user turns on browser control for that site (off by default): read the page's elements for the AI app. |
+| `http://*/*`, `https://*/*` (optional) | Asked for only when the user clicks "Give access to all sites": read every http(s) tab's WebMCP tools without a click on the icon. Or only the relay's site, when the user turns on the "Fill in the code for me" switch (off by default): on the relay's pairing page, read the AI app's name and host and the request's id from the form and, after the user allows it (or, for an AI app's host the user chose "Always allow" for, with a notification instead of a question), fill in the extension's pairing code and submit the form. Or one site's origin, when the user turns on browser control for that site (off by default): read the page's elements and click and type in it for the AI app. |
 
 **No `identity` permission** (DEC-233): the sign-in at the relay ("Sign in
 with Google", "Microsoft" or "GitHub" in the side panel) runs in a normal tab, which the
@@ -381,7 +391,9 @@ one-time code back to the relay; opened in any other tab, it does nothing.
 **Remote code:** No. All code is in the package. The extension lists and calls only the
 tools a page registered itself through the browser's WebMCP API; the relay connection
 carries data (MCP requests and results), never code, and no tool runs code an AI app
-sends.
+sends. Browser control's actions (click, type, choose, key, scroll, wait) are fixed
+functions in the package (`control.js`, from `src/control.ts` and `src/control/`);
+there is no tool that runs JavaScript.
 
 **Data usage (Privacy practices tab):**
 
@@ -397,7 +409,8 @@ sends.
   - **Website content:** the page's WebMCP tools (names, descriptions, schemas), and the
     arguments and results of the calls the AI app makes and the user allows; and, only on
     sites the user switched browser control on for, an outline of the page's visible
-    elements and a picture of the tab, as page content the AI app asks for; not stored.
+    elements and a picture of the tab, and after an action what changed in the page, as
+    page content the AI app asks for; not stored.
   - **Personal communications**, **Financial and payment information**, **Health
     information**: ticked for the same reason, with the same limit as above: only on sites
     the user switched browser control on for, as page content the AI app asks for; not
@@ -413,12 +426,15 @@ sends.
     relay. (Declared conservatively, the owner's choice in DEC-233: the address is not
     stored by the developer, the code is single-use.)
 - Not collected: location, user activity (clicks, keystrokes; the extension does not
-  record the user's input). Before browser control: also health, financial and personal
-  communications.
+  record the user's input: on a site with browser control on it performs the AI app's
+  clicks and typing, and the user's own input there only ends a running call). Before
+  browser control: also health, financial and personal communications.
 - Stored locally only (IndexedDB): the relay address, whether AI access is on, a random
   secret per relay that identifies this installation to it, the connected AI apps as the
   relay last listed them (grant id, name, verified host), the tools allowed per site,
-  where AI apps work (the tab in front, or a pinned tab and its id),
+  where AI apps work (the tab in front, or a pinned tab and its id), the sites switched
+  on for browser control (origin, when, whether to ask before every action, whether the
+  extension asked for the site's access),
   with "Fill in the code for me" on its relay and the hosts chosen for "Always allow",
   and, signed in, the provider, the e-mail address to show, the relay's ids of the
   group's browsers, and with auto-connect the Issuer URLs of the organisations the group
@@ -455,16 +471,20 @@ sends.
 
 Check the diagram example and the Chrome version before each submission.
 
-**At the release that brings browser control**, add to these review notes, and to the
-Edge and AMO `notes` in both `extension-release.yml` and `extension-publish.yml` (the same
-text in each; AMO takes at most 3000 characters):
+**At the release that brings browser control (0.6.0)**, add to these review notes (the
+Chrome Web Store's are typed in the dashboard). The Edge and AMO `notes` in both
+`extension-release.yml` and `extension-publish.yml` have it already, the same text in
+each workflow (AMO takes at most 3000 characters; its notes are about 2,900, with the
+build steps and `control.js`'s source):
 
 > Browser control (off by default): in the side panel, under "Browser control", turn on
-> "Let AI apps control ractive.ch" for the diagram page (the browser asks for access to
-> that site). Ask the AI app to read the page (`browser_snapshot`: an outline of the
-> visible elements). Click the extension's icon on the tab, then ask for a picture
-> (`browser_screenshot`). Settings lists the site, with Remove. The page reading runs in
-> the bundled `control.js` (source: `packages/tab-mcp-extension/src/control/`).
+> "Let AI apps control ractive.ch" (the browser asks for access to that site). Ask the AI
+> app to read the page (`browser_snapshot`, an outline of the visible elements). Then open
+> https://ractive.ch/tab-mcp/examples/todo/ and ask it to add a to-do with `browser_act`,
+> not the page's own tool (it types it and clicks Add): sending the form asks in the side
+> panel first, and a frame
+> with Stop marks the page while it acts. Click the icon on the tab, then ask for a
+> picture (`browser_screenshot`). Settings lists the site, with Remove.
 
 **Store icon (128×128):** `packages/tab-mcp-extension/assets/store/icon-128.png`, the
 extension's icon at 96×96 with 16 px transparent on each side, as the

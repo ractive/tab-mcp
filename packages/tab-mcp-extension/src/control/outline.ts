@@ -345,10 +345,19 @@ function secretValues(element: Element): string[] {
 	if (labels) sources.push(...labels);
 	const values: string[] = [];
 	for (const source of sources)
-		for (const field of [source, ...source.querySelectorAll("input, textarea")])
+		for (const field of [
+			source,
+			...source.querySelectorAll("input, textarea, select"),
+		])
 			if (secretKind(field)) {
-				const value = collapse((field as HTMLInputElement).value ?? "");
-				if (value) values.push(value);
+				// A select's name holds its chosen options' labels.
+				const shown =
+					field.localName === "select"
+						? [...(field as HTMLSelectElement).selectedOptions].map((o) =>
+								collapse(o.label || o.text),
+							)
+						: [collapse((field as HTMLInputElement).value ?? "")];
+				for (const value of shown) if (value) values.push(value);
 			}
 	return values;
 }
@@ -580,6 +589,8 @@ function visibleWords(element: Element, options: OutlineOptions): string {
 function fieldValue(element: Element, role: string): string | undefined {
 	const tag = element.localName;
 	if (tag === "select") {
+		// A card's expiry month or year: hidden, as a card field's text is.
+		if (secretKind(element) !== undefined) return "(hidden)";
 		const chosen = [...(element as HTMLSelectElement).selectedOptions].map(
 			(o) => collapse(o.label || o.text),
 		);
@@ -830,6 +841,10 @@ class Walker {
 		};
 		const value = fieldValue(element, role);
 		if (element.localName === "select") {
+			// A secret select lists no options: they would say which is chosen,
+			// and a `select` step refuses it anyway.
+			if (value === "(hidden)")
+				return { ...own, line: `${lineOf(true)}: (hidden)`, children: [] };
 			const options = [...(element as HTMLSelectElement).options]
 				.slice(0, MAX_OPTIONS)
 				.map((o): OutlineNode => {

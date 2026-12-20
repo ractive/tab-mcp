@@ -226,9 +226,9 @@ export async function pictures(
  */
 export async function removeInSettings(h: Reading): Promise<void> {
 	await h.panel(`document.querySelector("details.settings").open = true`);
-	// The panel's window in front first: after a scenario that brought the
-	// page's window forward, Firefox takes the first click into another
-	// window for its focus.
+	// The panel's window in front first, in case Firefox takes the first
+	// click into another window for its focus after a scenario that brought
+	// the page's window forward (not proven; see the retry below).
 	await h.panel(
 		"chrome.windows.getCurrent().then((w) => chrome.windows.update(w.id, { focused: true })).then(() => true)",
 	);
@@ -258,6 +258,18 @@ export async function removeInSettings(h: Reading): Promise<void> {
 	} catch {
 		// Remove only removes: a second click is safe. Said in the output, so
 		// a click the panel lost is seen and not hidden.
+		//
+		// Why Firefox lost the first click is NOT proven (iteration 57, open
+		// items). Seen in PR 4b (tab-mcp#323): it failed 3 of 3 times in the
+		// local `--changed` run with Chrome's files at once, and once in CI
+		// after the hidden-tab scenario; it passed alone and with
+		// `--no-chrome`. The first click missed with the button at y 771-795,
+		// a second one worked. Focusing the panel's window (above) fixed it
+		// locally, not in CI; the still-and-hit wait fixed CI, and no second
+		// click has been needed since. Candidates: the window focus after
+		// `tabs.update` brought the site's window forward, or the layout still
+		// moving. A Remove the panel itself loses is not ruled out: if this
+		// line shows up again, look at the product before the test.
 		console.log(
 			`Remove in Settings: the first click did nothing (${await state()}, ${await h.panel<string>(where)}); clicked again`,
 		);

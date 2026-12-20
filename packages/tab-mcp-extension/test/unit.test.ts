@@ -213,10 +213,11 @@ describe("manifest", () => {
 	test("the description is the store summary: at most 132 characters", () => {
 		const description = String(createManifest("1.0.0", {})["description"]);
 		expect(description.length).toBeLessThanOrEqual(132);
-		// It names both things the extension does: the tools and navigation.
+		// It names what the extension does: the tools, navigation and browser
+		// control.
 		expect(description).toContain("WebMCP tools");
 		expect(description).toContain("open pages");
-		expect(description).toContain("where you allow it");
+		expect(description).toContain("read, click and type where you allow it");
 	});
 
 	test("the development build's key gives the Chrome Web Store id", async () => {

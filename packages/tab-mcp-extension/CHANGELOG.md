@@ -31,8 +31,11 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   `anthropic/alwaysLoad`. Some AI apps see the new tools only in a new conversation.
   The relay's site, connected AI apps' sites and AI vendors' consoles, sign-in and consent
   pages and password manager vaults cannot be switched on. The managed policy key
-  `browserControl: "off"` turns it off. No new permission. `PRIVACY.md` has a "Browser
-  control" section. Existing tools are unchanged.
+  `browserControl: "off"` turns it off. No new permission. Existing tools are unchanged.
+  With an AI app connected to a group of signed-in browsers, the tools are announced per
+  browser; with relay 0.16.0 a `tab` of another browser of the group goes to that
+  browser, and with an older relay, which cannot send it there, the call is refused with a
+  note to call `use_tab` first.
 - **Browser control, the actions (iteration 57).** A third tool, `browser_act`
   (`anthropic/alwaysLoad`, destructive): up to 16 steps in one call (`click`, `type`,
   `select`, `key`, `scroll`, `wait_for`), each naming its element by a reference
@@ -43,8 +46,24 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   user (Allow once, Don't allow; never "Always allow"), with why and the AI app's own
   words for the element; "Ask before every action" in the panel asks once per call, with
   "Stop asking on <host>" where no step looks risky. A frame in the page names the AI app
-  while it works there; its Stop switches browser control off for the site. The panel
-  speaks of clicking and typing, and warns on a page that looks like a checkout or a bank.
+  while it works there; its Stop switches browser control off for the site, and the
+  user's own typing or clicking in the page ends a running call. Fields it recognises as
+  password or payment card fields (also a card's expiry list, and a text field named or
+  labelled as a password) are never typed into or chosen in, and their values are left
+  out; a one-time code is typed only after asking. "Recent activity"
+  notes the answers to its questions. The panel speaks of clicking and typing, and warns
+  on a page that looks like a checkout or a bank.
+
+### Changed
+
+- **Store texts and privacy policy for browser control.** The manifest's description
+  (the store summary) now reads "Lets AI apps outside the browser use your tabs: call a
+  page's WebMCP tools, open pages, and read, click and type where you allow it." (Firefox:
+  "… open pages, and read, click and type in them where you allow it."). `PRIVACY.md` has
+  a "Browser control" section (what it reads, how it acts and asks, the frame, what it
+  stores, the sites that cannot be switched on), and the store listing, the permission
+  justifications, the privacy form and the reviewers' notes for Edge and
+  addons.mozilla.org say the same (`kb/operations/chrome-web-store.md`).
 
 ### Fixed
 

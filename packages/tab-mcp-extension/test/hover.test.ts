@@ -242,4 +242,48 @@ describe("controls shown on hover: the click", () => {
 		});
 		expect(removed).toEqual(["1"]);
 	});
+
+	test("secret fields in a part shown on hover: no value, no options, typing and choosing refused (as for shown ones)", async () => {
+		const document = page(
+			`.card .edit { display: none; } .card:hover .edit { display: block; }`,
+			`<div class="card">Card
+				<div class="edit">
+					<input type="text" aria-label="Show password" value="hunter2">
+					<input aria-label="Card number" autocomplete="cc-number" value="4242424242424242">
+					<select aria-label="Expiry month" autocomplete="cc-exp-month"><option>01</option><option selected>07</option></select>
+				</div>
+			</div>`,
+		);
+		const engine = new Engine(document, fast);
+		const text = engine.snapshot().outline;
+
+		expect(text).toMatch(
+			/textbox \(label\) "Show password" \[hover\] \[e\d+\]: \(hidden\)/,
+		);
+		expect(text).toMatch(
+			/textbox \(label\) "Card number" \[hover\] \[e\d+\]: \(hidden\)/,
+		);
+		expect(text).toMatch(
+			/combobox \(label\) "Expiry month" \[hover\] \[e\d+\]: \(hidden\)/,
+		);
+		expect(text).not.toContain("hunter2");
+		expect(text).not.toContain("4242");
+		expect(text).not.toContain('option "07"');
+		const ref = (name: string) =>
+			new RegExp(`"${name}" \\[hover\\] \\[(e\\d+)\\]`).exec(text)?.[1] ?? "";
+		const typed = await engine.run(
+			request(engine, [{ op: "type", ref: ref("Show password"), text: "x" }]),
+		);
+		expect(typed.error?.message).toBe(
+			"The user must type into this field themselves.",
+		);
+		const chosen = await engine.run(
+			request(engine, [
+				{ op: "select", ref: ref("Expiry month"), values: ["01"] },
+			]),
+		);
+		expect(chosen.error?.message).toBe(
+			"The user must choose in this field themselves.",
+		);
+	});
 });
