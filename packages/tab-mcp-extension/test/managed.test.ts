@@ -9,6 +9,7 @@ import {
 	FIREFOX_NO_POLICY,
 	type ManagedArea,
 	managedProblemText,
+	readControlPolicyOff,
 	readManagedRelay,
 	relayToUse,
 	sameManaged,
@@ -102,6 +103,37 @@ describe("reading the organization's relay address", () => {
 			relay: "42",
 			problem: "Not an address.",
 		});
+	});
+});
+
+describe("browser control off by policy (iteration 57)", () => {
+	const control = (items: Record<string, unknown> | Error): ManagedArea => ({
+		get: async (keys: string) => {
+			expect(keys).toBe("browserControl");
+			if (items instanceof Error) throw items;
+			return items;
+		},
+	});
+
+	test('"off", in any case and with spaces, turns it off; nothing else does', async () => {
+		for (const value of ["off", "Off", " OFF\n"])
+			expect(
+				await readControlPolicyOff(control({ browserControl: value })),
+			).toBe(true);
+		for (const value of ["on", "", "disabled", false, 0])
+			expect(
+				await readControlPolicyOff(control({ browserControl: value })),
+			).toBe(false);
+		expect(await readControlPolicyOff(control({}))).toBe(false);
+	});
+
+	test("Firefox without a policy: not off; any other failure: unreadable (the worker then counts it off)", async () => {
+		expect(
+			await readControlPolicyOff(control(new Error(FIREFOX_NO_POLICY))),
+		).toBe(false);
+		expect(await readControlPolicyOff(control(new Error("broken")))).toBe(
+			UNREADABLE,
+		);
 	});
 });
 

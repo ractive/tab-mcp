@@ -46,6 +46,8 @@ Privacy policy: [PRIVACY.md](PRIVACY.md).
 | `reload` | Reloads the page in that tab, with its `page_info`. |
 | `list_tabs` | The tabs the extension may read (a click on its icon there, or "Give access to all sites"), in the browser's normal windows: each one's id, title and address (the pages' own text, cut to 200 and 2048 characters, at most 100 tabs), which one is in front and which one is pinned, and where calls without `tab` go. Of every other tab only how many there are: the browser gives the extension no address or title of a tab it may not read, and the AI app gets none. Read-only. |
 | `use_tab` | Pins a tab from `list_tabs`: calls without `tab` go there from now on, wherever you are, until another tab is pinned or you unpin it in the panel (which shows the pin). Only a tab `list_tabs` would list, else it fails as an id that names no tab. Answers with the tab's `page_info`. |
+| `browser_snapshot` | Browser control (below): an outline of the page's visible elements, each with a reference, under a header with the page key, the tab, address and title and the page's own WebMCP tools. The whole result is at most 50,000 characters; the values of password and payment card fields are left out; a frame of another origin is one line. Its text is the page's own (untrusted). Takes `tab`. Read-only. |
+| `browser_screenshot` | Browser control: a JPEG of the visible part of the tab, in front of its window, under 640 KiB as base64. Only on a tab you clicked the extension's icon on (`activeTab`; in Firefox for that page only). Takes `tab`. Read-only. |
 
 Every tool above that acts on a tab but `list_tabs` and `use_tab` takes an optional `tab`
 argument, a tab's id from `list_tabs` (a string): the call goes to that tab, whatever is
@@ -56,6 +58,24 @@ tab in front still says why the extension may not read it. The `page_<name>` too
 extension's MCP server keeps no state per conversation, so the tool descriptions ask the
 AI to pass `tab` with every call after `list_tabs` or `use_tab`: two conversations of one
 AI app then keep to their own tabs, while the pin is one for the browser.
+
+### Browser control
+
+Off until you switch it on for a site: in the panel, the "Browser control" switch for
+the site of the tab, and under Settings the list "Sites AI apps can control", with Remove. Switching it on
+asks the browser for access to that site, unless the extension has it already; the
+site's tabs are then readable without a click. `browser_snapshot` and
+`browser_screenshot` are announced only while browser control is on for at least one site in
+this browser (and the policy below does not turn it off). Once announced they stay until
+AI access goes off. Some AI apps read the tool list once per conversation and see them
+only in a new conversation. On a site that is not switched on a call is answered with what
+to do. Some sites cannot be switched on: the relay's own, your connected AI apps' sites
+and AI vendors' consoles, sign-in and consent pages, and password manager vaults.
+
+When an AI app is connected to all the browsers of a group, the tools are announced per
+browser: a browser without any site switched on shows no `browser_*` tools, even when
+another browser of the group has some. A `tab` of another browser of the group is refused
+with a note to call `use_tab` first (a relay before 0.16 cannot send it there).
 
 ### Where calls go (DEC-230)
 
@@ -609,13 +629,13 @@ itself once, for "Signed in as <address> with <provider>".
 
 | Permission | Why |
 |---|---|
-| `activeTab` | Read the tab you click the icon on (its WebMCP tools), without access to other sites. |
-| `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none (DEC-223). |
+| `activeTab` | Read the tab you click the icon on (its WebMCP tools), without access to other sites; and a picture of the tab in front (`browser_screenshot`). |
+| `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none (DEC-223). And, on sites where you turned on browser control, the script that reads the page's elements. |
 | `sidePanel` | The side panel: the connection's state, pairing, the tab's tools, the questions. |
 | `notifications` | Ask before a tool that is not read-only runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session`: the pinned tab's id, for one browser session (DEC-230). `storage.managed`, read only: the relay address an organization set by policy ([For administrators](#for-administrators-the-relay-address-by-policy), DEC-238). Nothing goes into `storage.local` or `sync`. |
-| `http://*/*`, `https://*/*` (optional) | Only after "Give access to all sites": read every tab of an http(s) site without a click. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. |
+| `http://*/*`, `https://*/*` (optional) | Only after "Give access to all sites": read every tab of an http(s) site without a click. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. Or one site, when you turn on browser control for it. |
 
 The manifest sets `"incognito": "not_allowed"`: Incognito tabs are never offered to an AI
 app. Its only web-accessible resource is `signin.html`, for `https://*/*` and the
@@ -708,6 +728,12 @@ extension through Microsoft Intune or another device management. There is one se
   are not paired with the new one, and the user turns AI access on and pairs again. Also
   when the policy changed while the browser was closed. Taken away, the user's own address
   (as it was before) applies again.
+
+A second optional key, `browserControl` (a string), set to `"off"`, turns browser control
+off: no switch in the panel and no `browser_*` tools; the sites a user switched on stay
+stored but are not used. Without it browser control is available, and each user still
+switches it on per site. `"off"` is the only value (Chrome's `chrome://policy` flags any
+other). It is set in the same places as `relay`, below, under that name.
 
 The relay must allow the extension's origin (`docs/self-hosting.md`, "Sites and allowed
 origins"). The extension's ids:

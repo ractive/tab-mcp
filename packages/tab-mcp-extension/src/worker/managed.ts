@@ -125,3 +125,27 @@ export function relayToUse(
 	if (managed === undefined) return user;
 	return managed.problem === undefined ? managed.relay : undefined;
 }
+
+/** The policy's key that turns browser control off (iteration 57). */
+export const MANAGED_CONTROL_KEY = "browserControl";
+
+/**
+ * Whether the organization turned browser control off (`browserControl:
+ * "off"`), or `UNREADABLE`. Any other value, or none, leaves it available:
+ * each user still switches it on per site.
+ */
+export async function readControlPolicyOff(
+	area: ManagedArea | undefined = managedArea(),
+): Promise<boolean | typeof UNREADABLE> {
+	if (area === undefined) return false;
+	try {
+		const items = await area.get(MANAGED_CONTROL_KEY);
+		const value = items?.[MANAGED_CONTROL_KEY];
+		// Firefox checks no schema: "Off" or " off" means off there too.
+		return typeof value === "string" && value.trim().toLowerCase() === "off";
+	} catch (error) {
+		const text = error instanceof Error ? error.message : String(error);
+		if (text.includes(FIREFOX_NO_POLICY)) return false;
+		return UNREADABLE;
+	}
+}

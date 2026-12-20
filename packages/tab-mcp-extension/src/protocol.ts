@@ -135,7 +135,15 @@ export type PanelCommand =
 	 * The pinned tab's title, clicked while another tab is in front: bring
 	 * the pinned tab, the one pinned then, to the front (DEC-230).
 	 */
-	| { type: "show-pinned" };
+	| { type: "show-pinned" }
+	/**
+	 * Browser control on or off for `origin` (iteration 57): the panel's
+	 * switch, or Remove in Settings. `requested`: the panel asked the browser
+	 * for the origin's access when switching on.
+	 */
+	| { type: "set-control"; origin: string; on: boolean; requested?: boolean }
+	/** "Ask before every action" on (`every`) or off (`risky`) for `origin`. */
+	| { type: "set-control-ask"; origin: string; ask: "risky" | "every" };
 
 /**
  * Where AI apps' calls go, as the panel shows it (DEC-230). The card shows
@@ -276,6 +284,28 @@ export interface TabView {
 	 * allow all tools on <host>" is on (DEC-237).
 	 */
 	siteAllowed?: true;
+	/**
+	 * Browser control for its site (iteration 57): `undefined` for a page that
+	 * is no http(s) site, and while the organization turned it off.
+	 */
+	control?: ControlView;
+}
+
+/** Browser control for the tab's site, as the panel shows it (iteration 57). */
+export interface ControlView {
+	origin: string;
+	host: string;
+	/** Switched on for this origin. */
+	on: boolean;
+	ask: "risky" | "every";
+	/** The browser grants the origin already: switching on asks nothing. */
+	granted: boolean;
+	/** Why it can never be switched on here (`worker/blocked.ts`). */
+	blocked?:
+		| { kind: "app"; name: string }
+		| { kind: "relay" | "console" | "sign-in" | "vault" };
+	/** The address looks like a shop's checkout or a bank: the warning line. */
+	money?: true;
 }
 
 /** A field of a tool's input, as its "Details" lists it. */
@@ -355,6 +385,12 @@ export interface PanelState {
 	fillNotice?: { text: string; at: number };
 	/** The tab AI apps work in (DEC-230): the pinned tab, else the tab in front. */
 	tab?: TabView;
+	/** The origins browser control is on for (Settings, "Sites AI apps can control"). */
+	controlSites?: string[];
+	/** The organization turned browser control off (policy `browserControl`). */
+	controlOff?: true;
+	/** Hosts browser control went off on because their access was taken away. */
+	controlLost?: string[];
 	/** Where AI apps' calls go (DEC-230). */
 	target?: TargetView;
 	/**
@@ -717,6 +753,22 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 				? { type: "trust-remove", issuer: m["issuer"], grantId: m["grantId"] }
 				: undefined;
 		}
+		case "set-control":
+			return isString(m["origin"]) &&
+				typeof m["on"] === "boolean" &&
+				(m["requested"] === undefined || typeof m["requested"] === "boolean")
+				? {
+						type: "set-control",
+						origin: m["origin"],
+						on: m["on"],
+						...(m["requested"] === true ? { requested: true } : {}),
+					}
+				: undefined;
+		case "set-control-ask":
+			return isString(m["origin"]) &&
+				(m["ask"] === "risky" || m["ask"] === "every")
+				? { type: "set-control-ask", origin: m["origin"], ask: m["ask"] }
+				: undefined;
 		case "unpin":
 			return { type: "unpin" };
 		case "show-pinned":

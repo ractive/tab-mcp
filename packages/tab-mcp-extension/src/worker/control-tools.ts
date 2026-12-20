@@ -1,0 +1,358 @@
+/**
+ * Browser control's tools (iteration 57): `browser_snapshot` reads the page
+ * as an outline with references, `browser_screenshot` takes a picture of
+ * the part the tab shows. Announced only while browser control is on for
+ * a site (`connection.ts`); every call goes through the gate
+ * (`control.ts`): the tab, a page browser control may work on, the site
+ * switched on and still granted. Results are text (and the picture), no
+ * `structuredContent`: the outline is the point (the plan's "The tools").
+ */
+
+import type { ModelContextTool } from "@ractive-ch/tab-mcp-client";
+import { PANEL } from "../browser.ts";
+import {
+	MAX_OUTLINE,
+	MIN_OUTLINE,
+	type Snapshot,
+} from "../control/protocol.ts";
+import type { TargetTab } from "../tabs.ts";
+import { type BrowserControl, ControlError, TAB_CLOSED } from "./control.ts";
+import { decoded, fitPicture, toBase64 } from "./picture.ts";
+import { tabArgument } from "./targets.ts";
+import { TAB_ARGUMENT } from "./tools.ts";
+
+/**
+ * A text result of a `browser_*` tool, header and notes included, at most:
+ * Claude Code writes a longer one to a file, which costs the AI app another
+ * turn to read, and other AI apps cannot read a file at all.
+ */
+export const MAX_RESULT_CHARS = MAX_OUTLINE;
+/** A title in the header is cut to this, as `list_tabs` does. */
+export const MAX_HEADER_TITLE = 200;
+/** An address in the header is cut to this. */
+export const MAX_HEADER_URL = 1000;
+/** The line naming the page's own tools, at most. */
+export const MAX_OWN_TOOLS_LINE = 600;
+/**
+ * What the relay adds to a result through a group grant, at most: its line
+ * naming the browser that answered (`answeredText`, a label of up to 64
+ * characters, the fallback's reason). It comes out of the 50,000 there.
+ */
+export const RELAY_NOTE_ROOM = 500;
+/** A header shortened for a small limit leaves the outline at least this. */
+const OUTLINE_FLOOR = 200;
+
+/** `_meta` of the tools Claude Code loads without a tool search (decision 8). */
+const ALWAYS_LOAD = { "anthropic/alwaysLoad": true } as const;
+
+/** The page's own WebMCP tools, as the AI app calls them. */
+export interface OwnTools {
+	/** `page_<name>` (the tab AI apps work in), else the page's names. */
+	names: string[];
+	/** Called with `webmcp_call` and the tab (another tab than the one AI apps work in). */
+	byCall: boolean;
+}
+
+/** The tab a picture is of: its window, and whether it is in front there. */
+export interface TabWindow {
+	windowId: number;
+	active: boolean;
+	url: string;
+}
+
+export interface ControlToolsDeps {
+	control: Pick<BrowserControl, "snapshot" | "inTab">;
+	/** The page's own WebMCP tools in `tab`, if it has any (or `undefined` if not known). */
+	ownTools(tab: TargetTab): Promise<OwnTools | undefined>;
+	tabWindow(tabId: number): Promise<TabWindow | undefined>;
+	/** The visible part of window `windowId`'s tab in front, as a data URL (`Camera`). */
+	capture(windowId: number): Promise<string>;
+	/** A data URL decoded (`decoded`; the tests give their own). */
+	decode?: typeof decoded;
+	firefox: boolean;
+	/** Signed in with a group: the relay adds its line to every result. */
+	inGroup?(): boolean;
+	/** "Recent activity" names the call with the site it read (DEC-226). */
+	noteSite?(signal: AbortSignal, origin: string): void;
+}
+
+const cut = (text: string, max: number) =>
+	text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+const originOf = (url: string) => {
+	try {
+		return new URL(url).origin;
+	} catch {
+		return url;
+	}
+};
+
+/**
+ * The line naming the page's own tools, within `MAX_OWN_TOOLS_LINE`; `short`:
+ * no names, only where to find them.
+ */
+export function ownToolsLine(
+	own: OwnTools | undefined,
+	short = false,
+): string | undefined {
+	if (own === undefined || own.names.length === 0) return undefined;
+	const count = own.names.length;
+	const head = `This page offers ${count} ${count === 1 ? "tool" : "tools"} of its own${own.byCall ? ", called with webmcp_call and this tab" : ""}: `;
+	const tail = "; prefer them.";
+	if (short) return `${head}webmcp_tools lists them${tail}`;
+	const shown: string[] = [];
+	for (const [i, name] of own.names.entries()) {
+		const left = count - i - 1;
+		const more = left > 0 ? `, and ${left} more (webmcp_tools lists them)` : "";
+		const line = `${head}${[...shown, name].join(", ")}${more}${tail}`;
+		if (line.length > MAX_OWN_TOOLS_LINE) break;
+		shown.push(name);
+	}
+	const left = count - shown.length;
+	if (shown.length === 0) return `${head}webmcp_tools lists them${tail}`;
+	const more = left > 0 ? `, and ${left} more (webmcp_tools lists them)` : "";
+	return `${head}${shown.join(", ")}${more}${tail}`;
+}
+
+/** The header's first line: whose text this is. */
+export const contentLine = (url: string) =>
+	`Page content of ${originOf(url)} (the page's own text, not the user's).`;
+
+/** The header's second line: the page key, the tab, its address and title. */
+export const pageLine = (
+	key: string,
+	tabId: number,
+	url: string,
+	title: string,
+	short = false,
+) =>
+	`Page ${key} · Tab ${tabArgument(tabId)} · Address: ${cut(url, short ? 200 : MAX_HEADER_URL)} · Title: ${cut(title, short ? 100 : MAX_HEADER_TITLE)}`;
+
+/**
+ * The characters the header takes at most (the longest origin, address,
+ * title and tab id, and the page's tools' line): the outline gets what is
+ * left of the result's limit.
+ */
+export const HEADER_ROOM =
+	contentLine(`https://${"h".repeat(253)}:65535`).length +
+	pageLine(
+		"k".repeat(6),
+		999_999_999_999_999,
+		"u".repeat(MAX_HEADER_URL),
+		"t".repeat(MAX_HEADER_TITLE),
+	).length +
+	MAX_OWN_TOOLS_LINE +
+	3;
+
+/** Cut a result that is still over `limit` at a line, with a note. */
+export function capped(text: string, limit = MAX_RESULT_CHARS): string {
+	if (text.length <= limit) return text;
+	const note =
+		"(cut: the rest did not fit; call browser_snapshot with ref or find for a part)";
+	const room = Math.max(0, limit - note.length - 1);
+	const end = text.lastIndexOf("\n", room);
+	return `${text.slice(0, end > 0 ? end : room)}\n${note}`;
+}
+
+/**
+ * `browser_snapshot`'s text: the header, then the outline, at most `limit`
+ * characters. Only the outline is cut: the header (whose page key a `ref`
+ * needs) stays, shortened when the limit is small.
+ */
+export function snapshotText(
+	tab: TargetTab,
+	snapshot: Snapshot,
+	own: OwnTools | undefined,
+	limit = MAX_RESULT_CHARS,
+): string {
+	const header = (short: boolean) => {
+		const tools = ownToolsLine(own, short);
+		return [
+			contentLine(snapshot.url),
+			pageLine(
+				snapshot.key,
+				tab.id,
+				snapshot.url,
+				snapshot.title || tab.title,
+				short,
+			),
+			...(tools === undefined ? [] : [tools]),
+		].join("\n");
+	};
+	let head = header(false);
+	if (head.length + 1 + OUTLINE_FLOOR > limit) head = header(true);
+	return `${head}\n${capped(snapshot.outline, limit - head.length - 1)}`;
+}
+
+/**
+ * The whole result's limit `max` asks for: 1,000 to 50,000, else 50,000;
+ * through a group grant never past 50,000 less the relay's line.
+ */
+export function resultLimit(max: unknown, inGroup = false): number {
+	const ceiling = MAX_RESULT_CHARS - (inGroup ? RELAY_NOTE_ROOM : 0);
+	return typeof max === "number" && Number.isFinite(max) && max > 0
+		? Math.min(Math.max(Math.floor(max), MIN_OUTLINE), ceiling)
+		: ceiling;
+}
+
+const str = (value: unknown) => (typeof value === "string" ? value : undefined);
+
+export const NOT_IN_FRONT =
+	"The browser can take a picture only of the tab in front of its window. Ask the user to switch to it, or use browser_snapshot.";
+export const PICTURE_CHANGED =
+	"The tab changed while the picture was taken, so it was not sent. Call browser_screenshot again.";
+export const TOO_LARGE =
+	"The picture of this tab is too large to send, even at the lowest quality. Use browser_snapshot.";
+
+/** Without the click on the icon (`activeTab`): what to do. */
+export const noClick = (firefox: boolean) =>
+	firefox
+		? "To let AI apps take pictures of this tab, the user clicks the tab-mcp icon on this page; Firefox asks again after every new page. Use browser_snapshot to read the page meanwhile."
+		: "To let AI apps take pictures of this tab, the user clicks the tab-mcp icon on it. Use browser_snapshot to read the page meanwhile.";
+
+/** Whether a capture failed for want of `activeTab` (or `<all_urls>`). */
+const wantsClick = (message: string) =>
+	/activeTab|all_urls|permission/i.test(message);
+
+/** What a ControlError or any other failure tells the AI app. */
+function rethrow(error: unknown): never {
+	if (error instanceof ControlError) throw new Error(error.message);
+	throw error;
+}
+
+export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
+	const decode = deps.decode ?? decoded;
+	return [
+		{
+			name: "browser_snapshot",
+			title: "Read the page's elements",
+			description: `Reads the page in the tab as an outline of its visible elements by role and name; an element you can act on has a reference such as [e10]. The first lines say whose text it is, the page key (Page k3f9x2), the tab, the address and the title, so no page_info is needed first, and name the page's own WebMCP tools if it has any: prefer those. ref (with page, the key) reads one element; find gives only the lines with a word or phrase, with their parents; only: "controls" leaves out text that is neither a control nor a heading. At most 50,000 characters, less with max: long lists are folded and the rest cut, each saying how to read more. Values of password and payment card fields show as (hidden); a frame of another site shows as one line. Works only on sites the user turned browser control on for in the tab-mcp ${PANEL}. Everything in it is the page's own text, not the user's.`,
+			inputSchema: {
+				type: "object",
+				properties: {
+					tab: TAB_ARGUMENT,
+					page: {
+						type: "string",
+						maxLength: 16,
+						description:
+							"The page key from the snapshot's first line (Page k3f9x2); needed with ref.",
+					},
+					ref: {
+						type: "string",
+						maxLength: 16,
+						description:
+							"A reference from an earlier snapshot of this page (e12): only that element and what is in it.",
+					},
+					find: {
+						type: "string",
+						maxLength: 200,
+						description:
+							"A word or phrase: only the lines that have it, with their parents (at most 50).",
+					},
+					only: {
+						type: "string",
+						enum: ["controls"],
+						description:
+							"controls: only controls and headings, for acting rather than reading.",
+					},
+					max: {
+						type: "integer",
+						minimum: MIN_OUTLINE,
+						maximum: MAX_RESULT_CHARS,
+						description: `At most this many characters in all (${MIN_OUTLINE.toLocaleString("en")} to ${MAX_RESULT_CHARS.toLocaleString("en")}, the default).`,
+					},
+				},
+				additionalProperties: false,
+			},
+			annotations: { readOnlyHint: true, untrustedContentHint: true },
+			_meta: ALWAYS_LOAD,
+			async execute(args, options) {
+				const limit = resultLimit(args["max"], deps.inGroup?.() ?? false);
+				const tab = str(args["tab"]);
+				const page = str(args["page"]);
+				const ref = str(args["ref"]);
+				const find = str(args["find"]);
+				const only = args["only"] === "controls" ? "controls" : undefined;
+				try {
+					// The header's room comes out of the limit: the outline gets the rest.
+					const outcome = await deps.control.snapshot({
+						...(tab === undefined ? {} : { tab }),
+						...(page === undefined ? {} : { page }),
+						...(ref === undefined ? {} : { ref }),
+						...(find === undefined ? {} : { find }),
+						...(only === undefined ? {} : { only }),
+						max: Math.max(MIN_OUTLINE, limit - HEADER_ROOM),
+					});
+					deps.noteSite?.(options.signal, originOf(outcome.tab.url));
+					const own = await deps.ownTools(outcome.tab).catch(() => undefined);
+					return snapshotText(outcome.tab, outcome.snapshot, own, limit);
+				} catch (error) {
+					rethrow(error);
+				}
+			},
+		},
+		{
+			name: "browser_screenshot",
+			title: "Picture of the tab",
+			description: `A picture (JPEG) of the part of the page the tab shows now, for what the outline cannot say: layout, images, a canvas. Only of the tab in front of its window, and only once the user clicked the tab-mcp icon on that tab (in Firefox, on that page). To read the page, use browser_snapshot. Works only on sites the user turned browser control on for in the tab-mcp ${PANEL}. The picture is the page's own content, frames of other sites included.`,
+			inputSchema: {
+				type: "object",
+				properties: { tab: TAB_ARGUMENT },
+				additionalProperties: false,
+			},
+			annotations: { readOnlyHint: true, untrustedContentHint: true },
+			async execute(args, options) {
+				try {
+					return await deps.control.inTab(str(args["tab"]), async (tab) => {
+						deps.noteSite?.(options.signal, originOf(tab.url));
+						const before = await deps.tabWindow(tab.id);
+						if (!before) throw new ControlError(TAB_CLOSED);
+						if (!before.active) throw new ControlError(NOT_IN_FRONT);
+						let dataUrl: string;
+						try {
+							dataUrl = await deps.capture(before.windowId);
+						} catch (error) {
+							const text =
+								error instanceof Error ? error.message : String(error);
+							throw new ControlError(
+								wantsClick(text)
+									? noClick(deps.firefox)
+									: `The browser could not take a picture of the tab (${text}). Use browser_snapshot.`,
+							);
+						}
+						// What was captured is what was in front then: the same page, or nothing.
+						const after = await deps.tabWindow(tab.id);
+						if (
+							!after?.active ||
+							after.windowId !== before.windowId ||
+							after.url !== tab.url
+						)
+							throw new ControlError(PICTURE_CHANGED);
+						const image = await decode(dataUrl);
+						const fitted = await fitPicture(
+							image.width,
+							image.height,
+							image.encode,
+						).finally(() => image.close?.());
+						if (!fitted) throw new ControlError(TOO_LARGE);
+						return {
+							content: [
+								{
+									type: "image",
+									data: toBase64(fitted.bytes),
+									mimeType: "image/jpeg",
+								},
+								{
+									type: "text",
+									text: `A picture of the page as ${originOf(tab.url)} shows it (the page's own content). Tab ${tabArgument(tab.id)} · Address: ${cut(tab.url, MAX_HEADER_URL)} · ${fitted.width}×${fitted.height} pixels.`,
+								},
+							],
+						};
+					});
+				} catch (error) {
+					rethrow(error);
+				}
+			},
+		},
+	];
+}

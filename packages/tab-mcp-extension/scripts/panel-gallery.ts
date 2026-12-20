@@ -24,6 +24,7 @@ import { parseArgs } from "node:util";
 import { holdBrowserLock } from "../../../test/browser-lock.ts";
 import type {
 	CallView,
+	ControlView,
 	PanelState,
 	QuestionSummary,
 	QuestionView,
@@ -194,6 +195,15 @@ const shopTab = (tools = SHOP_TOOLS): TabView => ({
 	webmcp: { available: true, tools: tools.length },
 	tools,
 	canAllow: true,
+});
+
+const controlView = (more: Partial<ControlView> = {}): ControlView => ({
+	origin: "https://shop.example",
+	host: "shop.example",
+	on: false,
+	ask: "risky",
+	granted: true,
+	...more,
 });
 
 const CLAUDE = { grantId: "g_claude", name: "Claude", host: "claude.ai" };
@@ -706,6 +716,80 @@ const SHOTS: Shot[] = [
 		name: "auto-connect-settings-narrow",
 		state: withAutoConnect(autoConnect()),
 		click: OPEN_SETTINGS,
+		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],
+	},
+	// Browser control (iteration 57): the switch per site, Settings' list.
+	{
+		name: "control-off",
+		state: base({ tab: { ...shopTab(), control: controlView() } }),
+	},
+	{
+		name: "control-off-asks-access",
+		state: base({
+			allSites: false,
+			tab: { ...shopTab(), control: controlView({ granted: false }) },
+		}),
+	},
+	{
+		name: "control-on",
+		state: base({
+			tab: { ...shopTab(), control: controlView({ on: true }) },
+			controlSites: ["https://shop.example", "https://docs.example"],
+		}),
+	},
+	{
+		name: "control-on-checkout",
+		state: base({
+			tab: {
+				...shopTab(),
+				title: "Checkout – Example Shop",
+				control: controlView({ on: true, money: true }),
+			},
+			controlSites: ["https://shop.example"],
+		}),
+	},
+	{
+		name: "control-blocked-app",
+		state: base({
+			tab: {
+				...shopTab(),
+				title: "Claude",
+				host: "claude.ai",
+				origin: "https://claude.ai",
+				control: controlView({
+					origin: "https://claude.ai",
+					host: "claude.ai",
+					blocked: { kind: "app", name: "Claude" },
+				}),
+			},
+		}),
+	},
+	{
+		name: "control-access-lost",
+		state: base({
+			tab: { ...shopTab(), control: controlView() },
+			controlLost: ["shop.example"],
+		}),
+	},
+	{
+		name: "control-sites-settings",
+		state: base({
+			tab: { ...shopTab(), control: controlView({ on: true }) },
+			controlSites: ["https://shop.example", "https://docs.example"],
+		}),
+		click: `document.querySelector("details.settings").open = true; document.getElementById("control-sites").scrollIntoView()`,
+	},
+	{
+		name: "control-off-by-organization",
+		state: base({ tab: shopTab(), controlOff: true }),
+		click: `document.querySelector("details.settings").open = true; document.getElementById("control-policy").scrollIntoView()`,
+	},
+	{
+		name: "control-on-narrow",
+		state: base({
+			tab: { ...shopTab(), control: controlView({ on: true, money: true }) },
+			controlSites: ["https://shop.example"],
+		}),
 		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],
 	},
 ];

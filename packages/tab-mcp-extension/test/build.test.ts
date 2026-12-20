@@ -38,7 +38,7 @@ test("the store build has no key, no host_permissions and no source maps", async
 		);
 }, 60_000);
 
-test("the managed storage's schema (DEC-238): in the manifest and the build, one string setting, relay", async () => {
+test("the managed storage's schema (DEC-238): in the manifest and the build, two string settings, relay and browserControl", async () => {
 	const { outdir, manifest } = await build({
 		outdir: join(dir, "managed"),
 		store: true,
@@ -50,9 +50,14 @@ test("the managed storage's schema (DEC-238): in the manifest and the build, one
 		properties: Record<string, { type: string; description: string }>;
 	};
 	expect(schema.type).toBe("object");
-	expect(Object.keys(schema.properties)).toEqual(["relay"]);
+	expect(Object.keys(schema.properties)).toEqual(["relay", "browserControl"]);
 	expect(schema.properties["relay"]?.type).toBe("string");
 	expect(schema.properties["relay"]?.description).toContain("https");
+	// Iteration 57: "off" hides browser control; without it, it is there.
+	expect(schema.properties["browserControl"]?.type).toBe("string");
+	expect(schema.properties["browserControl"]?.description).toContain(
+		"Without it browser control is available",
+	);
 }, 60_000);
 
 test("the Chrome build carries none of the Firefox build's code (iteration 44)", async () => {

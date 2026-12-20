@@ -52,6 +52,7 @@ import {
 	switchShown,
 	webmcpNote,
 } from "./card.ts";
+import { controlPanel } from "./control.ts";
 import { fillPanel } from "./fill.ts";
 import { Glow } from "./glow.ts";
 import {
@@ -1212,6 +1213,29 @@ const fill = fillPanel(
 	(host) => send({ type: "forget-fill-host", host }),
 );
 
+/** Browser control for the tab's site, and its sites in Settings (iteration 57). */
+const browserControl = controlPanel(
+	{
+		box: $("control"),
+		toggle: $("control-switch") as HTMLInputElement,
+		label: $("control-label"),
+		text: $("control-text"),
+		blocked: $("control-blocked"),
+		prompt: $("control-prompt"),
+		money: $("control-money"),
+		on: $("control-on"),
+		every: $("control-every") as HTMLInputElement,
+		picture: $("control-picture"),
+		note: $("control-new"),
+		lost: $("control-lost"),
+		sites: $("control-sites"),
+		sitesList: $("control-sites-list"),
+		policy: $("control-policy"),
+	},
+	(command) => send(command),
+	(text) => problem(text),
+);
+
 /** The last fill without a question (DEC-213): never silent. */
 function showFillNotice(s: PanelState): void {
 	const notice = $("fill-notice");
@@ -1273,6 +1297,7 @@ function show(s: PanelState): void {
 		showCallCount();
 		showFillNotice(s);
 		fill.show(s);
+		browserControl.show(s);
 		account.show(s);
 		autoConnect.show(s);
 		showQuestions(s.questions, s.expired);

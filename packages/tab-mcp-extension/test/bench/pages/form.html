@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bench: a ten-field form</title>
+<style>
+	body { font: 16px sans-serif; margin: 20px; max-width: 40em; }
+	label, fieldset { display: block; margin: 8px 0; }
+	[role="listbox"] { border: 1px solid #888; width: 12em; }
+	[role="option"][aria-selected="true"] { background: #def; }
+</style>
+</head>
+<body>
+<h1>Create an account</h1>
+<p>Fill in all ten fields and submit. The confirmation number shows below the form.</p>
+<form id="form">
+	<label>First name <input name="first" autocomplete="given-name" required></label>
+	<label>Last name <input name="last" autocomplete="family-name" required></label>
+	<label>E-mail <input name="email" type="email" required></label>
+	<label>Phone <input name="phone" type="tel"></label>
+	<label>Country <select name="country"><option value="">Choose…</option><option>Switzerland</option><option>Germany</option><option>France</option><option>Italy</option><option>Austria</option></select></label>
+	<label>Birth date <input name="birth" type="date"></label>
+	<fieldset><legend>Plan</legend>
+		<label><input type="radio" name="plan" value="free"> Free</label>
+		<label><input type="radio" name="plan" value="pro"> Pro</label>
+		<label><input type="radio" name="plan" value="team"> Team</label>
+	</fieldset>
+	<div><span id="colour-label">Favourite colour</span>
+		<div role="listbox" id="colour" tabindex="0" aria-labelledby="colour-label">
+			<div role="option" tabindex="-1" aria-selected="false">Red</div>
+			<div role="option" tabindex="-1" aria-selected="false">Green</div>
+			<div role="option" tabindex="-1" aria-selected="false">Blue</div>
+		</div>
+	</div>
+	<label>Comment <textarea name="comment" rows="3"></textarea></label>
+	<label><input type="checkbox" name="terms" required> I accept the terms</label>
+	<button type="submit">Create account</button>
+</form>
+<p id="done" hidden>Your confirmation number is <strong id="number"></strong>.</p>
+<script>
+	"use strict";
+	for (const option of document.querySelectorAll('[role="option"]'))
+		option.addEventListener("click", () => {
+			for (const o of document.querySelectorAll('[role="option"]'))
+				o.setAttribute("aria-selected", String(o === option));
+		});
+	document.getElementById("form").addEventListener("submit", (event) => {
+		event.preventDefault();
+		document.getElementById("number").textContent = "CN-4711";
+		document.getElementById("done").hidden = false;
+	});
+	if (location.search.includes("webmcp"))
+		document.modelContext?.registerTool({
+			name: "fill_form",
+			title: "Fill in the account form",
+			description: "Fills in the account form with the given values and submits it; answers with the confirmation number.",
+			inputSchema: {
+				type: "object",
+				properties: {
+					first: { type: "string" },
+					last: { type: "string" },
+					email: { type: "string" },
+					phone: { type: "string" },
+					country: { type: "string" },
+					birth: { type: "string" },
+					plan: { enum: ["free", "pro", "team"] },
+					colour: { enum: ["Red", "Green", "Blue"] },
+					comment: { type: "string" },
+					terms: { type: "boolean" },
+				},
+				required: ["first", "last", "email", "terms"],
+			},
+			async execute() {
+				return "CN-4711";
+			},
+		});
+</script>
+</body>
+</html>
