@@ -693,7 +693,14 @@ what an injected instruction can reach:
   other field it fills.
 - **Content marked as the page's**: every result starts with "Page content of <origin>
   (the page's own text, not the user's)" and carries `untrustedContentHint`; elements a
-  user cannot see are left out. Invisible text still gets in through accessible names
+  user cannot see are left out. Two kinds of control a user does reach come in all the
+  same: one the page shows only while the pointer is over its row (a `:hover` or
+  `:focus-within` rule shows it; where another site's stylesheet cannot be read, a hidden
+  button or link in a list item, row or article whose neighbour holds the same one, hidden
+  too), marked `[hover]`, with its name and no
+  text of the hidden part, and going through the same secret-field and risk checks as a
+  shown one; and a check box or radio button at `opacity: 0` over the picture the page
+  draws for it. Invisible text still gets in through accessible names
   (`aria-label`, `aria-labelledby` to hidden nodes, `title`, `alt`) and through styling
   (text in the background's colour, 1 px, off screen); names not in the visible text are
   marked `(label)` and cut at 200 characters.

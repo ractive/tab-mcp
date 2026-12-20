@@ -97,37 +97,37 @@ describe("browser_snapshot's text", () => {
 	});
 
 	test("the page's own tools, named so the AI app prefers them", () => {
-		expect(ownToolsLine({ names: ["page_search"], byCall: false })).toBe(
-			"This page offers 1 tool of its own: page_search; prefer them.",
+		expect(ownToolsLine({ names: ["search"], byCall: false })).toBe(
+			"This page offers 1 tool of its own: search; call them with webmcp_call (arguments: webmcp_tools); prefer them.",
 		);
 		expect(
 			ownToolsLine({ names: ["search", "add_to_cart"], byCall: true }),
 		).toBe(
-			"This page offers 2 tools of its own, called with webmcp_call and this tab: search, add_to_cart; prefer them.",
+			"This page offers 2 tools of its own: search, add_to_cart; call them with webmcp_call and this tab (arguments: webmcp_tools); prefer them.",
 		);
 		expect(ownToolsLine({ names: [], byCall: false })).toBeUndefined();
 		expect(ownToolsLine(undefined)).toBeUndefined();
 		const many = Array.from(
 			{ length: 64 },
-			(_, i) => `page_${"x".repeat(50)}_${i}`,
+			(_, i) => `tool_${"x".repeat(50)}_${i}`,
 		);
 		const line = ownToolsLine({ names: many, byCall: false }) ?? "";
 		expect(line.length).toBeLessThanOrEqual(MAX_OWN_TOOLS_LINE);
-		expect(line).toStartWith("This page offers 64 tools of its own: page_");
+		expect(line).toStartWith("This page offers 64 tools of its own: tool_");
 		expect(line).toMatch(
-			/, and \d+ more \(webmcp_tools lists them\); prefer them\.$/,
+			/, and \d+ more \(webmcp_tools lists them\); call them with webmcp_call \(arguments: webmcp_tools\); prefer them\.$/,
 		);
 		const huge =
 			ownToolsLine({ names: ["y".repeat(900)], byCall: false }) ?? "";
 		expect(huge).toBe(
-			"This page offers 1 tool of its own: webmcp_tools lists them; prefer them.",
+			"This page offers 1 tool of its own: webmcp_tools lists them; call them with webmcp_call; prefer them.",
 		);
 		const line3 = snapshotText(TAB, snapshot(), {
-			names: ["page_search"],
+			names: ["search"],
 			byCall: false,
 		}).split("\n")[2];
 		expect(line3).toBe(
-			"This page offers 1 tool of its own: page_search; prefer them.",
+			"This page offers 1 tool of its own: search; call them with webmcp_call (arguments: webmcp_tools); prefer them.",
 		);
 	});
 
@@ -136,7 +136,7 @@ describe("browser_snapshot's text", () => {
 		const url = `https://shop.example/${"p".repeat(5000)}`;
 		const tab = { id: 999_999_999_999_999, url, title: "T".repeat(5000) };
 		const tools = {
-			names: Array.from({ length: 64 }, (_, i) => `page_tool_${i}`),
+			names: Array.from({ length: 64 }, (_, i) => `tool_${i}`),
 			byCall: false,
 		};
 		// The engine fills what it is given to the last character.
@@ -170,7 +170,7 @@ describe("browser_snapshot's text", () => {
 		const url = `https://shop.example/${"p".repeat(5000)}`;
 		const tab = { id: 999_999_999_999_999, url, title: "T".repeat(5000) };
 		const tools = {
-			names: Array.from({ length: 64 }, (_, i) => `page_tool_${i}`),
+			names: Array.from({ length: 64 }, (_, i) => `tool_${i}`),
 			byCall: false,
 		};
 		const text = snapshotText(
@@ -193,7 +193,7 @@ describe("browser_snapshot's text", () => {
 		const url = `https://shop.example/${"p".repeat(5000)}`;
 		const tab = { id: 999_999_999_999_999, url, title: "T".repeat(5000) };
 		const tools = {
-			names: Array.from({ length: 64 }, (_, i) => `page_tool_${i}`),
+			names: Array.from({ length: 64 }, (_, i) => `tool_${i}`),
 			byCall: false,
 		};
 		const text = snapshotText(
@@ -209,7 +209,7 @@ describe("browser_snapshot's text", () => {
 		);
 		expect(second).toStartWith("Page k3f9x2 · Tab 999999999999999 · Address: ");
 		expect(third).toBe(
-			"This page offers 64 tools of its own: webmcp_tools lists them; prefer them.",
+			"This page offers 64 tools of its own: webmcp_tools lists them; call them with webmcp_call; prefer them.",
 		);
 		expect(text).toContain("- line");
 		expect(text).toEndWith(
@@ -217,7 +217,7 @@ describe("browser_snapshot's text", () => {
 		);
 		// With room enough, the header is the long one.
 		const roomy = snapshotText(TAB, snapshot(), tools, 5_000);
-		expect(roomy.split("\n")[2]).toContain("page_tool_0");
+		expect(roomy.split("\n")[2]).toContain("tool_0");
 	});
 
 	test("max is the whole result's limit, 1,000 to 50,000; the outline gets it less the header's room", async () => {

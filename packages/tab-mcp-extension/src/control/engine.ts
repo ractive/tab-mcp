@@ -10,6 +10,7 @@
 
 import { changes } from "./diff.ts";
 import { dateFormat, isTextField } from "./fields.ts";
+import { HoverRules, hoverRow } from "./hover.ts";
 import {
 	nameOf,
 	type Outline,
@@ -275,7 +276,11 @@ function unanswered(step: Step): string | undefined {
 }
 
 /** Whether the element can be acted on now: there, enabled, and (with layout) visible. */
-function actionable(element: Element, layout: boolean): boolean {
+function actionable(
+	element: Element,
+	layout: boolean,
+	rules: () => HoverRules,
+): boolean {
 	if (!element.isConnected) return false;
 	if (
 		(element as HTMLButtonElement).disabled === true ||
@@ -284,7 +289,12 @@ function actionable(element: Element, layout: boolean): boolean {
 		return false;
 	if (!layout) return true;
 	const rect = element.getBoundingClientRect();
-	return rect.width > 0 || rect.height > 0;
+	// One the page shows only on hover is there while its row is.
+	return (
+		rect.width > 0 ||
+		rect.height > 0 ||
+		hoverRow(element, rules()) !== undefined
+	);
 }
 
 /**
@@ -840,11 +850,18 @@ export class Engine {
 		const start = Date.now();
 		const layout = this.#options.layout !== false;
 		const there = step.op === "key" || step.op === "scroll";
+		// The style sheets read once per wait, not on every poll.
+		let hover: HoverRules | undefined;
+		const rules = () => {
+			hover ??= new HoverRules();
+			return hover;
+		};
 		for (;;) {
 			const resolved = this.refs.resolve(step.ref);
 			if ("problem" in resolved) return;
 			const element = resolved.element;
-			if (there ? element.isConnected : actionable(element, layout)) return;
+			if (there ? element.isConnected : actionable(element, layout, rules))
+				return;
 			if (
 				Date.now() - start >= this.#waits.ready ||
 				this.#left ||
@@ -1342,21 +1359,37 @@ export class Engine {
 		}
 	}
 
-	/** Checks a click needs: enabled, visible, not covered. */
-	#clickable(element: Element): void {
+	/**
+	 * Checks a click needs: enabled, visible, not covered. The element the
+	 * pointer is over: `element`, or for one the page shows only on hover
+	 * (`hover.ts`) its row, which must show and not be covered.
+	 */
+	#clickable(element: Element): Element {
 		const { role, name } = this.#describe(element);
 		if (
 			(element as HTMLButtonElement).disabled === true ||
 			element.getAttribute("aria-disabled") === "true"
 		)
 			throw new StepError(`It is disabled: ${describe(role, name)}.`);
-		element.scrollIntoView({
+		let target = element;
+		let rect = element.getBoundingClientRect();
+		if (
+			this.#options.layout !== false &&
+			rect.width === 0 &&
+			rect.height === 0
+		) {
+			const row = hoverRow(element);
+			if (!row)
+				throw new StepError(`It is not visible: ${describe(role, name)}.`);
+			target = row;
+		}
+		target.scrollIntoView({
 			block: "center",
 			inline: "center",
 			behavior: "instant",
 		});
-		const rect = element.getBoundingClientRect();
-		if (this.#options.layout === false) return;
+		if (this.#options.layout === false) return target;
+		rect = target.getBoundingClientRect();
 		if (rect.width === 0 && rect.height === 0)
 			throw new StepError(`It is not visible: ${describe(role, name)}.`);
 		const document = element.ownerDocument;
@@ -1365,12 +1398,13 @@ export class Engine {
 			rect.left + rect.width / 2,
 			rect.top + rect.height / 2,
 		);
-		if (hit && !within(hit, element) && !within(element, hit)) {
+		if (hit && !within(hit, target) && !within(target, hit)) {
 			const cover = this.#describe(hit);
 			throw new StepError(
 				`Another element covers it: ${describe(cover.role, cover.name)}.`,
 			);
 		}
+		return target;
 	}
 
 	#describe(element: Element): { role: string; name: string } {
@@ -1382,10 +1416,11 @@ export class Engine {
 	}
 
 	#click(element: Element, double: boolean): StepResult {
-		this.#clickable(element);
+		// The events go to the element; their point is where the pointer is (its row's, while hidden).
+		const over = this.#clickable(element);
 		const view = element.ownerDocument.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
-		const init = pointerInit(element);
+		const init = pointerInit(over);
 		// The address the risk check saw: a handler may rewrite it during the click.
 		const checked = addressOf(activated(element));
 		const pointer = (type: string) =>
@@ -1449,6 +1484,15 @@ export class Engine {
 		const document = field.ownerDocument;
 		const html = field as HTMLElement;
 		html.focus({ preventScroll: true });
+		if (this.#options.layout !== false && deepActive(document) !== field) {
+			// A field shown only on hover has no box and takes no focus: typed
+			// into, it would change behind the page's back.
+			const rect = field.getBoundingClientRect();
+			if (rect.width === 0 && rect.height === 0)
+				throw new StepError(
+					`It is not visible, so nothing was typed: ${describe(resolved.role, resolved.name)}.`,
+				);
+		}
 		const notes: string[] = [];
 		const input = field.localName === "input" || field.localName === "textarea";
 		const format = dateFormat(field);

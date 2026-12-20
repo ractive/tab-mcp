@@ -1464,6 +1464,31 @@ search now shows its results, so its submit is a reaction the engine sees.
 
 **PR 4c: texts and measurements**
 
+- [x] After the first model runs (2026-12-20): controls shown only on hover. TodoMVC's
+      delete button is `display: none` until `li:hover`, and its check boxes are
+      `opacity: 0` over the picture the label draws: 0 of 3 runs deleted a todo. Without
+      `debugger` nothing can hover, so the outline reads the page's rules
+      (`control/hover.ts`): an element hidden by `display`, `visibility` or `opacity`
+      that a `:hover` or `:focus-within` rule shows (the selector with those taken out
+      matches it) lists its controls with `[hover]` and their names, never the hidden
+      part's text (the reason for "visible elements only" above); where a stylesheet of
+      another site cannot be read, a hidden button or link (up to 5, nothing else) in a
+      list item, row or article counts when the neighbouring item holds the same part
+      (same tag and classes), hidden too, and the part has no class that hides for good
+      (`hidden`, `d-none`, `sr-only`, ...); never what the page hid itself (`hidden`,
+      `aria-hidden`, an inline style). A click goes to the hidden element as any click
+      (React listens at the root); the pointer's point, the scroll and the "covered"
+      check are its row's; typing into a field shown on hover is refused (it takes no
+      focus while hidden). The risk check and the questions are unchanged. A check box,
+      radio button or switch at `opacity: 0` itself, at least 8 px, taking pointer
+      events, under a parent that shows, is a control (the accessibility tree has it).
+      Sizes: no change on the scripted benchmark's pages; the real TodoMVC with six
+      todos 1,756 → 2,295 characters; Wikipedia gains its styled radios and menu
+      buttons; the other benchmark sites unchanged; the walk as fast as before.
+- [x] The header names the page's tools as `webmcp_call` takes them and says how to call
+      them ("…: add_label, create_card; call them with webmcp_call (arguments:
+      webmcp_tools); prefer them."), as does "The page now offers": in the kanban runs the
+      model called `page_create_card`, a tool its app had not loaded.
 - [x] PRIVACY.md and the store texts (actions), A19 complete, the store description
       paragraph, AMO notes.
 - [x] The harness for the automated model runs (code, here or in its own pull request

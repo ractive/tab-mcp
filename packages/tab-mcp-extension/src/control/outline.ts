@@ -17,6 +17,7 @@
 
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { dateFormat, secretKind } from "./fields.ts";
+import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
 import { isOwn } from "./own.ts";
 import { DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
 import { normalize } from "./words.ts";
@@ -226,6 +227,13 @@ export interface OutlineOptions {
 	only?: "controls";
 	/** Leave out names that only repeat the content below (the plain outline). */
 	distill: boolean;
+	/**
+	 * Inside a part the page shows only on hover (`hover.ts`; set by the
+	 * walk, not by a caller): visibility by style only (the part has no
+	 * layout while hidden), `visibility` not hiding where the part is shown
+	 * by it, and its controls marked `[hover]`.
+	 */
+	onHover?: { visibility: boolean };
 }
 
 const DEFAULTS: OutlineOptions = {
@@ -359,8 +367,49 @@ function secretValues(element: Element): string[] {
  * left out; a role-less clickable element, which the name algorithm gives
  * no name, by its text.
  */
+/**
+ * For an element hidden itself (shown on hover): the name it shows with.
+ * Its own display, and the visibility it hands down, count as shown; what
+ * inside it is hidden on its own stays out of the name.
+ */
+function nameOptions(
+	element: Element,
+): Parameters<typeof computeAccessibleName>[1] {
+	const view = element.ownerDocument.defaultView;
+	if (!view) return {};
+	const own = view.getComputedStyle(element);
+	const display = own.display === "none";
+	const visibility = hidesVisibility(own.visibility);
+	if (!display && !visibility) return {};
+	const real = (node: Element) => view.getComputedStyle(node);
+	return {
+		computedStyleSupportsPseudoElements: false,
+		getComputedStyle: (node: Element) => {
+			const style = real(node);
+			if (!element.contains(node)) return style;
+			const shown = (property: string): boolean => {
+				if (property === "display") return display && node === element;
+				if (property !== "visibility" || !visibility) return false;
+				if (!hidesVisibility(style.visibility)) return false;
+				if (node === element) return true;
+				// Inherited from a hidden parent, not set on the node itself.
+				const parent = node.parentElement;
+				return parent !== null && hidesVisibility(real(parent).visibility);
+			};
+			return {
+				getPropertyValue: (property: string) =>
+					shown(property)
+						? property === "display"
+							? "inline"
+							: "visible"
+						: style.getPropertyValue(property),
+			} as CSSStyleDeclaration;
+		},
+	};
+}
+
 function fullName(element: Element, role: string): string {
-	let name = collapse(computeAccessibleName(element));
+	let name = collapse(computeAccessibleName(element, nameOptions(element)));
 	if (name === "" && role === "clickable")
 		name = collapse(element.textContent ?? "");
 	if (name !== "")
@@ -425,7 +474,10 @@ function seen(element: Element, options: OutlineOptions): Seen {
 		if ((element as HTMLElement).hidden) return "skip";
 		const style = view.getComputedStyle(element);
 		if (style.display === "none" || style.opacity === "0") return "skip";
-		if (style.visibility === "hidden" || style.visibility === "collapse")
+		if (
+			(style.visibility === "hidden" || style.visibility === "collapse") &&
+			options.onHover?.visibility !== true
+		)
 			return "children";
 		return "show";
 	}
@@ -439,6 +491,7 @@ function seen(element: Element, options: OutlineOptions): Seen {
 		if (style.display === "contents") return "children";
 		if (style.display !== "none" && style.visibility !== "visible")
 			return "children";
+		if (transparentControl(element, style)) return "show";
 		return "skip";
 	}
 	const rect = element.getBoundingClientRect();
@@ -454,6 +507,42 @@ function seen(element: Element, options: OutlineOptions): Seen {
 		return "children";
 	}
 	return "show";
+}
+
+/** At least this wide and high, a transparent box is one a user clicks. */
+const MIN_TRANSPARENT = 8;
+
+/**
+ * A check box, radio button or switch at `opacity: 0` itself over the
+ * picture the page draws for it (TodoMVC's): the user clicks it there,
+ * so it is shown, as the accessibility tree has it. Not one with
+ * `pointer-events: none`, a tiny one (a label takes the clicks then), or
+ * one whose parent is transparent too (a faded-out panel).
+ */
+function transparentControl(
+	element: Element,
+	style: CSSStyleDeclaration,
+): boolean {
+	const type = (element.getAttribute("type") ?? "").toLowerCase();
+	const role = element.getAttribute("role")?.trim().split(/\s+/)[0];
+	const native =
+		element.localName === "input" && (type === "checkbox" || type === "radio");
+	if (!native && role !== "checkbox" && role !== "radio" && role !== "switch")
+		return false;
+	if (
+		style.opacity === "" ||
+		Number.parseFloat(style.opacity) !== 0 ||
+		style.pointerEvents === "none"
+	)
+		return false;
+	const rect = element.getBoundingClientRect();
+	if (rect.width < MIN_TRANSPARENT || rect.height < MIN_TRANSPARENT)
+		return false;
+	const parent = element.parentElement;
+	const visible = (
+		parent as (Element & { checkVisibility?: (o: object) => boolean }) | null
+	)?.checkVisibility?.({ opacityProperty: true, visibilityProperty: true });
+	return visible !== false;
 }
 
 /** The children of `element` in the flat tree (open shadow roots, slots). */
@@ -609,8 +698,11 @@ function shownText(nodes: OutlineNode[]): string {
 
 class Walker {
 	readonly #refs: Refs;
-	readonly #options: OutlineOptions;
+	/** The walk's options; inside a part shown on hover, that part's (`#onHover`). */
+	#options: OutlineOptions;
 	readonly #deadline: number;
+	/** The page's rules that show elements on hover, read as the walk needs them. */
+	readonly #hover = new HoverRules();
 	interactive = 0;
 	elements = 0;
 	/** The time budget ran out: the rest of the page was not walked. */
@@ -653,8 +745,45 @@ class Walker {
 		if (SKIP.has(tag) || isOwn(element) || this.#outOfTime()) return [];
 		this.elements++;
 		const visibility = seen(element, this.#options);
+		if (visibility !== "show") {
+			const onHover = this.#onHover(element);
+			if (onHover) return onHover;
+		}
 		if (visibility === "skip") return [];
 		if (visibility === "children") return this.children(element, false);
+		return this.#shown(element, tag);
+	}
+
+	/**
+	 * Where the page shows `element` only while the pointer is over it or
+	 * its row (`hover.ts`), its controls, marked `[hover]`, without its text
+	 * (text a user does not see is where an injected instruction hides);
+	 * else `undefined`.
+	 */
+	#onHover(element: Element): OutlineNode[] | undefined {
+		const view = element.ownerDocument.defaultView;
+		if (!view) return undefined;
+		const reasons = hiddenBy(element, view.getComputedStyle(element));
+		if (!this.#hover.reveals(element, reasons)) return undefined;
+		const outer = this.#options;
+		this.#options = {
+			...outer,
+			layout: false,
+			distill: false,
+			onHover: {
+				visibility:
+					outer.onHover?.visibility === true || reasons.includes("visibility"),
+			},
+		};
+		try {
+			return controlsIn(this.#shown(element, element.localName));
+		} finally {
+			this.#options = outer;
+		}
+	}
+
+	/** The nodes of `element`, which shows. */
+	#shown(element: Element, tag: string): OutlineNode[] {
 		if (tag === "iframe" || tag === "frame")
 			return this.frame(element as HTMLIFrameElement);
 		if (tag === "svg") return this.svg(element);
@@ -724,6 +853,7 @@ class Walker {
 		if (INTERACTIVE.has(role)) {
 			this.interactive++;
 			ref = this.#refs.refFor(element, role, name);
+			if (this.#options.onHover) states.push("hover");
 			states.push(ref);
 		}
 		const own = { role, name, element, ...(ref ? { ref } : {}) };
@@ -985,6 +1115,22 @@ function serialize(rendered: Rendered[], indent: string, out: Lines): void {
 		out.roles.push(one.role ?? "");
 		serialize(one.children, `${indent}  `, out);
 	}
+}
+
+/**
+ * Only the controls (lines with a reference) of a part shown on hover,
+ * each with its own lines (a list's options) but no text, lifted out of
+ * the lines they are in.
+ */
+function controlsIn(nodes: OutlineNode[]): OutlineNode[] {
+	const out: OutlineNode[] = [];
+	for (const node of nodes) {
+		if (!("line" in node)) continue;
+		if (node.ref !== undefined)
+			out.push({ ...node, children: node.children.filter((c) => "line" in c) });
+		else out.push(...controlsIn(node.children));
+	}
+	return out;
 }
 
 /** Only controls (lines with a reference) and headings, with the lines they are in. */

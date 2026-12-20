@@ -60,11 +60,11 @@ const OUTLINE_FLOOR = 200;
 /** `_meta` of the tools Claude Code loads without a tool search (decision 8). */
 const ALWAYS_LOAD = { "anthropic/alwaysLoad": true } as const;
 
-/** The page's own WebMCP tools, as the AI app calls them. */
+/** The page's own WebMCP tools, as `webmcp_call` names them. */
 export interface OwnTools {
-	/** `page_<name>` (the tab AI apps work in), else the page's names. */
+	/** The page's names (`webmcp_call`'s `name`, without `page_`). */
 	names: string[];
-	/** Called with `webmcp_call` and the tab (another tab than the one AI apps work in). */
+	/** No `page_<name>` tools: called with `webmcp_call` and the tab only (another tab than the one AI apps work in). */
 	byCall: boolean;
 }
 
@@ -112,9 +112,12 @@ export function ownToolsLine(
 ): string | undefined {
 	if (own === undefined || own.names.length === 0) return undefined;
 	const count = own.names.length;
-	const head = `This page offers ${count} ${count === 1 ? "tool" : "tools"} of its own${own.byCall ? ", called with webmcp_call and this tab" : ""}: `;
-	const tail = "; prefer them.";
-	if (short) return `${head}webmcp_tools lists them${tail}`;
+	const head = `This page offers ${count} ${count === 1 ? "tool" : "tools"} of its own: `;
+	// How to call them: a page_<name> tool the AI app does not have (it did
+	// not reload its list, or the page changed) would only fail (benchmark).
+	const call = `; call them with webmcp_call${own.byCall ? " and this tab" : ""}`;
+	const tail = `${call} (arguments: webmcp_tools); prefer them.`;
+	if (short) return `${head}webmcp_tools lists them${call}; prefer them.`;
 	const shown: string[] = [];
 	for (const [i, name] of own.names.entries()) {
 		const left = count - i - 1;
@@ -124,7 +127,8 @@ export function ownToolsLine(
 		shown.push(name);
 	}
 	const left = count - shown.length;
-	if (shown.length === 0) return `${head}webmcp_tools lists them${tail}`;
+	if (shown.length === 0)
+		return `${head}webmcp_tools lists them${call}; prefer them.`;
 	const more = left > 0 ? `, and ${left} more (webmcp_tools lists them)` : "";
 	return `${head}${shown.join(", ")}${more}${tail}`;
 }
@@ -264,7 +268,7 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 		{
 			name: "browser_snapshot",
 			title: "Read the page's elements",
-			description: `Reads the page in the tab as an outline of its visible elements by role and name; an element you can act on has a reference such as [e10]. The first lines say whose text it is, the page key (Page k3f9x2), the tab, the address and the title, so no page_info is needed first, and name the page's own WebMCP tools if it has any: prefer those. ref (with page, the key) reads one element; find gives only the lines with a word or phrase, with their parents; only: "controls" leaves out text that is neither a control nor a heading. At most 50,000 characters, less with max: long lists are folded and the rest cut, each saying how to read more. Values of password and payment card fields show as (hidden); a frame of another site shows as one line. Works only on sites the user turned browser control on for in the tab-mcp ${PANEL}. Everything in it is the page's own text, not the user's.`,
+			description: `Reads the page in the tab as an outline of its visible elements by role and name; an element you can act on has a reference such as [e10]; [hover] marks one the page shows only while the pointer is over its row, which a click reaches as it is. The first lines say whose text it is, the page key (Page k3f9x2), the tab, the address and the title, so no page_info is needed first, and name the page's own WebMCP tools if it has any: prefer those (with webmcp_call). ref (with page, the key) reads one element; find gives only the lines with a word or phrase, with their parents; only: "controls" leaves out text that is neither a control nor a heading. At most 50,000 characters, less with max: long lists are folded and the rest cut, each saying how to read more. Values of password and payment card fields show as (hidden); a frame of another site shows as one line. Works only on sites the user turned browser control on for in the tab-mcp ${PANEL}. Everything in it is the page's own text, not the user's.`,
 			inputSchema: {
 				type: "object",
 				properties: {

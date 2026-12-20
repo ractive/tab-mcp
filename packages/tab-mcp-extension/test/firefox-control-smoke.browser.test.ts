@@ -221,4 +221,43 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 			);
 		}
 	});
+
+	test("controls shown only on hover get [hover] and take the click (a same-site rule, another site's stylesheet); the transparent check box too", async () => {
+		// The stylesheet from 127.0.0.1: another origin, whose rules the page cannot read.
+		const other = stack.site.replace("localhost", "127.0.0.1");
+		await stack.tab.navigate(`${stack.site}/hover.html?css=${other}`);
+		try {
+			expect(await stack.tab.eval("window.hoverCss")).toBe("loaded");
+			const text = (await snapshot()).snapshot.outline;
+			const rows = text.split("\n");
+			const milk = rows.findIndex((l) => l.endsWith("text: Milk"));
+			const eggs = rows.findIndex((l) => l.endsWith("text: Eggs"));
+			const ref = (line: string | undefined) =>
+				/^ {4}- (?:checkbox|button \[hover\]) \[(e\d+)\]$/.exec(
+					line ?? "",
+				)?.[1];
+			const toggle = ref(rows[milk - 1]);
+			const destroy = ref(rows[eggs + 1]);
+			expect([toggle, destroy]).toEqual([
+				expect.stringMatching(/^e\d+$/),
+				expect.stringMatching(/^e\d+$/),
+			]);
+			expect(text).toMatch(/button "Archive" \[hover\] \[e\d+\]/);
+			const done = await act([
+				{ op: "click", ref: toggle as string },
+				{ op: "click", ref: destroy as string },
+				{ op: "click", ref: refOf(text, "Archive") },
+			]);
+			expect(done.error).toBeUndefined();
+			expect(
+				await stack.tab.eval<{
+					removed: string[];
+					toggled: string[];
+					archived: number;
+				}>("window.hoverState"),
+			).toMatchObject({ toggled: ["milk"], removed: ["eggs"], archived: 1 });
+		} finally {
+			await stack.tab.navigate(`${stack.site}/control.html`);
+		}
+	});
 });

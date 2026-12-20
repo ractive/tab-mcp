@@ -1,0 +1,7 @@
+/* hover.html's mail list, served from another site (no CORS): the page cannot read these rules. */
+.mail .tools {
+	display: none;
+}
+.mail tr:hover .tools {
+	display: inline;
+}
