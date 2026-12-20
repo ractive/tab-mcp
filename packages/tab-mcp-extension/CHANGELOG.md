@@ -14,6 +14,22 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ## Unreleased
 
+### Added
+
+- **WebMCP's newer registration, `window.toolManager` (iteration 58, webmcp#416).** Where
+  the extension gives a page WebMCP (Firefox, and Chrome without WebMCP of its own) and
+  where Chrome has only `document.modelContext`, the page also gets `window.toolManager`,
+  whose `registerTool()` takes the tool's title, description, schemas and annotations in
+  `naturalLanguageProperties`; both shapes go into the same registry (in Chrome with
+  WebMCP, Chrome's). It checks a tool as the draft does and refuses one without
+  `naturalLanguageProperties`. A browser's own `toolManager` is left alone.
+
+### Changed
+
+- A page's tool is run with the draft's `Tool.execute()` where the browser has it
+  (webmcp#420), else with `executeTool()` as before. An empty output schema (`{}`) is no
+  longer offered to the AI app.
+
 ### Fixed
 
 - **Browser control: a click is judged by what the browser activates.** A
@@ -27,7 +43,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   organization and repository settings are blocked as the documents promised.
 - **Password fields are recognised by compound names and stay recognised.** Names such as
   `pass`, `newpassword`, `user_pass` or `pwConfirm` and the word for password in some
-  twenty languages count, "passport", "bypass" or "compass" do not; a field once
+  twenty languages count; "passport", "bypass", "compass", `boardingPass` or `pass_id` do
+  not; a field once
   `type="password"` stays a password field after a "show password" toggle.
 - **Keys in a list are checked as a choice.** ArrowDown in a card's expiry list is refused
   like choosing there; in any `select`, listbox or combobox the option a key lands on is
@@ -39,10 +56,14 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Enter and `submit` submit as the browser does:** a click on the form's default button
   (its click handlers run), nothing where its default button is disabled or the form has
   no submit button and several fields; Enter on an `input` submit button clicks it, and a
-  link a key opens in a new tab is opened in Firefox too. A form sent with GET whose
-  password or card field holds a value is not sent, and the addresses in browser
-  control's results hide the values of query parameters named as passwords or card
-  numbers.
+  link a key opens in a new tab is opened in Firefox too.
+- **A step no longer sends a password or card number in an address.** When a step would
+  send a form with GET whose password or card field holds a value, the submission is
+  stopped and the step fails (unless a page handler stops the submit event's
+  propagation without cancelling it); where the page itself would send it by script
+  (`form.submit()` in an `onclick` or `onchange`), the step is refused. A page's own
+  script outside a step can still send it. The addresses browser control and `list_tabs`
+  report hide the values of query parameters named as passwords or card numbers.
 
 ## [0.6.0][extension-0.6.0] - 2026-12-20
 

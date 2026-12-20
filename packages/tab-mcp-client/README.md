@@ -243,7 +243,7 @@ added and removed tools.
 ### WebMCP
 
 `new TabMcp({ ... })` also registers the tools with the browser's own
-WebMCP (`document.modelContext.registerTool()`, the
+WebMCP (`window.toolManager.registerTool()` or `document.modelContext.registerTool()`, the
 [WebMCP draft](https://webmachinelearning.github.io/webmcp/) of the W3C Web Machine
 Learning Community Group; [explainer](https://github.com/webmachinelearning/webmcp)),
 where the browser has it, so that agents in the browser can call them: an agent built
@@ -368,11 +368,18 @@ which ask nothing either.
   Content Security Policy); reloading the page fixes the latter.
   `toolcallend` reports the outcome as for an AI app (`error`, `declined`, `unanswered`,
   `cancelled`).
-- Only the object behind `Document.prototype`'s getter is used: the browser's, or the one
-  a browser extension put there as the page started (the tab-mcp browser extension does,
-  where the browser has no WebMCP). An own `document.modelContext` (a polyfill such as
-  `@mcp-b/global`, or a page script) is passed by, and with native WebMCP and the
-  polyfill both present the tools go to the native object.
+- Where the browser has the draft's newer `window.toolManager` (webmcp#416), the tools go
+  there, each with its title, description, schemas and annotations in
+  `naturalLanguageProperties` (an `outputSchema` of `{}` for a tool without one: the draft
+  requires one). Otherwise they go to `document.modelContext`, else to the earlier drafts'
+  `navigator.modelContext`, with those members flat (DEC-243).
+- Only the browser's own objects are used: a `toolManager` whose getter is the browser's,
+  and the object behind `Document.prototype`'s (or `Navigator.prototype`'s) getter: the
+  browser's, or the one a browser extension put there as the page started (the tab-mcp
+  browser extension does, where the browser has no WebMCP). An own `window.toolManager`
+  or `document.modelContext` (a polyfill such as `@mcp-b/global`, or a page script) is
+  passed by, and with native WebMCP and the polyfill both present the tools go to the
+  native object.
 - A tool leaves WebMCP whenever it leaves the page's registry: its `signal`, or the
   validator, which the first WebMCP call loads (as `connect()` does), refusing its
   schema.

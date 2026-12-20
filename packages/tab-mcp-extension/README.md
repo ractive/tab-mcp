@@ -14,7 +14,9 @@ this. How the extension, the relay and the client library fit together, with a p
   has WebMCP on (Chrome with `chrome://flags/#enable-webmcp-testing`, or a site in
   Chrome's origin trial), they are the tools the page registered with the browser; after
   "Give access to all sites" the extension adds `navigator.modelContext` over the
-  browser's own for pages written to earlier drafts of WebMCP. Where it has none (Firefox, Chrome without either), the extension gives each https page (and
+  browser's own for pages written to earlier drafts of WebMCP. Wherever the window has no
+  `window.toolManager` of its own, the extension gives the page one too, for pages written
+  to the draft's newer registration (webmcp#416, iteration 58). Where it has none (Firefox, Chrome without either), the extension gives each https page (and
   localhost) its own `document.modelContext` as the page starts loading, after "Give
   access to all sites" (DEC-188, DEC-191). While AI access is on, a page the extension
   may read that still has no WebMCP (in practice a tab given by a click on the icon)
