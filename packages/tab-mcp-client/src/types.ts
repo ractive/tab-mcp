@@ -211,6 +211,13 @@ export interface ModelContextTool<
 	/** Runs the tool. Its return value becomes the result (DEC-023). */
 	execute: (input: Input, options: ToolExecuteCallbackOptions) => unknown;
 	annotations?: ToolAnnotations;
+	/**
+	 * The tool's MCP `_meta`, listed to AI apps as it is (`tools/list`), for
+	 * keys such as `anthropic/alwaysLoad`. Copied as JSON when registered;
+	 * not passed on to WebMCP. The library's own key
+	 * `ch.ractive.tab-mcp/annotations` stays its own.
+	 */
+	_meta?: Record<string, unknown>;
 }
 
 /** A kind of caller (`ToolCallClient.kind`), for `ModelContextRegisterToolOptions.callers`. */

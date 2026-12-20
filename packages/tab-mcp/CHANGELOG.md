@@ -9,6 +9,22 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
+## [0.16.0][relay-0.16.0] - 2026-12-19
+
+### Added
+
+- Group grants: every tool whose name starts with `browser_` (the tab-mcp browser
+  extension's browser control tools, iteration 57) takes the `tab` argument as
+  `page_info` and the extension's other tab tools do: `<member>:<tab>` goes to that
+  browser with its own tab id, so these tools work in any tab of a signed-in group's
+  browsers. Only at the extension's own addresses (`tab-mcp-extension`,
+  `tab-mcp-extension-firefox`, the address the AI app connected to): at another sign-in
+  app's address a tool of such a name keeps its arguments, as a page's tool does
+  everywhere. Extensions before browser control offer no such tool: their calls go
+  exactly as before. At the extension's addresses the joined `list_tabs` note names
+  "a browser_ tool where the browser offers one" among the tools that take `tab`, for
+  every extension version.
+
 ## [0.15.0][relay-0.15.0] - 2026-12-19
 
 ### Changed
@@ -907,6 +923,7 @@ CI-signed tarball (no GitHub release, no Docker image). It runs on Bun 1.4.3 or 
 - `/healthz` with the version, and JSON-line logs that never contain request or response
   bodies.
 
+[relay-0.16.0]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.16.0
 [relay-0.15.0]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.15.0
 [relay-0.14.0]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.14.0
 [relay-0.13.3]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.13.3

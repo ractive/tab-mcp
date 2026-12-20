@@ -5387,6 +5387,9 @@ iteration 50).
 
 ## DEC-219: One browser run per machine; a sweep of what killed runs left
 
+**Partly superseded by DEC-242**: within one run, its Chrome and its Firefox files run at
+once; one run per machine, the lock, the sweep and the rest hold.
+
 2026-11-22, iteration 50's second pull request (the audit's section 6, with the team
 lead's decisions). Several agents ran the browser tests at once, and a run killed with
 `kill -9` or a closed terminal left its Chromes and profiles behind (about 120 old
@@ -6946,3 +6949,77 @@ and has verified it itself.
   needs an administrator login at the relay and does not fit the hosted relay (owner).
 - **Not planned:** issuer trust by browser policy (iteration 54), the connection-model
   change the owner proposed separately.
+
+## DEC-240: a pull request that changes only kb/ and Markdown files runs no browser job (owner)
+
+2026-12-19, [iteration 56](/iterations/iteration-56-faster-tests.md), measure A2.
+**Accepted**: the owner said yes to A2 on 2026-12-19. It changes what the required
+check `verify` covers before a merge, so it was the owner's call.
+
+- **What:** `scripts/ci-changes.sh` writes a second output, `browser`. It is `false`
+  when every file a pull request changes is under `kb/` or ends in `.md`, and the three
+  browser legs of `ci.yml` skip their steps on it, so they report success and `verify`
+  passes without a browser run. `code` (the fast job's) stays as it was: only a change
+  to `kb/` alone skips it, since unit tests read the docs. A push to `main` runs
+  everything, and so does a rename from a code file to `.md` (no rename detection: the
+  old path counts).
+- **Why it is safe:** no browser test reads a Markdown file. `scripts/test-browser.test.ts`
+  walks, through their relative imports, every browser file (harnesses, served pages and
+  their scripts and style sheets included), the runner `scripts/test-browser.ts`, and
+  every product source a test may build (`packages/*/src`, `examples/*/src`,
+  `test/e2e/src`: the extension's build names its entry points as strings, which an
+  import walk alone would miss), every HTML page, and the folders the harnesses serve by
+  path (the test pages, the other extension, the vendored scripts). It checks that the
+  extension's entry points and a served test page are among what it reached, and fails
+  on an imported `.md` and on a string ending in `.md` outside a comment. Its limits are those of the launch check (DEC-218): imports by
+  package name are not followed, and a path built at run time is not seen.
+- **Saves:** a docs-only pull request's checks from about 1 min 40 s (the browser legs
+  after [tab-mcp#290](https://github.com/ractive/tab-mcp/pull/290)) to the fast job's
+  time. 5 of the last 100 merged pull requests were docs only.
+- `browser-full.yml` is unchanged: it runs nightly, on demand, and on pushes to `main`
+  that touch the browser-tested packages, Markdown inside them included (more runs,
+  never fewer).
+
+## DEC-242: Chrome and Firefox files at once within one browser run
+
+2026-12-19, [iteration 56](/iterations/iteration-56-faster-tests.md), its fifth pull
+request. The owner: "try it. If it puts too much load on my machine, let's discuss
+again." **Partly supersedes DEC-219**: "one browser run per machine" stays; inside that
+run, at most one browser of each kind at a time instead of one browser.
+
+- **What:** `bun run test:browser` starts two `bun test` processes at once, one with the
+  files that need only Firefox, one with the rest (Chrome), and prints each one's output
+  as a block when it ends (stdout and stderr in one file each, in order, in the run's
+  folder, so the sweep removes them after a killed run; the paths are printed at the
+  start for watching). It fails if
+  either fails; the "no test passed" check reads both JUnit reports. A run with files of
+  one kind only is one process, as before. `--serial` is the switch back: one process,
+  one file after another, output as it comes.
+- **What stays (DEC-219, DEC-220):** the lock is taken once, before either process
+  starts; both inherit `TAB_MCP_BROWSER_LOCK` and each leaves its `.holder` file, so a
+  second run still waits for the whole run and a `kill -9` of `test:browser` alone does
+  not free it. The sweep runs before and after, when both have ended; each process has
+  its own run folder (`runs/<pid>-<start>/`), and builds go to temporary folders, so
+  nothing is shared between the two. Only the pinned test browsers; no notification on
+  the desktop.
+- **Not on CI:** with `CI` set (GitHub Actions sets it) the run is one process, one file
+  after another, as before: the owner's yes and the measurements are for the owner's
+  machine, not for a shared 4-core runner behind the required check.
+- **Measured** on the owner's M1 Pro (10 cores, 32 GB), `test:browser extension fill
+  firefox` (13 files), with other agents working on the machine; sampled every 2 s from
+  after the lock to the end (`uptime`, `top`, `memory_pressure`, `ps` of the test
+  browsers):
+
+  | Run | Wall | Peak load (1 min) | CPU busy, average / peak | Test browsers' RSS, peak | Memory free, lowest |
+  | --- | --- | --- | --- | --- | --- |
+  | idle machine, 30 s, before | | 15.8 | 31 % / 51 % | (another agent's run) | 66 % |
+  | one after the other, quiet | 184 s | 14.7 | 40 % / 74 % | 6.3 GB | 66 % |
+  | at once, quiet | 98 s | 19.1 | 45 % / 85 % | 8.4 GB | 66 % |
+  | at once, while other agents loaded the machine | 133 s | 108 | 79 % / 100 % | 7.9 GB | 65 % |
+  | one after the other, the same | 227 s | 141 | 85 % / 100 % | 5.5 GB | 64 % |
+
+  At once takes the longer of the two (Chrome 98 s, Firefox 89 s) instead of their sum:
+  about 45 % less wall time. The added load is small beside the machine's own: 5 points
+  of average CPU, a few points of load, about 2 GB more resident memory (RSS summed over
+  processes, shared pages counted twice), no memory pressure.
+- **If it is too much:** `--serial` per run; making it the default is one line.

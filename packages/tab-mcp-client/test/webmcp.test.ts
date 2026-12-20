@@ -143,6 +143,15 @@ const attribute = () =>
 /** Registration happens a microtask later. */
 const settle = () => Bun.sleep(5);
 
+/** Waits for what a test expects to happen, not for a fixed time (a loaded machine is slower). */
+async function until(done: () => boolean, what: string): Promise<void> {
+	const end = Date.now() + 5_000;
+	while (!done()) {
+		if (Date.now() > end) throw new Error(`waited 5 s for ${what}`);
+		await Bun.sleep(1);
+	}
+}
+
 const add = {
 	name: "add",
 	title: "Add",
@@ -176,15 +185,25 @@ describe("on by default", () => {
 		const t = scoped(newTab("https://relay.example"));
 		await t.registerTool(add);
 		await t.registerTool(wipe);
-		await settle();
+		await until(() => native.tools.size === 2, "both tools to be mirrored");
 		expect([...native.tools.keys()]).toEqual(["add", "wipe"]);
 		expect(native.tools.get("wipe")?.annotations).toEqual({
 			consequentialHint: true,
 		});
 		const explicit = tab({ webmcp: true });
 		await explicit.registerTool({ ...add, name: "explicit" });
-		await settle();
+		await until(
+			() => native.tools.size === 3,
+			"the explicit tool to be mirrored",
+		);
 		expect([...native.tools.keys()]).toEqual(["add", "wipe", "explicit"]);
+	});
+
+	test("a tool's own _meta is not passed on to the native registerTool", async () => {
+		const t = scoped(newTab("https://relay.example"));
+		await t.registerTool({ ...add, _meta: { "anthropic/alwaysLoad": true } });
+		await until(() => native.tools.size === 1, "the tool to be mirrored");
+		expect(Object.hasOwn(native.tools.get("add") ?? {}, "_meta")).toBe(false);
 	});
 
 	test("with webmcp: false nothing is registered, not even a tool whose callers list webmcp", async () => {

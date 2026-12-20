@@ -57,7 +57,7 @@ docker run --rm -p 8080:8080 \
   -e TAB_MCP_PUBLIC_URL=http://localhost:8080 \
   -e TAB_MCP_ALLOWED_ORIGINS=http://localhost:3000 \
   -e TAB_MCP_STORE=memory \
-  ractive/tab-mcp:0.15.0
+  ractive/tab-mcp:0.16.0
 ```
 
 For production, see
@@ -183,6 +183,11 @@ behaves differently are [listed below](#where-registertool-differs-from-the-draf
   `true` or `false`: `registerTool` rejects any other value with a `TypeError` (below). MCP has
   no `untrustedContentHint`: every result of such a tool carries a marker in its `_meta`
   ([untrusted results](#untrusted-results)).
+- `_meta` (optional, tab-mcp's own): an object listed as the tool's MCP `_meta` in
+  `tools/list` (to AI apps through the relay and on a served port), for keys such as `anthropic/alwaysLoad` (Claude Code then loads
+  the tool without a tool search). Copied as JSON; not passed on to WebMCP. The key
+  `ch.ractive.tab-mcp/annotations` is the library's: a value given for it is replaced by
+  the library's own, or left out.
 
 #### Where `registerTool` differs from the draft
 
@@ -207,6 +212,7 @@ that is no potentially trustworthy origin (`https:`, `wss:`, or a loopback host 
   question. Hints the draft does not know (MCP's, `destructiveHint` among them) are kept.
 - `callers` is tab-mcp's own option; a value other than `"relay"`, `"local"` and
   `"webmcp"` is a `TypeError`.
+- `_meta` is tab-mcp's own too; one that is no object, or no JSON, is a `TypeError`.
 - The library checks the arguments against `inputSchema` before `execute` runs; the
   draft leaves that to the page.
 - `execute`'s second argument has `client` next to the draft's `signal`, and

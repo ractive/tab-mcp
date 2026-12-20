@@ -13,6 +13,7 @@ import {
 	type ToolExecuteCallbackOptions,
 } from "@ractive-ch/tab-mcp-client";
 import type { PagePort } from "@ractive-ch/tab-mcp-client/extension";
+import { SIGN_IN_DECLINED } from "../src/browser.ts";
 import type { ExtensionState, PageTool, PageTools } from "../src/messages.ts";
 import type { PanelState } from "../src/protocol.ts";
 import { APP_ID } from "../src/protocol.ts";
@@ -29,6 +30,7 @@ import {
 	SignIn,
 } from "../src/worker/signin.ts";
 import { PINNED_ELSEWHERE } from "../src/worker/targets.ts";
+import { INSTRUCTIONS } from "../src/worker/tools.ts";
 
 const ID = "abcdefghijklmnopabcdefghijklmnop";
 const SITE = "https://shop.example";
@@ -1372,6 +1374,46 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		});
 		// The name goes nowhere but the panel: not to the relay, not to pages.
 		expect(JSON.stringify(socket.sent)).not.toContain("ada@example.ch");
+		await stop();
+	});
+
+	test("Firefox, the sign-in's data not allowed (sign-in-declined): nothing starts, the panel says why; the next sign-in clears it; one under way goes on", async () => {
+		const { panel, receive, socket, stop } = await signedIn({
+			providers: PROVIDERS,
+		});
+		receive({ type: "sign-in-declined" });
+		await until(
+			() => panel.state()?.signIn?.problem === SIGN_IN_DECLINED,
+			"why",
+		);
+		expect(socket.of("signin.start")).toEqual([]);
+		expect(panel.state()?.signIn?.pending).toBeUndefined();
+		receive({ type: "sign-in", provider: "google" });
+		await until(() => socket.of("signin.start").length === 1, "the start");
+		expect(panel.state()?.signIn?.problem).toBeUndefined();
+		// A second click declined while the first one's sign-in is under way.
+		receive({ type: "sign-in-declined" });
+		await Bun.sleep(10);
+		expect(panel.state()?.signIn).toMatchObject({ pending: "Google" });
+		expect(panel.state()?.signIn?.problem).toBeUndefined();
+		await stop();
+	});
+
+	test("Firefox, signed in, a sign-in again (a sign-in of before) declined: still signed in, the same sentence, no start", async () => {
+		const { panel, receive, socket, stop } = await signedIn(
+			{ providers: PROVIDERS, member: SELF, legacy: true },
+			{ stored: { signInAccount: ACCOUNT } },
+		);
+		socket.deliver(group());
+		await until(() => panel.state()?.signIn?.members !== undefined, "group");
+		receive({ type: "sign-in-declined" });
+		await until(
+			() => panel.state()?.signIn?.problem === SIGN_IN_DECLINED,
+			"why",
+		);
+		expect(panel.state()?.signIn?.account?.displayName).toBe("ada@example.com");
+		expect(socket.of("signin.start")).toEqual([]);
+		expect(socket.of("signin.out")).toEqual([]);
 		await stop();
 	});
 
@@ -2873,5 +2915,30 @@ describe("the relay address the organization sets (DEC-238)", () => {
 		} finally {
 			warn.mockRestore();
 		}
+	});
+});
+
+// Browser control (iteration 57) adds nothing an AI app sees while every
+// site is off: the tools and the server's instructions are those of the
+// tag extension-v0.5.1 (test/fixtures/tools-0.5.1.json, taken from that
+// tag, not from main), and no setting is written.
+describe("with browser control off everywhere, the AI app sees 0.5.1 (iteration 57)", () => {
+	test("tools/list and instructions equal extension-v0.5.1's; nothing of browser control is stored", async () => {
+		const fixture = (await Bun.file(
+			new URL("./fixtures/tools-0.5.1.json", import.meta.url),
+		).json()) as { instructions: string; tools: unknown[] };
+		const before = registered.mock.calls.length;
+		const { kv } = await connection({ aiOn: true });
+		await until(
+			() => registered.mock.calls.length - before >= fixture.tools.length,
+			"the extension's own tools",
+		);
+		const tools = registered.mock.calls.slice(before).map(([tool]) => {
+			const { execute: _, ...definition } = tool as ModelContextTool;
+			return JSON.parse(JSON.stringify(definition)) as unknown;
+		});
+		expect(tools).toEqual(fixture.tools);
+		expect(INSTRUCTIONS).toBe(fixture.instructions);
+		expect(kv.data.has("browserControlSites")).toBe(false);
 	});
 });

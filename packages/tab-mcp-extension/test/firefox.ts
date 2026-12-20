@@ -58,6 +58,8 @@ const BASE_PREFS: Record<string, string | number | boolean> = {
 	"browser.startup.homepage_override.mstone": "ignore",
 	"datareporting.policy.dataSubmissionEnabled": false,
 	"toolkit.telemetry.reportingpolicy.firstRun": false,
+	// Firefox's automation prefs turn the pop-up blocker off; users have it on.
+	"dom.disable_open_during_load": true,
 };
 
 export class Firefox {
@@ -240,6 +242,35 @@ export class Firefox {
 		const tab = new Tab(this, context);
 		await tab.navigate(url);
 		return tab;
+	}
+
+	/**
+	 * Evaluate `expression` in each of Firefox's own windows (its chrome,
+	 * where the doorhangers are; BiDi reaches it with
+	 * MOZ_REMOTE_ALLOW_SYSTEM_ACCESS); the values, through JSON, in order.
+	 */
+	async evalChrome<T = unknown>(expression: string): Promise<T[]> {
+		const { contexts } = (await this.send("browsingContext.getTree", {
+			maxDepth: 0,
+			"moz:scope": "chrome",
+		})) as { contexts: { context: string }[] };
+		const values: T[] = [];
+		for (const { context } of contexts) {
+			const result = (await this.send("script.evaluate", {
+				expression: `(async () => JSON.stringify((await (${expression})) ?? null))()`,
+				target: { context },
+				awaitPromise: true,
+				resultOwnership: "none",
+			})) as {
+				type: string;
+				result?: { value?: unknown };
+				exceptionDetails?: { text?: string };
+			};
+			if (result.type === "exception")
+				throw new EvaluationError(result.exceptionDetails?.text ?? "exception");
+			values.push(JSON.parse(String(result.result?.value)) as T);
+		}
+		return values;
 	}
 
 	/** The top-level browsing contexts and their addresses. */

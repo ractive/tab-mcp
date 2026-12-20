@@ -206,9 +206,10 @@ const STRING_PROBE = "Step by step, and what to do when it fails";
  * What a React page loads first, gzipped: 13.0 KB before DEC-208, about 16 KB
  * while `./react` imported the whole table, 13.2 KB with the button's few
  * texts inline (review of PR 181), 13.6 KB with registerTool's checks as the
- * WebMCP draft has them (DEC-227).
+ * WebMCP draft has them (DEC-227), 13.8 KB with a tool's own `_meta`
+ * (iteration 57: 57 bytes in the core).
  */
-const REACT_CLOSURE_LIMIT = 13.75 * 1024;
+const REACT_CLOSURE_LIMIT = 14 * 1024;
 
 test("the tunnel entry stands alone: no DOM, nothing of the page's library", async () => {
 	const result = await Bun.build({

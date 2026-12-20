@@ -46,10 +46,12 @@ import {
 	MAX_QUESTIONS_PER_APP,
 	NOTIFICATION_GUARD_MS,
 	type NotificationText,
+	notificationGuardMs,
 	notificationText,
 	QUESTION_TIMEOUT_MS,
 	Questions,
 	type QuestionsHost,
+	TEST_NOTIFICATION_GUARD_MS,
 	visible,
 } from "../src/worker/questions.ts";
 import { CachedSecretStorage } from "../src/worker/secret.ts";
@@ -494,6 +496,14 @@ describe("questions", () => {
 		expect(shortText.message).not.toContain(ARGS_CUT_NOTE);
 		questions.answer(questions.list[0]?.id as string, "deny");
 		await short;
+	});
+
+	test("the guard is 500 ms in the extension, 50 ms in the test build only", () => {
+		expect(NOTIFICATION_GUARD_MS).toBe(500);
+		expect(TEST_NOTIFICATION_GUARD_MS).toBe(50);
+		// No `define` here, as in the store build: the test below runs the
+		// shipped guard.
+		expect(notificationGuardMs).toBe(NOTIFICATION_GUARD_MS);
 	});
 
 	test("an Allow within the guard does not count: the notification shows again", async () => {

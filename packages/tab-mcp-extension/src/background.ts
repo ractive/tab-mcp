@@ -13,6 +13,7 @@
 
 import { PAIRING_PORT, pagePort } from "@ractive-ch/tab-mcp-client/extension";
 import { FIREFOX, openPanel } from "./browser.ts";
+import { isTickMessage, MAX_TICK_MS } from "./control/wait.ts";
 import {
 	CONTENT_SCRIPT,
 	CONTENT_SCRIPT_ID,
@@ -30,6 +31,7 @@ import {
 } from "./protocol.ts";
 import { ALL_SITES, injectInto, isSitePage, SITE_MATCHES } from "./tabs.ts";
 import { ALARM, Connection } from "./worker/connection.ts";
+import { controlForTests } from "./worker/control-test.ts";
 import {
 	notificationRecorder,
 	useNotificationApi,
@@ -222,6 +224,23 @@ chrome.windows.onFocusChanged.addListener((windowId) =>
 // the side panel's port.
 chrome.runtime.onMessage.addListener(
 	(message: unknown, sender, sendResponse: (state: unknown) => void) => {
+		// Browser control's waits in a hidden tab: a tick on this clock (iteration 57).
+		if (
+			isTickMessage(message) &&
+			sender.id === chrome.runtime.id &&
+			sender.tab !== undefined
+		) {
+			// The test build counts them: a test checks a hidden tab used this clock.
+			if (TAB_MCP_TEST) {
+				const scope = globalThis as { tabMcpTicks?: number };
+				scope.tabMcpTicks = (scope.tabMcpTicks ?? 0) + 1;
+			}
+			setTimeout(
+				() => sendResponse(true),
+				Math.min(Math.max(message.tabMcpTick, 0), MAX_TICK_MS),
+			);
+			return true; // answers asynchronously
+		}
 		const signInTab = signInPageTab(
 			message,
 			sender,
@@ -365,3 +384,7 @@ if (TAB_MCP_TEST)
 		tabMcpNotificationButton: notificationButton,
 		...(FIREFOX ? { tabMcpNotificationClicked: notificationClicked } : {}),
 	});
+// Browser control's gate with the real browser (iteration 57), until its
+// tools exist: the browser tests switch sites on and answer through it.
+if (TAB_MCP_TEST)
+	Object.assign(globalThis, { tabMcpControlTest: controlForTests() });

@@ -242,7 +242,7 @@ for an AI app you started yourself. See [SECURITY.md](SECURITY.md).
      -e TAB_MCP_PUBLIC_URL=http://localhost:8080 \
      -e TAB_MCP_ALLOWED_ORIGINS=http://localhost:3000 \
      -e TAB_MCP_STORE=memory \
-     ractive/tab-mcp:0.15.0
+     ractive/tab-mcp:0.16.0
    ```
 
 2. Install the browser library:
@@ -367,7 +367,7 @@ The relay is one process with a SQLite file. Run it with Docker:
 docker run -d --name tab-mcp -p 127.0.0.1:8080:8080 -v tab-mcp-data:/data \
   -e TAB_MCP_PUBLIC_URL=https://relay.example.com \
   -e TAB_MCP_ALLOWED_ORIGINS=https://app.example.com \
-  ractive/tab-mcp:0.15.0
+  ractive/tab-mcp:0.16.0
 ```
 
 Put it behind a reverse proxy or CDN with TLS, and run exactly one instance.
@@ -393,7 +393,7 @@ so a relay is exactly one process.
 |---|---|---|
 | `packages/tab-mcp` | npm `@ractive-ch/tab-mcp`, Docker `ractive/tab-mcp` and `ghcr.io/ractive/tab-mcp` | the relay ([README](packages/tab-mcp/README.md)) |
 | `packages/tab-mcp-client` | npm `@ractive-ch/tab-mcp-client` | the browser library a page uses ([README](packages/tab-mcp-client/README.md)) |
-| `packages/tab-mcp-extension` | [Chrome Web Store](https://chromewebstore.google.com/detail/tab-mcp-browser-extension/jjhddplkjikmbpcobcnfebnglgjomfgh), [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tabmcp-browser-extension/dajcihibbfmlghajafpckpgefkkjgogn) and [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tab-mcp-browser-extension/): "tab-mcp browser extension" 0.5.0 | the browser extension that offers the WebMCP tools of the page in front to an AI app ([README](packages/tab-mcp-extension/README.md)) |
+| `packages/tab-mcp-extension` | [Chrome Web Store](https://chromewebstore.google.com/detail/tab-mcp-browser-extension/jjhddplkjikmbpcobcnfebnglgjomfgh), [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tabmcp-browser-extension/dajcihibbfmlghajafpckpgefkkjgogn) and [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tab-mcp-browser-extension/): "tab-mcp browser extension" 0.5.1 | the browser extension that offers the WebMCP tools of the page in front to an AI app ([README](packages/tab-mcp-extension/README.md)) |
 | `examples/react-todo` | – | a React todo app with the React bindings, live at <https://ractive.ch/tab-mcp/examples/todo/> ([README](examples/react-todo/README.md)) |
 | `test/e2e` | – | the end-to-end test: a relay, a test page in headless Chrome and an AI app's OAuth client ([README](test/e2e/README.md)) |
 | `plugins/tab-mcp` | – | the agent skill and its plugin manifests ([README](plugins/tab-mcp/README.md)) |
@@ -415,9 +415,9 @@ so a relay is exactly one process.
 **0.25.0**. Until 1.0, a new minor version can still change
 settings, the protocol or the API; the [changelogs](CHANGELOG.md) say what changed.
 
-- Released: relay `@ractive-ch/tab-mcp` 0.15.0 (npm and Docker) and browser library
+- Released: relay `@ractive-ch/tab-mcp` 0.16.0 (npm and Docker) and browser library
   `@ractive-ch/tab-mcp-client` 0.25.0, on the npm tag `latest`.
-- The tab-mcp browser extension 0.5.0 is in the [Chrome Web Store](https://chromewebstore.google.com/detail/tab-mcp-browser-extension/jjhddplkjikmbpcobcnfebnglgjomfgh) (public since
+- The tab-mcp browser extension 0.5.1 is in the [Chrome Web Store](https://chromewebstore.google.com/detail/tab-mcp-browser-extension/jjhddplkjikmbpcobcnfebnglgjomfgh) (public since
   2026-11-16), for Edge in
   [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tabmcp-browser-extension/dajcihibbfmlghajafpckpgefkkjgogn)
   and, for Firefox, on
@@ -441,13 +441,17 @@ bun install
 bunx @puppeteer/browsers@3.3.1 install chrome@156.0.8078.80 --path ~/.cache/puppeteer
 bunx @puppeteer/browsers@3.3.1 install firefox@stable_160.0.1 --path ~/.cache/puppeteer
 bun run verify     # Biome, type check, tests, MCP conformance suite; no browser
-bun run test:browser [filter]  # the browser tests (*.browser.test.ts), Chrome and Firefox;
+bun run test:browser [filter]  # the browser tests (*.browser.test.ts), Chrome and Firefox
+                               # files at once (--serial, and CI: one after the other);
                                # one run per machine, a second waits (--no-wait: fails);
-                               # --no-firefox / --no-chrome leave files out, --system-firefox
-                               # takes the installed Firefox; no notification on the desktop
-bun run test:browser --no-full  # what a pull request runs: all but the *-full.browser.test.ts
-                                # files (the rest of Firefox), which
+                               # --no-firefox / --no-chrome / --skip=part leave files out,
+                               # --system-firefox takes the installed Firefox; no notification
+                               # on the desktop
+bun run test:browser --no-full  # what a pull request runs (in three CI jobs): all but the
+                                # *-full.browser.test.ts files (the rest of Firefox), which
                                 # browser-full.yml runs nightly and on changes to main
+bun run test:browser --changed  # only the files the changes since origin/main reach
+                                # (the working tree included); prints which and why
 bun run test:browser --sweep --dry-run  # what a run would clean up from killed runs
                                         # (in ~/.cache/tab-mcp/browser-tests only; takes the lock)
 bun run verify:all # both

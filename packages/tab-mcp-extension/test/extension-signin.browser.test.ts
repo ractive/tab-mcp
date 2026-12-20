@@ -37,7 +37,7 @@ import { legacyAccountKey } from "../../tab-mcp/src/signin/providers.ts";
 import { LIST_TABS_HINT } from "../../tab-mcp/src/signin/route.ts";
 import { testGroupKey } from "../../tab-mcp/test/signin-fixture.ts";
 import { build } from "../scripts/build.ts";
-import { CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
+import { TEST_CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
 import { TAB_CLOSED, trustFailedText } from "../src/worker/signin.ts";
 import {
 	Browser,
@@ -350,7 +350,7 @@ describe.skipIf(chrome === undefined)(
 			// Remove asks with a second click.
 			const remove = `#trusts button[data-trust="${issuers.acme}"]`;
 			await a.panel.click(remove);
-			await Bun.sleep(CONFIRM_DELAY_MS + 100);
+			await Bun.sleep(TEST_CONFIRM_DELAY_MS + 50);
 			await a.panel.click(remove);
 			await untilAuto((v) => v.trusts.length === 0);
 			expect(await relay.store.listTrusts(group)).toEqual([]);
@@ -366,7 +366,7 @@ describe.skipIf(chrome === undefined)(
 			// Left as it was for the tests after this one.
 			const removeOperator = `#trusts button[data-trust="${issuers.operator}"]`;
 			await a.panel.click(removeOperator);
-			await Bun.sleep(CONFIRM_DELAY_MS + 100);
+			await Bun.sleep(TEST_CONFIRM_DELAY_MS + 50);
 			await a.panel.click(removeOperator);
 			await untilAuto((v) => v.trusts.length === 0);
 		});
@@ -403,8 +403,10 @@ describe.skipIf(chrome === undefined)(
 					signedIn: null,
 					buttons: ["google", "github"],
 				});
-				// Still open a while later: the user reads why there.
-				await Bun.sleep(1_000);
+				// Still open a while later: the user reads why there. (A sign-in
+				// that ends closes its tab as the worker takes the answer, which
+				// the panel shows by now.)
+				await Bun.sleep(300);
 				expect((await otherTabs(a)).map((t) => t.url)).toEqual([
 					`${a.origin}/signin.html`,
 				]);
@@ -640,7 +642,7 @@ describe.skipIf(chrome === undefined)(
 					]);
 					// The second click confirms only after the panel's delay: a
 					// double click's second click would not.
-					await Bun.sleep(CONFIRM_DELAY_MS + 100);
+					await Bun.sleep(TEST_CONFIRM_DELAY_MS + 50);
 					await a.panel.click(remove);
 				});
 				await step("the second is signed out and says why", async () => {

@@ -356,10 +356,17 @@ the member off before a call reaches the member, so a member only ever sees its 
 **Where a group grant's request goes.** The relay reads only the JSON-RPC method of a
 POST to `/s/<app>/mcp` and, for `tools/call`, the tool name and, for the tab-mcp browser
 extension's own tools that take one (`page_info`, `webmcp_tools`, `webmcp_call`,
-`navigate`, `go_back`, `go_forward`, `reload`, `use_tab`), the argument `tab`. Every
-other tool's arguments, a `page_<name>` tool's (the web page's own input schema, where
-a `tab` means what the page says) among them, are neither read nor changed: such a call
-goes by rules 2 and 3.
+`navigate`, `go_back`, `go_forward`, `reload`, `use_tab`), the argument `tab`. From relay
+0.16 on it reads `tab` also for every tool whose name starts with `browser_` (the extension's browser
+control tools, iteration 57), but only at the extension's own addresses (`app.id`
+`tab-mcp-extension` or `tab-mcp-extension-firefox`, the address the AI app connected to):
+at another sign-in app's address a tool of such a name keeps its arguments, whichever
+app the member that answers serves (a group may mix the apps of
+`TAB_MCP_SIGN_IN_APPS`). Extensions before browser control offer no such tool, so their
+calls go as before. Relays before 0.16 send a `browser_*` call by rules 2 and 3
+with its `tab` as it came. Every other tool's arguments, a `page_<name>` tool's (the
+web page's own input schema, where a `tab` means what the page says) among them, are
+neither read nor changed: such a call goes by rules 2 and 3.
 
 1. A call of one of those tools with a `tab` argument: the member it names. The relay sets the argument
    to the browser's own tab id (and an `mcp-param-tab` header, if the AI app sent one)

@@ -1,0 +1,228 @@
+/**
+ * What the worker and browser control's content script (`control.js`,
+ * iteration 57) say to each other. The worker calls `run` in the page's
+ * isolated world through `scripting.executeScript` (Chrome names the
+ * document, Firefox the top frame); the result comes back as the call's
+ * result. One request runs any number of steps in order and may end with
+ * a snapshot of the page, so an AI app's several actions cost one round
+ * trip.
+ */
+
+/** The content script's file in the build. */
+export const CONTROL_SCRIPT = "control.js";
+
+/** The global the content script installs in its isolated world. */
+export const CONTROL_GLOBAL = "__tabMcpControl";
+
+/**
+ * A page key: one per document, made by the content script when it
+ * starts. A snapshot names it once; a call that uses references carries
+ * it once, and a document with another key refuses.
+ */
+export const PAGE_KEY_PATTERN = /^[a-z0-9]{6}$/;
+
+/** A reference from a snapshot: `e<n>`, valid with its page key. */
+export const REF_PATTERN = /^e([0-9]{1,6})$/;
+
+/**
+ * The outline's size: this many characters by default and at most. The
+ * plan's 30,000 cut five of PR 0's seven pages (iteration 57, PR 2a), and
+ * a cut page costs the AI app a turn; `max` asks for less.
+ */
+export const DEFAULT_OUTLINE = 50_000;
+export const MAX_OUTLINE = 50_000;
+/** A smaller max is raised to this: the notes alone need room. */
+export const MIN_OUTLINE = 1_000;
+
+/** The changes after an action: at most this many characters, else the outline. */
+export const MAX_CHANGES = 4_000;
+
+/** Steps in one call at most (decision 4); more and nothing runs. */
+export const MAX_STEPS = 16;
+/** A `wait_for` text at most. */
+export const MAX_WAIT_TEXT = 200;
+/** A call's steps may take this long in all, questions not counted. */
+export const ACT_BUDGET_MS = 30_000;
+/** The batch ended because its time ran out. */
+export const TIME_UP =
+	"The steps took 30 s in all, so the rest were not done. Call again for them.";
+
+/** What a snapshot shows. */
+export interface SnapshotOptions {
+	/** Only this element and what is in it. */
+	ref?: string;
+	/** At most this many characters (`MIN_OUTLINE` to `MAX_OUTLINE`; the default `DEFAULT_OUTLINE`). */
+	max?: number;
+	/** Only the lines with this word or phrase, with their parents. */
+	find?: string;
+	/** Only controls and headings, with their parents. */
+	only?: "controls";
+}
+
+/** One thing to do in the page. */
+export type Step =
+	| { op: "click"; ref: string; double?: boolean }
+	| {
+			op: "type";
+			ref: string;
+			text: string;
+			/** Replace what is there (the default) or add to it. */
+			clear?: boolean;
+			/** Submit the field's form afterwards. */
+			submit?: boolean;
+	  }
+	| { op: "select"; ref: string; values: string[] }
+	| { op: "key"; key: string; ref?: string }
+	| {
+			op: "scroll";
+			ref?: string;
+			direction?: "up" | "down" | "left" | "right";
+			pages?: number;
+	  }
+	| {
+			op: "wait_for";
+			/** A text that shows in the page (`MAX_WAIT_TEXT` at most). */
+			text: string;
+			/** Wait until it no longer shows. */
+			gone?: boolean;
+	  };
+
+/** How a site asks: before risky actions, or before every one. */
+export type AskMode = "risky" | "every";
+
+export interface RunRequest {
+	/** The page key the worker expects; another document refuses. Needed for any reference. */
+	key?: string;
+	/** The origin the worker checked; another origin refuses. */
+	origin: string;
+	/** The address the worker checked (a snapshot after the steps needs it unchanged). */
+	href: string;
+	ask: AskMode;
+	steps: Step[];
+	/**
+	 * The user allowed step `index` in a question: its token from the
+	 * `ask` answer. The step runs if the page is as it was when asked.
+	 * For a question about the whole batch (`AskAnswer.steps`) the token
+	 * allows its steps; `offset`: how many of them ran in earlier runs
+	 * (an address move splits a batch into runs).
+	 */
+	allowed?: { index: number; token: string; offset?: number };
+	/** The steps may take this many milliseconds in all; then the batch ends (`TIME_UP`). */
+	budget?: number;
+	/** A snapshot at the end; none if absent. */
+	snapshot?: SnapshotOptions;
+	/** Wait for the page to settle after each step (default true). */
+	settle?: boolean;
+	/**
+	 * The first number of new refs in a new document (the worker counts per
+	 * tab): a ref from an earlier page of the tab never names an element here.
+	 */
+	refsFrom?: number;
+	/**
+	 * Answer with what changed in the page since the first run of this
+	 * batch (an id the worker makes per call; a question or an address move
+	 * splits a batch into runs, and `first` says which is the first) instead
+	 * of the outline: `changes`. Over `MAX_CHANGES`, the page too long to
+	 * compare, or a later run whose batch the page no longer has: the outline.
+	 */
+	changes?: { batch: string; first: boolean };
+}
+
+/** What one step did. */
+export interface StepResult {
+	/** Facts for the AI app ("The page did not react to the click."). */
+	notes: string[];
+	/** For scroll: where the page or container is now. */
+	scroll?: { x: number; y: number; atEnd: boolean };
+	/** The page started to leave (a navigation); nothing after this ran. */
+	left?: boolean;
+	/** Whether the settle wait ended at its cap. */
+	stillChanging?: boolean;
+	/**
+	 * A click on a link to another tab (`target="_blank"`): its address.
+	 * Chrome opens it from the engine's click, Firefox's pop-up blocker does
+	 * not, so the worker opens it where no tab came.
+	 */
+	opens?: string;
+}
+
+/** One step in a question about a whole batch. */
+export interface AskStep {
+	verb: string;
+	target: string;
+	/** Why it looks risky; empty: it does not. */
+	reasons: string[];
+	/** For typing: the text. */
+	text?: string;
+}
+
+/** A question the worker must put to the user before step `index`. */
+export interface AskAnswer {
+	index: number;
+	/** "click", "type into", "choose in", "press … in". */
+	verb: string;
+	/** The element's role and name, as the snapshot shows it. */
+	target: string;
+	/** Why: "it submits a form sent with POST", "its words say “order”". */
+	reasons: string[];
+	/** For typing: the text. */
+	text?: string;
+	/**
+	 * "Ask before every action": one question for the whole batch from
+	 * `index` (decision 5), each step with its verb, target and reasons.
+	 * `verb` and `target` then say "do" and how many actions.
+	 */
+	steps?: AskStep[];
+	/**
+	 * With `steps`: the run stops after this step (the first risky one,
+	 * counted in `steps`) to show the AI app the page; absent when that is
+	 * the last step or none is risky.
+	 */
+	stopsAfter?: number;
+	/** For `allowed`: names this question in the page's memory. */
+	token: string;
+}
+
+export interface Snapshot {
+	key: string;
+	url: string;
+	title: string;
+	/** The outline, one element per line. */
+	outline: string;
+	/** Lines left out by the size cap. */
+	cut: number;
+	/** Long lists and tables shortened (each says how to see the rest). */
+	folded: number;
+	/** The walk ran out of time: the end of the page is missing. */
+	stopped: boolean;
+	/** With `find`: the matching lines (all, also those not shown). */
+	matches?: number;
+}
+
+export interface RunResult {
+	key: string;
+	url: string;
+	steps: StepResult[];
+	/** The run stopped before step `index`: a question to ask. */
+	ask?: AskAnswer;
+	/** The run stopped at step `index` with an error for the AI app. */
+	error?: { index: number; message: string };
+	/**
+	 * The batch ended before step `index` (it and those after it not done)
+	 * though nothing failed: the page did not react, the user allowed one
+	 * step, or the user is using the page.
+	 */
+	ended?: { index: number; message: string };
+	snapshot?: Snapshot;
+	/** No snapshot: the address changed during the steps (the worker checks the new one). */
+	moved?: string;
+	/** The highest ref number given out in this document so far. */
+	lastRef?: number;
+	/** With `changes` in the request: what changed ("Nothing changed." when nothing did). */
+	changes?: string;
+	/** With `changes` in the request: too many to list (or not known), so `snapshot` instead. */
+	tooManyChanges?: boolean;
+}
+
+/** The control script's answer when it is not in the page yet. */
+export const NOT_INSTALLED = "tab-mcp-control-missing";

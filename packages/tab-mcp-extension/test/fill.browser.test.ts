@@ -226,6 +226,13 @@ const fillSwitch = (stack: Stack) =>
 		`[!document.getElementById("fill-label").hidden, document.getElementById("fill-switch").checked, document.getElementById("fill-switch").getAttribute("aria-checked")]`,
 	);
 
+/**
+ * How long a test waits to see that nothing comes: a question, a code
+ * filled in. The pairing script runs by the page's load (`document_idle`)
+ * or not at all, and a question or a fill follows it in a few messages.
+ */
+const NOTHING_COMES_MS = 300;
+
 /** The pairing page's script ran in `page` (its flag in the extension's world). */
 async function scriptRan(page: Page): Promise<boolean> {
 	const world = await page.isolatedWorld("tab-mcp browser extension");
@@ -279,7 +286,7 @@ describe.skipIf(chrome === undefined)(
 			const { url } = await authorizeUrl(stack.oauth, stack.address);
 			const page = await stack.browser.newPage(url);
 			expect(await scriptRan(page)).toBe(false);
-			await Bun.sleep(1_000);
+			await Bun.sleep(NOTHING_COMES_MS);
 			expect(await questions(stack)).toEqual([]);
 			await page.close();
 			// A real click: `permissions.request` needs the user's gesture.
@@ -335,7 +342,7 @@ describe.skipIf(chrome === undefined)(
 					]);
 					await answer(stack, "deny");
 					await stack.panel.waitFor(questionCount(0));
-					await Bun.sleep(500);
+					await Bun.sleep(NOTHING_COMES_MS);
 					expect(
 						await page.eval<string>(`document.getElementById("code").value`),
 					).toBe("");
@@ -480,7 +487,7 @@ describe.skipIf(chrome === undefined)(
 						const page = await stack.browser.newPage(url);
 						const ran = await scriptRan(page);
 						if (!ran) {
-							await Bun.sleep(1_000);
+							await Bun.sleep(NOTHING_COMES_MS);
 							expect(await questions(stack)).toEqual([]);
 							await page.close();
 							break;

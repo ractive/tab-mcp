@@ -23,6 +23,18 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   window's right edge, where the question waits; a second click brings that window back.
   The same for "a browser joined". Chrome still opens its side panel.
 
+## [0.5.1][extension-0.5.1] - 2026-12-19
+
+### Changed
+
+- **Firefox asks before a sign-in.** The Firefox manifest declares what a sign-in at the
+  relay sends as optional data collection permissions (`personallyIdentifyingInfo`,
+  `authenticationInfo`, as addons.mozilla.org expects), and "Sign in with …" asks for
+  them first, in the click; Firefox does not ask again once they are allowed. Declined,
+  nothing starts (a browser signed in stays so) and the panel says "Signing in needs your
+  permission to share your e-mail address with the relay." Without a sign-in nothing is
+  asked, and the Chrome and Edge builds are unchanged.
+
 ## [0.5.0][extension-0.5.0] - 2026-12-19
 
 ### Added
@@ -572,6 +584,7 @@ First release.
   `http://*/*` and `https://*/*` only as optional permissions. No `storage` permission: the settings are
   in the service worker's IndexedDB. Privacy policy: `packages/tab-mcp-extension/PRIVACY.md`.
 
+[extension-0.5.1]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.5.1
 [extension-0.5.0]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.5.0
 [extension-0.4.0]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.4.0
 [extension-0.3.3]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.3.3
