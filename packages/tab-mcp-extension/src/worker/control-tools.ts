@@ -320,15 +320,18 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 				const client = relayClient(options.client);
 				try {
 					// The header's room comes out of the limit: the outline gets the rest.
-					const outcome = await deps.control.snapshot({
-						...(tab === undefined ? {} : { tab }),
-						...(page === undefined ? {} : { page }),
-						...(ref === undefined ? {} : { ref }),
-						...(find === undefined ? {} : { find }),
-						...(only === undefined ? {} : { only }),
-						...(client === undefined ? {} : { app: frameName(client) }),
-						max: Math.max(MIN_OUTLINE, limit - HEADER_ROOM),
-					});
+					const outcome = await deps.control.snapshot(
+						{
+							...(tab === undefined ? {} : { tab }),
+							...(page === undefined ? {} : { page }),
+							...(ref === undefined ? {} : { ref }),
+							...(find === undefined ? {} : { find }),
+							...(only === undefined ? {} : { only }),
+							...(client === undefined ? {} : { app: frameName(client) }),
+							max: Math.max(MIN_OUTLINE, limit - HEADER_ROOM),
+						},
+						options.signal,
+					);
 					deps.noteSite?.(options.signal, originOf(outcome.tab.url));
 					const own = await deps.ownTools(outcome.tab).catch(() => undefined);
 					return snapshotText(outcome.tab, outcome.snapshot, own, limit);

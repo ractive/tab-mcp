@@ -489,13 +489,21 @@ export class BrowserControl {
 		this.#end(new Set([...this.#running.keys(), ...this.#framed.keys()]), why);
 	}
 
+	/**
+	 * The running calls end, and with them their pages' runs (`#run` tells
+	 * the page to end its run). Only Stop also stops the other pages of the
+	 * site (the engine refuses until the site is switched on again, a new
+	 * `since`): the panel's switch, lost access and the policy only end the
+	 * runs, so a page works again when control comes back on.
+	 */
 	#end(tabs: Set<number>, why: string, pressed?: number): void {
 		for (const id of tabs) {
 			this.#running.get(id)?.stop.abort(new ControlError(why));
 			clearTimeout(this.#hides.get(id));
 			this.#hides.delete(id);
 			this.#framed.delete(id);
-			if (id !== pressed) void this.#deps.hideFrame?.(id, true).catch(() => {});
+			if (id !== pressed)
+				void this.#deps.hideFrame?.(id, why === STOPPED).catch(() => {});
 		}
 	}
 
@@ -591,12 +599,13 @@ export class BrowserControl {
 	 */
 	async snapshot(
 		options: { tab?: string; page?: string; app?: string } & SnapshotOptions,
+		signal?: AbortSignal,
 	): Promise<SnapshotOutcome> {
 		const { tab: tabArgument, page: key, app, ...what } = options;
 		const refs = what.ref === undefined ? [] : [what.ref];
 		const target = await this.#target(key, refs, tabArgument);
 		return this.#inTurn(target.tab.id, app, async (tab) => {
-			const read = await this.#read(tab, target.page, target.key, what);
+			const read = await this.#read(tab, target.page, target.key, what, signal);
 			return { tab: read.tab, snapshot: read.snapshot };
 		});
 	}
@@ -611,18 +620,24 @@ export class BrowserControl {
 		page: PageTarget | undefined,
 		key: string | undefined,
 		what: SnapshotOptions,
+		signal?: AbortSignal,
 	): Promise<{ tab: TargetTab; snapshot: Snapshot }> {
 		for (let moves = 0; ; moves++) {
 			const { origin, ask, since } = await this.check(tab);
-			const { result } = await this.#run(tab, page, {
-				...(key === undefined ? {} : { key }),
-				origin,
-				href: tab.url,
-				ask,
-				since,
-				steps: [],
-				snapshot: what,
-			});
+			const { result } = await this.#run(
+				tab,
+				page,
+				{
+					...(key === undefined ? {} : { key }),
+					origin,
+					href: tab.url,
+					ask,
+					since,
+					steps: [],
+					snapshot: what,
+				},
+				signal,
+			);
 			if (result.error) throw new ControlError(result.error.message);
 			if (result.snapshot) return { tab, snapshot: result.snapshot };
 			if (result.moved === undefined || moves >= MAX_MOVES)
@@ -951,7 +966,7 @@ export class BrowserControl {
 		outcome.wentTo = tab.url;
 		try {
 			if (snapshot) {
-				const read = await this.#read(tab, undefined, undefined, {});
+				const read = await this.#read(tab, undefined, undefined, {}, signal);
 				outcome.tab = read.tab;
 				outcome.wentTo = read.tab.url;
 				outcome.snapshot = read.snapshot;

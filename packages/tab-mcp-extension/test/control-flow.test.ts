@@ -225,6 +225,20 @@ describe("M7: the page's reaction in another shadow root or a same-origin frame"
 		expect((await later).error).toBeUndefined();
 	});
 
+	test("wait_for on a page too big to walk in time: a text past the walk's end still shows, and is not reported gone", async () => {
+		const rows = Array.from({ length: 50 }, (_, i) => `<p>Row ${i}</p>`);
+		const document = page(`${rows.join("")}<p>Saved</p>`);
+		// No time to walk: the walk stops at once.
+		const engine = new Engine(document, { ...fast, budgetMs: -1 });
+		expect(engine.snapshot().outline).not.toContain("Saved");
+		const shows = await run(engine, [{ op: "wait_for", text: "Saved" }]);
+		expect(shows.error).toBeUndefined();
+		const gone = await run(engine, [
+			{ op: "wait_for", text: "Saved", gone: true },
+		]);
+		expect(gone.error?.message).toContain("still showed");
+	});
+
 	test("no reaction seen: the batch ends, and the same step again is still done (a change the engine cannot see must not block a retry)", async () => {
 		const document = page(`<button id="b">Draw</button><canvas></canvas>`);
 		let clicks = 0;
@@ -292,6 +306,21 @@ describe("M8: a reference holds in its row only", () => {
 		expect(asked.ask?.target).toBe("button “Delete”");
 		const save = await run(engine, [{ op: "click", ref: refOf(text, "Save") }]);
 		expect(save.error).toBeUndefined();
+	});
+
+	test("a row's status, timer, progress, live region or editable cell changing does not make it another row", async () => {
+		const document = page(
+			`<table><tr><td><span role="status">Pending</span></td><td><time>3 min ago</time></td><td aria-live="polite">40%</td><td contenteditable="true">note</td><td>Invoice 7</td><td><button>Delete</button></td></tr></table>`,
+		);
+		const engine = new Engine(document, fast);
+		const ref = refOf(engine.snapshot().outline, "Delete");
+		$(document, "[role=status]").textContent = "Failed";
+		$(document, "time").textContent = "4 min ago";
+		$(document, "[aria-live]").textContent = "41%";
+		$(document, "[contenteditable]").textContent = "note, edited";
+		const asked = await run(engine, [{ op: "click", ref }]);
+		expect(asked.error).toBeUndefined();
+		expect(asked.ask?.target).toBe("button “Delete” in “Invoice 7”");
 	});
 });
 

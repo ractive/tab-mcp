@@ -50,7 +50,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   (said to have done nothing the last time) instead of refused for 60 s.
 - **Browser control: a reference** holds only in the row (list item, table row, article)
   it was given in: a list drawn again on the same elements refuses it ("The page
-  changed"), and the question names the row (`button “Delete” in “Beta”`).
+  changed"), and the question names the row (`button “Delete” in “Beta”`). A status,
+  time, progress, live region or editable cell changing in the row does not count.
 - **Browser control: a run in the page** ends within a step when the AI app cancels its
   call, the site is switched off in the panel, its access is taken away or the policy
   turns browser control off; a page that does not answer (a dialog, a frozen tab) ends

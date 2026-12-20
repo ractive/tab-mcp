@@ -551,6 +551,24 @@ export class Engine {
 	}
 
 	/**
+	 * The page's whole text without a walk (the page's, the roots' the last
+	 * walks went into): what `wait_for` reads where a walk ran out of time.
+	 * It may hold text the outline would leave out (a shadow root's hidden
+	 * parts), never less, so a text still on the page is not reported gone.
+	 */
+	#allText(): string {
+		const parts = [this.#document.body?.innerText ?? ""];
+		for (const root of this.#scope())
+			if (root !== this.#document)
+				parts.push(
+					root.nodeType === 9
+						? ((root as Document).body?.innerText ?? "")
+						: (root.textContent ?? ""),
+				);
+		return parts.join("\n");
+	}
+
+	/**
 	 * The run going on is to end: the worker cancelled it (`run`: its id;
 	 * none: whichever is going on), as when the AI app cancelled its call or
 	 * the page did not answer in time. Unlike `stop`, later runs go on.
@@ -1542,11 +1560,23 @@ export class Engine {
 			);
 		const document = this.#document;
 		const watch = new Mutations(document, undefined, this.#scope());
-		/** Shown in the page; the walk's roots watched from then on (a component drawn meanwhile). */
+		/** When the page may be read again: a slow walk is not redone on every change. */
+		let next = 0;
+		/**
+		 * Shown in the page; the walk's roots watched from then on (a
+		 * component drawn meanwhile). A walk its time budget cut short is no
+		 * proof the text is gone: the page's whole text decides then.
+		 */
 		const shows = () => {
-			const words = plainText(pageWords(this.#tree().tree));
+			const began = performance.now();
+			const { tree, stopped } = this.#tree();
 			for (const root of this.#scope()) watch.observe(root);
-			return words.includes(wanted);
+			const found =
+				plainText(pageWords(tree)).includes(wanted) ||
+				(stopped && plainText(this.#allText()).includes(wanted));
+			const took = performance.now() - began;
+			next = Date.now() + Math.max(this.#waits.poll, 3 * took);
+			return found;
 		};
 		const limit = Math.max(
 			0,
@@ -1559,7 +1589,7 @@ export class Engine {
 			const start = Date.now();
 			for (;;) {
 				watch.flush();
-				if (watch.count !== seen) {
+				if (watch.count !== seen && Date.now() >= next) {
 					seen = watch.count;
 					if (shows() !== gone) return { notes: [] };
 				}

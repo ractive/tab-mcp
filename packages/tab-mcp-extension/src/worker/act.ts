@@ -384,11 +384,11 @@ export function actText(
 	}
 	for (const opened of outcome.opened ?? [])
 		lines.push(
-			`It opened a new tab: ${cutText(opened.url ?? "(address not known)", MAX_HEADER_URL)} (tab ${tabArgument(opened.tab)}).${opened.unchecked === undefined ? "" : ` ${opened.unchecked}`}`,
+			`It opened a new tab: ${opened.url === undefined ? "(address not known)" : cutText(hideSecretParameters(opened.url), MAX_HEADER_URL)} (tab ${tabArgument(opened.tab)}).${opened.unchecked === undefined ? "" : ` ${opened.unchecked}`}`,
 		);
 	for (const link of outcome.notOpened ?? [])
 		lines.push(
-			`A link to a new tab was not opened: ${cutText(link.url, MAX_HEADER_URL)}. ${link.why}`,
+			`A link to a new tab was not opened: ${cutText(hideSecretParameters(link.url), MAX_HEADER_URL)}. ${link.why}`,
 		);
 	const why = whyNotDone(outcome, ran, steps);
 	if (lost !== undefined) {

@@ -206,6 +206,56 @@ describe("the page's frame", () => {
 		expect(stops).toBe(1);
 	});
 
+	test("M11: a press at Stop’s place on what a dialog opened after the frame showed holds is the page’s (drawn above the frame); on its backdrop, or on a dialog open before, it is Stop", () => {
+		const document = page(
+			`<dialog id="late"><button id="ok">Confirm</button></dialog><dialog id="early"><button id="no">Cancel</button></dialog>`,
+		);
+		const view = document.defaultView as unknown as typeof globalThis;
+		const caught = rootOf(document);
+		let stops = 0;
+		const frame = new Frame(document, () => stops++);
+		($(document, "#early") as HTMLDialogElement).showModal();
+		frame.show("Claude");
+		(
+			caught.root().querySelector("button") as HTMLButtonElement
+		).getBoundingClientRect = () =>
+			({
+				left: 100,
+				top: 200,
+				right: 160,
+				bottom: 230,
+				width: 60,
+				height: 30,
+			}) as DOMRect;
+		($(document, "#late") as HTMLDialogElement).showModal();
+		const seen: string[] = [];
+		document.addEventListener("pointerdown", (event) => {
+			seen.push((event.target as Element).id);
+		});
+		const press = (on: string) => {
+			const event = new view.PointerEvent("pointerdown", {
+				bubbles: true,
+				composed: true,
+				clientX: 130,
+				clientY: 215,
+				button: 0,
+			});
+			Object.defineProperty(event, "isTrusted", { value: true });
+			$(document, on).dispatchEvent(event);
+		};
+		press("#ok");
+		expect(stops).toBe(0);
+		expect(seen).toEqual(["ok"]);
+		// The later dialog's backdrop (the press's target is the dialog itself): Stop shows through.
+		press("#late");
+		expect(stops).toBe(1);
+		expect(seen).toEqual(["ok"]);
+		frame.show("Claude");
+		press("#no");
+		expect(stops).toBe(2);
+		expect(seen).toEqual(["ok"]);
+	});
+
 	test("not in the snapshot, not a change for the waits", () => {
 		const document = page(`<button>Save</button>`);
 		const frame = new Frame(document, () => {});

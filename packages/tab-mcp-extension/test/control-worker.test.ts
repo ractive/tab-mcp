@@ -1444,6 +1444,35 @@ describe("the gate, in order", () => {
 		expect(hidden).toEqual([[2, true]]);
 	});
 
+	test("M10: the AI app's cancel ends a snapshot too: the page is told to end the read, and the tab's next call goes on", async () => {
+		const cancelled: string[] = [];
+		let hold = true;
+		const f = fake({
+			cancelRun: async (_tabId, run) => {
+				cancelled.push(run);
+			},
+		});
+		const answer = f.deps.run;
+		f.deps.run = (target, request, signal) => {
+			if (hold) {
+				f.runs.push({ target, request });
+				return new Promise(() => {});
+			}
+			return answer(target, request, signal);
+		};
+		const control = new BrowserControl(f.deps);
+		const call = new AbortController();
+		const reading = control
+			.snapshot({}, call.signal)
+			.catch((error: unknown) => error);
+		await Bun.sleep(1);
+		call.abort(new Error("cancelled by the AI app"));
+		expect(String(await reading)).toContain("cancelled by the AI app");
+		expect(cancelled).toEqual([f.runs.at(-1)?.request.run as string]);
+		hold = false;
+		expect((await control.snapshot({})).snapshot.key).toBeString();
+	});
+
 	test("M10: the AI app's cancel ends the run at once: the page is told to end it by its id, and the tab's next call goes on", async () => {
 		const cancelled: [number, string][] = [];
 		const sent: (AbortSignal | undefined)[] = [];
@@ -1533,7 +1562,46 @@ describe("the gate, in order", () => {
 		}
 	});
 
-	test("M10: the site switched off in the panel ends a call running there and stops its page's run within a step", async () => {
+	test("M10: the site switched off in the panel, or the policy, ends a call running there and its page's run, without leaving the page stopped", async () => {
+		for (const off of ["site", "all"] as const) {
+			const hidden: [number, boolean | undefined][] = [];
+			const cancelled: string[] = [];
+			const f = fake({
+				hideFrame: async (tabId, stop) => {
+					hidden.push([tabId, stop]);
+				},
+				cancelRun: async (_tabId, run) => {
+					cancelled.push(run);
+				},
+			});
+			const answer = f.deps.run;
+			f.deps.run = (target, request, signal) =>
+				request.steps.length > 0
+					? new Promise(() => {})
+					: answer(target, request, signal);
+			const control = new BrowserControl(f.deps);
+			await control.snapshot({});
+			const acting = control
+				.act(
+					{
+						page: "p1aaaa",
+						steps: [{ op: "click", ref: "e1" }],
+						app: "Claude",
+					},
+					new AbortController().signal,
+				)
+				.catch((error: unknown) => error);
+			await Bun.sleep(1);
+			if (off === "site") control.siteOff(SITE);
+			else control.allOff(SWITCHED_OFF);
+			expect(String(await acting)).toContain(SWITCHED_OFF);
+			// The frame goes, the run is ended by its id; the engine is not stopped.
+			expect(hidden).toEqual([[1, false]]);
+			expect(cancelled).toHaveLength(1);
+		}
+	});
+
+	test("M10: Stop in another tab of the site stops the other pages' engines", async () => {
 		const hidden: [number, boolean | undefined][] = [];
 		const f = fake({
 			hideFrame: async (tabId, stop) => {
@@ -1554,8 +1622,8 @@ describe("the gate, in order", () => {
 			)
 			.catch((error: unknown) => error);
 		await Bun.sleep(1);
-		control.siteOff(SITE);
-		expect(String(await acting)).toContain(SWITCHED_OFF);
+		control.siteOff(SITE, STOPPED, 2);
+		expect(String(await acting)).toContain(STOPPED);
 		expect(hidden).toEqual([[1, true]]);
 	});
 

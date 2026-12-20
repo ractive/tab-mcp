@@ -590,6 +590,33 @@ const MAX_CONTEXT = 80;
 const ROW_ROLES = new Set(["listitem", "row", "article"]);
 const ROW_TAGS = new Set(["li", "tr", "article"]);
 
+/**
+ * Parts of a row whose text changes by itself or by a step (a status, a
+ * timer, a progress, a cell being typed in): not what tells the rows apart.
+ */
+const LIVE_ROLES = new Set([
+	"alert",
+	"log",
+	"marquee",
+	"meter",
+	"progressbar",
+	"status",
+	"timer",
+]);
+const LIVE_TAGS = new Set(["meter", "output", "progress", "time"]);
+
+function changing(element: Element): boolean {
+	const role = explicitRole(element);
+	if (
+		role !== undefined ? LIVE_ROLES.has(role) : LIVE_TAGS.has(element.localName)
+	)
+		return true;
+	const live = element.getAttribute("aria-live");
+	if (live !== null && live !== "off") return true;
+	const editable = element.getAttribute("contenteditable");
+	return editable !== null && editable !== "false";
+}
+
 /** Elements whose text is a control's own (a row's other buttons): not its row's words. */
 const CONTROL_TAGS = new Set([
 	"a",
@@ -615,7 +642,9 @@ const upOf = (node: Element): Element | null =>
  * outside such an item, or where it has no such text. A reference keeps
  * it: a list drawn again with the same nodes (a framework's index keys)
  * gives a row's "Delete" another row's words, and the step is refused.
- * Style only (no layout), so the walk and a step read it alike.
+ * A status, timer, progress, live region or editable cell is passed over:
+ * its text changes without the row being another. Style only (no
+ * layout), so the walk and a step read it alike.
  */
 export function contextOf(element: Element): string | undefined {
 	let item: Element | undefined;
@@ -645,6 +674,7 @@ export function contextOf(element: Element): string | undefined {
 				isOwn(inner) ||
 				CONTROL_TAGS.has(inner.localName) ||
 				(role !== undefined && INTERACTIVE.has(role)) ||
+				changing(inner) ||
 				seen(inner, options) === "skip"
 			)
 				continue;

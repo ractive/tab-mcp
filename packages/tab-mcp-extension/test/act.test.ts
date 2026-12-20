@@ -376,6 +376,29 @@ describe("browser_act's answer", () => {
 		);
 	});
 
+	test("a new tab's address hides a password or card number in its query", () => {
+		const text = actText(
+			outcome({
+				steps: [{ notes: [] }],
+				opened: [{ tab: 79, url: "https://a.example/in?user=ada&password=x1" }],
+				notOpened: [
+					{ url: "https://b.example/?cardnumber=4111", why: "A blocked site." },
+				],
+			}),
+			three.slice(1, 2),
+			undefined,
+			MAX_RESULT_CHARS,
+		);
+		expect(text).toContain(
+			"It opened a new tab: https://a.example/in?user=ada&password=hidden (tab 79).",
+		);
+		expect(text).toContain(
+			"A link to a new tab was not opened: https://b.example/?cardnumber=hidden.",
+		);
+		expect(text).not.toContain("x1");
+		expect(text).not.toContain("4111");
+	});
+
 	test("M4: the answer starts with whose text follows; the page's title and its names in an error come only after it; a declined step is named by its ref", () => {
 		const text = actText(
 			outcome({
