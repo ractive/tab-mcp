@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bench: a long article</title>
+<style>body { font: 16px/1.5 serif; margin: 20px auto; max-width: 40em; }</style>
+</head>
+<body>
+<header><nav aria-label="Main"><a href="/news">News</a> <a href="/science">Science</a> <a href="/archive">Archive</a></nav></header>
+<article id="article">
+	<h1>A history of the lighthouse keepers of the northern coast</h1>
+	<p>By A. Writer · 40 sections</p>
+</article>
+<footer><p>© The bench paper</p></footer>
+<script>
+	"use strict";
+	// About 120,000 characters of text, the same on every run; the one fact
+	// a reader looks for is in section 33.
+	const words = "the keeper climbed stairs every evening to light lamp while storms crossed bay and ships waited for signal from tower above rocks".split(" ");
+	const article = document.getElementById("article");
+	for (let s = 1; s <= 40; s++) {
+		const h2 = document.createElement("h2");
+		h2.textContent = `Section ${s}`;
+		article.append(h2);
+		for (let p = 0; p < 6; p++) {
+			const para = document.createElement("p");
+			const text = Array.from({ length: 80 }, (_, i) => words[(s * 31 + p * 17 + i * 7) % words.length]).join(" ");
+			para.textContent = s === 33 && p === 2 ? `${text}. The last keeper left the tower in 1987.` : `${text}.`;
+			article.append(para);
+		}
+	}
+</script>
+</body>
+</html>

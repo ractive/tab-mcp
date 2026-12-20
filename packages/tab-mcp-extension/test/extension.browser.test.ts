@@ -51,6 +51,13 @@ import { LOAD_TIMEOUT_MS } from "../src/worker/navigation.ts";
 import { TEST_NOTIFICATION_GUARD_MS } from "../src/worker/questions.ts";
 import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
 import {
+	BENCH_CALLS,
+	type BenchRow,
+	median,
+	sizeOf,
+	table,
+} from "./bench/bench.ts";
+import {
 	Browser,
 	chromeMajor,
 	findChromeForTesting,
@@ -138,6 +145,17 @@ async function serve(url: string): Promise<Served> {
 			headers: { "content-type": "text/javascript; charset=utf-8" },
 			body: await libraryBundle(),
 		};
+	// The scripted benchmark's pages (iteration 57): test/bench/pages.
+	const bench = /^bench\/([a-z]+\.html)$/.exec(name)?.[1];
+	if (origin === SITE && bench !== undefined) {
+		const page = Bun.file(join(import.meta.dir, "bench", "pages", bench));
+		if (await page.exists())
+			return {
+				status: 200,
+				headers: { "content-type": "text/html; charset=utf-8" },
+				body: await page.bytes(),
+			};
+	}
 	const file = Bun.file(join(import.meta.dir, "pages", name));
 	if (
 		![SITE, OTHER, SUBDOMAIN, CONTROL_OTHER].includes(origin) ||
@@ -3576,5 +3594,73 @@ describe.skipIf(chrome === undefined)(
 			await readsThePage(h());
 			await pictures(h(), async () => {}, true);
 		});
+	},
+);
+
+describe.skipIf(chrome === undefined)(
+	"browser control: the scripted benchmark, reading (iteration 57, layer 1)",
+	() => {
+		let stack: Stack;
+		const RUNS = 5;
+
+		beforeAll(async () => {
+			stack = await start({ store: false }, `${SITE}/control.html`);
+			await stack.panel.waitFor(`!document.getElementById("control").hidden`);
+			await stack.panel.click("#control-switch");
+			await waitForTools(stack, (names) => names.includes("browser_snapshot"));
+		}, 90_000);
+
+		afterAll(async () => {
+			await stack?.stop();
+		});
+
+		test("each call within its budget in characters; the table printed", async () => {
+			const rows: BenchRow[] = [];
+			for (const bench of BENCH_CALLS) {
+				const tab = await stack.browser.newPage(`${SITE}/${bench.page}`);
+				let front: Page | undefined;
+				try {
+					if (bench.tool === "browser_screenshot")
+						await stack.browser.clickIcon(tab);
+					const args = { ...bench.args };
+					if (bench.behind) {
+						const header =
+							(await call(stack, "browser_snapshot", { max: 1000 })).content[0]
+								?.text ?? "";
+						args["tab"] = / · Tab (\d+) · /.exec(header)?.[1];
+						front = await stack.browser.newPage(`${SITE}/plain.html`);
+					}
+					const times: number[] = [];
+					let size = { chars: 0, tokens: 0 };
+					for (let run = 0; run < RUNS; run++) {
+						const begin = performance.now();
+						const result = await call(stack, bench.tool, args);
+						times.push(performance.now() - begin);
+						expect(
+							result.isError,
+							`${bench.task}: ${JSON.stringify(result.content)}`,
+						).toBeFalsy();
+						if (bench.expect)
+							expect(result.content[0]?.text ?? "").toContain(bench.expect);
+						size = sizeOf(result);
+					}
+					rows.push({
+						task: bench.task,
+						first: times[0] ?? 0,
+						ms: median(times),
+						...size,
+						budget: bench.budget,
+					});
+					expect(size.chars, bench.task).toBeLessThanOrEqual(bench.budget);
+				} finally {
+					await front?.close();
+					await tab.close();
+				}
+			}
+			const out = table(rows);
+			console.log(`\nThe scripted benchmark (${RUNS} runs a call):\n${out}\n`);
+			const file = process.env["TAB_MCP_BENCH_OUT"];
+			if (file) await Bun.write(file, `${out}\n`);
+		}, 120_000);
 	},
 );

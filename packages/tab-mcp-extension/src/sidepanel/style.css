@@ -1353,7 +1353,6 @@ button.pin[data-pinned="true"] .pin-slash {
 	display: none;
 }
 
-/* Host access: what it is, then its button. */
 /* Browser control (iteration 57): under the tools, between rules as they are. */
 .control {
 	display: flex;
@@ -1386,6 +1385,7 @@ button.pin[data-pinned="true"] .pin-slash {
 	color: var(--ink);
 }
 
+/* Host access: what it is, then its button. */
 .host-access {
 	display: flex;
 	flex-direction: column;
@@ -1596,6 +1596,24 @@ button.pin[data-pinned="true"] .pin-slash {
 	margin-top: var(--s4);
 	padding-top: var(--s3);
 	border-top: 1px solid var(--rule);
+}
+
+/* Browser control's sites (iteration 57): a section of Settings as auto-connect. */
+.control-sites {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+	margin-top: var(--s4);
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
+}
+
+.control-sites h3 {
+	margin: 0;
+}
+
+#control-policy {
+	margin: var(--s3) 0 0;
 }
 
 .auto-connect p,
