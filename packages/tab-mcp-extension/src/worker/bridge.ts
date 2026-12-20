@@ -397,12 +397,15 @@ export function schemaFor(
 
 /**
  * The page's `outputSchema` to show (WM 3): an object, patterns noted as in
- * the input schema, at most `MAX_SCHEMA_BYTES`; `undefined` otherwise.
+ * the input schema, at most `MAX_SCHEMA_BYTES`; `undefined` otherwise. An
+ * empty one (`{}`, any result) says nothing and is left out: a tool given to
+ * `toolManager` needs an `outputSchema` (webmcp#416), and the client
+ * library gives `{}` for a tool that has none (iteration 58).
  */
 export function outputSchemaOf(
 	schema: unknown,
 ): Record<string, unknown> | undefined {
-	if (!isObject(schema)) return undefined;
+	if (!isObject(schema) || Object.keys(schema).length === 0) return undefined;
 	const json = JSON.stringify(withoutPatterns(schema));
 	return new TextEncoder().encode(json).length > MAX_SCHEMA_BYTES
 		? undefined

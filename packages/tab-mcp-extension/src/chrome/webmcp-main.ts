@@ -16,6 +16,12 @@
  * the content script reads Chrome's; `navigator.modelContext` stays this
  * script's object then, and tools registered there are not offered.
  *
+ * The newer registration, `window.toolManager.registerTool()` with the
+ * tool's description in `naturalLanguageProperties` (webmcp#416, iteration
+ * 58), is given too wherever the window has no `toolManager` of its own:
+ * into this script's registry, or, where Chrome has only the older
+ * `document.modelContext`, over Chrome's (`managerOver`).
+ *
  * It shares the page's world: the page can see, change or replace it. That
  * harms only the page's own tools; nothing here has the extension's powers.
  *
@@ -34,6 +40,7 @@ import {
 	type PageObject,
 	readTool,
 	resultText,
+	TOOL_NAME,
 	ToolRegistry,
 } from "../webmcp/registry.ts";
 
@@ -68,9 +75,6 @@ function registrationSignal(
 		? controller.signal
 		: anySignal([given as AbortSignal, controller.signal]);
 }
-
-/** Chrome's rule for a tool's name (`registerTool` refuses others). */
-const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 /**
  * `registerTool`'s promise with an `unregister()` too: the drafts' promise,
@@ -225,18 +229,27 @@ function aliasOf(native: PageObject): object {
 		},
 		getTools: (...args) => native.getTools(...args),
 		executeTool: (...args) => native.executeTool(...args),
+	};
+	return overNative(native, methods, EVENTS);
+}
+
+/**
+ * A plain object with `methods`, and the listeners and `on…` handlers of
+ * `types` of `native`: their events' target is that object.
+ */
+function overNative(
+	native: PageObject,
+	methods: Record<string, (...args: PageObject[]) => unknown>,
+	types: readonly string[],
+): object {
+	const alias = {};
+	defineMethods(alias, {
+		...methods,
 		addEventListener: (...args) => native.addEventListener(...args),
 		removeEventListener: (...args) => native.removeEventListener(...args),
 		dispatchEvent: (event) => native.dispatchEvent(event),
-	};
-	const alias = {};
-	for (const [name, method] of Object.entries(methods))
-		Object.defineProperty(alias, name, {
-			value: method,
-			configurable: true,
-			writable: true,
-		});
-	for (const type of EVENTS)
+	});
+	for (const type of types)
 		Object.defineProperty(alias, `on${type}`, {
 			get: () => native[`on${type}`],
 			set: (value: unknown) => {
@@ -246,6 +259,105 @@ function aliasOf(native: PageObject): object {
 			enumerable: true,
 		});
 	return alias;
+}
+
+/** The events a `toolManager` has `on…` handlers for (webmcp#416). */
+const MANAGER_EVENTS = ["toolactivated", "toolcancel"] as const;
+
+/**
+ * `window.toolManager` (webmcp#416) for the page, unless the window has
+ * one: the browser's own (WebIDL puts a `Window` attribute on the window
+ * itself) or another script's. An accessor on `Window.prototype`, which the
+ * browser's own shadows should a site turn it on later (an origin trial
+ * `<meta>`). The client library registers with `document.modelContext`
+ * where it finds no `toolManager` of the browser's (DEC-243).
+ */
+function giveToolManager(manager: object): void {
+	if ("toolManager" in window) return;
+	Object.defineProperty(Window.prototype, "toolManager", {
+		get: () => manager,
+		configurable: true,
+		enumerable: true,
+	});
+}
+
+/**
+ * A `toolManager` over Chrome's own `document.modelContext`, which has only
+ * the older registration (Chrome 159: `registerTool` with the members flat):
+ * the tool is checked as `toolManager.registerTool()` checks it (`readTool`,
+ * nested), then registered with Chrome's, flat, with the page's `execute`,
+ * signal and `exposedTo`; Chrome's checks follow. `waitForToolsUntil` is
+ * Chrome's where it has it, else it changes nothing. Listeners and
+ * handlers are Chrome's object's, as `aliasOf`'s are.
+ */
+function managerOver(native: PageObject): object {
+	const methods: Record<string, (...args: PageObject[]) => unknown> = {
+		registerTool: (tool, options) => {
+			try {
+				const { info, execute } = readTool(tool, true);
+				const exposedTo = options?.exposedTo;
+				const signal = options?.signal;
+				// The draft: an aborted signal rejects with its reason.
+				if (signal?.aborted === true) return Promise.reject(signal.reason);
+				return Promise.resolve(
+					native.registerTool(
+						{ ...info, execute },
+						{
+							...(exposedTo === undefined ? {} : { exposedTo }),
+							...(signal === undefined || signal === null ? {} : { signal }),
+						},
+					),
+				).then(() => undefined);
+			} catch (error) {
+				return Promise.reject(toPage(error));
+			}
+		},
+		waitForToolsUntil: (promise) => {
+			if (typeof native.waitForToolsUntil === "function")
+				native.waitForToolsUntil(promise);
+		},
+	};
+	return overNative(native, methods, MANAGER_EVENTS);
+}
+
+/** `methods` on `target`, as WebIDL puts operations: not enumerable. */
+function defineMethods(
+	target: object,
+	methods: Record<string, (...args: PageObject[]) => unknown>,
+): void {
+	for (const [name, method] of Object.entries(methods))
+		Object.defineProperty(target, name, {
+			value: method,
+			configurable: true,
+			writable: true,
+		});
+}
+
+/**
+ * `on…` handlers of `types` on `target`, as WebIDL's are: one listener per
+ * type calls the handler set last; a handler that throws stops nothing.
+ */
+function withHandlers(target: EventTarget, types: readonly string[]): void {
+	for (const type of types) {
+		let handler: PageObject = null;
+		target.addEventListener(type, (event) => {
+			if (typeof handler === "function") {
+				try {
+					handler.call(target, event);
+				} catch {
+					// The page's handler threw: its own affair.
+				}
+			}
+		});
+		Object.defineProperty(target, `on${type}`, {
+			get: () => handler,
+			set: (value: unknown) => {
+				handler = typeof value === "function" ? value : null;
+			},
+			configurable: true,
+			enumerable: true,
+		});
+	}
 }
 
 function install(): void {
@@ -259,6 +371,7 @@ function install(): void {
 				configurable: true,
 				enumerable: true,
 			});
+			giveToolManager(managerOver(document.modelContext));
 		}
 		return;
 	}
@@ -339,38 +452,37 @@ function install(): void {
 		provideContext: (value) => settle(() => tools.provide(value?.tools)),
 		clearContext: () => tools.clear(),
 	};
-	for (const [name, method] of Object.entries(methods))
-		Object.defineProperty(context, name, {
-			value: method,
-			configurable: true,
-			writable: true,
-		});
-	for (const type of EVENTS) {
-		let handler: PageObject = null;
-		context.addEventListener(type, (event) => {
-			if (typeof handler === "function") {
-				try {
-					handler.call(context, event);
-				} catch {
-					// The page's handler threw: its own affair.
-				}
-			}
-		});
-		Object.defineProperty(context, `on${type}`, {
-			get: () => handler,
-			set: (value: unknown) => {
-				handler = typeof value === "function" ? value : null;
-			},
-			configurable: true,
-			enumerable: true,
-		});
-	}
+	defineMethods(context, methods);
+	withHandlers(context, EVENTS);
 	for (const proto of [Document.prototype, Navigator.prototype])
 		Object.defineProperty(proto, "modelContext", {
 			get: () => context,
 			configurable: true,
 			enumerable: true,
 		});
+	// The newer registration (webmcp#416), into the same registry: the tool
+	// in its nested shape, the page's signal its registration's (one aborted
+	// already rejects with its reason, as the draft says). Tools are read
+	// when asked for, so `waitForToolsUntil` has nothing to hold back.
+	const manager = new EventTarget();
+	defineMethods(manager, {
+		registerTool: (tool, options) =>
+			settle(() => {
+				// The browser's own signal over the page's (`AbortSignal.any`,
+				// taken at document_start): a `TypeError` for anything else, as
+				// WebIDL's `AbortSignal` member refuses it.
+				const given = options?.signal;
+				const signal =
+					given === undefined || given === null
+						? undefined
+						: anySignal([given]);
+				if (signal?.aborted === true) throw signal.reason;
+				tools.register(tool, signal, true);
+			}),
+		waitForToolsUntil: () => undefined,
+	});
+	withHandlers(manager, MANAGER_EVENTS);
+	giveToolManager(manager);
 
 	// A content script's port: the calls it makes, each with its id.
 	const answer = async (

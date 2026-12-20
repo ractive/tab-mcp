@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Page written to the WebMCP draft's toolManager</title>
+</head>
+<body>
+<p>Registers its tool through window.toolManager only, in the draft's nested shape (webmcp#416), and only if it is there.</p>
+<script>
+	"use strict";
+	window.registered = undefined;
+	const manager = window.toolManager;
+	if (manager) {
+		window.registered = manager.registerTool({
+			name: "new_greeting",
+			naturalLanguageProperties: {
+				title: "Greeting",
+				description: "Greets a name.",
+				inputSchema: {
+					type: "object",
+					properties: { name: { type: "string" } },
+					required: ["name"],
+				},
+				outputSchema: {
+					type: "object",
+					properties: { greeting: { type: "string" } },
+				},
+				annotations: { readOnlyHint: true },
+			},
+			execute: ({ name }) => ({ greeting: `Hello, ${name}!` }),
+		});
+	}
+</script>
+</body>
+</html>

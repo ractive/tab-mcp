@@ -6,6 +6,19 @@ the Git tag `client-v<version>`. The format follows
 [Semantic Versioning](https://semver.org/). The relay has its own
 [changelog](https://github.com/ractive/tab-mcp/blob/main/packages/tab-mcp/CHANGELOG.md).
 
+## Unreleased
+
+### Added
+
+- **The WebMCP mirror registers with the browser's own `window.toolManager`** where it has
+  one (the draft's newer registration, webmcp#416): each tool as
+  `{ name, naturalLanguageProperties: { title, description, inputSchema, outputSchema,
+  annotations }, execute }`, with `outputSchema: {}` for a tool that has none (the draft
+  requires one), unregistered by its signal as before. Without it the mirror registers with
+  `document.modelContext` as before, else with the earlier drafts'
+  `navigator.modelContext` (its prototype's getter only). A `toolManager` the page or a
+  polyfill defines itself is not used (DEC-115, DEC-243). Pages need nothing.
+
 ## [0.26.0][client-0.26.0] - 2026-12-20
 
 ### Added

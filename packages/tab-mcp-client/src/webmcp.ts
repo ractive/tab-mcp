@@ -1,7 +1,9 @@
 /**
  * Mirroring the tools into the browser's own WebMCP (iteration 25, DEC-115,
  * DEC-119, DEC-143): unless `webmcp: false`, each tool that is offered there is
- * also registered with `document.modelContext.registerTool()`, under its own
+ * also registered with the browser's `window.toolManager.registerTool()`
+ * (webmcp#416, its description in `naturalLanguageProperties`), else with
+ * `document.modelContext.registerTool()` (DEC-243), under its own
  * `AbortController`, aborted when the tool leaves the registry. A chunk of
  * its own (DEC-171), loaded by a `TabMcp` whose constructor found native
  * WebMCP (`nativeContext` in the core); a call loads the connection chunk,
@@ -18,7 +20,7 @@ import {
 import type { RegisteredTool, ToolRegistry } from "./registry.ts";
 import type { BrowserExtension } from "./types.ts";
 
-/** What the library uses of the browser's `ModelContext`. */
+/** What the library uses of the browser's `ToolManager` or `ModelContext`. */
 export interface ModelContext {
 	registerTool(
 		tool: object,
@@ -52,7 +54,9 @@ const HINTS = [
  * DEC-209). A tool that asks is marked `consequentialHint`, so that the agent
  * asks its user; MCP's `destructiveHint` counts as `consequentialHint`
  * (DEC-143). The page's `onConfirm` decides such a call, never the library's
- * dialog (DEC-215). Every failure of the native `registerTool()`
+ * dialog (DEC-215). `nested`: `context` is a `toolManager`, which takes
+ * the tool's description in `naturalLanguageProperties` (DEC-243). Every
+ * failure of the native `registerTool()`
  * stays here: warned once per name, the tool still offered through the relay.
  * The page joins the handshake with the tab-mcp browser extension: `mcp`
  * is its `TabMcp`, `app` its app id, `options` its options
@@ -67,6 +71,7 @@ const HINTS = [
 export function mirror(
 	registry: ToolRegistry,
 	context: ModelContext,
+	nested: boolean,
 	call: WebMcpCall,
 	mcp: HandshakePage["mcp"],
 	app: string,
@@ -148,6 +153,18 @@ export function mirror(
 			};
 			for (const key of HINTS) hints[key] ??= annotations[key];
 			const { signal } = controller;
+			// WebIDL dictionaries: `undefined` is the same as left out.
+			const about = {
+				title: tool.title,
+				description: tool.description,
+				inputSchema: tool.inputSchema,
+				outputSchema: tool.outputSchema,
+				annotations: hints,
+			};
+			// The vouch is looked up as the call arrives: it was sent right
+			// before the extension made the call.
+			const execute = (input: unknown, options?: { signal?: unknown }) =>
+				call(tool, input, options?.signal, handshake?.take(tool, input));
 			Promise.resolve()
 				// Not once unmirrored: whatever the browser does with an aborted
 				// signal.
@@ -155,24 +172,17 @@ export function mirror(
 					() =>
 						signal.aborted ||
 						context.registerTool(
-							{
-								name: tool.name,
-								// WebIDL dictionaries: `undefined` is the same as left out.
-								title: tool.title,
-								description: tool.description,
-								inputSchema: tool.inputSchema,
-								outputSchema: tool.outputSchema,
-								annotations: hints,
-								// The vouch is looked up as the call arrives: it was
-								// sent right before the extension made the call.
-								execute: (input: unknown, options?: { signal?: unknown }) =>
-									call(
-										tool,
-										input,
-										options?.signal,
-										handshake?.take(tool, input),
-									),
-							},
+							nested
+								? {
+										name: tool.name,
+										// `toolManager` needs an output schema: `{}`, any result.
+										naturalLanguageProperties: {
+											...about,
+											outputSchema: about.outputSchema ?? {},
+										},
+										execute,
+									}
+								: { name: tool.name, ...about, execute },
 							{ signal, exposedTo: tool.exposedTo },
 						),
 				)
