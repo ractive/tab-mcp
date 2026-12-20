@@ -147,6 +147,11 @@ export interface ActOutcome {
 	/** Tabs the steps opened. */
 	opened?: OpenedTab[];
 	/**
+	 * Links to another tab that the browser did not open and the worker
+	 * would not (Firefox): the address, and why.
+	 */
+	notOpened?: { url: string; why: string }[];
+	/**
 	 * The page's own WebMCP tools changed during the batch (a sign-in that
 	 * adds some): the tools it offers now, and those it no longer offers.
 	 */
@@ -191,6 +196,9 @@ const MAX_PAGES = 500;
 const MAX_MOVES = 3;
 /** After a click on a link to another tab: how long the browser has to open it. */
 const OPEN_WAIT_MS = 300;
+/** Why the worker did not open a link whose address the page changed during the click. */
+export const OPENS_CHANGED =
+	"The page changed the link's address when it was clicked, after the check; its tab was not opened.";
 
 export class BrowserControl {
 	readonly #deps: ControlDeps;
@@ -423,13 +431,21 @@ export class BrowserControl {
 			const links = outcome.steps.flatMap((step) =>
 				step.opens === undefined ? [] : [step.opens],
 			);
+			const changed = new Set(
+				outcome.steps.flatMap((step) =>
+					step.opens !== undefined && step.opensChanged ? [step.opens] : [],
+				),
+			);
 			// A tab the browser opens comes a moment after the click.
 			if (links.length > 0)
 				await new Promise((r) => setTimeout(r, OPEN_WAIT_MS));
 			const watched = (await stop?.()) ?? [];
 			// Only the links' tabs are this call's (not one the user opened meanwhile);
-			// a link whose tab the browser did not open (Firefox) is opened here.
+			// a link whose tab the browser did not open (Firefox) is opened here,
+			// only where a click on it would have been: the address the step's risk
+			// check saw, and not a blocked site.
 			const opened: OpenedTab[] = [];
+			const notOpened: { url: string; why: string }[] = [];
 			for (const url of new Set(links)) {
 				const tab = watched.find((t) => t.created === url || t.url === url);
 				if (tab) {
@@ -441,12 +457,21 @@ export class BrowserControl {
 						);
 					continue;
 				}
+				if (deps.openTab === undefined) continue;
+				const why = changed.has(url)
+					? OPENS_CHANGED
+					: blockedReason(url, deps.blocked());
+				if (why !== undefined) {
+					notOpened.push({ url, why });
+					continue;
+				}
 				const made = await deps
-					.openTab?.(url, outcome.tab.id)
+					.openTab(url, outcome.tab.id)
 					.catch(() => undefined);
 				if (made) opened.push(made);
 			}
 			if (opened.length > 0) outcome.opened = opened;
+			if (notOpened.length > 0) outcome.notOpened = notOpened;
 			// A new document's tools are its own, not a change of the page's.
 			const left = outcome.steps.some((step) => step.left);
 			if (before !== undefined && !left) {

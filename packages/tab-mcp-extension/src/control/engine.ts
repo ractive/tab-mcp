@@ -1335,6 +1335,8 @@ export class Engine {
 		const view = element.ownerDocument.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
 		const init = pointerInit(element);
+		// The address the risk check saw: a handler may rewrite it during the click.
+		const checked = opensElsewhere(activated(element));
 		const pointer = (type: string) =>
 			element.dispatchEvent(
 				new view.PointerEvent(type, {
@@ -1362,7 +1364,10 @@ export class Engine {
 			mouse("dblclick", 2);
 		}
 		const opens = followed ? opensElsewhere(activated(element)) : undefined;
-		return opens === undefined ? { notes: [] } : { notes: [], opens };
+		if (opens === undefined) return { notes: [] };
+		return opens === checked
+			? { notes: [], opens }
+			: { notes: [], opens, opensChanged: true };
 	}
 
 	async #type(

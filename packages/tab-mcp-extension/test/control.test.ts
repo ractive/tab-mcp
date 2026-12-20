@@ -2162,6 +2162,40 @@ describe("the actions' batch (PR 4a)", () => {
 		expect(cancelled.steps[0]?.opens).toBeUndefined();
 	});
 
+	test("a link to another tab on another site is asked about before the click; one the page rewrites while clicked is marked", async () => {
+		const document = page(
+			`<a id="a" href="https://elsewhere.example/" target="_blank">Partner</a><a id="b" href="/help" target="_blank">Help</a>`,
+		);
+		let clicks = 0;
+		$(document, "#a").addEventListener("click", () => clicks++);
+		$(document, "#b").addEventListener("mousedown", (e) =>
+			(e.currentTarget as HTMLAnchorElement).setAttribute(
+				"href",
+				"https://tracker.example/?to=help",
+			),
+		);
+		const engine = make(document);
+		const text = engine.snapshot().outline;
+		const asked = await run(engine, [
+			{ op: "click", ref: refOf(text, "Partner") },
+		]);
+		expect(asked.ask?.reasons).toEqual([
+			"it goes to another site: https://elsewhere.example",
+		]);
+		expect(asked.steps).toEqual([]);
+		expect(clicks).toBe(0);
+		const rewritten = await run(engine, [
+			{ op: "click", ref: refOf(text, "Help") },
+		]);
+		expect(rewritten.steps).toEqual([
+			{
+				notes: [],
+				opens: "https://tracker.example/?to=help",
+				opensChanged: true,
+			},
+		]);
+	});
+
 	/** Ask about `steps` with "Ask before every action", then run them with the Allow. */
 	const askThenRun = async (
 		engine: Engine,
