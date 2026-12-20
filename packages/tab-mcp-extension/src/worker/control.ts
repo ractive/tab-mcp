@@ -433,6 +433,22 @@ export class BrowserControl {
 	}
 
 	/**
+	 * A call that reads the tab without the engine (a picture): steps 1-4
+	 * for the tab `tab` names (the member form included) or the tab calls go
+	 * to, refused while the user is asked there, `work` in the tab's turn.
+	 */
+	async inTab<T>(
+		tab: string | undefined,
+		work: (tab: TargetTab, origin: string) => Promise<T>,
+	): Promise<T> {
+		const target = await this.#target(undefined, [], tab);
+		return this.#inTurn(target.tab.id, undefined, async (now) => {
+			const { origin } = await this.check(now);
+			return work(now, origin);
+		});
+	}
+
+	/**
 	 * The outline of the page in the tab: of one element with `ref` (and
 	 * its `page`), at most `max` characters, only `find`'s lines, or
 	 * `only` the controls.

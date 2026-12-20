@@ -22,7 +22,8 @@ browser shows it those of no other tab (the extension has no `tabs` permission),
 the others it only counts them. Apart
 from that, what the page's own tools return when the AI app calls them, and the two
 cases below (a page that uses the tab-mcp library, and the relay's pairing page with
-"Fill in the code for me" on), it reads nothing of the page: no page text, no form
+"Fill in the code for me" on), it reads nothing of the page, unless browser
+control is on for the site (below): no page text, no form
 fields, no cookies, no screenshots. It
 reads no browsing history, with one exception: when the AI app asks to go back or forward
 in the tab, it checks, in the page, whether the page before or after is on the same
@@ -85,6 +86,19 @@ turned this on, and for which relay, and the hosts chosen for "Always allow" (se
 below); or, when it went off because the user took the relay's site away in the
 browser's settings, for which relay, so that the panel can say why it is off.
 
+## Browser control
+
+Off until the user switches it on for a site. On a site where it is on, and only while
+AI access is on, the extension reads the page when the AI app asks: the text and
+elements you can see (buttons, links, form fields and what is in them; the values of
+password and payment card fields left out) and, on a tab you clicked the extension's
+icon on, a picture of the part of the page the tab shows, which shows everything visible
+there, card fields included. That is whatever the page shows, personal or not. What it
+reads goes only through the relay the user chose to the AI app; nothing of it is stored.
+The extension stores the sites the user switched on and asks the browser for access to
+each, which also lets AI apps see that site's tabs without a click. An organization can
+turn browser control off by policy.
+
 ## What it stores
 
 In the extension's own IndexedDB in the browser, used by its service worker only (the
@@ -107,6 +121,8 @@ pinned tab's id alone in the browser's session storage, as said below):
 - the tools the user allowed to run without asking, per site: the site's origin and the
   tool names; and the sites all of whose tools the user allowed ("Always allow all tools
   on <host>"): their origins;
+- the sites the user switched browser control on for: each site's origin, whether it
+  asks before every action, and whether the extension asked the browser for its access;
 - while a tab is pinned (where AI apps' calls go), the browser's id of that tab (a
   number, nothing of its page), kept in the browser's session storage
   (`storage.session`), which the browser empties when it starts again;

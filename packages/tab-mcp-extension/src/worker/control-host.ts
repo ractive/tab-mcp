@@ -1,0 +1,236 @@
+/**
+ * Browser control's place in the worker (iteration 57): the sites the user
+ * switched on (`control-sites.ts`), the organization's policy, the gate
+ * (`control.ts`) with the real browser under it, and what the panel shows
+ * for the tab. The connection asks it whether to announce the `browser_*`
+ * tools and hands it the panel's commands.
+ *
+ * Browser control on a site holds only while the browser grants its origin:
+ * checked at every call (the gate) and when a permission is removed, which
+ * switches the site off here and tells the panel why.
+ */
+
+import type { AskMode } from "../control/protocol.ts";
+import { checkoutPage } from "../control/risk.ts";
+import type { TabView } from "../protocol.ts";
+import { getTab, type TargetTab } from "../tabs.ts";
+import { allowable } from "./allowed.ts";
+import { type BlockedContext, blockedKind } from "./blocked.ts";
+import { BrowserControl } from "./control.ts";
+import {
+	type ControlSites,
+	controlOn,
+	removeControlSite,
+	setControlSite,
+} from "./control-sites.ts";
+import { runInTab } from "./control-tab.ts";
+import type { Kv } from "./kv.ts";
+
+/** The browser's permissions, as browser control uses them (the tests give their own). */
+export type ControlPermissions = Pick<
+	typeof chrome.permissions,
+	"contains" | "remove"
+>;
+
+export interface ControlHostDeps {
+	/** The tab a call without a page key goes to (`Targets.forCall`). */
+	forCall(tab?: string): Promise<TargetTab>;
+	/** This browser's member id in a sign-in group, if any. */
+	ownMember(): string | undefined;
+	blocked(): BlockedContext;
+	/** The AI app's name for a host of `BlockedContext.appHosts`. */
+	appName(host: string): string | undefined;
+	/** Another setting of the extension's needs this host pattern ("Fill in the code for me"). */
+	usesPattern(pattern: string): boolean;
+	/** The sites or the policy changed: the tools and the panels follow. */
+	changed(): void;
+	permissions?: ControlPermissions;
+	getTab?: (tabId: number) => Promise<TargetTab | undefined>;
+}
+
+/** The host pattern of `origin`'s access. */
+export const patternOf = (origin: string) => `${origin}/*`;
+
+const hostOf = (origin: string) => {
+	try {
+		return new URL(origin).host;
+	} catch {
+		return origin;
+	}
+};
+
+/** An address or page that looks like a shop's checkout or a bank (decision 1). */
+export function looksLikeMoney(url: string): boolean {
+	try {
+		const address = new URL(url);
+		const parts = [
+			...address.hostname.toLowerCase().split(/[.-]/),
+			...address.pathname.toLowerCase().split(/[/\-_.]+/),
+		];
+		return checkoutPage(url) || parts.some((part) => part.includes("bank"));
+	} catch {
+		return false;
+	}
+}
+
+/** Waits until the tab's page has loaded (for `act`, which no tool calls yet). */
+async function loaded(tabId: number, signal: AbortSignal): Promise<void> {
+	for (let i = 0; i < 300 && !signal.aborted; i++) {
+		const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+		if (tab === undefined || tab.status === "complete") return;
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	}
+}
+
+export class ControlHost {
+	readonly #kv: Kv;
+	readonly #deps: ControlHostDeps;
+	readonly #permissions: ControlPermissions;
+	#sites: ControlSites;
+	#policyOff: boolean;
+	/** Hosts switched off because the browser took their access away. */
+	#lost: string[] = [];
+	readonly control: BrowserControl;
+
+	constructor(
+		kv: Kv,
+		sites: ControlSites,
+		policyOff: boolean,
+		deps: ControlHostDeps,
+	) {
+		this.#kv = kv;
+		this.#sites = sites;
+		this.#policyOff = policyOff;
+		this.#deps = deps;
+		this.#permissions = deps.permissions ?? chrome.permissions;
+		const permissions = this.#permissions;
+		this.control = new BrowserControl({
+			forCall: (tab) => deps.forCall(tab),
+			getTab: deps.getTab ?? getTab,
+			ownMember: () => deps.ownMember(),
+			blocked: () => deps.blocked(),
+			sites: async () => structuredClone(this.#sites),
+			granted: (origin) =>
+				permissions.contains({ origins: [patternOf(origin)] }),
+			policyOff: () => this.#policyOff,
+			run: runInTab,
+			// No tool acts yet (PR 4), so nothing asks.
+			ask: async () => false,
+			waitForLoad: loaded,
+		});
+	}
+
+	/** The origins browser control is on for. */
+	get sites(): string[] {
+		return Object.keys(this.#sites);
+	}
+
+	get policyOff(): boolean {
+		return this.#policyOff;
+	}
+
+	/** The hosts switched off because their access was taken away, for the panel. */
+	get lost(): string[] {
+		return this.#lost;
+	}
+
+	/** Whether the `browser_*` tools are to be announced: some site on, not off by policy. */
+	get announced(): boolean {
+		return !this.#policyOff && this.sites.length > 0;
+	}
+
+	/** The organization's policy, read again (`UNREADABLE` keeps the last one). */
+	setPolicy(off: boolean): void {
+		if (off === this.#policyOff) return;
+		this.#policyOff = off;
+		this.#deps.changed();
+	}
+
+	/**
+	 * Switch browser control on for `origin`; `requested`: the panel asked the
+	 * browser for the origin's access for it.
+	 */
+	async switchOn(origin: string, requested: boolean): Promise<void> {
+		if (this.#policyOff || !allowable(origin)) return;
+		this.#sites = await setControlSite(this.#kv, origin, { requested });
+		this.#lost = this.#lost.filter((host) => host !== hostOf(origin));
+		this.#deps.changed();
+	}
+
+	async setAsk(origin: string, ask: AskMode): Promise<void> {
+		if (!controlOn(this.#sites, origin)) return;
+		this.#sites = await setControlSite(this.#kv, origin, { ask });
+		this.#deps.changed();
+	}
+
+	/**
+	 * Switch browser control off for `origin`. The origin's access goes back
+	 * only if the extension asked for it and nothing else uses it.
+	 */
+	async switchOff(origin: string): Promise<void> {
+		const { sites, removed } = await removeControlSite(this.#kv, origin);
+		this.#sites = sites;
+		if (removed?.requested && !this.#deps.usesPattern(patternOf(origin)))
+			await this.#permissions
+				.remove({ origins: [patternOf(origin)] })
+				.catch(() => false);
+		this.#deps.changed();
+	}
+
+	/**
+	 * A permission was removed (or added): a site whose origin the browser no
+	 * longer grants is switched off, and the panel says why.
+	 */
+	async accessChanged(): Promise<void> {
+		let changed = false;
+		for (const origin of this.sites) {
+			const granted = await this.#permissions
+				.contains({ origins: [patternOf(origin)] })
+				.catch(() => true);
+			if (granted) continue;
+			const { sites } = await removeControlSite(this.#kv, origin);
+			this.#sites = sites;
+			const host = hostOf(origin);
+			if (!this.#lost.includes(host)) this.#lost = [...this.#lost, host];
+			changed = true;
+		}
+		if (changed) this.#deps.changed();
+	}
+
+	/** What the panel shows for `tab`: `undefined` for a page that is no http(s) site, or by policy. */
+	async view(tab: TargetTab): Promise<TabView["control"]> {
+		if (this.#policyOff) return undefined;
+		let origin: string;
+		try {
+			origin = new URL(tab.url).origin;
+		} catch {
+			return undefined;
+		}
+		if (!allowable(origin)) return undefined;
+		const blocked = blockedKind(tab.url, this.#deps.blocked());
+		if (blocked?.kind === "page") return undefined;
+		const site = this.#sites[origin];
+		const granted = await this.#permissions
+			.contains({ origins: [patternOf(origin)] })
+			.catch(() => false);
+		return {
+			origin,
+			host: hostOf(origin),
+			on: site !== undefined,
+			ask: site?.ask ?? "risky",
+			granted,
+			...(blocked === undefined
+				? {}
+				: {
+						blocked:
+							blocked.kind === "app"
+								? {
+										kind: "app",
+										name: this.#deps.appName(blocked.host) ?? blocked.host,
+									}
+								: { kind: blocked.kind },
+					}),
+			...(looksLikeMoney(tab.url) ? { money: true as const } : {}),
+		};
+	}
+}

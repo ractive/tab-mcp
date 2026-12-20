@@ -612,8 +612,12 @@ describe("the tab card's texts", () => {
 				"Your browsers",
 				"AI apps work in",
 				"Tools",
+				// For an http(s) tab, under its tools (iteration 57).
+				"Browser control",
 				// In Settings, signed in where the relay offers it (iteration 55).
 				"Auto-connect",
+				// In Settings, with a site switched on (iteration 57).
+				"Sites AI apps can control",
 			]);
 			// The AI access switch is named by the card's heading: no second
 			// "AI access" beside it.

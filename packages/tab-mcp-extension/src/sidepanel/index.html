@@ -194,6 +194,21 @@
 				</div>
 			</div>
 		</div>
+		<!-- Browser control (iteration 57): per site, off by default; the switch asks the browser for the site's access first. -->
+		<section id="control" class="control" aria-labelledby="control-heading" hidden>
+			<h3 id="control-heading">Browser control</h3>
+			<p id="control-text" class="muted small"></p>
+			<label class="allow-switch"><input id="control-switch" type="checkbox" role="switch" aria-checked="false" aria-describedby="control-text control-prompt control-blocked"><span id="control-label">Let AI apps control this site</span></label>
+			<p id="control-blocked" class="muted small" hidden></p>
+			<p id="control-prompt" class="muted small" hidden></p>
+			<p id="control-money" class="control-money small" hidden></p>
+			<p id="control-lost" class="problem" role="alert" hidden></p>
+			<div id="control-on" class="control-on" hidden>
+				<label class="allow-switch"><input id="control-every" type="checkbox" role="switch" aria-checked="false"><span>Ask before every action</span></label>
+				<p id="control-picture" class="muted small"></p>
+			</div>
+			<p id="control-new" class="muted small" role="status" hidden></p>
+		</section>
 	</section>
 
 	<details class="settings">
@@ -238,6 +253,12 @@
 			<p id="trust-pending" class="muted small" role="status" hidden></p>
 			<p id="trust-problem" class="problem" role="alert" hidden></p>
 		</section>
+		<!-- Browser control (iteration 57): the sites switched on, each with Remove; or the organisation's policy. -->
+		<section id="control-sites" class="control-sites" aria-labelledby="control-sites-heading" hidden>
+			<h3 id="control-sites-heading">Sites AI apps can control</h3>
+			<ul id="control-sites-list" class="grants" aria-labelledby="control-sites-heading"></ul>
+		</section>
+		<p id="control-policy" class="muted small" hidden></p>
 	</details>
 </main>
 <script type="module" src="./main.ts"></script>

@@ -1303,12 +1303,12 @@ any of it to an AI app. Nothing visible in any of them.
 
 Releasable as "read-only browser control".
 
-- [ ] The panel section, Settings list, the host access per site, `permissions.onRemoved`,
+- [x] The panel section, Settings list, the host access per site, `permissions.onRemoved`,
       the policy key; panel gallery and contrast.
-- [ ] `browser_snapshot` (with `find`, `only` and `max`), `browser_screenshot`, announced while
+- [x] `browser_snapshot` (with `find`, `only` and `max`), `browser_screenshot`, announced while
       a site is on; the outline's first lines with the page key and the page's own
       tools ("This page offers N tools of its own: …; prefer them.").
-- [ ] The whole text result at most 50,000 characters, not only the outline: Claude
+- [x] The whole text result at most 50,000 characters, not only the outline: Claude
       Code saves a text result over 50,000 characters to a file (another turn), so
       the header, the notes and anything else in the result come out of the
       outline's 50,000 (or the header goes inside its budget). A test checks the whole
@@ -1316,16 +1316,19 @@ Releasable as "read-only browser control".
       12,000 to 14,000 tokens: under `MAX_MCP_OUTPUT_TOKENS` (25,000), over Claude
       Code's 10,000-token warning; find out what that warning does, and if the user
       sees it on every long page, say so in the PR.
-- [ ] `anthropic/alwaysLoad` on `browser_snapshot` (decision 8), once the client
-      library passes a tool's `_meta` through: a client release of its own before this
-      PR (the release skill, a release candidate first).
-- [ ] The scripted benchmark of the performance plan (no model), with its first
+- [x] `anthropic/alwaysLoad` on `browser_snapshot` (decision 8), once the client
+      library passes a tool's `_meta` through ([tab-mcp#313](https://github.com/ractive/tab-mcp/pull/313)).
+      No client release before this PR: the extension bundles the client as
+      `workspace:*`; the `_meta` option goes out on npm with the next client release.
+- [x] The scripted benchmark of the performance plan (no model), with its first
       numbers.
-- [ ] The member form of `tab` for `browser_*` (case 2).
-- [ ] PRIVACY.md (reading part), README permissions and tools, manifest description,
+- [x] The member form of `tab` for `browser_*` (case 2).
+- [x] PRIVACY.md (reading part), README permissions and tools, manifest description,
       `kb/operations/chrome-web-store.md` (listing, justifications, form), the threat
       model's A19 (reading part), CHANGELOG.
-- [ ] Browser tests for these, Chrome and Firefox; the old-relay test.
+- [x] Browser tests for these, Chrome and Firefox; the old-relay test (relay 0.15.0 with a
+      page grant only: its package exports no sign-in test hooks, so the group of two
+      browsers runs against the current relay; the member form is a unit test).
 - [ ] By hand, before the release, in Chrome, Edge and Firefox: pictures with the window
       minimized, covered by another app's window, and not focused; pictures after a
       single-page app's route change (`pushState`); in Firefox, the real toolbar click

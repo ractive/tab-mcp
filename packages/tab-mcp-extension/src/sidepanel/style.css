@@ -1353,6 +1353,38 @@ button.pin[data-pinned="true"] .pin-slash {
 	display: none;
 }
 
+/* Browser control (iteration 57): under the tools, between rules as they are. */
+.control {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--s2);
+	margin-top: var(--s2);
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
+}
+
+.control h3,
+.control p {
+	margin: 0;
+}
+
+.control-on {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--s2);
+}
+
+/* A checkout or a bank: the warning's colours, as the access notice. */
+.control-money {
+	padding: var(--s2) var(--s3);
+	border: 1px solid var(--warn-edge);
+	border-radius: var(--r-card);
+	background: var(--warn-bg);
+	color: var(--ink);
+}
+
 /* Host access: what it is, then its button. */
 .host-access {
 	display: flex;
@@ -1564,6 +1596,24 @@ button.pin[data-pinned="true"] .pin-slash {
 	margin-top: var(--s4);
 	padding-top: var(--s3);
 	border-top: 1px solid var(--rule);
+}
+
+/* Browser control's sites (iteration 57): a section of Settings as auto-connect. */
+.control-sites {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+	margin-top: var(--s4);
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
+}
+
+.control-sites h3 {
+	margin: 0;
+}
+
+#control-policy {
+	margin: var(--s3) 0 0;
 }
 
 .auto-connect p,

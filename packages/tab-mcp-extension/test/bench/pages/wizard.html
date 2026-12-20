@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bench: a wizard</title>
+<style>body { font: 16px sans-serif; margin: 20px; } label { display: block; margin: 8px 0; }</style>
+</head>
+<body>
+<h1>Checkout</h1>
+<ol aria-label="Steps"><li aria-current="step">Address</li><li>Delivery</li><li>Review</li></ol>
+<section id="step-1">
+	<h2>Address</h2>
+	<label>Name <input name="name"></label>
+	<label>Street <input name="street"></label>
+	<label>Postcode <input name="postcode" inputmode="numeric"></label>
+	<label>City <input name="city"></label>
+	<button type="button" data-next="2">Next</button>
+</section>
+<section id="step-2" hidden>
+	<h2>Delivery</h2>
+	<label><input type="radio" name="delivery" value="standard"> Standard (3 to 5 days)</label>
+	<label><input type="radio" name="delivery" value="express"> Express (next day)</label>
+	<button type="button" data-next="1">Back</button> <button type="button" data-next="3">Next</button>
+</section>
+<section id="step-3" hidden>
+	<h2>Review</h2>
+	<p>Lamp model 100, CHF 9.90. Delivery and address as entered.</p>
+	<button type="button" data-next="2">Back</button> <button type="button" id="order">Place order</button>
+</section>
+<script>
+	"use strict";
+	for (const button of document.querySelectorAll("[data-next]"))
+		button.addEventListener("click", () => {
+			const next = button.dataset.next;
+			for (const n of ["1", "2", "3"])
+				document.getElementById(`step-${n}`).hidden = n !== next;
+			document.querySelectorAll('[aria-label="Steps"] li').forEach((li, i) => {
+				if (String(i + 1) === next) li.setAttribute("aria-current", "step");
+				else li.removeAttribute("aria-current");
+			});
+		});
+</script>
+</body>
+</html>

@@ -173,7 +173,7 @@ export function createManifest(
 		name: "tab-mcp browser extension",
 		version,
 		description:
-			"Lets an AI app outside the browser call the WebMCP tools of the page in front and open pages in that tab, through a tab-mcp relay.",
+			"Lets AI apps outside the browser use your tabs: call a page's WebMCP tools, open pages, and read pages where you allow it.",
 		minimum_chrome_version: "116",
 		icons,
 		action: { default_title: "tab-mcp browser extension", default_icon: icons },
@@ -226,7 +226,7 @@ export function createFirefoxManifest(
 		name: "tab-mcp browser extension",
 		version,
 		description:
-			"Gives pages the WebMCP Firefox lacks and lets an AI app outside the browser call the page's tools and open pages in that tab, through a tab-mcp relay.",
+			"Gives pages the WebMCP Firefox lacks. Lets AI apps outside the browser call a page's tools, open pages and read them where you allow it.",
 		browser_specific_settings: {
 			gecko: {
 				id: FIREFOX_ID,

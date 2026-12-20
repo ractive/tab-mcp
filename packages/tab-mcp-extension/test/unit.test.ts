@@ -216,6 +216,7 @@ describe("manifest", () => {
 		// It names both things the extension does: the tools and navigation.
 		expect(description).toContain("WebMCP tools");
 		expect(description).toContain("open pages");
+		expect(description).toContain("where you allow it");
 	});
 
 	test("the development build's key gives the Chrome Web Store id", async () => {
