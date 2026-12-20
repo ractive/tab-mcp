@@ -248,13 +248,25 @@ export function installWebMCP(win: Window): ExtensionContext | undefined {
 
 	exportFunction(
 		// A DOM object: the signal's Xray gives the native `aborted` and listeners.
-		(tool: unknown, options?: unknown) =>
-			pagePromise(() =>
-				tools.register(
-					waive(tool),
+		(tool: unknown, options?: unknown) => {
+			const raw = waive(tool);
+			let name: string | undefined;
+			const done = pagePromise(() => {
+				name = tools.register(
+					raw,
 					(options as PageObject)?.signal as SignalLike | undefined,
-				),
-			),
+				);
+			});
+			// With `unregister()`, the MCP-B polyfill's older handle, whose
+			// React hook calls it when its effect ends (and throws, taking the
+			// page down, without it). It removes this registration only. After
+			// an extension update it is a dead object, as every exported
+			// function of the script that ended is.
+			waive(done).unregister = exportFunction(() => {
+				if (name !== undefined) tools.drop(name, raw);
+			}, win);
+			return done;
+		},
 		context,
 		{ defineAs: "registerTool" },
 	);

@@ -391,6 +391,27 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 		expect(names).not.toContain("short_lived");
 	});
 
+	test("registerTool's promise has unregister() (the MCP-B handle): it removes that registration only", async () => {
+		const seen = await stack.tab.eval<Record<string, unknown>>(`(async () => {
+			const context = navigator.modelContext;
+			const names = async () => (await context.getTools()).map((t) => t.name).filter((n) => n.startsWith("handle_"));
+			const tool = (name) => ({ name, description: "d", execute: () => name });
+			const first = context.registerTool(tool("handle_one"));
+			const second = context.registerTool(tool("handle_one"));
+			const duplicate = await second.then(() => "none", (e) => e.name);
+			second.unregister();
+			const afterDuplicate = await names();
+			first.unregister();
+			return { duplicate, afterDuplicate, afterFirst: await names(), resolved: String(await first) };
+		})()`);
+		expect(seen).toEqual({
+			duplicate: "InvalidStateError",
+			afterDuplicate: ["handle_one"],
+			afterFirst: [],
+			resolved: "undefined",
+		});
+	});
+
 	// Last in this block: it leaves the page with 1024 tools. The registry's
 	// rules are unit tests (unit.test.ts); here, that provideContext works
 	// across Firefox's worlds and its errors reach the page as the page's

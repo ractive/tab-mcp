@@ -1148,6 +1148,27 @@ describe("the polyfill's registry: taken over by the next content script (Firefo
 		expect(changes).toBe(2);
 	});
 
+	test("drop (a registration's unregister()) removes that tool only, not a later one of its name", () => {
+		let changes = 0;
+		const registry = new ToolRegistry(() => changes++);
+		const first = tool("save");
+		expect(registry.register(first)).toBe("save");
+		const controller = new AbortController();
+		controller.abort();
+		expect(registry.register(tool("gone"), controller.signal)).toBeUndefined();
+		// A duplicate's handle: its tool never got in, so the first stays.
+		registry.drop("save", tool("save"));
+		expect(registry.list().map((t) => t.name)).toEqual(["save"]);
+		registry.drop("save", first);
+		expect(registry.list()).toEqual([]);
+		// Called again after another "save" came: that one stays.
+		const second = tool("save");
+		registry.register(second);
+		registry.drop("save", first);
+		expect(registry.get("save")?.tool).toBe(second);
+		expect(changes).toBe(3);
+	});
+
 	describe("code review 2026-11-22, CR-04: provideContext owns its registrations, not their names", () => {
 		/** "save" given by provideContext, unregistered, then registered on its own. */
 		const independent = () => {

@@ -1580,6 +1580,68 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		await waitForTools(stack, (n) => !n.includes("page_get_greeting"));
 	});
 
+	test("a page written to the earlier drafts registers through navigator.modelContext into Chrome's WebMCP", async () => {
+		await tab.goto(`${SITE}/navigator.html`);
+		await step(
+			"its tools are in Chrome's registry and reach the AI app",
+			async () => {
+				const world = await tab.isolatedWorld("tab-mcp browser extension");
+				expect(
+					await tab.eval(
+						`"modelContext" in document && !("modelContext" in navigator)`,
+						world,
+					),
+				).toBe(true);
+				await waitForTools(
+					stack,
+					(n) =>
+						n.includes("page_old_greeting") && n.includes("page_old_provided"),
+				);
+				const result = await call(stack, "page_old_greeting", { name: "Ada" });
+				expect(result.content).toEqual([{ type: "text", text: "Hello, Ada!" }]);
+			},
+		);
+		await step(
+			"unregister(), unregisterTool, provideContext and clearContext, over Chrome's signals",
+			async () => {
+				const seen = await tab.eval<Record<string, unknown>>(`(async () => {
+					const context = navigator.modelContext;
+					const names = async () => (await document.modelContext.getTools()).map((t) => t.name).sort();
+					const tool = (name, text) => ({ name, description: "d", execute: () => text });
+					const handle = window.handles.old_greeting;
+					await handle;
+					handle.unregister();
+					const afterHandle = await names();
+					const first = context.registerTool(tool("twice", "first"));
+					await first;
+					const second = context.registerTool(tool("twice", "second"));
+					const duplicate = await second.then(() => "none", (e) => e.name);
+					second.unregister();
+					const afterDuplicate = await names();
+					context.unregisterTool("twice");
+					const afterUnregister = await names();
+					await context.provideContext({ tools: [tool("new_provided", "x")] });
+					const afterProvide = await names();
+					await context.registerTool(tool("kept", "x"));
+					context.clearContext();
+					return { afterHandle, duplicate, afterDuplicate, afterUnregister, afterProvide, afterClear: await names() };
+				})()`);
+				expect(seen).toEqual({
+					afterHandle: ["old_provided"],
+					duplicate: "InvalidStateError",
+					afterDuplicate: ["old_provided", "twice"],
+					afterUnregister: ["old_provided"],
+					afterProvide: ["new_provided"],
+					afterClear: [],
+				});
+				await waitForTools(
+					stack,
+					(n) => !n.some((name) => name.startsWith("page_old")),
+				);
+			},
+		);
+	});
+
 	test("a pinned tab stays where calls go across a tab switch; list_tabs names the tabs; tab reaches another one and leaves the pin (DEC-230)", async () => {
 		// This tab with the tools, the other one without.
 		const other = await stack.browser.newPage(`${OTHER}/plain.html`);
@@ -2909,6 +2971,31 @@ describe.skipIf(chrome === undefined)(
 				})`);
 				await waitForTools(stack, (n) => n.includes("page_registered_later"));
 			});
+			await step(
+				"registerTool's promise has unregister() (the MCP-B handle): it removes that registration only",
+				async () => {
+					const seen = await stack.tab.eval<
+						Record<string, unknown>
+					>(`(async () => {
+						const context = navigator.modelContext;
+						const names = async () => (await context.getTools()).map((t) => t.name).filter((n) => n.startsWith("handle_"));
+						const tool = (name) => ({ name, description: "d", execute: () => name });
+						const first = context.registerTool(tool("handle_one"));
+						const second = context.registerTool(tool("handle_one"));
+						const duplicate = await second.then(() => "none", (e) => e.name);
+						second.unregister();
+						const afterDuplicate = await names();
+						first.unregister();
+						return { duplicate, afterDuplicate, afterFirst: await names(), resolved: String(await first) };
+					})()`);
+					expect(seen).toEqual({
+						duplicate: "InvalidStateError",
+						afterDuplicate: ["handle_one"],
+						afterFirst: [],
+						resolved: "undefined",
+					});
+				},
+			);
 		}, 130_000);
 	},
 );

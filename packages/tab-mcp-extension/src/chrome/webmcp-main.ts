@@ -7,8 +7,10 @@
  * here as it would with Chrome's (`webmcp/registry.ts`). The content script
  * reads and calls them over a port (`webmcp/port.ts`).
  *
- * It steps aside where Chrome has WebMCP or the page brought its own before
- * (`"modelContext" in document`). Where a site turns Chrome's WebMCP on later,
+ * It steps aside where the page brought its own before (`"modelContext" in
+ * navigator`), and where Chrome has WebMCP (`"modelContext" in document`),
+ * then giving `navigator.modelContext` over Chrome's object only
+ * (`aliasNavigator`). Where a site turns Chrome's WebMCP on later,
  * through an origin trial `<meta>`, Chrome defines its own attribute over this
  * accessor (configurable, as WebIDL's are), and the content script reads
  * Chrome's.
@@ -36,9 +38,119 @@ import {
 /** The events the object has `on…` handlers for. */
 const EVENTS = ["toolchange", "toolactivated", "toolcancel"] as const;
 
+/**
+ * `registerTool`'s promise with an `unregister()` too: the drafts' promise,
+ * and the handle of the MCP-B polyfill (`@mcp-b/global`), whose React hook
+ * calls `unregister()` on what it got back when its effect ends. Without it
+ * the hook throws and React takes the whole page down.
+ */
+function withUnregister(
+	done: Promise<unknown>,
+	unregister: () => void,
+): Promise<unknown> {
+	Object.defineProperty(done, "unregister", {
+		value: unregister,
+		configurable: true,
+		writable: true,
+	});
+	return done;
+}
+
+/**
+ * Chrome's own `document.modelContext` as `navigator.modelContext` too, for
+ * pages written to the earlier drafts, which had it there: the store demo
+ * registers only there, and the MCP-B polyfill sets up a registry of its own
+ * there that nothing reads. Its tools go to Chrome's registry, which the
+ * content script reads as it does any page's; `unregisterTool`,
+ * `provideContext` and `clearContext`, which Chrome has not, are made of
+ * registration signals. It gives the page nothing it has not got.
+ */
+function aliasNavigator(native: PageObject): void {
+	/** This object's registrations that Chrome took, by name. */
+	const own = new Map<string, AbortController>();
+	let provided: AbortController[] = [];
+	const register = (
+		tool: PageObject,
+		options?: PageObject,
+		controller = new AbortController(),
+	): Promise<unknown> => {
+		const name = String(tool?.name);
+		const given = options?.signal;
+		const signal =
+			given instanceof AbortSignal
+				? AbortSignal.any([given, controller.signal])
+				: controller.signal;
+		let done: Promise<unknown>;
+		try {
+			done = Promise.resolve(native.registerTool(tool, { ...options, signal }));
+		} catch (error) {
+			done = Promise.reject(error);
+		}
+		done.then(
+			() => {
+				if (signal.aborted) return;
+				own.set(name, controller);
+				signal.addEventListener("abort", () => {
+					if (own.get(name) === controller) own.delete(name);
+				});
+			},
+			() => {},
+		);
+		return withUnregister(done, () => controller.abort());
+	};
+	const unregister = (name: unknown) => own.get(String(name))?.abort();
+	const clear = () => {
+		for (const controller of own.values()) controller.abort();
+		provided = [];
+	};
+	const methods: Record<string, (...args: PageObject[]) => unknown> = {
+		registerTool: (tool, options) => register(tool, options),
+		unregisterTool: unregister,
+		provideContext: (value) => {
+			for (const controller of provided) controller.abort();
+			const list: PageObject[] = Array.from(value?.tools ?? []);
+			provided = list.map(() => new AbortController());
+			return Promise.all(
+				list.map((tool, i) => register(tool, undefined, provided[i])),
+			).then(() => undefined);
+		},
+		clearContext: clear,
+		getTools: (...args) => native.getTools(...args),
+		executeTool: (...args) => native.executeTool(...args),
+		addEventListener: (...args) => native.addEventListener(...args),
+		removeEventListener: (...args) => native.removeEventListener(...args),
+		dispatchEvent: (event) => native.dispatchEvent(event),
+	};
+	const alias = {};
+	for (const [name, method] of Object.entries(methods))
+		Object.defineProperty(alias, name, {
+			value: method,
+			configurable: true,
+			writable: true,
+		});
+	for (const type of EVENTS)
+		Object.defineProperty(alias, `on${type}`, {
+			get: () => native[`on${type}`],
+			set: (value: unknown) => {
+				native[`on${type}`] = value;
+			},
+			configurable: true,
+			enumerable: true,
+		});
+	Object.defineProperty(Navigator.prototype, "modelContext", {
+		get: () => alias,
+		configurable: true,
+		enumerable: true,
+	});
+}
+
 function install(): void {
 	if (!isSecureContext) return;
-	if ("modelContext" in document || "modelContext" in navigator) return;
+	if ("modelContext" in navigator) return;
+	if ("modelContext" in document) {
+		aliasNavigator(document.modelContext);
+		return;
+	}
 	const context = new EventTarget();
 	const ports = new Set<MessagePort>();
 	const send = (port: MessagePort, message: PortMessage) => {
@@ -104,10 +216,20 @@ function install(): void {
 	};
 
 	const methods: Record<string, (...args: PageObject[]) => unknown> = {
-		registerTool: (tool, options) =>
-			settle(() =>
-				tools.register(tool, options?.signal as SignalLike | undefined),
-			),
+		registerTool: (tool, options) => {
+			let name: string | undefined;
+			return withUnregister(
+				settle(() => {
+					name = tools.register(
+						tool,
+						options?.signal as SignalLike | undefined,
+					);
+				}),
+				() => {
+					if (name !== undefined) tools.drop(name, tool);
+				},
+			);
+		},
 		unregisterTool: (name) => tools.unregister(String(name)),
 		getTools: () => settle(() => tools.list()),
 		executeTool: (tool, input, options) =>
