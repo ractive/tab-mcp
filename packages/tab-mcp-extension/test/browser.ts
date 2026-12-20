@@ -959,14 +959,21 @@ export class Page extends Target {
 			`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) throw new Error("no element " + ${JSON.stringify(selector)}); e.scrollIntoView({ block: "center", inline: "center" }); const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && innerWidth > 0 && innerHeight > 0 && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
 			5_000,
 		);
-		for (const type of ["mousePressed", "mouseReleased"])
+		await this.clickAt(box.x, box.y);
+	}
+
+	/** A real mouse click at a point of the page's viewport (an element the page cannot name: a closed root's). */
+	async clickAt(x: number, y: number, holdMs = 0): Promise<void> {
+		for (const type of ["mousePressed", "mouseReleased"]) {
+			if (type === "mouseReleased" && holdMs > 0) await Bun.sleep(holdMs);
 			await this.send("Input.dispatchMouseEvent", {
 				type,
-				x: box.x,
-				y: box.y,
+				x,
+				y,
 				button: "left",
 				clickCount: 1,
 			});
+		}
 	}
 
 	/**

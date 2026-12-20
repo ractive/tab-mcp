@@ -381,6 +381,11 @@ export class Tab {
 		const box = await this.eval<{ x: number; y: number }>(
 			`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) throw new Error("no element " + ${JSON.stringify(selector)}); e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`,
 		);
+		await this.clickAt(box.x, box.y);
+	}
+
+	/** A real click at a point of the page's viewport (an element the page cannot name: a closed root's). */
+	async clickAt(x: number, y: number): Promise<void> {
 		await this.#firefox.send("input.performActions", {
 			context: this.context,
 			actions: [
@@ -388,7 +393,7 @@ export class Tab {
 					type: "pointer",
 					id: "mouse",
 					actions: [
-						{ type: "pointerMove", x: box.x, y: box.y },
+						{ type: "pointerMove", x: Math.round(x), y: Math.round(y) },
 						{ type: "pointerDown", button: 0 },
 						{ type: "pointerUp", button: 0 },
 					],
