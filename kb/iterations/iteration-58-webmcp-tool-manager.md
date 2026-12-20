@@ -54,7 +54,8 @@ Chrome without WebMCP, keeps them itself
    `document.modelContext`, then `navigator.modelContext` (DEC-243). Its own is an
    accessor on the window itself with a native getter; one a page or polyfill made is
    passed by, as an own `document.modelContext` is (DEC-115). For `navigator.modelContext`
-   only `Navigator.prototype`'s getter counts (the earlier Chrome builds had it there).
+   only a native getter on `Navigator.prototype` counts (the earlier Chrome builds had it
+   there; a polyfill's prototype getter is passed by, review of PR 331).
    The extension's `toolManager` (below) sits on `Window.prototype` and so is never the
    client's first choice: where the extension supplies the registry it supplies
    `document.modelContext` too, and the client registers there directly, as today.
@@ -110,7 +111,7 @@ Chrome without WebMCP, keeps them itself
       Chrome with WebMCP, Chrome without, and Firefox; no network
 - [x] The v0.5.1 byte-identity check (`connection.test.ts`) still passes
 - [x] CHANGELOGs (client Added, extension), client README
-- [ ] Fresh-context review (`/review-pr`), every finding fixed or answered
+- [x] Fresh-context review (`/review-pr`): 3 low findings, all fixed
 - [ ] A client release with the mirror's change (separately)
 
 ## Open items
