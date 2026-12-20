@@ -107,6 +107,12 @@ const TEXT_TYPES = new Set([
 	"password",
 	"number",
 	"",
+	// Typed as text ("2026-12-20"): the browser's picker has no role of its own.
+	"date",
+	"time",
+	"datetime-local",
+	"month",
+	"week",
 ]);
 
 /** Why the value of `field` is hidden, or `undefined` if it is not. */

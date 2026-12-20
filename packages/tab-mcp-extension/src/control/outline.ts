@@ -75,6 +75,9 @@ const LEAF = new Set([
 	"listbox",
 ]);
 
+/** Input types without an ARIA role, shown as text boxes. */
+const DATE_TYPES = new Set(["date", "time", "datetime-local", "month", "week"]);
+
 /** Roles that only group: their children move up a level. */
 const GENERIC = new Set(["generic", "none", "presentation", ""]);
 
@@ -300,6 +303,8 @@ export function roleOf(element: Element, style?: CSSStyleDeclaration): string {
 	const explicit = element.getAttribute("role")?.trim().split(/\s+/)[0];
 	if (explicit) return explicit === "img" ? "img" : explicit;
 	if (tag === "input" && type === "password") return "textbox";
+	// No role in ARIA: a date or time field takes its value as text.
+	if (tag === "input" && DATE_TYPES.has(type)) return "textbox";
 	if (tag === "summary") return "button";
 	let role = getRole(element) ?? "";
 	if (role === "presentation") role = "none";
@@ -381,6 +386,19 @@ function clickable(element: Element, style: CSSStyleDeclaration): boolean {
 	return view?.getComputedStyle(parent).cursor !== "pointer";
 }
 
+/** Whether `element` and every element it is in are shown (not left out, not hidden). */
+function shows(element: Element, options: OutlineOptions): boolean {
+	for (
+		let node: Element | null = element;
+		node;
+		node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
+	) {
+		if (seen(node, options) !== "show") return false;
+		if (node === node.ownerDocument.body) break;
+	}
+	return true;
+}
+
 /** Whether to show `element`, only walk its children, or leave it out with them. */
 function seen(element: Element, options: OutlineOptions): Seen {
 	const view = element.ownerDocument.defaultView;
@@ -459,10 +477,19 @@ function flatText(element: Element, max = VISIBLE_TEXT_MAX): string {
 }
 
 /** The text a user sees in `element`, for the `(label)` mark. */
-function visibleWords(element: Element): string {
+function visibleWords(element: Element, options: OutlineOptions): string {
 	const parts = [flatText(element)];
 	const labels = (element as HTMLInputElement).labels;
 	if (labels) for (const label of labels) parts.push(flatText(label));
+	// Text that `aria-labelledby` names, where it shows (a hidden one stays a label).
+	const root = element.getRootNode() as Document | ShadowRoot;
+	for (const id of (element.getAttribute("aria-labelledby") ?? "").split(
+		/\s+/,
+	)) {
+		const named = id ? root.getElementById?.(id) : null;
+		if (named && named !== element && shows(named, options))
+			parts.push(flatText(named));
+	}
 	const placeholder = element.getAttribute("placeholder");
 	if (placeholder) parts.push(placeholder);
 	if (element.localName === "input")
@@ -601,7 +628,9 @@ class Walker {
 				!element.hasAttribute("aria-label") &&
 				!element.hasAttribute("aria-labelledby"))
 		) {
-			const children = this.children(element, true);
+			let children = this.children(element, true);
+			if (tag === "label" && this.#options.distill)
+				children = this.#labelled(element as HTMLLabelElement, children);
 			const block =
 				BLOCK.has(tag) ||
 				(this.#options.layout &&
@@ -611,6 +640,32 @@ class Walker {
 			return block ? [BREAK, ...children, BREAK] : children;
 		}
 		return [this.node(element, role)];
+	}
+
+	/**
+	 * A label's nodes without the text that only repeats its field's name:
+	 * the field's line has it. A label for a field elsewhere that is shown
+	 * goes whole; one whose field is not shown (a styled checkbox) stays,
+	 * as the user clicks it.
+	 */
+	#labelled(label: HTMLLabelElement, children: OutlineNode[]): OutlineNode[] {
+		const control = label.control;
+		if (!control) return children;
+		const lines = children.filter((c) => "line" in c);
+		const text = normalize(
+			children.map((c) => ("text" in c ? c.text : " ")).join(""),
+		);
+		if (text === "") return children;
+		const inside = lines.find((c) => "line" in c && c.element === control);
+		if (inside && "line" in inside) {
+			const name = normalize(inside.name ?? "");
+			return name.includes(text)
+				? children.filter((c) => !("text" in c))
+				: children;
+		}
+		if (lines.length > 0 || !shows(control, this.#options)) return children;
+		const name = normalize(nameOf(control, roleOf(control)));
+		return name.includes(text) ? [] : children;
 	}
 
 	node(element: Element, role: string): OutlineLine {
@@ -629,7 +684,7 @@ class Walker {
 			let line = role;
 			if (name && showName) {
 				// The whole name: a cut one ends in part of a word.
-				const visible = visibleWords(element);
+				const visible = visibleWords(element, this.#options);
 				const label =
 					!visible.includes(normalize(full)) &&
 					squash(visible) !== squash(full);
@@ -659,7 +714,9 @@ class Walker {
 				line: `${lineOf(true)}: ${value === "(hidden)" ? value : quote(value)}`,
 				children: [],
 			};
-		if (LEAF.has(role)) return { ...own, line: lineOf(true), children: [] };
+		// A custom list box (not a `select`, listed above) shows its options.
+		if (LEAF.has(role) && role !== "listbox")
+			return { ...own, line: lineOf(true), children: [] };
 		const children = this.children(element, true);
 		const shown = shownText(children);
 		const same = squash(full) === squash(shown);
@@ -719,6 +776,7 @@ class Walker {
 /** Roles whose long runs of children of one role are folded. */
 const FOLDS = new Set([
 	"list",
+	"listbox",
 	"table",
 	"grid",
 	"treegrid",
@@ -756,7 +814,14 @@ interface Lines {
 	lines: string[];
 	/** A line's name, value and text: not its role, marks or reference. */
 	words: string[];
+	/** A line's role ("text" for text). */
+	roles: string[];
 }
+
+/** A line of these, found by `find`, comes with what is in it: a product's price beside its link. */
+const ITEMS = new Set(["listitem", "row", "article"]);
+/** Lines of one such item at most. */
+const MAX_ITEM_LINES = 20;
 
 /**
  * `node`'s children, with each role that has over `FOLD_AT` of them cut
@@ -865,6 +930,7 @@ function serialize(rendered: Rendered[], indent: string, out: Lines): void {
 			`${indent}- ${one.line}${one.children.length > 0 ? ":" : ""}`,
 		);
 		out.words.push(one.words);
+		out.roles.push(one.role ?? "");
 		serialize(one.children, `${indent}  `, out);
 	}
 }
@@ -892,7 +958,7 @@ function controlsOnly(nodes: OutlineNode[]): OutlineNode[] {
  * each with the lines it is in.
  */
 function findLines(
-	{ lines, words }: Lines,
+	{ lines, words, roles }: Lines,
 	query: string,
 ): { lines: string[]; matches: number } {
 	const wanted = normalize(query);
@@ -906,12 +972,26 @@ function findLines(
 		if (matches > MAX_MATCHES) continue;
 		keep.add(index);
 		let level = depth(line);
+		/** The nearest list item, row or article the line is (in). */
+		let item = ITEMS.has(roles[index] ?? "") ? index : -1;
 		for (let above = index - 1; above >= 0 && level > 0; above--) {
 			const at = depth(lines[above] as string);
 			if (at < level) {
 				keep.add(above);
 				level = at;
+				if (item < 0 && ITEMS.has(roles[above] ?? "")) item = above;
 			}
+		}
+		if (item >= 0) {
+			const top = depth(lines[item] as string);
+			for (
+				let below = item + 1;
+				below < lines.length &&
+				below <= item + MAX_ITEM_LINES &&
+				depth(lines[below] as string) > top;
+				below++
+			)
+				keep.add(below);
 		}
 	}
 	return {
@@ -986,14 +1066,14 @@ export function outline(
 		folded: 0,
 		...(whole ? {} : { root: nodes[0] }),
 	};
-	let written: Lines = { lines: [], words: [] };
+	let written: Lines = { lines: [], words: [], roles: [] };
 	serialize(render(nodes, ctx), "", written);
 	const length = (lines: string[]) =>
 		lines.reduce((sum, line) => sum + line.length + 1, 0);
 	// Folding only where the page does not fit as it is; a search looks through everything.
 	if (find === "" && length(written.lines) > all.maxChars) {
 		ctx.fold = true;
-		written = { lines: [], words: [] };
+		written = { lines: [], words: [], roles: [] };
 		serialize(render(nodes, ctx), "", written);
 	}
 	let lines = written.lines;
