@@ -1,3 +1,5 @@
+import { isOwn } from "./own.ts";
+
 /**
  * The waits after a step (iteration 57, PR 2c), by kind of step, as the
  * performance plan decided them, on a clock that does not slow down in a
@@ -106,10 +108,7 @@ export class Mutations {
 	constructor(document: Document, target?: Element) {
 		const Observer = document.defaultView?.MutationObserver;
 		this.#observer = Observer
-			? new Observer((records) => {
-					this.count += records.length;
-					this.last = Date.now();
-				})
+			? new Observer((records) => this.#count(records))
 			: undefined;
 		const options = {
 			subtree: true,
@@ -126,13 +125,28 @@ export class Mutations {
 		}
 	}
 
+	/** Count the page's records; the extension's own frame coming and going is not the page's. */
+	#count(records: MutationRecord[]): void {
+		const own = (node: Node) => isOwn(node);
+		const page = records.filter(
+			(record) =>
+				!isOwn(record.target) &&
+				!(
+					record.type === "childList" &&
+					record.addedNodes.length + record.removedNodes.length > 0 &&
+					Array.from(record.addedNodes).every(own) &&
+					Array.from(record.removedNodes).every(own)
+				),
+		).length;
+		if (page === 0) return;
+		this.count += page;
+		this.last = Date.now();
+	}
+
 	/** Take records not yet delivered (a handler that ran just now). */
 	flush(): void {
-		const pending = this.#observer?.takeRecords().length ?? 0;
-		if (pending > 0) {
-			this.count += pending;
-			this.last = Date.now();
-		}
+		const pending = this.#observer?.takeRecords();
+		if (pending && pending.length > 0) this.#count(pending);
 	}
 
 	stop(): void {

@@ -17,6 +17,7 @@
 
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { dateFormat, secretKind } from "./fields.ts";
+import { isOwn } from "./own.ts";
 import { DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
 import { normalize } from "./words.ts";
 
@@ -638,7 +639,7 @@ class Walker {
 
 	element(element: Element): OutlineNode[] {
 		const tag = element.localName;
-		if (SKIP.has(tag) || this.#outOfTime()) return [];
+		if (SKIP.has(tag) || isOwn(element) || this.#outOfTime()) return [];
 		this.elements++;
 		const visibility = seen(element, this.#options);
 		if (visibility === "skip") return [];

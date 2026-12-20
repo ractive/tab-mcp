@@ -19,7 +19,7 @@ import {
 	test,
 } from "bun:test";
 import { browserTests } from "../../../test/browser-gate.ts";
-import type { Snapshot, Step } from "../src/control/protocol.ts";
+import { type Snapshot, STOPPED, type Step } from "../src/control/protocol.ts";
 import type { ActOutcome } from "../src/worker/control.ts";
 import { findFirefox } from "./firefox.ts";
 import { SharedFirefox, type Stack, start, useFirefox } from "./firefox-e2e.ts";
@@ -170,6 +170,31 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		]);
 		expect(popup.opened).toBeUndefined();
 		expect(await stack.tab.eval<number>("window.controlState.popups")).toBe(0);
+	});
+
+	test("the frame while an AI app's call acts; Stop (a real click) ends the call and switches the site off", async () => {
+		await snapshot();
+		const acting = inControl<ActOutcome>(
+			`t.control.act(${JSON.stringify({ page: pageKey, steps: [{ op: "wait_for", text: "A text this page never shows" }], app: "Claude" })}, new AbortController().signal)`,
+		).then(
+			() => "",
+			(error: unknown) => String(error),
+		);
+		try {
+			let at: { x: number; y: number } | null = null;
+			for (let i = 0; i < 30 && at === null; i++) {
+				at = await stack.tab.eval<{ x: number; y: number } | null>(
+					'(() => { const host = document.querySelector("tab-mcp-frame"); if (!host) return null; const xs = [], ys = []; for (let y = innerHeight - 2; y > innerHeight - 90; y -= 2) for (let x = innerWidth - 2; x > innerWidth - 260; x -= 2) if (document.elementFromPoint(x, y) === host) { xs.push(x); ys.push(y); } if (xs.length === 0) return null; return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }; })()',
+				);
+				if (at === null) await Bun.sleep(100);
+			}
+			if (at === null) throw new Error("no frame with Stop in the page");
+			await stack.tab.clickAt(at.x, at.y);
+			expect(await acting).toContain(STOPPED);
+			await expect(snapshot()).rejects.toThrow("Browser control is off on");
+		} finally {
+			await inControl(`t.setSite(${JSON.stringify(stack.site)})`);
+		}
 	});
 
 	test("in a tab not in front, the wait after a click runs on the background's clock", async () => {

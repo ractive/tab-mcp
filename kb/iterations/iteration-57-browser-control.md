@@ -842,6 +842,17 @@ shows "?". New in `QuestionView`: `action: { verb, target, reasons, said?, text?
   so neither the page nor a `click` step can press it) ends the running calls and
   switches browser control off for the site. A page can hide the frame; it is a
   courtesy, the panel is the authority.
+  As built (between 4a and 4b): an edge in the glow's colours and the label at the
+  bottom right, only Stop taking clicks; a run that names the AI app shows it, once
+  the page's origin is checked, so a new document after a navigation shows it too;
+  the worker takes it away 5 s after the last call in the tab (the glow's hold, 1.5 s
+  in the test build), and any call starts the hold again. The frame is the
+  extension's own element: no snapshot, wait, difference or hit test counts it (a
+  covered-element check looks past it). Stop ends the batch in the page before its
+  next step and the call in the worker, a question too, with "The user pressed Stop
+  in the page: browser control is now off on this site, and nothing more was done.";
+  the content script tells the worker, which hears it only from its own content
+  script in a tab's top frame.
 - The user's own typing or clicking in the page (`isTrusted` key and pointer events,
   not scrolling or moving the pointer) ends a running batch (decision 10), and browser
   control stays on: two hands on one form help nobody.
@@ -1395,8 +1406,15 @@ panel switch), 4c the texts and the model runs.
       every app acts on it; the line reaches the model when it matters, in every app.
       `tools/list_changed` stays as it is. The worker knows the page's tools, so it
       compares them before and after the batch (4a).
+- [x] The page frame and its Stop, before PR 3 (team lead): the frame in the content
+      script, shown by a run that names the AI app (`app` on `snapshot` and `act`,
+      `frame` in the request) and taken away after the hold (`hideFrame`); Stop ends
+      the tab's call (`BrowserControl.stop`) and switches the site off (`switchOff`).
+      The test build's gate hears Stop; browser tests in Chrome and Firefox press it
+      with a real click.
 - [ ] Questions with `action` (one step, and the batch's list), notifications' texts,
-      "Stop asking on <host>", the page frame and its Stop.
+      "Stop asking on <host>"; the tools pass the AI app's name, and Stop reaches the
+      worker's browser control (`ControlHost.switchOff`, the panel told).
 - [ ] Browser tests for the actions, Chrome and Firefox; in both, a tab hidden while
       acting (Enter, submit, select, the settle wait).
 

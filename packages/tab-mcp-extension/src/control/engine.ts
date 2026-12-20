@@ -21,6 +21,7 @@ import {
 	type Rendered,
 	roleOf,
 } from "./outline.ts";
+import { isOwn } from "./own.ts";
 import {
 	type AskAnswer,
 	type AskMode,
@@ -34,6 +35,7 @@ import {
 	type RunResult,
 	type Snapshot,
 	type SnapshotOptions,
+	STOPPED,
 	type Step,
 	type StepResult,
 	TIME_UP,
@@ -88,13 +90,13 @@ const PAGE_CHANGED =
 const describe = (role: string, name: string) =>
 	name ? `${role} “${name}”` : role;
 
-/** The element at the deepest point through open shadow roots. */
+/** The element at the deepest point through open shadow roots; the extension's frame is not one. */
 function deepElementFromPoint(
 	document: Document,
 	x: number,
 	y: number,
 ): Element | null {
-	let element = document.elementFromPoint(x, y);
+	let element = document.elementsFromPoint(x, y).find((e) => !isOwn(e)) ?? null;
 	while (element?.shadowRoot) {
 		const inner = element.shadowRoot.elementFromPoint(x, y);
 		if (!inner || inner === element) break;
@@ -176,6 +178,8 @@ export interface EngineOptions extends Partial<OutlineOptions> {
 	waits?: Partial<Waits>;
 	/** The clock of the waits: the worker's in a hidden tab (`control.ts`). */
 	tick?: Tick;
+	/** A request whose origin is checked is about to run (`control.ts` shows the frame). */
+	onRun?: (request: RunRequest) => void;
 }
 
 /** How a step's wait goes: none, a frame, or a reaction and then quiet. */
@@ -339,6 +343,8 @@ export class Engine {
 	readonly #tick: Tick;
 	/** When the user last clicked or pressed a key in the page. */
 	#userInput = 0;
+	/** When the user last pressed Stop in the frame. */
+	#stoppedAt = 0;
 
 	constructor(
 		document: Document,
@@ -368,6 +374,12 @@ export class Engine {
 
 	get key(): string {
 		return this.refs.key;
+	}
+
+	/** The user pressed Stop in the frame: a running batch ends as for their own input, saying so. */
+	stop(): void {
+		this.#stoppedAt = Date.now();
+		this.#userInput = Math.max(this.#userInput, this.#stoppedAt);
 	}
 
 	/** The outline of the page, or of `ref`'s element; `max`, `find`, `only` as the request asks. */
@@ -440,6 +452,7 @@ export class Engine {
 						"The page in the tab is now of another site. Call browser_snapshot again.",
 				},
 			};
+		this.#options.onRun?.(request);
 		// A download or a cancelled navigation fires `beforeunload` and stays.
 		this.#left = false;
 		const context = { href: location.href, ask: request.ask };
@@ -512,7 +525,10 @@ export class Engine {
 			if (moved()) break;
 			baseline();
 			if (index > 0 && this.#userInput >= started) {
-				result.ended = { index, message: USER_ACTED };
+				result.ended = {
+					index,
+					message: this.#stoppedAt >= started ? STOPPED : USER_ACTED,
+				};
 				break;
 			}
 			if (

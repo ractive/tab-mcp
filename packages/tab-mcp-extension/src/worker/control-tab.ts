@@ -12,6 +12,7 @@ import { FIREFOX } from "../browser.ts";
 import {
 	CONTROL_GLOBAL,
 	CONTROL_SCRIPT,
+	FRAME_GLOBAL,
 	NOT_INSTALLED,
 	type RunRequest,
 	type RunResult,
@@ -87,6 +88,23 @@ function callEngine(
 	} catch (error) {
 		return failed(error);
 	}
+}
+
+/** Runs in the page's isolated world: take the frame away, if the content script is there. */
+function removeFrame(global: string): void {
+	const frame = (globalThis as Record<string, unknown>)[global] as
+		| { hide(): void }
+		| undefined;
+	frame?.hide();
+}
+
+/** Take the page's frame away in the tab's top document (nothing is put in for it). */
+export async function hideFrame(tabId: number): Promise<void> {
+	await chrome.scripting.executeScript({
+		target: { tabId, frameIds: [0] },
+		func: removeFrame,
+		args: [FRAME_GLOBAL],
+	});
 }
 
 function injectionTarget(page: PageTarget): chrome.scripting.InjectionTarget {

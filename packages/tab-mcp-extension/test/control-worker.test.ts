@@ -4,11 +4,12 @@
  * the page faked.
  */
 
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, jest, spyOn, test } from "bun:test";
 import {
 	type RunRequest,
 	type RunResult,
 	type Snapshot,
+	STOPPED,
 	type Step,
 	TIME_UP,
 } from "../src/control/protocol.ts";
@@ -19,6 +20,7 @@ import {
 	BrowserControl,
 	type ControlDeps,
 	type ControlQuestion,
+	FRAME_HOLD_MS,
 	KEY_CLASH,
 	localTab,
 	NEEDS_PAGE,
@@ -1081,5 +1083,115 @@ describe("the gate, in order", () => {
 		f.front = 2;
 		await control.snapshot({});
 		expect(f.runs[2]?.request.refsFrom).toBe(1);
+	});
+
+	test("the page's frame: a call with the AI app's name shows it in each run; it goes FRAME_HOLD_MS after the last call, not while another comes", async () => {
+		jest.useFakeTimers();
+		try {
+			const hidden: number[] = [];
+			const f = fake({
+				hideFrame: async (tabId) => {
+					hidden.push(tabId);
+				},
+			});
+			const control = new BrowserControl(f.deps);
+			await control.snapshot({});
+			expect(f.runs[0]?.request.frame).toBeUndefined();
+			jest.advanceTimersByTime(FRAME_HOLD_MS + 1);
+			// No app named: no frame, nothing to take away.
+			expect(hidden).toEqual([]);
+			await control.snapshot({ app: "Claude" });
+			expect(f.runs[1]?.request.frame).toBe("Claude");
+			jest.advanceTimersByTime(FRAME_HOLD_MS - 100);
+			await control.act(
+				{
+					page: "p1aaaa",
+					steps: [{ op: "click", ref: "e1" }],
+					app: "Claude",
+				},
+				new AbortController().signal,
+			);
+			expect(f.runs[2]?.request.frame).toBe("Claude");
+			jest.advanceTimersByTime(200);
+			// The second call started the hold again.
+			expect(hidden).toEqual([]);
+			jest.advanceTimersByTime(FRAME_HOLD_MS - 300);
+			// A call without the app's name meanwhile starts it again too.
+			await control.snapshot({});
+			expect(f.runs[3]?.request.frame).toBeUndefined();
+			jest.advanceTimersByTime(FRAME_HOLD_MS - 100);
+			expect(hidden).toEqual([]);
+			jest.advanceTimersByTime(200);
+			expect(hidden).toEqual([1]);
+			// Taken away: a later call without the app's name holds nothing.
+			await control.snapshot({});
+			jest.advanceTimersByTime(FRAME_HOLD_MS * 2);
+			expect(hidden).toEqual([1]);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	test("Stop in the page ends the call running there (a question too) and switches the site off; nothing is held", async () => {
+		const off: string[] = [];
+		const hidden: number[] = [];
+		const f = fake({
+			switchOff: async (origin) => {
+				off.push(origin);
+			},
+			hideFrame: async (tabId) => {
+				hidden.push(tabId);
+			},
+			ask: (_question, signal) =>
+				new Promise<boolean>((_, reject) =>
+					signal.addEventListener("abort", () => reject(signal.reason)),
+				),
+		});
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [],
+			ask: {
+				index: 0,
+				verb: "click",
+				target: "button “Place order”",
+				reasons: ["it submits a form"],
+				token: "t1",
+			},
+		});
+		const acting = control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], app: "Claude" },
+			new AbortController().signal,
+		);
+		await Bun.sleep(1);
+		await control.stop(1, SITE);
+		await expect(acting).rejects.toThrow(STOPPED);
+		expect(off).toEqual([SITE]);
+		// A snapshot that ends after the Stop says so too.
+		let release!: () => void;
+		const g = fake({
+			run: async (target, request) => {
+				await new Promise<void>((resolve) => (release = resolve));
+				return {
+					result: {
+						key: "p1aaaa",
+						url: request.href,
+						steps: [],
+						snapshot: snapshotOf("p1aaaa", request.href),
+					},
+					documentId: `doc${target.tabId}`,
+				};
+			},
+		});
+		const other = new BrowserControl(g.deps);
+		const reading = other.snapshot({ app: "Claude" });
+		await Bun.sleep(1);
+		await other.stop(1, SITE);
+		release();
+		await expect(reading).rejects.toThrow(STOPPED);
+		await Bun.sleep(1);
+		expect(hidden).toEqual([]);
 	});
 });
