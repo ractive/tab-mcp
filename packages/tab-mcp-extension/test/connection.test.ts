@@ -42,6 +42,8 @@ interface Fake {
 	tools: PageTool[];
 	/** Whether the window (id 1) has the focus; it has by default. */
 	focused: boolean;
+	/** Windows that are not in front even while `focused` (a panel window behind its tab's). */
+	unfocused?: Set<number>;
 	/** Every call of a function the fake does not answer itself. */
 	calls: string[];
 	/** The ids of the notifications made, in order. */
@@ -132,7 +134,7 @@ function fakeChrome(fake: Fake) {
 			getLastFocused: async () => ({ id: 1, focused: fake.focused }),
 			get: async (id: number) => ({
 				id,
-				focused: fake.focused,
+				focused: fake.focused && !fake.unfocused?.has(id),
 				type: "normal",
 			}),
 		},
@@ -2376,6 +2378,39 @@ describe("a page tool's question", () => {
 		await answer(callTool("page_place_order"));
 		expect(fake.notifications).toEqual([]);
 		fake.focused = false;
+		const second = callTool("page_place_order");
+		await until(() => fake.notifications.length === 1, "a notification");
+		await answer(second);
+	});
+
+	test("a panel in a window of its own (Firefox): counts only while that window is in front, not its tab's", async () => {
+		const { c, fake } = await connection({
+			tools: [pageTool("place_order", false)],
+		});
+		const panel = fakePanel();
+		// Its page in a tab of panel window 9, serving window 1 (`?window=1`).
+		(panel.port as { sender?: unknown }).sender = { tab: { windowId: 9 } };
+		const receive = c.addPanel(panel.port);
+		receive({ type: "hello", windowId: 1 });
+		await until(
+			() => panel.state()?.tab?.tools.length === 1,
+			"the tab's tools in the panel",
+		);
+		const answer = async (call: Promise<unknown>) => {
+			await until(() => panel.state()?.questions.length === 1, "a question");
+			receive({
+				type: "answer",
+				id: panel.state()?.questions[0]?.id ?? "",
+				answer: "deny",
+			});
+			await call.catch(() => {});
+		};
+		// The panel window in front: no notification.
+		fake.unfocused = new Set([1]);
+		await answer(callTool("page_place_order"));
+		expect(fake.notifications).toEqual([]);
+		// The tab's window in front, the panel window behind it: a notification.
+		fake.unfocused = new Set([9]);
 		const second = callTool("page_place_order");
 		await until(() => fake.notifications.length === 1, "a notification");
 		await answer(second);

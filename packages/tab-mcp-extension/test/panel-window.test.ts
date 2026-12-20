@@ -42,9 +42,6 @@ function fakeApi(
 			calls.push(`focus ${id}`);
 			if (gone.has(id)) throw new Error("no window");
 		},
-		closeWindow: async (id) => {
-			calls.push(`close ${id}`);
-		},
 		activateTab: async (id) => {
 			calls.push(`tab ${id}`);
 		},
@@ -131,16 +128,14 @@ describe("the panel in a window of its own (Firefox's notification click)", () =
 		expect(windows.panelWindowOf(7)).toBeUndefined();
 	});
 
-	test("closed: a panel window is forgotten; the window it served closed, it closes too", async () => {
-		const { api, calls } = fakeApi();
+	test("closed: a panel window is forgotten, and so is the one of a window that closed", async () => {
+		const { api } = fakeApi();
 		const windows = new PanelWindows(api);
 		await windows.show(7);
 		windows.removed(100);
 		expect(windows.panelWindowOf(7)).toBeUndefined();
 		await windows.show(7);
-		calls.length = 0;
 		windows.removed(7);
-		expect(calls).toEqual(["close 101"]);
 		expect(windows.panelWindowOf(7)).toBeUndefined();
 	});
 

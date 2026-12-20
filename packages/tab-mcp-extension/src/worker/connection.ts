@@ -350,7 +350,6 @@ export class Connection {
 		createWindow: (options) => chrome.windows.create(options),
 		focusWindow: (windowId) =>
 			chrome.windows.update(windowId, { focused: true }),
-		closeWindow: (windowId) => chrome.windows.remove(windowId),
 		activateTab: (tabId) => chrome.tabs.update(tabId, { active: true }),
 		lastNormalWindow: () =>
 			chrome.windows
@@ -1878,21 +1877,23 @@ export class Connection {
 			},
 			panelInFocus: async (windowId) => {
 				// Open is not enough: it has to be on screen, not covered by
-				// another extension's panel for the tab.
-				if (
-					![...this.#panels].some((p) => p.windowId === windowId && p.visible)
-				)
-					return false;
-				// Or its panel window (Firefox), in front.
-				const own = this.#panelWindows.panelWindowOf(windowId);
-				if (own !== undefined) {
-					const focused = await chrome.windows
-						.get(own)
-						.then((w) => w.focused)
-						.catch(() => false);
-					if (focused) return true;
-				}
-				return (await chrome.windows.get(windowId)).focused;
+				// another extension's panel for the tab, and its own window in
+				// front: the tab's window for the side panel or sidebar, the
+				// panel window (Firefox, a tab there) for a panel in one.
+				const own = new Set(
+					[...this.#panels]
+						.filter((p) => p.windowId === windowId && p.visible)
+						.map((p) => p.port.sender?.tab?.windowId ?? windowId),
+				);
+				for (const id of own)
+					if (
+						await chrome.windows.get(id).then(
+							(w) => w.focused,
+							() => false,
+						)
+					)
+						return true;
+				return false;
 			},
 			notify: async (id, text) => {
 				await notificationApi().create(

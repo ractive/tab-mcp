@@ -7,7 +7,8 @@
  * gesture. The window shows the panel page for the question's window
  * (`sidepanel/index.html?window=<id>`), at that window's right edge, where
  * the sidebar would be; a second click for the same window brings the one
- * open to the front. Chrome opens its side panel, as before.
+ * open to the front, and the page closes itself with the window it serves.
+ * Chrome opens its side panel, as before.
  */
 
 import { PANEL_PATH } from "../protocol.ts";
@@ -32,7 +33,6 @@ export interface PanelWindowApi {
 		height: number;
 	}): Promise<{ id?: number } | undefined>;
 	focusWindow(windowId: number): Promise<unknown>;
-	closeWindow(windowId: number): Promise<unknown>;
 	activateTab(tabId: number): Promise<unknown>;
 	/** The normal window that had the focus last (not a panel window). */
 	lastNormalWindow(): Promise<number | undefined>;
@@ -143,13 +143,14 @@ export class PanelWindows {
 		return this.#open.get(windowId);
 	}
 
-	/** A window closed: a panel window, or the window one served (which then closes too). */
+	/**
+	 * A window closed: a panel window is forgotten, and so is the one of a
+	 * window that closed (its page closes itself, also after the worker
+	 * restarted and forgot it).
+	 */
 	removed(windowId: number): void {
-		const served = this.#open.get(windowId);
 		this.#open.delete(windowId);
-		for (const [question, panel] of this.#open)
-			if (panel === windowId) this.#open.delete(question);
-		if (served !== undefined)
-			void this.#api.closeWindow(served).catch(() => {});
+		for (const [served, panel] of this.#open)
+			if (panel === windowId) this.#open.delete(served);
 	}
 }

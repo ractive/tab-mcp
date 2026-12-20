@@ -125,9 +125,15 @@ if (FIREFOX) {
  * The window whose panel this is: its own, or, in a panel window (Firefox,
  * for a notification's click), the window it serves.
  */
-const windowId =
-	servedWindow(globalThis.location?.search ?? "") ??
-	(await chrome.windows.getCurrent()).id;
+const served = servedWindow(globalThis.location?.search ?? "");
+const windowId = served ?? (await chrome.windows.getCurrent()).id;
+// A panel window closes with the window it serves, or at once if it is gone.
+if (served !== undefined) {
+	chrome.windows.onRemoved.addListener((id) => {
+		if (id === served) window.close();
+	});
+	chrome.windows.get(served).catch(() => window.close());
+}
 
 let port: chrome.runtime.Port | undefined;
 let state: PanelState | undefined;
