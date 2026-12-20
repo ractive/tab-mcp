@@ -95,7 +95,8 @@ Off until the user switches it on for a site in the side panel. On a site where 
 on, and only while AI access is on, the extension reads the page when the AI app asks:
 the text and elements you can see (buttons, links, form fields and what is in them; the
 values of the fields it recognises as password, payment card or one-time code fields
-left out) and, on a tab you clicked the extension's icon on, a picture of the part of
+left out, and in the page's address it reports the values of query parameters named as
+passwords or card numbers) and, on a tab you clicked the extension's icon on, a picture of the part of
 the page the tab shows, which shows everything visible there, card fields included.
 That is whatever the page shows, personal or not.
 
@@ -103,7 +104,8 @@ It also clicks, types, chooses, presses keys and scrolls in the page as the AI a
 signed in as the user is there, and after each action reads what changed in the page
 for the AI app. It asks the user first before actions that look risky (or before every
 action, if the user chooses that for the site), and never types into or chooses in the fields
-it recognises as password or payment card fields (a one-time code only after asking).
+it recognises as password or payment card fields (a one-time code only after asking), and
+does not send a form with GET that would put such a field's value into the address.
 While it acts, a frame with a Stop button marks the page; the page can tell that
 something acts in it (from the frame and the actions' events), not which AI app.
 

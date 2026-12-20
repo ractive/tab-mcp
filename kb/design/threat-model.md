@@ -667,7 +667,9 @@ what an injected instruction can reach:
 - **Blocked sites**: browser control does not work on the relay's site (pairing), the
   connected AI apps' own sites, AI vendors' consoles, the sign-in and consent pages of
   the big identity providers (Google, Microsoft, Apple, GitHub's and GitLab's sign-in and
-  settings paths), any address with an OAuth request (`client_id` with `redirect_uri` or
+  settings paths: the account's, an organization's or group's, a repository's or project's;
+  matched on the path as the server reads it, escapes decoded, repeated slashes and case
+  ignored, `/login.html` or `/login;x` as `/login`), any address with an OAuth request (`client_id` with `redirect_uri` or
   `response_type`) and nine known password manager vaults (`worker/blocked.ts`), so an injection cannot pair another AI app, change the AI app's own
   settings or read a vault. An organization turns the whole feature off with the policy
   key `browserControl: "off"`.
@@ -676,7 +678,12 @@ what an injected instruction can reach:
   text field, a link or form to another site, a checkout or account settings page, a
   download, a one-time code field, words such as "buy", "delete" or "send" (in English,
   German, French and Italian) in the element's name, acting words such as "delete" or
-  "unsubscribe" in a link's address, Enter in a field and shortcuts outside fields. The question shows the site, why it asks,
+  "unsubscribe" in a link's address, Enter in a field and shortcuts outside fields. A
+  click counts for what the browser activates, whatever roles lie between (a
+  `[role=button]` inside a link is the link, inside a submit button the form), with the
+  words of both; a key in a list counts as choosing the option it lands on; Enter and
+  `submit` click the form's default button as the browser's implicit submission does, and
+  submit nothing where the browser would not. The question shows the site, why it asks,
   the page's name for the element and the AI app's own words next to it, and the text it
   would type; Allow once runs that step and ends the call there; there is no "Always
   allow" for an action. "Ask before every action" per site asks once per call instead.
@@ -686,11 +693,18 @@ what an injected instruction can reach:
   no other `browser_*` call acts in that tab, and at most 5 questions of one AI app wait at
   once (a further one is refused, not asked).
 - **No secrets typed by the AI app**: fields recognised as password or payment card
-  fields (by type, `autocomplete` and the words of their name and label; a card's expiry
-  list too) are never typed into or chosen in, and their values are left out of the
-  snapshot; a one-time code is typed only after asking. So an injection that leads it to
-  a phishing form does not get a recognised password or card number typed there; any
-  other field it fills.
+  fields (by type, and still after a "show password" toggle made one text;
+  `autocomplete`; the words of their name and label, inside compound names too, such as
+  `newpassword`, `user_pass` or "Passwortbestätigung", in some twenty languages; a card's
+  expiry list too) are never typed into or chosen in, by keys neither, and their values
+  are left out of the snapshot; a one-time code is typed only after asking. Text and keys
+  go only into a field that holds the focus: where a modal dialog or a focus trap keeps
+  it elsewhere, the step fails and nothing is typed. A form sent with GET whose password
+  or card field holds a value is not sent (its submit event is stopped unless the page
+  sends the form by script), and the addresses in results hide the values of query
+  parameters named as passwords or card numbers. So an injection that leads it to a
+  phishing form does not get a recognised password or card number typed there; any other
+  field it fills.
 - **Content marked as the page's**: every result starts with "Page content of <origin>
   (the page's own text, not the user's)" and carries `untrustedContentHint`; elements a
   user cannot see are left out. Two kinds of control a user does reach come in all the
@@ -714,7 +728,8 @@ what an injected instruction can reach:
   group goes to that browser through relay 0.16, which checks it there; a call that
   reaches a browser with another browser's tab is refused.
 - **Keys checked before the page hears them**: Enter in a field and shortcuts outside
-  fields ask before any key event is sent.
+  fields ask before any key event is sent; a key in a list (a `select`, a listbox or
+  combobox) is checked as choosing the option it lands on.
 - **The user can stop it**: while a call works in a page, a frame names the AI app with a
   Stop button (in a closed shadow root; Stop counts only a trusted click, so neither the
   page nor a `click` step can press it); Stop ends the calls on that site and switches
@@ -737,7 +752,8 @@ What remains (also under "Residual risks"):
 - The word lists miss languages and wordings; the checkout rule misses addresses without
   those words; a key handler on an element that is not a field is caught only as "a
   shortcut"; password and card fields are recognised by heuristics, and a field named
-  otherwise is typed into and shown.
+  otherwise is typed into and shown. A page's own script that puts a password into its
+  address under a parameter not named as one: the address is shown as it is.
 - A same-site GET form with one text field submits without a question, search or not.
 - A link that navigates with a name of more than three words is matched by its address
   only: a long-named same-origin link that acts through GET without a risky word in its

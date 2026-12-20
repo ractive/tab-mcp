@@ -58,7 +58,13 @@ async function serve(url: string): Promise<Served> {
 	const file = Bun.file(join(import.meta.dir, "pages", name));
 	if (
 		![SITE, OTHER].includes(origin) ||
-		!["control.html", "frame.html", "hover.html", "hover.css"].includes(name) ||
+		![
+			"control.html",
+			"frame.html",
+			"hover.html",
+			"hover.css",
+			"risk.html",
+		].includes(name) ||
 		!(await file.exists())
 	)
 		return { status: 404, body: "not found" };
@@ -523,6 +529,62 @@ describe.skipIf(chrome === undefined)(
 				).toBe("");
 			} finally {
 				await hover.close();
+				await page.activate();
+			}
+		});
+
+		test("risk in a real page: a role inside a link asks; Enter clicks the default button; a GET form's password stays out of the address; nothing is typed behind a modal dialog", async () => {
+			const risky = await browser.newPage(`${SITE}/risk.html`);
+			await risky.activate();
+			const riskState = () =>
+				risky.eval<{ away: number; finds: number; submits: number }>(
+					"window.riskState",
+				);
+			try {
+				const text = (await snapshot()).snapshot.outline;
+				// The click would go to the link around the button: it asks where it goes.
+				const away = await act([
+					{ op: "click", ref: refOf(text, "Show message") },
+				]);
+				expect(away.declined?.target).toBe("button “Show message”");
+				const questions = await worker.eval<{ reasons: string[] }[]>(
+					"tabMcpControlTest.questions",
+				);
+				expect(questions.at(-1)?.reasons).toEqual([
+					"it goes to another site: https://other.example",
+				]);
+				expect((await riskState()).away).toBe(0);
+				// Enter in a field: the default button's click handler does the work, nothing else is sent.
+				await worker.eval("tabMcpControlTest.answers.push(true)");
+				const found = await act([
+					{ op: "type", ref: refOf(text, "Term"), text: "shoes" },
+					{ op: "key", key: "Enter" },
+				]);
+				expect(found.error).toBeUndefined();
+				expect(await riskState()).toEqual({ away: 0, finds: 1, submits: 0 });
+				// A form without method is sent with GET: the password would be in the address.
+				await worker.eval("tabMcpControlTest.answers.push(true)");
+				const signIn = await act([
+					{ op: "click", ref: refOf(text, "Sign in") },
+				]);
+				expect(signIn.error).toStartWith(
+					"This form is sent with GET, so submitting it would put its password",
+				);
+				await Bun.sleep(300);
+				expect(await risky.eval("location.href")).toBe(`${SITE}/risk.html`);
+				// A modal dialog holds the focus: the field behind it takes no text.
+				await act([{ op: "click", ref: refOf(text, "Open dialog") }]);
+				const behind = await act([
+					{ op: "type", ref: refOf(text, "Behind field"), text: "x" },
+				]);
+				expect(behind.error).toContain("does not take the focus");
+				expect(
+					await risky.eval(
+						'[document.getElementById("behind").value, document.getElementById("inside").value]',
+					),
+				).toEqual(["", ""]);
+			} finally {
+				await risky.close();
 				await page.activate();
 			}
 		});

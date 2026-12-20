@@ -7,6 +7,7 @@
  * page (or a new page's outline).
  */
 
+import { hideSecretParameters } from "../control/fields.ts";
 import {
 	MAX_STEPS,
 	MAX_WAIT_TEXT,
@@ -349,7 +350,7 @@ export function actText(
 		(left || outcome.stoppedThere !== undefined ? undefined : outcome.key);
 	const where =
 		key === undefined
-			? `Tab ${tabArgument(tab.id)} · Address: ${cutText(url, MAX_HEADER_URL)} · Title: ${cutText(title, MAX_HEADER_TITLE)}`
+			? `Tab ${tabArgument(tab.id)} · Address: ${cutText(hideSecretParameters(url), MAX_HEADER_URL)} · Title: ${cutText(title, MAX_HEADER_TITLE)}`
 			: pageLine(key, tab.id, url, title);
 	const lines = [
 		`Done: ${ran} of ${total} ${total === 1 ? "step" : "steps"}. ${where}`,

@@ -975,7 +975,7 @@ describe("runs of steps", () => {
 
 	test("keys: Enter in a field submits its form after the question; Tab moves the focus", async () => {
 		const document = page(
-			`<form id="f"><input id="a" aria-label="A"><input id="b" aria-label="B"></form>`,
+			`<form id="f"><input id="a" aria-label="A"><input id="b" aria-label="B"><button>Go</button></form>`,
 		);
 		let submits = 0;
 		$(document, "#f").addEventListener("submit", (e) => {

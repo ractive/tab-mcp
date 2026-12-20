@@ -12,6 +12,38 @@ Edge Add-ons and addons.mozilla.org. Each release attaches its store package,
 from 0.3.3 also the Firefox package `tab-mcp-browser-extension-firefox-<version>-store.zip`
 and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
+## Unreleased
+
+### Fixed
+
+- **Browser control: a click is judged by what the browser activates.** A
+  `[role=button]` (or another acting role) inside a link or a submit button skipped the
+  link's and the form's checks: a link to another site, a POST form, a download or an
+  address word such as "unsubscribe" now ask there too, with the words of both elements.
+- **Blocked sign-in and settings paths can no longer be reached by another spelling.**
+  GitHub's and GitLab's paths are matched as the server reads them (escapes decoded,
+  repeated slashes, `.`/`..` segments, trailing slashes and case ignored, `/login.html` or
+  `/login;x` as `/login`), and GitLab's user, group and project settings and GitHub's
+  organization and repository settings are blocked as the documents promised.
+- **Password fields are recognised by compound names and stay recognised.** Names such as
+  `pass`, `newpassword`, `user_pass` or `pwConfirm` and the word for password in some
+  twenty languages count, "passport", "bypass" or "compass" do not; a field once
+  `type="password"` stays a password field after a "show password" toggle.
+- **Keys in a list are checked as a choice.** ArrowDown in a card's expiry list is refused
+  like choosing there; in any `select`, listbox or combobox the option a key lands on is
+  checked as choosing it, a list that submits its form included. A check box or radio
+  button whose change submits its form asks for the form.
+- **Text and keys go only into a field that holds the focus.** Where a modal dialog or a
+  focus trap keeps the focus elsewhere, the step fails and nothing is typed (before, the
+  text went into the focused field, a password field included).
+- **Enter and `submit` submit as the browser does:** a click on the form's default button
+  (its click handlers run), nothing where its default button is disabled or the form has
+  no submit button and several fields; Enter on an `input` submit button clicks it, and a
+  link a key opens in a new tab is opened in Firefox too. A form sent with GET whose
+  password or card field holds a value is not sent, and the addresses in browser
+  control's results hide the values of query parameters named as passwords or card
+  numbers.
+
 ## [0.6.0][extension-0.6.0] - 2026-12-20
 
 ### Added

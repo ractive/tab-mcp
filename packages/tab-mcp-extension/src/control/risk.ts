@@ -62,13 +62,31 @@ const BUTTON_OR_LINK =
 const ACTIVATES =
 	"button, a[href], area[href], input, select, textarea, summary, [role=button], [role=link], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=tab], [role=option], [role=checkbox], [role=radio], [role=switch]";
 
+/** The elements a browser activates when a click reaches them (the click bubbles up to the first). */
+const NATIVE =
+	"a[href], area[href], button, input, select, textarea, summary, label";
+
 /**
- * What a click on `element` activates: a `label` its control, an element
- * inside a button or link that button or link, else the element itself.
+ * What a click on `element` activates, as the browser does: the nearest
+ * native control in the flat tree (a link, button, field, `summary`; a
+ * `label` its control), whatever ARIA roles lie between, so a
+ * `[role=button]` inside a link is the link. Without one, the nearest
+ * element with an acting role, else the element itself.
  */
 export function activated(element: Element): Element {
-	const label = closestFlat(element, "label") as HTMLLabelElement | null;
-	if (label?.control && !closestFlat(element, ACTIVATES)) return label.control;
+	const native = closestFlat(element, NATIVE);
+	if (native && native.localName !== "label") return native;
+	const control = (native as HTMLLabelElement | null)?.control;
+	if (control) return control;
+	return closestFlat(element, ACTIVATES) ?? element;
+}
+
+/**
+ * The element whose words a click on `element` carries: the nearest one
+ * with an acting role or native activation (a `[role=button]` inside a
+ * link is itself), else the element.
+ */
+function speaking(element: Element): Element {
 	return closestFlat(element, ACTIVATES) ?? element;
 }
 
@@ -115,18 +133,124 @@ export function navigatingLink(
 	return linkTarget(element, page);
 }
 
+/** Whether `element` is a submit button: a `button` but of type reset or button, an `input` of type submit or image. */
+function isSubmitButton(element: Element): boolean {
+	const tag = element.localName;
+	const type = (element.getAttribute("type") ?? "").trim().toLowerCase();
+	return (
+		(tag === "button" && type !== "reset" && type !== "button") ||
+		(tag === "input" && (type === "submit" || type === "image"))
+	);
+}
+
 /** The submit button's form, if `element` is a submit button. */
 function submitted(
 	element: Element,
 ): { form: HTMLFormElement; submitter: Element } | undefined {
-	const tag = element.localName;
-	const type = (element.getAttribute("type") ?? "").toLowerCase();
-	const isSubmit =
-		(tag === "button" && type !== "reset" && type !== "button") ||
-		(tag === "input" && (type === "submit" || type === "image"));
-	if (!isSubmit) return undefined;
+	if (!isSubmitButton(element)) return undefined;
 	const form = (element as HTMLButtonElement).form;
 	return form ? { form, submitter: element } : undefined;
+}
+
+/** Input types that block implicit submission (HTML's "fields that block implicit submission"). */
+const BLOCKS_IMPLICIT = new Set([
+	"text",
+	"search",
+	"url",
+	"tel",
+	"email",
+	"password",
+	"date",
+	"month",
+	"week",
+	"time",
+	"datetime-local",
+	"number",
+]);
+
+/**
+ * What Enter in a field of `form` submits, as the browser's implicit
+ * submission does: a click on its default button (its first submit
+ * button in tree order, `form=` ones included), nothing if that button is
+ * disabled; without one, the form itself, only where at most one field
+ * blocks implicit submission. `none`: why nothing is submitted.
+ */
+export function implicitSubmission(form: HTMLFormElement): {
+	submitter?: Element;
+	none?: string;
+} {
+	const fields = Array.from(form.elements);
+	const button = fields.find(isSubmitButton);
+	if (button)
+		return (button as HTMLButtonElement).disabled
+			? { none: "the form's submit button is disabled" }
+			: { submitter: button };
+	const blocking = fields.filter(
+		(field) =>
+			field.localName === "input" &&
+			BLOCKS_IMPLICIT.has((field as HTMLInputElement).type),
+	).length;
+	return blocking > 1
+		? {
+				none: "the form has no submit button and more than one field, so the browser submits nothing",
+			}
+		: {};
+}
+
+/** How `form` is sent (by `submitter`): get, post or dialog; get for anything else, as the browser does. */
+function methodOf(
+	form: HTMLFormElement,
+	submitter: Element | undefined,
+): string {
+	const method = (
+		submitter?.getAttribute("formmethod") ??
+		form.getAttribute("method") ??
+		""
+	)
+		.trim()
+		.toLowerCase();
+	return method === "post" || method === "dialog" ? method : "get";
+}
+
+/**
+ * Whether the browser's own submission of `form` (by `submitter`) would
+ * put a secret's value into the address: sent with GET, with a password
+ * or payment card field that holds a value. The page, its server's logs
+ * and the AI app's results would then hold it.
+ */
+export function leaksSecret(
+	form: HTMLFormElement,
+	submitter: Element | undefined,
+): boolean {
+	if (methodOf(form, submitter) !== "get") return false;
+	return Array.from(form.elements).some((field) => {
+		const secret = secretKind(field);
+		return (
+			(secret === "password" || secret === "card") &&
+			(field as HTMLInputElement).value !== ""
+		);
+	});
+}
+
+/** Why a submission that `leaksSecret` is not done. */
+export const LEAKS_SECRET =
+	"This form is sent with GET, so submitting it would put its password or payment card field into the page's address. The user must submit it themselves.";
+
+/**
+ * What submitting `form` (by `submitter`) weighs. `scripted`: the page
+ * submits it with `form.submit()`, which no submit event announces, so a
+ * submission that `leaksSecret` is refused here (the engine stops the
+ * others at their submit event).
+ */
+function submissionRisk(
+	form: HTMLFormElement,
+	submitter: Element | undefined,
+	page: string,
+	scripted = false,
+): Risk {
+	if (scripted && leaksSecret(form, submitter))
+		return { refuse: LEAKS_SECRET, reasons: [] };
+	return { reasons: submissionReasons(form, submitter, page) };
 }
 
 /** The fields of `form` that weigh: password, card, file. */
@@ -296,30 +420,53 @@ export function clickRisk(
 	context: PageContext,
 	name = "",
 ): Risk {
+	// What the browser activates (the link, button or field the click bubbles
+	// to) decides where it goes and what it submits; the words count from it
+	// and from the element with a role inside it that the AI app named.
 	const target = activated(element);
+	const own = speaking(element);
 	const page = context.href;
 	const reasons: string[] = [];
 	const type = (target.getAttribute("type") ?? "").toLowerCase();
 	if (target.localName === "input" && type === "file")
 		return { refuse: "Choosing a file is for the user to do.", reasons: [] };
 	const submit = submitted(target);
-	if (submit)
-		reasons.push(...submissionReasons(submit.form, submit.submitter, page));
+	if (submit) {
+		const risk = submissionRisk(submit.form, submit.submitter, page);
+		if (risk.refuse) return risk;
+		reasons.push(...risk.reasons);
+	}
+	// A box or radio button whose change submits its form counts as a submission.
+	const form = (target as HTMLInputElement).form;
+	if (
+		target.localName === "input" &&
+		(type === "checkbox" || type === "radio") &&
+		form &&
+		/submit/i.test(target.getAttribute("onchange") ?? "")
+	) {
+		const risk = submissionRisk(form, undefined, page, true);
+		if (risk.refuse) return risk;
+		reasons.push(...risk.reasons);
+	}
 	// Any a[href] counts for where it goes, whatever its role (a sanitizer keeps roles).
 	const address = linkTarget(target, page);
 	const link = navigatingLink(target, page);
 	const origin = parse(page, page)?.origin;
 	if (address && address.origin !== origin)
 		reasons.push(`it goes to another site: ${address.origin}`);
-	const view = target.ownerDocument.defaultView;
-	const targetName =
-		target === element && name !== ""
-			? name
-			: nameOf(
-					target,
-					roleOf(target, view ? view.getComputedStyle(target) : undefined),
-				);
-	reasons.push(...wordReasons(targetWords(target, targetName, page), target));
+	const nameOfElement = (named: Element) => {
+		if (named === element && name !== "") return name;
+		const view = named.ownerDocument.defaultView;
+		return nameOf(
+			named,
+			roleOf(named, view ? view.getComputedStyle(named) : undefined),
+		);
+	};
+	const words = targetWords(target, nameOfElement(target), page);
+	if (own !== target)
+		for (const match of targetWords(own, nameOfElement(own), page))
+			if (!words.some((known) => known.kind === match.kind)) words.push(match);
+	reasons.push(...wordReasons(words, target));
 	// A plain link to this site, or within this page, is not a checkout action.
 	const inPage =
 		address === undefined &&
@@ -356,10 +503,35 @@ export function typeRisk(
 	const reasons: string[] = [];
 	if (secret === "code") reasons.push("it types into a one-time code field");
 	if (submit) {
-		const form = (field as HTMLInputElement).form;
-		if (form) reasons.push(...submissionReasons(form, undefined, context.href));
+		const submission = enterSubmission(field, context);
+		if (submission.refuse) return submission;
+		reasons.push(...submission.reasons);
 	}
 	return finish(reasons, context);
+}
+
+/**
+ * What Enter in `field` submits, as the browser's implicit submission
+ * does (`implicitSubmission`): what a click on the form's default button
+ * weighs, the form's submission without one, nothing where it submits
+ * nothing.
+ */
+function enterSubmission(field: Element, context: PageContext): Risk {
+	const form = (field as HTMLInputElement).form;
+	if (!form) return { reasons: [] };
+	const how = implicitSubmission(form);
+	if (how.none !== undefined) return { reasons: [] };
+	const risk = submissionRisk(form, how.submitter, context.href);
+	const button = how.submitter;
+	if (risk.refuse || !button) return risk;
+	// The default button is clicked: its words count as a click's do.
+	const view = button.ownerDocument.defaultView;
+	const name = nameOf(
+		button,
+		roleOf(button, view ? view.getComputedStyle(button) : undefined),
+	);
+	const words = wordReasons(targetWords(button, name, context.href), button);
+	return { reasons: [...risk.reasons, ...words] };
 }
 
 /** Choosing `labels` in `select`. */
@@ -381,9 +553,102 @@ export function selectRisk(
 	);
 	// A form that submits when the choice changes counts as a submission.
 	const onchange = select.getAttribute("onchange") ?? "";
-	if (select.form && /submit/i.test(onchange))
-		reasons.push(...submissionReasons(select.form, undefined, context.href));
+	if (select.form && /submit/i.test(onchange)) {
+		const submission = submissionRisk(
+			select.form,
+			undefined,
+			context.href,
+			true,
+		);
+		if (submission.refuse) return submission;
+		reasons.push(...submission.reasons);
+	}
 	return finish([...new Set(reasons)], context);
+}
+
+/** How far a key moves the choice in a list: ArrowDown one down, End to the last. */
+export const LIST_STEPS: Readonly<Record<string, number>> = {
+	ArrowDown: 1,
+	ArrowUp: -1,
+	PageDown: 5,
+	PageUp: -5,
+	Home: Number.NEGATIVE_INFINITY,
+	End: Number.POSITIVE_INFINITY,
+};
+
+/** The index a key's `step` (`LIST_STEPS`) moves `index` to in a list of `count`. */
+export function listIndex(index: number, step: number, count: number): number {
+	return Math.max(0, Math.min(count - 1, index + step));
+}
+
+/** The options of an ARIA listbox or combobox: its own, or those of the element it controls or owns. */
+function ariaOptions(list: Element): Element[] {
+	const ids = (
+		list.getAttribute("aria-controls") ??
+		list.getAttribute("aria-owns") ??
+		""
+	)
+		.split(/\s+/)
+		.filter(Boolean);
+	const roots = [
+		list,
+		...ids.map((id) => list.ownerDocument.getElementById(id)),
+	].filter((root): root is Element => root !== null);
+	return roots.flatMap((root) =>
+		Array.from(root.querySelectorAll("[role=option]")),
+	);
+}
+
+/**
+ * A key aimed at a list, checked as choosing in it would be: a `select`
+ * (refused where it is a card's field, else `selectRisk` for the option
+ * the key lands on), or an ARIA listbox or combobox (the words of the
+ * option it lands on, or for Enter the one it picks). `undefined`: not a
+ * list, or a key that chooses nothing.
+ */
+function listRisk(
+	key: Key,
+	focused: Element,
+	context: PageContext,
+): Risk | undefined {
+	const modified = key.control || key.alt || key.meta;
+	if (focused.localName === "select") {
+		const select = focused as HTMLSelectElement;
+		const secret = secretKind(select);
+		if (
+			(secret === "password" || secret === "card") &&
+			key.key !== "Tab" &&
+			key.key !== "Escape"
+		)
+			return {
+				refuse: "The user must choose in this field themselves.",
+				reasons: [],
+			};
+		const step = LIST_STEPS[key.key];
+		if (step === undefined || modified) return undefined;
+		const options = Array.from(select.options);
+		const next = listIndex(select.selectedIndex, step, options.length);
+		const option = options[next];
+		if (!option || next === select.selectedIndex) return finish([], context);
+		return selectRisk(select, [(option.label || option.text).trim()], context);
+	}
+	const role = focused.getAttribute("role");
+	if (role !== "listbox" && role !== "combobox") return undefined;
+	const step = key.key === "Enter" ? 0 : LIST_STEPS[key.key];
+	if (step === undefined || modified) return undefined;
+	const options = ariaOptions(focused);
+	const activeId = focused.getAttribute("aria-activedescendant");
+	const active = activeId
+		? focused.ownerDocument.getElementById(activeId)
+		: options.find((o) => o.getAttribute("aria-selected") === "true");
+	const index = active ? options.indexOf(active) : -1;
+	const option =
+		index < 0 && step === 0
+			? undefined
+			: options[listIndex(index, step, options.length)];
+	if (!option) return { reasons: [] };
+	const label = nameOf(option, "option") || (option.textContent ?? "");
+	return { reasons: wordReasons(wordMatches(label), focused) };
 }
 
 /** A key as `browser_press_key` takes it: "Enter", "Shift+Tab", "Control+a". */
@@ -466,6 +731,24 @@ export function keyRisk(
 	context: PageContext,
 	name = "",
 ): Risk {
+	// A key in a list chooses in it: the checks of choosing there.
+	const list = focused ? listRisk(key, focused, context) : undefined;
+	if (list && focused?.localName === "select") return list;
+	const risk = fieldKeyRisk(key, focused, context, name);
+	if (!list || risk.refuse || list.reasons.length === 0) return risk;
+	const reasons = risk.reasons.filter((reason) => reason !== EVERY);
+	for (const reason of list.reasons)
+		if (!reasons.includes(reason)) reasons.push(reason);
+	return { reasons };
+}
+
+/** `keyRisk` but for the choice in a list. */
+function fieldKeyRisk(
+	key: Key,
+	focused: Element | null,
+	context: PageContext,
+	name: string,
+): Risk {
 	const field = focused && isTextField(focused) ? focused : undefined;
 	const secret = field ? secretKind(field) : undefined;
 	const modified = key.control || key.alt || key.meta;
@@ -489,25 +772,21 @@ export function keyRisk(
 	};
 	if (key.key === "Enter") {
 		if (field) {
-			if (searchField(field) && !modified) {
-				// A search to another site asks like any submission there (rule 2).
-				const form = (field as HTMLInputElement).form;
-				return finish(
-					form ? submissionReasons(form, undefined, context.href) : [],
-					context,
-				);
-			}
 			if (
 				field.localName === "textarea" ||
 				(field as HTMLElement).isContentEditable
 			)
 				return finish(["it may send or act: Enter in a field"], context);
-			const form = (field as HTMLInputElement).form;
-			const reasons = ["it may send or act: Enter in a field"];
-			if (form)
-				for (const reason of submissionReasons(form, undefined, context.href))
-					reasons.push(reason);
-			return finish(reasons, context);
+			// What the browser submits for Enter: the default button's click, or nothing.
+			const submission = enterSubmission(field, context);
+			if (submission.refuse) return submission;
+			// A search to another site asks like any submission there (rule 2).
+			if (searchField(field) && !modified)
+				return finish(submission.reasons, context);
+			return finish(
+				["it may send or act: Enter in a field", ...submission.reasons],
+				context,
+			);
 		}
 		if (focused && focused !== focused.ownerDocument.body)
 			return press(focused, "Enter");

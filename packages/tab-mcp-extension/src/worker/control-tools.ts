@@ -15,6 +15,7 @@ import type {
 	ToolCallClient,
 } from "@ractive-ch/tab-mcp-client";
 import { PANEL } from "../browser.ts";
+import { hideSecretParameters } from "../control/fields.ts";
 import {
 	MAX_FRAME_APP,
 	MAX_OUTLINE,
@@ -145,7 +146,7 @@ export const pageLine = (
 	title: string,
 	short = false,
 ) =>
-	`Page ${key} · Tab ${tabArgument(tabId)} · Address: ${cut(url, short ? 200 : MAX_HEADER_URL)} · Title: ${cut(title, short ? 100 : MAX_HEADER_TITLE)}`;
+	`Page ${key} · Tab ${tabArgument(tabId)} · Address: ${cut(hideSecretParameters(url), short ? 200 : MAX_HEADER_URL)} · Title: ${cut(title, short ? 100 : MAX_HEADER_TITLE)}`;
 
 /**
  * The characters the header takes at most (the longest origin, address,
@@ -544,7 +545,7 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 								},
 								{
 									type: "text",
-									text: `A picture of the page as ${originOf(tab.url)} shows it (the page's own content). Tab ${tabArgument(tab.id)} · Address: ${cut(tab.url, MAX_HEADER_URL)} · ${fitted.width}×${fitted.height} pixels.`,
+									text: `A picture of the page as ${originOf(tab.url)} shows it (the page's own content). Tab ${tabArgument(tab.id)} · Address: ${cut(hideSecretParameters(tab.url), MAX_HEADER_URL)} · ${fitted.width}×${fitted.height} pixels.`,
 								},
 							],
 						};
