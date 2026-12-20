@@ -102,16 +102,25 @@ const PASSWORD_PARTS = [
 const NOT_PASSWORD = ["passwordless"];
 
 /**
- * A field's name or id that is "pass" or "pw" with a usual prefix or suffix
- * ("user_pass", "newpass", "pass2", "pwConfirm"), but not a longer word
- * ("passport", "bypass", "compass", "passenger"). Names only: a label's
- * "Boarding pass" is not a password.
+ * A whole name or id, lower case and without separators, that is "pass"
+ * or "pw" with a usual prefix or suffix ("user_pass", "newPass", "pass2",
+ * "pwConfirm"), but not a longer word or another kind of pass
+ * ("passport", "bypass", "boardingPass", "pass_id", "passType"). Names
+ * only: a label's "Boarding pass" is not a password.
  */
 const PASS_NAME =
 	/^(new|old|cur|current|confirm|conf|re|repeat|retype|verify|user|usr|my|login|admin|db|account|acct|txt|input)?(pass|pw)(w|\d+|new|old|confirm|conf|again|repeat|retype|verify|check)?$/;
 
-/** Whether `words` (normalized) say password; `name`: they are a field's name or id. */
-function saysPassword(words: string, name: boolean): boolean {
+/** Whether a field's name or id (`PASS_NAME`) says password. */
+function passName(name: string | null): boolean {
+	return (
+		name !== null &&
+		PASS_NAME.test(name.toLowerCase().replace(/[\s_.[\]-]+/g, ""))
+	);
+}
+
+/** Whether `words` (normalized) hold a password word (`PASSWORD_PARTS`). */
+function saysPassword(words: string): boolean {
 	if (words.includes(" mot de passe ")) return true;
 	return words
 		.trim()
@@ -119,8 +128,7 @@ function saysPassword(words: string, name: boolean): boolean {
 		.some(
 			(token) =>
 				!NOT_PASSWORD.some((word) => token.includes(word)) &&
-				(PASSWORD_PARTS.some((part) => token.includes(part)) ||
-					(name && PASS_NAME.test(token))),
+				PASSWORD_PARTS.some((part) => token.includes(part)),
 		);
 }
 
@@ -133,11 +141,6 @@ const asWords = (parts: (string | null | undefined)[]) =>
 			.replace(/([a-z])([A-Z])/g, "$1 $2")
 			.replace(/[_-]+/g, " "),
 	);
-
-/** The words of a field's name and id. */
-function nameWords(field: Element): string {
-	return asWords([field.getAttribute("name"), field.getAttribute("id")]);
-}
 
 /** The words a field is known by: its name, id, placeholder, labels, aria-label. */
 function fieldWords(field: Element): string {
@@ -172,7 +175,7 @@ const WAS_PASSWORD = new WeakSet<Element>();
  */
 export function secretParameter(name: string): boolean {
 	const words = asWords([name]);
-	return saysPassword(words, true) || has(words, CARD_WORDS);
+	return saysPassword(words) || passName(name) || has(words, CARD_WORDS);
 }
 
 /**
@@ -187,16 +190,28 @@ export function hideSecretParameters(url: string): string {
 	} catch {
 		return url;
 	}
+	if (parsed.search === "") return url;
+	// In place, in the address as written: the rest keeps its order and escapes.
 	let hidden = false;
-	for (const name of new Set(parsed.searchParams.keys()))
-		if (secretParameter(name)) {
-			const count = parsed.searchParams.getAll(name).length;
-			parsed.searchParams.delete(name);
-			for (let i = 0; i < count; i++)
-				parsed.searchParams.append(name, "hidden");
+	const pairs = parsed.search
+		.slice(1)
+		.split("&")
+		.map((pair) => {
+			const equals = pair.indexOf("=");
+			const raw = equals < 0 ? pair : pair.slice(0, equals);
+			let name = raw;
+			try {
+				name = decodeURIComponent(raw.replace(/\+/g, " "));
+			} catch {
+				// A malformed escape: the name as written.
+			}
+			if (!secretParameter(name)) return pair;
 			hidden = true;
-		}
-	return hidden ? parsed.href : url;
+			return `${raw}=hidden`;
+		});
+	if (!hidden) return url;
+	parsed.search = `?${pairs.join("&")}`;
+	return parsed.href;
 }
 
 /** Whether `element` takes text: an input of a text kind, a textarea, an editing host. */
@@ -264,7 +279,11 @@ export function secretKind(field: Element): SecretKind | undefined {
 	const words = fieldWords(field);
 	if (has(words, CARD_WORDS)) return "card";
 	if (has(words, CODE_WORDS)) return "code";
-	if (saysPassword(words, false) || saysPassword(nameWords(field), true))
+	if (
+		saysPassword(words) ||
+		passName(field.getAttribute("name")) ||
+		passName(field.getAttribute("id"))
+	)
 		return "password";
 	return undefined;
 }

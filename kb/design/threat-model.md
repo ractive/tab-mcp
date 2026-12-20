@@ -667,7 +667,8 @@ what an injected instruction can reach:
 - **Blocked sites**: browser control does not work on the relay's site (pairing), the
   connected AI apps' own sites, AI vendors' consoles, the sign-in and consent pages of
   the big identity providers (Google, Microsoft, Apple, GitHub's and GitLab's sign-in and
-  settings paths: the account's, an organization's or group's, a repository's or project's;
+  settings paths: the account's, an organization's or group's, a repository's or project's,
+  GitLab's General settings and members pages included;
   matched on the path as the server reads it, escapes decoded, repeated slashes and case
   ignored, `/login.html` or `/login;x` as `/login`), any address with an OAuth request (`client_id` with `redirect_uri` or
   `response_type`) and nine known password manager vaults (`worker/blocked.ts`), so an injection cannot pair another AI app, change the AI app's own
@@ -700,9 +701,12 @@ what an injected instruction can reach:
   are left out of the snapshot; a one-time code is typed only after asking. Text and keys
   go only into a field that holds the focus: where a modal dialog or a focus trap keeps
   it elsewhere, the step fails and nothing is typed. A form sent with GET whose password
-  or card field holds a value is not sent (its submit event is stopped unless the page
-  sends the form by script), and the addresses in results hide the values of query
-  parameters named as passwords or card numbers. So an injection that leads it to a
+  or card field holds a value is not sent during a step: its submit event is stopped
+  when the page lets the browser send it, whatever event of the step led there (a page
+  that cancels it to send the form by fetch goes on), and a click or change whose
+  handler calls `form.submit()` (no submit event) is refused. The tab addresses the
+  extension reports (browser control's headers, `list_tabs`, `page_info`) hide the
+  values of query parameters named as passwords or card numbers. So an injection that leads it to a
   phishing form does not get a recognised password or card number typed there; any other
   field it fills.
 - **Content marked as the page's**: every result starts with "Page content of <origin>
@@ -753,7 +757,11 @@ What remains (also under "Residual risks"):
   those words; a key handler on an element that is not a field is caught only as "a
   shortcut"; password and card fields are recognised by heuristics, and a field named
   otherwise is typed into and shown. A page's own script that puts a password into its
-  address under a parameter not named as one: the address is shown as it is.
+  address under a parameter not named as one: the address is shown as it is. A GET
+  form with a filled password field is still sent during a step where a page handler
+  stops the submit event's propagation without cancelling it (the guard listens after
+  the page's handlers, so that a page cancelling the event at its framework's root
+  still sends by script), or where a script outside a step sends it.
 - A same-site GET form with one text field submits without a question, search or not.
 - A link that navigates with a name of more than three words is matched by its address
   only: a long-named same-origin link that acts through GET without a risky word in its

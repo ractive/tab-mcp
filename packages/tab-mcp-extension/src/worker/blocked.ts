@@ -72,7 +72,9 @@ const END = String.raw`(?![\w-])`;
  * the path as the server reads it (`serverPath`): GitHub's sign-in, the
  * account's, an organization's and a repository's settings; GitLab's
  * sign-in, OAuth, the user's settings and profile, a group's and a
- * project's settings.
+ * project's settings, General settings (`/edit`) and members. A project's
+ * `/edit` is the last segment after its namespace, no `-` segment before
+ * it (an issue's or wiki page's is under `/-/`).
  */
 const SIGN_IN_PATHS: readonly (readonly [string, RegExp])[] = [
 	[
@@ -92,7 +94,8 @@ const SIGN_IN_PATHS: readonly (readonly [string, RegExp])[] = [
 				`^/(oauth|profile|admin)${END}`,
 				`^/users/(sign_in|password|auth|unlock|confirmation)${END}`,
 				`^/-/(profile|user_settings)${END}`,
-				`/-/settings${END}`,
+				`/-/(settings|edit|project_members|group_members)${END}`,
+				`^/(?:[^/-][^/]*/){2,}edit${END}`,
 			].join("|"),
 		),
 	],

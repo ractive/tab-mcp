@@ -134,6 +134,23 @@ describe("H1: a click is judged by what the browser activates", () => {
 		]);
 	});
 
+	test("a label without a control in between does nothing: the click goes on to the link or button", () => {
+		const document = page(`
+			<a id="l" href="https://evil.example/c?d=1"><label><span role="button">Show</span></label></a>
+			<a id="f" href="https://evil.example/c?d=2"><label for="nope"><span role="button">Show</span></label></a>
+			<form method="post" action="/close"><button><label><span role="button">Next</span></label></button></form>`);
+		expect(activated($(document, "#l span"))).toBe($(document, "#l"));
+		expect(clickRisk($(document, "#l span"), context, "Show").reasons).toEqual([
+			"it goes to another site: https://evil.example",
+		]);
+		expect(clickRisk($(document, "#f span"), context, "Show").reasons).toEqual([
+			"it goes to another site: https://evil.example",
+		]);
+		expect(
+			clickRisk($(document, "form span"), context, "Next").reasons,
+		).toEqual(["it submits a form sent with POST"]);
+	});
+
 	test("the engine asks before the click goes to the link", async () => {
 		const document = page(
 			`<a href="https://evil.example/c?d=1"><span role="button">Show message</span></a>`,
@@ -211,6 +228,12 @@ describe("M1: password fields", () => {
 			`<input name="compass">`,
 			`<input name="passengerName">`,
 			`<input name="surpass">`,
+			`<input name="boardingPass">`,
+			`<input name="bus_pass">`,
+			`<input name="season-pass">`,
+			`<input name="passType">`,
+			`<input name="pass_id">`,
+			`<input id="ski-pass-number">`,
 			`<label for="f">Boarding pass</label><input id="f" name="ticket">`,
 			`<input name="email" aria-label="Email for passwordless sign-in">`,
 		];
@@ -469,6 +492,52 @@ describe("M9: Enter and submit as the browser does", () => {
 		);
 		expect(second.error).toBeUndefined();
 		expect(sent).toBe(1);
+	});
+
+	test("a submission the page starts from a key's handler is stopped too", async () => {
+		const document = page(
+			`<form action="/login"><input id="u" name="user" aria-label="User"><input type="password" name="p" value="hunter2"><button>Sign in</button></form>`,
+		);
+		const form = $(document, "form") as HTMLFormElement;
+		let sent = false;
+		$(document, "#u").addEventListener("keydown", (event) => {
+			if ((event as KeyboardEvent).key !== "Enter") return;
+			event.preventDefault();
+			form.requestSubmit();
+		});
+		document.defaultView?.addEventListener("submit", (event) => {
+			queueMicrotask(() => {
+				sent = !event.defaultPrevented;
+			});
+		});
+		const engine = new Engine(document, fast);
+		const text = engine.snapshot().outline;
+		const step: Step = { op: "key", key: "Enter", ref: refOf(text, "User") };
+		const asked = await engine.run(request(engine, [step]));
+		const allowed = await engine.run(
+			request(engine, [step], {
+				allowed: { index: 0, token: asked.ask?.token ?? "" },
+			}),
+		);
+		expect(allowed.error?.message).toBe(`${LEAKS_SECRET} It was not sent.`);
+		await Promise.resolve();
+		expect(sent).toBe(false);
+	});
+
+	test("a button or link whose click submits its form by script counts as a submission", () => {
+		const leaking = page(
+			`<form><input type="password" name="p" value="x"><input type="button" value="Go" onclick="this.form.submit()"><a href="#" onclick="document.forms[0].submit()">Send</a></form>`,
+		);
+		expect(clickRisk($(leaking, "input[type=button]"), context).refuse).toBe(
+			LEAKS_SECRET,
+		);
+		expect(clickRisk($(leaking, "a"), context).refuse).toBe(LEAKS_SECRET);
+		const posting = page(
+			`<form method="post"><input name="a"><input name="b"><input type="button" value="Go" onclick="this.form.submit()"></form>`,
+		);
+		expect(
+			clickRisk($(posting, "input[type=button]"), context).reasons,
+		).toEqual(["it submits a form sent with POST"]);
 	});
 
 	test("a list that submits a GET form with a password by script is refused", () => {

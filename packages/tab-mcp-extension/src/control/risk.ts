@@ -70,15 +70,27 @@ const NATIVE =
  * What a click on `element` activates, as the browser does: the nearest
  * native control in the flat tree (a link, button, field, `summary`; a
  * `label` its control), whatever ARIA roles lie between, so a
- * `[role=button]` inside a link is the link. Without one, the nearest
- * element with an acting role, else the element itself.
+ * `[role=button]` inside a link is the link. A label without a control
+ * does nothing, so the click goes on up past it. Without one, the
+ * nearest element with an acting role, else the element itself.
  */
 export function activated(element: Element): Element {
-	const native = closestFlat(element, NATIVE);
-	if (native && native.localName !== "label") return native;
-	const control = (native as HTMLLabelElement | null)?.control;
-	if (control) return control;
+	for (
+		let native = closestFlat(element, NATIVE);
+		native;
+		native = parentNative(native)
+	) {
+		if (native.localName !== "label") return native;
+		const control = (native as HTMLLabelElement).control;
+		if (control) return control;
+	}
 	return closestFlat(element, ACTIVATES) ?? element;
+}
+
+/** The nearest native control above `element` in the flat tree. */
+function parentNative(element: Element): Element | null {
+	const parent = flatParent(element);
+	return parent?.nodeType === 1 ? closestFlat(parent as Element, NATIVE) : null;
 }
 
 /**
@@ -430,21 +442,22 @@ export function clickRisk(
 	const type = (target.getAttribute("type") ?? "").toLowerCase();
 	if (target.localName === "input" && type === "file")
 		return { refuse: "Choosing a file is for the user to do.", reasons: [] };
+	// A control whose click (or a box's or radio button's change) submits its
+	// form by script counts as a submission: `form.submit()` fires no submit
+	// event for the engine's guard to hear.
+	const scripted =
+		/submit/i.test(target.getAttribute("onclick") ?? "") ||
+		(target.localName === "input" &&
+			(type === "checkbox" || type === "radio") &&
+			/submit/i.test(target.getAttribute("onchange") ?? ""));
 	const submit = submitted(target);
-	if (submit) {
-		const risk = submissionRisk(submit.form, submit.submitter, page);
-		if (risk.refuse) return risk;
-		reasons.push(...risk.reasons);
-	}
-	// A box or radio button whose change submits its form counts as a submission.
-	const form = (target as HTMLInputElement).form;
-	if (
-		target.localName === "input" &&
-		(type === "checkbox" || type === "radio") &&
-		form &&
-		/submit/i.test(target.getAttribute("onchange") ?? "")
-	) {
-		const risk = submissionRisk(form, undefined, page, true);
+	// A link has no form of its own: the one it is in.
+	const form =
+		submit?.form ??
+		(target as HTMLInputElement).form ??
+		(scripted ? (closestFlat(target, "form") as HTMLFormElement | null) : null);
+	if (form && (submit || scripted)) {
+		const risk = submissionRisk(form, submit?.submitter, page, scripted);
 		if (risk.refuse) return risk;
 		reasons.push(...risk.reasons);
 	}

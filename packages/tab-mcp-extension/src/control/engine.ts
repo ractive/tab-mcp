@@ -162,14 +162,20 @@ function hasFocus(element: Element): boolean {
 }
 
 /**
- * Run `act`, which may submit a form in `near`'s document, and stop any
- * submission in it that the page lets the browser send and that would put
- * a secret field's value into the address (`leaksSecret`: a form sent
- * with GET). Heard after the page's own handlers (on the window, and on
- * the shadow root `near` is in, as a submit event is not composed): a
- * form the page sends by script goes on. Throws when it stopped one.
+ * Run a step (`act`), which may submit a form in `near`'s document,
+ * however the page reacts to its events (a click, a key, typing, a
+ * choice), and stop any submission during it that the page lets the
+ * browser send and that would put a secret field's value into the address
+ * (`leaksSecret`: a form sent with GET). Heard after the page's own
+ * handlers (on the window, and on the shadow root `near` is in, as a
+ * submit event is not composed): a form the page sends by script goes on.
+ * A page handler that stops the event's propagation without cancelling it
+ * hides the submission. Throws when it stopped one.
  */
-function guardSubmit(near: Element, act: () => void): void {
+async function guardSubmit<T>(
+	near: Element,
+	act: () => T | Promise<T>,
+): Promise<T> {
 	const view = near.ownerDocument.defaultView;
 	const root = near.getRootNode();
 	const targets: EventTarget[] = view ? [view] : [];
@@ -184,13 +190,15 @@ function guardSubmit(near: Element, act: () => void): void {
 		stopped = true;
 	};
 	for (const target of targets) target.addEventListener("submit", listener);
+	let result: T;
 	try {
-		act();
+		result = await act();
 	} finally {
 		for (const target of targets)
 			target.removeEventListener("submit", listener);
 	}
 	if (stopped) throw new StepError(`${LEAKS_SECRET} It was not sent.`);
+	return result;
 }
 
 const pointerInit = (element: Element) => {
@@ -1306,7 +1314,18 @@ export class Engine {
 		return chosen;
 	}
 
-	async #do(
+	/** Run `step`, with every submission during it guarded (`guardSubmit`). */
+	#do(
+		step: Step,
+		href: string,
+		started: number,
+		until: number,
+	): Promise<StepResult> {
+		const near = this.#target(step) ?? this.#document.documentElement;
+		return guardSubmit(near, () => this.#step(step, href, started, until));
+	}
+
+	async #step(
 		step: Step,
 		href: string,
 		started: number,
@@ -1501,13 +1520,11 @@ export class Engine {
 			mouse("mouseup", detail);
 			followed = mouse("click", detail);
 		};
-		guardSubmit(element, () => {
-			once(1);
-			if (double) {
-				once(2);
-				mouse("dblclick", 2);
-			}
-		});
+		once(1);
+		if (double) {
+			once(2);
+			mouse("dblclick", 2);
+		}
 		const opens = followed ? opensElsewhere(activated(element)) : undefined;
 		if (opens === undefined) return { notes: [] };
 		return opens === checked
@@ -1660,12 +1677,10 @@ export class Engine {
 	#submitImplicitly(form: HTMLFormElement): string | undefined {
 		const how = implicitSubmission(form);
 		if (how.none !== undefined) return how.none;
-		const submitter = how.submitter as HTMLElement | undefined;
-		guardSubmit(form, () => {
-			// The browser's own click, not a pointer's: the default button may be hidden.
-			if (submitter) submitter.click();
-			else form.requestSubmit();
-		});
+		// The browser's own click, not a pointer's: the default button may be hidden.
+		// The step's guard (`guardSubmit`) hears the submission.
+		if (how.submitter) (how.submitter as HTMLElement).click();
+		else form.requestSubmit();
 		return undefined;
 	}
 

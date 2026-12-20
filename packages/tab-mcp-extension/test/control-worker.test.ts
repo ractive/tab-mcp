@@ -129,6 +129,11 @@ describe("blocked sites, one test per row", () => {
 			"https://gitlab.com/users/password/new",
 			"https://gitlab.com/acme/app/-/settings/repository",
 			"https://gitlab.com/groups/acme/-/settings/access_tokens",
+			"https://gitlab.com/acme/app/edit",
+			"https://gitlab.com/acme/sub/app/edit",
+			"https://gitlab.com/groups/acme/-/edit",
+			"https://gitlab.com/acme/app/-/project_members",
+			"https://gitlab.com/groups/acme/-/group_members",
 		])
 			expect([url, blocked(url)]).toEqual([
 				url,
@@ -139,6 +144,9 @@ describe("blocked sites, one test per row", () => {
 			"https://github.com/settings-sync/app",
 			"https://github.com/acme/app/blob/main/settings/x.json",
 			"https://gitlab.com/acme/app/-/issues",
+			"https://gitlab.com/acme/app/-/issues/1/edit",
+			"https://gitlab.com/acme/app/-/wikis/home/edit",
+			"https://gitlab.com/acme/app/-/editor",
 			"https://lastpass.com/pricing",
 		])
 			expect([url, blocked(url)]).toEqual([url, undefined]);
