@@ -109,6 +109,7 @@ describe.skipIf(chrome === undefined)(
 				slotted: number;
 				covered: number;
 				sent: string[];
+				locked: number;
 			}>("window.controlState");
 
 		beforeAll(async () => {
@@ -218,6 +219,46 @@ describe.skipIf(chrome === undefined)(
 				true,
 			);
 			expect(none.changes).toBe("Nothing changed.");
+		});
+
+		test("in a tab not in front, the wait after a click runs on the worker's clock, not the page's slowed timers", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			const before = (await state()).count;
+			const other = await browser.newPage(`${OTHER}/frame.html`);
+			await other.activate();
+			try {
+				expect(await page.eval("document.hidden")).toBe(true);
+				// The page's own 300 ms of quiet take a second or more when hidden.
+				const ticks = () => worker.eval<number>("globalThis.tabMcpTicks ?? 0");
+				const ticked = await ticks();
+				const outcome = await act([
+					{ op: "click", ref: refOf(text, "Add one") },
+				]);
+				expect(outcome.error).toBeUndefined();
+				expect(outcome.steps[0]?.notes).toEqual([]);
+				expect((await state()).count).toBe(before + 1);
+				expect(await ticks()).toBeGreaterThan(ticked);
+			} finally {
+				await other.close();
+				await page.activate();
+			}
+		});
+
+		test("the user's own click in the page ends the batch before its next step", async () => {
+			const text = (await snapshot()).snapshot.outline;
+			const acting = act([
+				{ op: "click", ref: refOf(text, "Unlock") },
+				{ op: "click", ref: refOf(text, "Locked") },
+			]);
+			// The second step waits for its button; the user clicks meanwhile.
+			await Bun.sleep(400);
+			await page.click("#name");
+			const outcome = await acting;
+			expect(outcome.steps).toHaveLength(1);
+			expect(outcome.ended).toBe(
+				"The user is using the page; nothing more was done.",
+			);
+			expect((await state()).locked).toBe(0);
 		});
 
 		test("a covered button is named, not clicked; typing into the password field is refused", async () => {

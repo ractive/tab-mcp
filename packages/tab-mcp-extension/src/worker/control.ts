@@ -104,6 +104,8 @@ export interface ActOutcome {
 	declined?: { verb: string; target: string };
 	/** A step failed: the steps after it did not run. */
 	error?: string;
+	/** The batch ended early though nothing failed: why (the steps after it did not run). */
+	ended?: string;
 	/** The page went to another address; where. */
 	wentTo?: string;
 	/** Browser control is off where it went: why (nothing more ran, no snapshot). */
@@ -444,6 +446,8 @@ export class BrowserControl {
 				outcome.error = result.error.message;
 				return outcome;
 			}
+			// No more steps; an address move still gets its check and its reading below.
+			if (result.ended) outcome.ended = result.ended.message;
 			if (result.ask) {
 				const index = result.ask.index;
 				const step = pending[index] as Step;
@@ -484,7 +488,7 @@ export class BrowserControl {
 				tab = { ...now, url: result.moved };
 				outcome.tab = tab;
 				outcome.wentTo = result.moved;
-				pending = pending.slice(result.steps.length);
+				pending = result.ended ? [] : pending.slice(result.steps.length);
 				// An allowed step that ran is used up; one that did not finds
 				// the address changed and refuses.
 				if (result.steps.length > 0) allowed = undefined;

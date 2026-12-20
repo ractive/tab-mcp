@@ -301,6 +301,47 @@ values, text; not roles or references).
 - **Time.** The snapshot takes 30-176 ms, Wikipedia's the longest, under the 250 ms the
   walk may take; a second snapshot of the same page is quicker (17-141 ms).
 
+## PR 2c: waiting in a hidden tab
+
+Measured 2026-12-20 in Chrome for Testing 156 and the test Firefox, both headless. The
+setup: a test extension, and a page whose button changes the page at once and again
+when a request comes back (the server answers after 150 ms). The tab was measured in
+front, hidden at once (another tab in front in its window), and after 5.5 minutes
+hidden. The perf plan's question was whether the worker can time a wait through
+messages while the page's timers are slowed. Two ways were measured:
+
+- (A) the worker asks the page for the time of its last mutation every 25 ms;
+- (B) the page asks the worker for each 25 ms tick (`runtime.sendMessage`, answered
+  on the worker's `setTimeout`).
+
+| | Chrome: front | hidden | after 5.5 min | Firefox: front | hidden | after 5.5 min |
+| --- | --- | --- | --- | --- | --- | --- |
+| The page's own `setTimeout(25)` (B) | 28 ms | 996 ms | 997 ms | 25 ms | 1,000 ms | 1,000 ms |
+| A tick from the worker (B, median, max) | 32, 36 ms | 34, 44 ms | 34, 53 ms | 28, 76 ms | 26, 26 ms | 28, 41 ms |
+| A worker's poll of the page (A, median, max) | 35, 37 ms | 35, 59 ms | 35, 58 ms | 26, 38 ms | 27, 64 ms | 27, 33 ms |
+| `executeScript` / `tabs.sendMessage` round trip (A, median) | 0 / 0 ms | 0 / 0 ms | 0 / 1 ms | 4 / 13 ms | 1 / 0 ms | 1 / 1 ms |
+| 300 ms of quiet on the page's timers (today) | 459 ms | 705 ms | 960 ms | 468 ms | 1,007 ms | 978 ms |
+| 300 ms of quiet on the worker's ticks (B) | 456 ms | 486 ms | 492 ms | 462 ms | 475 ms | 474 ms |
+| 100 ms of quiet on the worker's ticks (B) | 130 ms | 111 ms | 109 ms | 104 ms | 117 ms | 119 ms |
+| The mutations, after the click (B) | 1, 154 ms | 4, 161 ms | 4, 162 ms | 1, 157 ms | 4, 161 ms | 2, 166 ms |
+
+- **The assumption holds in both browsers, also after 5.5 minutes hidden.** Messages
+  are not slowed: a tick from the worker takes about 30 ms, where the page's own
+  25 ms timer takes a second. Mutation observers and `Date.now` are not slowed
+  either: the request's mutation was seen 154-166 ms after the click in every case.
+- **Built as B**, so a batch stays one call into the page. The engine uses the
+  worker's ticks while the tab is hidden and its own timers while it is in front,
+  for every wait and for the editor's `selectionchange` wait. If the worker does not
+  answer, it falls back to the page's timers.
+- **The quiet stays 300 ms, not the plan's 100.** With 100 ms of quiet, the wait ended
+  (104-130 ms) before the request's answer was in the page (154-166 ms). A click's
+  answer then shows the page before the server answered. 300 ms costs about 350 ms
+  more per final click, but it ends after the answer in every case. A step with
+  another after it does not wait for quiet; it waits until the next step's element can
+  be acted on.
+- In (A), Firefox reported `document.hidden` false at the first look right after the switch.
+  The page's timers were already slowed then (1,007 ms for 300 ms of quiet).
+
 # Citations
 
 - [Iteration 57: browser control](/iterations/iteration-57-browser-control.md)

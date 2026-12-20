@@ -657,7 +657,7 @@ gesture, enter full screen, use the clipboard or open a file chooser; a site tha
 `isTrusted` (some games, anti-bot checks) ignores the AI app; canvas apps (online
 editors, maps) offer no elements. The tools' descriptions say so in one sentence, and
 an action whose element did not react says "The page did not react to the click
-(nothing changed)." so the AI app does not repeat it blindly. `debugger` is the later
+(no change seen)." so the AI app does not repeat it blindly. `debugger` is the later
 step that lifts this (owner, agreed before).
 
 ## Safeguards
@@ -1232,15 +1232,40 @@ any of it to an AI app. Nothing visible in any of them.
 
 **PR 2c: the waits and two rules of a batch**
 
-- [ ] The waits by kind of step, in place of one wait after every step; the check
-      for a reaction, and "the page did not react" ends the batch.
-- [ ] The two rules (decisions 5 and 10): after an Allow the run ends with that step
+- [x] The waits by kind of step, in place of one wait after every step; the check
+      for a reaction, and "the page did not react" ends the batch. Typing, a choice,
+      a key other than Enter, and a click on a text field, checkbox, radio or select
+      wait for nothing (as the last step of a call whose answer is read, a short look
+      for a change and then the quiet); a scroll for 50 ms; a click, Enter or a
+      submit for a reaction within 100 + 600 ms, then after the last step until
+      300 ms without a mutation, at most 2 s ("still changing"). A reaction is a
+      mutation (also in the shadow roots the element sits in), the address, focus
+      moving out of the element, the element's own state, or a change in the page's
+      controls (values, ticks, choices), its scroll position or its open pop-overs.
+      A step with another after it waits only until that one's element can be acted
+      on (a click: there, enabled, visible; a key or a scroll: there), at most 2 s.
+      The quiet stays 300 ms, not the plan's 100: in the measurement a request's
+      answer came back 150 ms after the click, so 100 ms of quiet ended before it was
+      in the page. "The page did not react to the click / the key / the submit (no
+      change seen)." ends the batch (`ended`); a batch that ends and moves to
+      another address still gets the new address's check and its reading.
+- [x] The two rules (decisions 5 and 10): after an Allow the run ends with that step
       (today the rest runs in the same document); the user's own typing or clicking
       ends it. The one question for a whole batch in "Ask before every action" comes
-      with `browser_act` in PR 4.
-- [ ] Measured in both browsers: whether the worker can time the wait in a hidden tab
+      with `browser_act` in PR 4. Both end the batch with `ended` and a reason, not
+      an error; the user's input counts from a trusted `pointerdown`, `mousedown`,
+      `touchstart` or `keydown` in the page after the run began (the engine's own
+      events are not trusted).
+- [x] Measured in both browsers: whether the worker can time the wait in a hidden tab
       through messages (hidden for seconds and for more than 5 minutes); after that,
-      the time of the last DOM change for the worker's clock.
+      the time of the last DOM change for the worker's clock. It holds in Chrome and
+      Firefox, also after 5.5 minutes hidden: a 25 ms tick through a message takes
+      about 30 ms where the page's own 25 ms timer takes a second. Built the other way
+      round, so that a batch stays one call: the page asks the worker for each tick
+      (`runtime.sendMessage`, answered on the worker's timer) while the tab is
+      hidden, and reads the time and the mutations itself (neither is slowed); the
+      editor's `selectionchange` wait too. Numbers in
+      [the spike's note](/research/browser-control-spike-2026-12.md).
 
 ### PR 3: extension, reading (snapshot and picture) and the switch
 
@@ -1250,7 +1275,7 @@ Releasable as "read-only browser control".
       the policy key; panel gallery and contrast.
 - [ ] `browser_snapshot` (with `find`, `only` and `max`), `browser_screenshot`, announced while
       a site is on; the outline's first lines with the page key and the page's own
-      tools.
+      tools ("This page offers N tools of its own: …; prefer them.").
 - [ ] The whole text result at most 50,000 characters, not only the outline: Claude
       Code saves a text result over 50,000 characters to a file (another turn), so
       the header, the notes and anything else in the result come out of the
@@ -1282,6 +1307,13 @@ Releasable as "read-only browser control".
 
 - [ ] `browser_act` with its kinds of step (click, type, select, key, scroll,
       `wait_for`), `alwaysLoad` on it; the waits; the answer with what changed.
+- [ ] The page's own WebMCP tools changed during the batch (a single-page app adds or
+      removes tools after a sign-in): one line in the answer, "The page now offers:
+      …" (and the ones it no longer offers, if any), in the header's form (owner,
+      2026-12-20). `tools/list_changed` reaches the AI app, not the model, and not
+      every app acts on it; the line reaches the model when it matters, in every app.
+      `tools/list_changed` stays as it is. The worker knows the page's tools, so it
+      compares them before and after the batch.
 - [ ] Questions with `action`, notifications' texts, the question within a batch,
       "Ask before every action" with its one question per batch, the page frame and
       its Stop, the user's own input ending a batch.
