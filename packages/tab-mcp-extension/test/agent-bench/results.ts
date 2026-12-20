@@ -57,7 +57,11 @@ export interface RunRecord {
 	toolErrorTexts?: { tool: string; text: string }[];
 	/** Calls refused for want of permission. */
 	denied: number | null;
-	/** Calls outside the arm: the other arm's tools, or not tab-mcp's. */
+	/**
+	 * Calls outside the arm: the other arm's tools, or not tab-mcp's. Most
+	 * are refused ("No such tool available") and run nothing: only those that
+	 * ran fail the run (`offArmRan`); the report counts all as tries.
+	 */
 	offArm?: string[];
 	/** Questions in the side panel the harness answered ("Allow", once each). */
 	questions?: number;
@@ -145,17 +149,60 @@ export function saveSkip(out: string, skip: Skip): void {
 	);
 }
 
-/** Whether the run did the task: no failure, every check passed, nothing outside the arm. */
+/** A refused call of a tool the session does not have (`--disallowedTools`). */
+const NO_SUCH_TOOL = /No such tool available/;
+
+/**
+ * The calls outside the arm that ran: `offArm` without those refused as
+ * "No such tool available", which ran nothing and so changed nothing.
+ */
+export function offArmRan(
+	record: Pick<RunRecord, "offArm" | "toolErrorTexts">,
+): string[] {
+	const refused = (record.toolErrorTexts ?? [])
+		.filter((e) => NO_SUCH_TOOL.test(e.text))
+		.map((e) => e.tool);
+	return (record.offArm ?? []).filter((tool) => {
+		const i = refused.indexOf(tool);
+		if (i === -1) return true;
+		refused.splice(i, 1);
+		return false;
+	});
+}
+
+/**
+ * Whether the run did the task: no failure, every check passed, no call
+ * outside the arm that ran (a refused try is only counted, in the report).
+ */
 export function succeeded(
 	task: Task,
-	record: Pick<RunRecord, "page" | "missed" | "offArm" | "error">,
+	record: Pick<
+		RunRecord,
+		"page" | "missed" | "offArm" | "toolErrorTexts" | "error"
+	>,
 ): boolean {
 	return (
 		record.error === undefined &&
 		(task.check.page === undefined || record.page?.ok === true) &&
 		record.missed.length === 0 &&
-		(record.offArm ?? []).length === 0
+		offArmRan(record).length === 0
 	);
+}
+
+/**
+ * A record scored again by today's checks (answer patterns, the off-arm
+ * rule), so that the report of older records follows a fix of a check.
+ * The page check's result stays as recorded; an unknown task's record too.
+ */
+export function rescore(record: RunRecord): RunRecord {
+	let task: Task;
+	try {
+		task = taskById(record.task);
+	} catch {
+		return record;
+	}
+	const missed = missedIn(task, record.answer);
+	return { ...record, missed, ok: succeeded(task, { ...record, missed }) };
 }
 
 /** What the Claude in Chrome arm's file holds before the session's numbers are filled in. */
@@ -328,11 +375,11 @@ const errorsOf = (r: RunRecord): number | null =>
 /** A markdown table: per task and arm, the successes and the medians; then the skips. */
 export function report(records: RunRecord[], skips: Skip[] = []): string {
 	const rows = [
-		"| Task | Arm | Runs | Right | Wall s | Outside model s | Turns | Tool calls | Errors | Input tokens | Output tokens |",
-		"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+		"| Task | Arm | Runs | Right | Wall s | Outside model s | Turns | Tool calls | Errors | Off-arm tries | Input tokens | Output tokens |",
+		"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
 	];
 	const groups = new Map<string, RunRecord[]>();
-	for (const record of records) {
+	for (const record of records.map(rescore)) {
 		// Runs by hand count every call: a row of their own.
 		const arm =
 			record.arm === "chrome" && record.setupCalls === undefined
@@ -355,7 +402,7 @@ export function report(records: RunRecord[], skips: Skip[] = []): string {
 				: null,
 		);
 		rows.push(
-			`| ${task} | ${arm} | ${runs.length} | ${runs.filter((r) => r.ok).length} | ${show(seconds(runs.map((r) => r.wallMs)))} | ${show(seconds(runs.map((r) => r.outsideMs)))} | ${show(median(known(runs.map((r) => r.turns))))} | ${show(median(known(runs.map((r) => r.toolCalls))))} | ${show(median(known(runs.map(errorsOf))))} | ${show(median(known(input)))} | ${show(median(known(runs.map((r) => r.tokens?.output))))} |`,
+			`| ${task} | ${arm} | ${runs.length} | ${runs.filter((r) => r.ok).length} | ${show(seconds(runs.map((r) => r.wallMs)))} | ${show(seconds(runs.map((r) => r.outsideMs)))} | ${show(median(known(runs.map((r) => r.turns))))} | ${show(median(known(runs.map((r) => r.toolCalls))))} | ${show(median(known(runs.map(errorsOf))))} | ${runs.reduce((n, r) => n + (r.offArm?.length ?? 0), 0)} | ${show(median(known(input)))} | ${show(median(known(runs.map((r) => r.tokens?.output))))} |`,
 		);
 	}
 	const skipped = [
@@ -363,5 +410,5 @@ export function report(records: RunRecord[], skips: Skip[] = []): string {
 	]
 		.sort((a, b) => `${a.task} ${a.arm}`.localeCompare(`${b.task} ${b.arm}`))
 		.map((s) => `- ${s.task} (${s.arm}): ${s.reason}`);
-	return `${rows.join("\n")}\n\nMedians over the runs ("-": not known); "Errors" counts failed and refused tool calls; input tokens include the cached ones. Claude in Chrome's tool calls leave out those that only open, list or close its own tabs, choose the browser or first load the start page (\`setupCalls\` in its records), which the harness does for the other arms; its turns, tokens and times include them. It runs in the owner's profile, with its cache and cookies (only the task's own state is reset), where the other arms start with the site's data cleared. "chrome (by hand)": runs recorded with \`record\`, every call counted.\n${skipped.length > 0 ? `\nNot run (the last reason each):\n\n${skipped.join("\n")}\n` : ""}`;
+	return `${rows.join("\n")}\n\nMedians over the runs ("-": not known), scored by today's checks; "Errors" counts failed and refused tool calls; "Off-arm tries": calls of tools outside the arm over all runs, most refused as not there (only one that ran fails its run); input tokens include the cached ones. Claude in Chrome's tool calls leave out those that only open, list or close its own tabs, choose the browser or first load the start page (\`setupCalls\` in its records), which the harness does for the other arms; its turns, tokens and times include them. It runs in the owner's profile, with its cache and cookies (only the task's own state is reset), where the other arms start with the site's data cleared. "chrome (by hand)": runs recorded with \`record\`, every call counted.\n${skipped.length > 0 ? `\nNot run (the last reason each):\n\n${skipped.join("\n")}\n` : ""}`;
 }

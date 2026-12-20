@@ -324,7 +324,12 @@ export const TASKS: Task[] = [
 		prompt:
 			"In the browser tab with {start}, open the Travel category, find the cheapest book in it, open that book's page, and tell me its title, price and how many copies are available.",
 		check: {
-			answer: [/Road to Little Dribbling/i, /23\.21/, /3 available/i],
+			// "3 available", "3 copies available".
+			answer: [
+				/Road to Little Dribbling/i,
+				/23\.21/,
+				/\b3\b[^.\n]{0,20}available/i,
+			],
 			text: 'The answer names "The Road to Little Dribbling", £23.21 and "In stock (3 available)".',
 		},
 	},

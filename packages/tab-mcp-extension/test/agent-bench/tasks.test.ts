@@ -8,9 +8,12 @@ import {
 	chromeTemplate,
 	MAX_RUNS,
 	nextRun,
+	offArmRan,
 	type RunRecord,
 	report,
+	rescore,
 	saveRecord,
+	succeeded,
 } from "./results.ts";
 import {
 	armsOf,
@@ -97,6 +100,18 @@ describe("the tasks", () => {
 				"The Road to Little Dribbling, £23.21, In stock (3 available)",
 			),
 		).toEqual([]);
+		expect(
+			missedIn(
+				taskById("books"),
+				"The Road to Little Dribbling costs £23.21; 3 copies available.",
+			),
+		).toEqual([]);
+		expect(
+			missedIn(
+				taskById("books"),
+				"The Road to Little Dribbling, £23.21, 13 available",
+			),
+		).toHaveLength(1);
 	});
 
 	test("local-todo's check: wrong until the todos left are right", async () => {
@@ -298,6 +313,60 @@ describe("the report", () => {
 		...over,
 	});
 
+	test("an off-arm try that was refused does not fail the run; one that ran does", () => {
+		const refused = {
+			tool: "mcp__tab-mcp__webmcp_call",
+			text: "<tool_use_error>Error: No such tool available: mcp__tab-mcp__webmcp_call</tool_use_error>",
+		};
+		const tried = {
+			task: "local-todo",
+			arm: "control" as const,
+			page: { ok: true, detail: "" },
+			offArm: ["mcp__tab-mcp__webmcp_call"],
+			toolErrorTexts: [refused],
+		};
+		expect(offArmRan(tried)).toEqual([]);
+		expect(succeeded(taskById("local-todo"), { ...tried, missed: [] })).toBe(
+			true,
+		);
+		// Twice tried, once refused: one ran.
+		const twice = { ...tried, offArm: [...tried.offArm, ...tried.offArm] };
+		expect(offArmRan(twice)).toEqual(["mcp__tab-mcp__webmcp_call"]);
+		expect(succeeded(taskById("local-todo"), { ...twice, missed: [] })).toBe(
+			false,
+		);
+		// A failure of another kind is no refusal.
+		expect(
+			offArmRan({
+				...tried,
+				toolErrorTexts: [{ tool: refused.tool, text: "Error: timeout" }],
+			}),
+		).toEqual(["mcp__tab-mcp__webmcp_call"]);
+	});
+
+	test("old records are scored again by today's checks", () => {
+		const old = run({
+			task: "local-todo",
+			arm: "control",
+			page: { ok: true, detail: "" },
+			offArm: ["mcp__tab-mcp__webmcp_call"],
+			toolErrorTexts: [
+				{ tool: "mcp__tab-mcp__webmcp_call", text: "No such tool available" },
+			],
+			ok: false,
+		});
+		expect(rescore(old).ok).toBe(true);
+		const books = run({
+			answer: "The Road to Little Dribbling, £23.21, 3 copies available",
+			missed: ["/3 available/i"],
+		});
+		expect(rescore(books)).toMatchObject({ ok: true, missed: [] });
+		expect(rescore({ ...old, task: "gone" })).toEqual({ ...old, task: "gone" });
+		expect(report([old])).toContain(
+			"| local-todo | control | 1 | 1 | - | - | - | - | - | 1 | - | - |",
+		);
+	});
+
 	test("unknown counts stay unknown, skips are listed, runs by hand apart", () => {
 		const table = report(
 			[run({ setupCalls: 0 }), run({ run: 2, setupCalls: 0 }), run({ run: 3 })],
@@ -307,7 +376,7 @@ describe("the report", () => {
 			],
 		);
 		expect(table).toContain(
-			"| books | chrome | 2 | 0 | - | - | - | - | - | - | - |",
+			"| books | chrome | 2 | 0 | - | - | - | - | - | 0 | - | - |",
 		);
 		expect(table).toContain("| books | chrome (by hand) | 1 | 0 |");
 		expect(table).toContain("- kanban (webmcp): no page tools");
