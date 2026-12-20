@@ -99,6 +99,60 @@ describe("parseStream", () => {
 		expect(metrics.other).toEqual(["not json: a warning of Claude Code's"]);
 	});
 
+	test("keeps the session, each call's input and its result's text", () => {
+		const metrics = parseStream(
+			[
+				line({
+					type: "system",
+					subtype: "init",
+					session_id: "s-42",
+					tools: [],
+				}),
+				line({
+					type: "assistant",
+					message: {
+						content: [
+							{
+								type: "tool_use",
+								id: "a",
+								name: "mcp__claude-in-chrome__javascript_tool",
+								input: { text: "1 + 1", tabId: 3 },
+							},
+							{
+								type: "tool_use",
+								id: "b",
+								name: "mcp__claude-in-chrome__read_page",
+								input: { tabId: 3 },
+							},
+						],
+					},
+				}),
+				line({
+					type: "user",
+					message: {
+						content: [
+							{
+								type: "tool_result",
+								tool_use_id: "a",
+								content: [{ type: "text", text: "2" }],
+							},
+						],
+					},
+				}),
+			].join("\n"),
+		);
+		expect(metrics.sessionId).toBe("s-42");
+		expect(metrics.toolUses).toEqual([
+			{
+				name: "mcp__claude-in-chrome__javascript_tool",
+				input: { text: "1 + 1", tabId: 3 },
+				result: "2",
+				isError: false,
+			},
+			{ name: "mcp__claude-in-chrome__read_page", input: { tabId: 3 } },
+		]);
+	});
+
 	test("a run cut off before its result has no totals", () => {
 		const metrics = parseStream(RUN.split("\n").slice(0, 3).join("\n"));
 		expect(metrics.toolCalls).toHaveLength(1);

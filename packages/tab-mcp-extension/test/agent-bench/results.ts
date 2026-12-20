@@ -72,6 +72,25 @@ export interface RunRecord {
 	error?: string;
 	/** Claude in Chrome: whether it was a new session with nothing before. */
 	freshSession?: boolean;
+	/**
+	 * Claude in Chrome, run by the harness: the calls that only opened,
+	 * listed or closed its tabs or chose the browser (the harness does that
+	 * for the other arms), left out of `toolCalls`; turns and tokens still
+	 * include them.
+	 */
+	setupCalls?: number;
+	/** Claude in Chrome's actions by kind (setup, read, act, wait), a batch's items each. */
+	toolKinds?: Record<string, number>;
+	/**
+	 * Claude in Chrome: the sessions around the run, not counted in it (the
+	 * reset before, the check and the closing of the tabs after).
+	 */
+	helpers?: {
+		costUsd: number | null;
+		/** Whether the check session closed the run's tabs. */
+		closed: boolean;
+		error?: string;
+	};
 	notes?: string;
 }
 
@@ -333,5 +352,5 @@ export function report(records: RunRecord[], skips: Skip[] = []): string {
 	]
 		.sort((a, b) => `${a.task} ${a.arm}`.localeCompare(`${b.task} ${b.arm}`))
 		.map((s) => `- ${s.task} (${s.arm}): ${s.reason}`);
-	return `${rows.join("\n")}\n\nMedians over the runs ("-": not known); "Errors" counts failed and refused tool calls; input tokens include the cached ones.\n${skipped.length > 0 ? `\nNot run (the last reason each):\n\n${skipped.join("\n")}\n` : ""}`;
+	return `${rows.join("\n")}\n\nMedians over the runs ("-": not known); "Errors" counts failed and refused tool calls; input tokens include the cached ones. Claude in Chrome's tool calls leave out those that only open, list or close its own tabs or choose the browser (\`setupCalls\` in its records), which the harness does for the other arms; its turns and tokens include them.\n${skipped.length > 0 ? `\nNot run (the last reason each):\n\n${skipped.join("\n")}\n` : ""}`;
 }

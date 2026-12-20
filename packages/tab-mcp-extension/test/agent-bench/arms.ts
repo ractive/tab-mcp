@@ -4,6 +4,13 @@
  * run.ts uses it, tests check it.
  */
 
+import {
+	CHROME_DISALLOWED,
+	CHROME_NEEDS,
+	CHROME_SERVER,
+	chromeName,
+	chromeToolOf,
+} from "./chrome.ts";
 import type { StreamMetrics } from "./stream.ts";
 import type { Arm } from "./tasks.ts";
 
@@ -33,14 +40,21 @@ export const toolOf = (name: string): string | undefined =>
 export const isPageTool = (tool: string): boolean =>
 	tool.startsWith("page_") && !EXTENSION_TOOLS.includes(tool);
 
-/** Whether a call of `name` (Claude Code's name) is outside `arm`: another arm's tool, or not tab-mcp's at all. */
+/**
+ * Whether a call of `name` (Claude Code's name) is outside `arm`: another
+ * arm's tool, or not the arm's server's at all (tab-mcp's; Claude in
+ * Chrome's for the chrome arm, its disallowed tools left out).
+ */
 export function offArm(arm: Arm, name: string): boolean {
+	if (arm === "chrome") {
+		const tool = chromeToolOf(name);
+		return tool === undefined || CHROME_DISALLOWED.includes(tool);
+	}
 	const tool = toolOf(name);
 	if (tool === undefined) return true;
 	if (arm === "control")
 		return isPageTool(tool) || PAGE_TOOL_ACCESS.includes(tool);
-	if (arm === "webmcp") return BROWSER_CONTROL.includes(tool);
-	return false;
+	return BROWSER_CONTROL.includes(tool);
 }
 
 /**
@@ -74,6 +88,8 @@ export function missingFor(arm: Arm, tools: string[]): string | undefined {
 
 /** Whether the model had the arm's tools (init's `tools`). */
 export function hadTools(arm: Arm, initTools: string[]): boolean {
+	if (arm === "chrome")
+		return CHROME_NEEDS.every((t) => initTools.includes(chromeName(t)));
 	const tools = initTools.flatMap((name) => toolOf(name) ?? []);
 	return missingFor(arm, tools) === undefined;
 }
@@ -82,7 +98,7 @@ export function hadTools(arm: Arm, initTools: string[]): boolean {
  * Variables that would change the model, the effort, the tool loading or the
  * endpoint without showing in the command line: not passed to the child.
  * Kept: the login (CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY) and the
- * provider switches.
+ * provider switches; the chrome arm leaves out the login too (`LOGIN`).
  */
 const DROPPED =
 	/^(ANTHROPIC_(MODEL|SMALL_FAST_MODEL|DEFAULT_[A-Z_]+|BASE_URL|CUSTOM_HEADERS|BETAS)|CLAUDE_CODE_[A-Z0-9_]+|MAX_THINKING_TOKENS|MAX_MCP_OUTPUT_TOKENS|MCP_[A-Z_]+|ENABLE_TOOL_SEARCH|CLAUDECODE|DISABLE_[A-Z_]+)$/;
@@ -92,26 +108,44 @@ const KEPT = new Set([
 	"CLAUDE_CODE_USE_VERTEX",
 ]);
 /**
- * Set for every run, the same in both arms: every MCP tool's schema loaded
+ * An API key or a long-lived token: with either, Claude Code keeps Claude in
+ * Chrome off even with `--chrome` (it needs the `/login` session), so the
+ * chrome arm's child goes without them.
+ */
+const LOGIN = new Set(["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]);
+/**
+ * Set for every run, the same in every arm: every MCP tool's schema loaded
  * up front, none deferred behind a tool search (which `--tools ""` takes
  * away anyway).
  */
 export const PINNED_ENV = { ENABLE_TOOL_SEARCH: "false" };
 
-/** The child's environment and the names of the variables left out (no values). */
+/**
+ * The child's environment and the names of the variables left out (no
+ * values): with the relay's `token` for the tab-mcp arms; without a token,
+ * for the chrome arm, also without `LOGIN`.
+ */
 export function childEnv(
 	env: Record<string, string | undefined>,
-	token: string,
+	token?: string,
 ): { env: Record<string, string>; dropped: string[] } {
 	const out: Record<string, string> = {};
 	const dropped: string[] = [];
 	for (const [name, value] of Object.entries(env)) {
 		if (value === undefined) continue;
-		if (DROPPED.test(name) && !KEPT.has(name)) dropped.push(name);
+		if (
+			(DROPPED.test(name) && !KEPT.has(name)) ||
+			(token === undefined && LOGIN.has(name))
+		)
+			dropped.push(name);
 		else out[name] = value;
 	}
 	return {
-		env: { ...out, ...PINNED_ENV, TABMCP_TOKEN: token },
+		env: {
+			...out,
+			...PINNED_ENV,
+			...(token === undefined ? {} : { TABMCP_TOKEN: token }),
+		},
 		dropped: dropped.sort(),
 	};
 }
@@ -131,8 +165,9 @@ export function runError(run: {
 }): string | undefined {
 	const { metrics } = run;
 	if (run.timedOut) return `no end after ${run.timeoutMs / 60_000} minutes`;
+	const server = run.arm === "chrome" ? CHROME_SERVER : SERVER;
 	if (metrics.initTools !== undefined && !hadTools(run.arm, metrics.initTools))
-		return `the model had not the arm's tools (the MCP server ${metrics.mcpServers[SERVER] ?? "not listed"})`;
+		return `the model had not the arm's tools (the MCP server ${server} ${metrics.mcpServers[server] ?? "not listed"})`;
 	if (run.exitCode !== 0 || metrics.isError || metrics.turns === undefined)
 		return `claude ended with ${run.exitCode} (${metrics.subtype || "no result"}): ${run.stderr.trim().slice(0, 300)}`;
 	return undefined;

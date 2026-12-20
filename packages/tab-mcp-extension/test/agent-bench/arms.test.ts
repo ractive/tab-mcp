@@ -57,6 +57,29 @@ describe("the arms' tools", () => {
 		}
 	});
 
+	test("the chrome arm: Claude in Chrome's tools, not those that wait for a person", () => {
+		expect(offArm("chrome", "mcp__claude-in-chrome__navigate")).toBe(false);
+		expect(offArm("chrome", "mcp__claude-in-chrome__browser_batch")).toBe(
+			false,
+		);
+		expect(offArm("chrome", "mcp__claude-in-chrome__switch_browser")).toBe(
+			true,
+		);
+		expect(offArm("chrome", "mcp__tab-mcp__page_info")).toBe(true);
+		expect(offArm("chrome", "Bash")).toBe(true);
+		const needs = ["computer", "navigate", "read_page", "tabs_context_mcp"].map(
+			(t) => `mcp__claude-in-chrome__${t}`,
+		);
+		expect(hadTools("chrome", needs)).toBe(true);
+		expect(hadTools("chrome", needs.slice(1))).toBe(false);
+		expect(
+			hadTools(
+				"chrome",
+				RELAY.map((t) => `mcp__tab-mcp__${t}`),
+			),
+		).toBe(false);
+	});
+
 	test("what an arm cannot run without", () => {
 		expect(missingFor("control", RELAY)).toBeUndefined();
 		expect(missingFor("control", ["browser_snapshot", "page_info"])).toContain(
@@ -103,6 +126,26 @@ describe("the child's environment", () => {
 			"CLAUDE_CODE_EFFORT_LEVEL",
 			"ENABLE_TOOL_SEARCH",
 			"MAX_THINKING_TOKENS",
+		]);
+	});
+
+	test("the chrome arm: no token, and Claude Code's own login (no key, no long-lived token)", () => {
+		const { env, dropped } = childEnv({
+			PATH: "/bin",
+			ANTHROPIC_API_KEY: "k",
+			CLAUDE_CODE_OAUTH_TOKEN: "o",
+			CLAUDE_CODE_USE_VERTEX: "1",
+			ENABLE_TOOL_SEARCH: "true",
+		});
+		expect(env).toEqual({
+			PATH: "/bin",
+			CLAUDE_CODE_USE_VERTEX: "1",
+			...PINNED_ENV,
+		});
+		expect(dropped).toEqual([
+			"ANTHROPIC_API_KEY",
+			"CLAUDE_CODE_OAUTH_TOKEN",
+			"ENABLE_TOOL_SEARCH",
 		]);
 	});
 });

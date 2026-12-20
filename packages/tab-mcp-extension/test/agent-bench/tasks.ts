@@ -44,7 +44,18 @@ export interface Task {
 	 * agrees to per run (never past the cart).
 	 */
 	optIn?: string;
+	/**
+	 * Run on the start page before a Claude in Chrome run, which works in the
+	 * owner's own browser profile: forgets the page's state an earlier run
+	 * left (the other arms start with the site's data cleared). Only the
+	 * task's own keys, nothing else of the site's.
+	 */
+	reset?: string;
 }
+
+/** A reset that removes `keys` from the page's `localStorage`. */
+const forget = (...keys: string[]) =>
+	`(() => { for (const key of ${JSON.stringify(keys)}) localStorage.removeItem(key); return "reset"; })()`;
 
 /** The arms a task runs in. */
 export const armsOf = (task: Task): Arm[] =>
@@ -117,6 +128,7 @@ export const TASKS: Task[] = [
 		title: "ractive.ch todo example",
 		kind: "ours",
 		start: "https://ractive.ch/tab-mcp/examples/todo/",
+		reset: forget("tab-mcp.todos"),
 		webmcp: true,
 		prompt: `In the browser tab with {start}, add these 8 todos: ${quoted(OURS_TODOS)}. Mark ${quoted(OURS_DONE)} as done, then delete the todos that are done. Answer with the todos left.`,
 		check: {
@@ -135,6 +147,7 @@ export const TASKS: Task[] = [
 		title: "ractive.ch diagram example",
 		kind: "ours",
 		start: "https://ractive.ch/tab-mcp/examples/diagram/",
+		reset: forget("tab-mcp.diagram"),
 		webmcp: true,
 		prompt:
 			'In the browser tab with {start}, draw a flowchart with 6 shapes labelled "Start", "Read input", "Valid?", "Save", "Show error" and "Done", and arrows Start -> Read input -> Valid? -> Save -> Done and Valid? -> Show error. Then lay it out.',
@@ -158,6 +171,7 @@ export const TASKS: Task[] = [
 		title: "WebMCP kanban demo",
 		kind: "public",
 		start: "https://webmcp-kanban-demo.vercel.app/",
+		reset: forget("webmcp-kanban-board"),
 		webmcp: true,
 		prompt:
 			'In the browser tab with {start}, create three cards in the To Do column: "Write report" with high priority, "Fix login bug" and "Plan offsite". Then move "Fix login bug" to Done.',
