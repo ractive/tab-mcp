@@ -696,7 +696,8 @@ what an injected instruction can reach:
   user cannot see are left out. Two kinds of control a user does reach come in all the
   same: one the page shows only while the pointer is over its row (a `:hover` or
   `:focus-within` rule shows it; where another site's stylesheet cannot be read, a hidden
-  button or link in a list item, row or article), marked `[hover]`, with its name and no
+  button or link in a list item, row or article whose neighbour holds the same one, hidden
+  too), marked `[hover]`, with its name and no
   text of the hidden part, and going through the same secret-field and risk checks as a
   shown one; and a check box or radio button at `opacity: 0` over the picture the page
   draws for it. Invisible text still gets in through accessible names

@@ -17,7 +17,7 @@
 
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { dateFormat, secretKind } from "./fields.ts";
-import { HoverRules, hiddenBy } from "./hover.ts";
+import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
 import { isOwn } from "./own.ts";
 import { DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
 import { normalize } from "./words.ts";
@@ -367,17 +367,49 @@ function secretValues(element: Element): string[] {
  * left out; a role-less clickable element, which the name algorithm gives
  * no name, by its text.
  */
+/**
+ * For an element hidden itself (shown on hover): the name it shows with.
+ * Its own display, and the visibility it hands down, count as shown; what
+ * inside it is hidden on its own stays out of the name.
+ */
+function nameOptions(
+	element: Element,
+): Parameters<typeof computeAccessibleName>[1] {
+	const view = element.ownerDocument.defaultView;
+	if (!view) return {};
+	const own = view.getComputedStyle(element);
+	const display = own.display === "none";
+	const visibility = hidesVisibility(own.visibility);
+	if (!display && !visibility) return {};
+	const real = (node: Element) => view.getComputedStyle(node);
+	return {
+		computedStyleSupportsPseudoElements: false,
+		getComputedStyle: (node: Element) => {
+			const style = real(node);
+			if (!element.contains(node)) return style;
+			const shown = (property: string): boolean => {
+				if (property === "display") return display && node === element;
+				if (property !== "visibility" || !visibility) return false;
+				if (!hidesVisibility(style.visibility)) return false;
+				if (node === element) return true;
+				// Inherited from a hidden parent, not set on the node itself.
+				const parent = node.parentElement;
+				return parent !== null && hidesVisibility(real(parent).visibility);
+			};
+			return {
+				getPropertyValue: (property: string) =>
+					shown(property)
+						? property === "display"
+							? "inline"
+							: "visible"
+						: style.getPropertyValue(property),
+			} as CSSStyleDeclaration;
+		},
+	};
+}
+
 function fullName(element: Element, role: string): string {
-	// An element hidden itself (shown on hover) has the name it shows with.
-	const style = element.ownerDocument.defaultView?.getComputedStyle(element);
-	const hidden =
-		style !== undefined &&
-		(style.display === "none" ||
-			style.visibility === "hidden" ||
-			style.visibility === "collapse");
-	let name = collapse(
-		computeAccessibleName(element, hidden ? { hidden: true } : {}),
-	);
+	let name = collapse(computeAccessibleName(element, nameOptions(element)));
 	if (name === "" && role === "clickable")
 		name = collapse(element.textContent ?? "");
 	if (name !== "")

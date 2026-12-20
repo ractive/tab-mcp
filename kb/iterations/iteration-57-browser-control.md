@@ -1473,10 +1473,13 @@ search now shows its results, so its submit is a reaction the engine sees.
       matches it) lists its controls with `[hover]` and their names, never the hidden
       part's text (the reason for "visible elements only" above); where a stylesheet of
       another site cannot be read, a hidden button or link (up to 5, nothing else) in a
-      list item, row or article counts; never what the page hid itself (`hidden`,
+      list item, row or article counts when the neighbouring item holds the same part
+      (same tag and classes), hidden too, and the part has no class that hides for good
+      (`hidden`, `d-none`, `sr-only`, ...); never what the page hid itself (`hidden`,
       `aria-hidden`, an inline style). A click goes to the hidden element as any click
       (React listens at the root); the pointer's point, the scroll and the "covered"
-      check are its row's. The risk check and the questions are unchanged. A check box,
+      check are its row's; typing into a field shown on hover is refused (it takes no
+      focus while hidden). The risk check and the questions are unchanged. A check box,
       radio button or switch at `opacity: 0` itself, at least 8 px, taking pointer
       events, under a parent that shows, is a control (the accessibility tree has it).
       Sizes: no change on the scripted benchmark's pages; the real TodoMVC with six

@@ -10,7 +10,7 @@
 
 import { changes } from "./diff.ts";
 import { dateFormat, isTextField } from "./fields.ts";
-import { hoverRow } from "./hover.ts";
+import { HoverRules, hoverRow } from "./hover.ts";
 import {
 	nameOf,
 	type Outline,
@@ -276,7 +276,11 @@ function unanswered(step: Step): string | undefined {
 }
 
 /** Whether the element can be acted on now: there, enabled, and (with layout) visible. */
-function actionable(element: Element, layout: boolean): boolean {
+function actionable(
+	element: Element,
+	layout: boolean,
+	rules: () => HoverRules,
+): boolean {
 	if (!element.isConnected) return false;
 	if (
 		(element as HTMLButtonElement).disabled === true ||
@@ -286,7 +290,11 @@ function actionable(element: Element, layout: boolean): boolean {
 	if (!layout) return true;
 	const rect = element.getBoundingClientRect();
 	// One the page shows only on hover is there while its row is.
-	return rect.width > 0 || rect.height > 0 || hoverRow(element) !== undefined;
+	return (
+		rect.width > 0 ||
+		rect.height > 0 ||
+		hoverRow(element, rules()) !== undefined
+	);
 }
 
 /**
@@ -842,11 +850,18 @@ export class Engine {
 		const start = Date.now();
 		const layout = this.#options.layout !== false;
 		const there = step.op === "key" || step.op === "scroll";
+		// The style sheets read once per wait, not on every poll.
+		let hover: HoverRules | undefined;
+		const rules = () => {
+			hover ??= new HoverRules();
+			return hover;
+		};
 		for (;;) {
 			const resolved = this.refs.resolve(step.ref);
 			if ("problem" in resolved) return;
 			const element = resolved.element;
-			if (there ? element.isConnected : actionable(element, layout)) return;
+			if (there ? element.isConnected : actionable(element, layout, rules))
+				return;
 			if (
 				Date.now() - start >= this.#waits.ready ||
 				this.#left ||
@@ -1469,6 +1484,15 @@ export class Engine {
 		const document = field.ownerDocument;
 		const html = field as HTMLElement;
 		html.focus({ preventScroll: true });
+		if (this.#options.layout !== false && deepActive(document) !== field) {
+			// A field shown only on hover has no box and takes no focus: typed
+			// into, it would change behind the page's back.
+			const rect = field.getBoundingClientRect();
+			if (rect.width === 0 && rect.height === 0)
+				throw new StepError(
+					`It is not visible, so nothing was typed: ${describe(resolved.role, resolved.name)}.`,
+				);
+		}
 		const notes: string[] = [];
 		const input = field.localName === "input" || field.localName === "textarea";
 		const format = dateFormat(field);

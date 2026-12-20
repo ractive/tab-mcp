@@ -53,6 +53,9 @@ const ITEM =
 	"li, tr, article, [role=listitem], [role=row], [role=article], [role=gridcell], [role=option], [role=treeitem]";
 /** The guess takes a part with at most this many buttons and links. */
 const MAX_GUESSED = 5;
+/** Classes that hide for good, not until hover: never guessed. */
+const HIDER =
+	/^(?:d-none|hidden|invisible|sr-only|visually-hidden|is-hidden|hide)$/;
 
 /** The selectors of a list, split at its top-level commas. */
 export function splitSelectors(text: string): string[] {
@@ -94,15 +97,34 @@ function keyOf(selector: string): string {
 		else if (c === ")" || c === "]") depth--;
 		else if (depth === 0 && /[\s>+~]/.test(c ?? "")) start = i + 1;
 	}
-	const last = selector.slice(start);
-	// Only what is outside brackets and parentheses: `:not(.x)` names no key.
-	const plain = last.replace(/\([^)]*\)|\[[^\]]*\]/g, "");
-	const id = /#([\w-]+)/.exec(plain)?.[1];
-	if (id) return `#${id}`;
-	const cls = /\.([\w-]+)/.exec(plain)?.[1];
-	if (cls) return `.${cls}`;
+	// Only what is outside brackets and parentheses (`:not(.x)` names no
+	// key), escapes kept with the character they escape.
+	let plain = "";
+	depth = 0;
+	for (let i = start; i < selector.length; i++) {
+		const c = selector[i] as string;
+		if (c === "\\") {
+			if (depth === 0) plain += selector.slice(i, i + 2);
+			i++;
+		} else if (c === "(" || c === "[") depth++;
+		else if (c === ")" || c === "]") depth--;
+		else if (depth === 0) plain += c;
+	}
+	// An identifier with CSS escapes, as Tailwind writes `.group-hover\:block`.
+	const IDENT = String.raw`((?:[\w-]|\\[0-9a-fA-F]{1,6} ?|\\[^0-9a-fA-F])+)`;
+	const id = new RegExp(`#${IDENT}`).exec(plain)?.[1];
+	if (id) return `#${unescapeIdent(id)}`;
+	const cls = new RegExp(`\\.${IDENT}`).exec(plain)?.[1];
+	if (cls) return `.${unescapeIdent(cls)}`;
 	const tag = /^([a-zA-Z][\w-]*)/.exec(plain)?.[1];
 	return tag ? tag.toLowerCase() : "*";
+}
+
+/** A CSS identifier with its escapes resolved: `group-hover\:block` → `group-hover:block`. */
+export function unescapeIdent(text: string): string {
+	return text.replace(/\\([0-9a-fA-F]{1,6}) ?|\\(.)/g, (_, hex, char) =>
+		hex ? String.fromCodePoint(Number.parseInt(hex, 16)) : char,
+	);
 }
 
 /** The properties a rule's declarations show an element by. */
@@ -141,6 +163,7 @@ function collectSheets(
 	depth: number,
 ): void {
 	for (const sheet of sheets) {
+		if (out.count >= MAX_RULES) return;
 		if (sheet.disabled || !mediaMatches(view, sheet.media?.mediaText)) continue;
 		let rules: CSSRuleList;
 		try {
@@ -201,7 +224,8 @@ const parentOf = (element: Element): Element | null =>
 	((element.getRootNode() as ShadowRoot).host as Element | undefined) ??
 	null;
 
-const hidesVisibility = (value: string) =>
+/** Whether a computed `visibility` hides. */
+export const hidesVisibility = (value: string) =>
 	value === "hidden" || value === "collapse";
 
 /**
@@ -309,7 +333,8 @@ export class HoverRules {
 /**
  * Where the page's styles cannot be read: a hidden button or link, or a
  * part with up to 5 of them and no other control, in a list item, row or
- * article.
+ * article whose neighbouring item holds the same part (same tag and
+ * classes), hidden too. Not one with a class that hides for good.
  */
 function guessed(element: Element): boolean {
 	const controls = element.matches(CONTROL)
@@ -321,8 +346,26 @@ function guessed(element: Element): boolean {
 		controls.some((c) => !c.matches(GUESSED))
 	)
 		return false;
-	const parent = parentOf(element);
-	return parent?.closest(ITEM) != null;
+	const classes = Array.from(element.classList);
+	if (classes.length === 0 || classes.some((name) => HIDER.test(name)))
+		return false;
+	const item = parentOf(element)?.closest(ITEM);
+	const view = element.ownerDocument.defaultView;
+	if (!item || !view) return false;
+	const signature = classes.sort().join(" ");
+	const same = (other: Element) =>
+		other !== element &&
+		Array.from(other.classList).sort().join(" ") === signature &&
+		hiddenBy(other, view.getComputedStyle(other)).length > 0;
+	for (const sibling of [
+		item.previousElementSibling,
+		item.nextElementSibling,
+	]) {
+		if (sibling?.localName !== item.localName) continue;
+		for (const other of Array.from(sibling.querySelectorAll(element.localName)))
+			if (same(other)) return true;
+	}
+	return false;
 }
 
 /**

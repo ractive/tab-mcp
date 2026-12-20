@@ -474,8 +474,13 @@ describe.skipIf(chrome === undefined)(
 				expect(rows[item - 1]).toMatch(/^ {4}- checkbox \[e\d+\]$/);
 				expect(rows[item + 1]).toMatch(/^ {4}- button \[hover\] \[e\d+\]$/);
 				expect(text).toMatch(/button "Archive" \[hover\] \[e\d+\]/);
-				// The edit fields, shown by a class and not on hover, stay out.
-				expect(text).not.toContain("textbox");
+				// The edit fields, shown by a class and not on hover, stay out;
+				// the note, shown on hover, is in.
+				expect(text.match(/textbox.*/g)).toEqual([
+					expect.stringMatching(
+						/^textbox \(label\) "Note" \[hover\] \[e\d+\]$/,
+					),
+				]);
 				const ref = (line: string | undefined) =>
 					/\[(e\d+)\]$/.exec(line ?? "")?.[1] as string;
 				const toggle = ref(rows[item - 1]);
@@ -506,6 +511,16 @@ describe.skipIf(chrome === undefined)(
 					target: "button “Delete”",
 				});
 				expect((await hoverState()).deleted).toBe(0);
+				// A field shown on hover takes no focus while hidden: nothing typed.
+				const typed = await act([
+					{ op: "type", ref: refOf(text, "Note"), text: "hi" },
+				]);
+				expect(typed.error).toBe(
+					"It is not visible, so nothing was typed: textbox “Note”.",
+				);
+				expect(
+					await hover.eval("document.querySelector('.note-text').value"),
+				).toBe("");
 			} finally {
 				await hover.close();
 				await page.activate();

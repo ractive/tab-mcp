@@ -43,6 +43,9 @@
 	.todo-list li.editing .edit { display: block; }
 	.mail { border-collapse: collapse; width: 420px; margin-top: 20px; }
 	.mail td { border-bottom: 1px solid #ddd; padding: 8px; }
+	/* A field shown on hover: it takes no focus while hidden. */
+	.note .note-text { display: none; }
+	.note:hover .note-text { display: inline; }
 </style>
 </head>
 <body>
@@ -55,7 +58,9 @@
 </div>
 <table class="mail">
 	<tr class="message"><td>Invoice 7</td><td><span class="tools"><button type="button">Archive</button> <button type="button">Delete</button></span></td></tr>
+	<tr class="message"><td>Invoice 8</td><td><span class="tools"><button type="button">Archive</button> <button type="button">Delete</button></span></td></tr>
 </table>
+<p class="note">Note <input class="note-text" aria-label="Note"></p>
 <script>
 	window.hoverState = { removed: [], toggled: [], archived: 0, deleted: 0 };
 	// One listener at the root for each kind of event, as React 17 and later
