@@ -191,8 +191,9 @@ export function succeeded(
 
 /**
  * A record scored again by today's checks (answer patterns, the off-arm
- * rule), so that the report of older records follows a fix of a check.
- * The page check's result stays as recorded; an unknown task's record too.
+ * rule, a page check's `recheck` of the recorded detail), so that the
+ * report of older records follows a fix of a check. A page check without
+ * a `recheck` stays as recorded; an unknown task's record too.
  */
 export function rescore(record: RunRecord): RunRecord {
 	let task: Task;
@@ -202,7 +203,16 @@ export function rescore(record: RunRecord): RunRecord {
 		return record;
 	}
 	const missed = missedIn(task, record.answer);
-	return { ...record, missed, ok: succeeded(task, { ...record, missed }) };
+	const again =
+		record.page && task.check.recheck
+			? task.check.recheck(record.page.detail)
+			: undefined;
+	const page =
+		record.page && again !== undefined
+			? { ...record.page, ok: again }
+			: record.page;
+	const scored = { ...record, missed, ...(page ? { page } : {}) };
+	return { ...scored, ok: succeeded(task, scored) };
 }
 
 /** What the Claude in Chrome arm's file holds before the session's numbers are filled in. */

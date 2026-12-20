@@ -22,6 +22,12 @@ export type Kind = "local" | "ours" | "public";
 export interface Check {
 	/** An expression that evaluates to `{ ok: boolean, detail: string }`. */
 	page?: string;
+	/**
+	 * The page check's verdict again from a recorded `detail`, for a check
+	 * changed after runs were recorded (the report scores them again);
+	 * `undefined` if the detail does not tell.
+	 */
+	recheck?: (detail: string) => boolean | undefined;
 	/** Every one must match the final answer. */
 	answer?: RegExp[];
 	/** What counts as success, in words (printed for the manual arm). */
@@ -68,6 +74,18 @@ const js = (body: string) =>
 
 /** The texts of a list, compared without order with the expected ones. */
 const sameTexts = `const same = (seen, want) => seen.length === want.length && [...want].sort().every((w, i) => w === [...seen].sort()[i]);`;
+
+/** A recorded detail's JSON object, or `undefined`. */
+const detailOf = (detail: string): Record<string, unknown> | undefined => {
+	try {
+		const value: unknown = JSON.parse(detail);
+		return typeof value === "object" && value !== null && !Array.isArray(value)
+			? (value as Record<string, unknown>)
+			: undefined;
+	} catch {
+		return undefined;
+	}
+};
 
 const LOCAL_TODOS = ["Buy milk", "Call the bank", "Pay rent", "Water plants"];
 const OURS_TODOS = [
@@ -280,9 +298,22 @@ export const TASKS: Task[] = [
 				const clear = document.querySelector(".clear-completed");
 				const completedLeft = clear !== null && !clear.hidden && getComputedStyle(clear).display !== "none";
 				const count = document.querySelector(".todo-count")?.textContent.trim() ?? "";
-				const ok = same(texts, ["Cheese", "Coffee"]) && !completedLeft && /^2\\b/.test(count) && location.hash === "#/active";
+				// Not the filter: a model that checks its work under "All" at the
+				// end did the task too (the hash stays in the detail).
+				const ok = same(texts, ["Cheese", "Coffee"]) && !completedLeft && /^2\\b/.test(count);
 				return { ok, detail: JSON.stringify({ texts, completedLeft, count, hash: location.hash }) };`),
-			text: 'The active filter shows exactly "Cheese" and "Coffee"; nothing completed is left.',
+			// Before 2026-12-20 the check also wanted the active filter shown.
+			recheck: (detail) => {
+				const d = detailOf(detail);
+				if (!d || !Array.isArray(d["texts"])) return undefined;
+				const texts = (d["texts"] as unknown[]).map(String).sort();
+				return (
+					JSON.stringify(texts) === JSON.stringify(["Cheese", "Coffee"]) &&
+					d["completedLeft"] === false &&
+					/^2\b/.test(String(d["count"] ?? ""))
+				);
+			},
+			text: 'Exactly "Cheese" and "Coffee" are left, both active; nothing completed is left (whichever filter shows at the end).',
 		},
 	},
 	{

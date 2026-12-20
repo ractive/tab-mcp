@@ -522,6 +522,20 @@ async function freshStart(
 		storageTypes: "all",
 	});
 	await c.tab.goto(url);
+	// No entry to go back to (about:blank above, or the task before's page):
+	// the page gets no user activation (a CDP load, synthetic clicks), so
+	// Chrome's history intervention skips it on Back, and a `go_back` would
+	// land on about:blank, which the extension cannot read. A new tab opened
+	// at the start page would do too, but the side panel and the access given
+	// belong to this tab.
+	await c.tab.send("Page.resetNavigationHistory");
+	const { entries } = (await c.tab.send("Page.getNavigationHistory")) as {
+		entries: { url: string }[];
+	};
+	if (entries.length !== 1)
+		throw new Error(
+			`the tab's history is not the start page alone: ${entries.map((e) => e.url).join(", ")}`,
+		);
 	await c.tab.activate();
 	const { hostname } = new URL(url);
 	await c.panel.waitFor(

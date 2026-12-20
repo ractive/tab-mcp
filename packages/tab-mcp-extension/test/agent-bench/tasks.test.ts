@@ -169,9 +169,9 @@ describe("the tasks", () => {
 	});
 
 	// TodoMVC's markup (React build): the active view hides completed todos.
-	const todomvc = (clear: boolean, count: string) =>
+	const todomvc = (clear: boolean, count: string, hash = "#/active") =>
 		fixture(
-			"https://todomvc.com/examples/react/dist/#/active",
+			`https://todomvc.com/examples/react/dist/${hash}`,
 			`<section class="todoapp"><ul class="todo-list"><li><div class="view"><label>Cheese</label></div></li><li><div class="view"><label>Coffee</label></div></li></ul><footer class="footer"><span class="todo-count">${count}</span>${clear ? '<button class="clear-completed">Clear completed</button>' : ""}</footer></section>`,
 		);
 
@@ -182,6 +182,27 @@ describe("the tasks", () => {
 		const cleared = await todomvc(false, "2 items left!");
 		expect((await check(cleared, "todomvc")).ok).toBe(true);
 		await cleared.happyDOM.close();
+		// Checked under "All" at the end: done too.
+		const all = await todomvc(false, "2 items left!", "#/");
+		const result = await check(all, "todomvc");
+		expect(result.ok).toBe(true);
+		expect(JSON.parse(result.detail).hash).toBe("#/");
+		await all.happyDOM.close();
+	});
+
+	test("todomvc's recheck agrees with its page check on the recorded detail", async () => {
+		const recheck = taskById("todomvc").check.recheck;
+		for (const [clear, count, hash] of [
+			[false, "2 items left!", "#/"],
+			[true, "2 items left!", "#/active"],
+			[false, "3 items left!", "#/active"],
+		] as const) {
+			const window = await todomvc(clear, count, hash);
+			const result = await check(window, "todomvc");
+			expect(recheck?.(result.detail)).toBe(result.ok);
+			await window.happyDOM.close();
+		}
+		expect(recheck?.("the page check did not run: x")).toBeUndefined();
 	});
 
 	// The store demo's open cart.
