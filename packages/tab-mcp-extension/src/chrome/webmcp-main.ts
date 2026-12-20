@@ -49,6 +49,13 @@ const toPage = (error: unknown): unknown =>
 		: error;
 
 /**
+ * The browser's own, taken before the page's scripts run (`document_start`),
+ * so that a page that replaces them later breaks no registration.
+ */
+const NativeAbortController = AbortController;
+const anySignal = AbortSignal.any.bind(AbortSignal);
+
+/**
  * A registration's signal: aborting its own `controller` (the handle's
  * `unregister()`) or the page's `given` signal ends it. A `given` that is no
  * `AbortSignal` throws a `TypeError`, as Chrome's `registerTool` refuses it.
@@ -59,8 +66,11 @@ function registrationSignal(
 ): AbortSignal {
 	return given === undefined || given === null
 		? controller.signal
-		: AbortSignal.any([given as AbortSignal, controller.signal]);
+		: anySignal([given as AbortSignal, controller.signal]);
 }
+
+/** Chrome's rule for a tool's name (`registerTool` refuses others). */
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 /**
  * `registerTool`'s promise with an `unregister()` too: the drafts' promise,
@@ -105,7 +115,11 @@ function chromeHasWebMCP(): boolean {
  * content script reads as it does any page's. `unregisterTool`,
  * `provideContext` and `clearContext`, which Chrome has not, are made of
  * registration signals, kept from the call on, as the polyfill counts a
- * registration at once. It gives the page nothing it has not got.
+ * registration at once. They see only the registrations made through this
+ * object, not the tools registered on `document.modelContext` itself. Its
+ * listeners and `on…` handlers are Chrome's object's: their events' target
+ * is that object, and this one is no `EventTarget`. It gives the page
+ * nothing it has not got.
  */
 function aliasOf(native: PageObject): object {
 	/** The registrations made here that Chrome has or may still take. */
@@ -115,7 +129,7 @@ function aliasOf(native: PageObject): object {
 	const register = (
 		tool: PageObject,
 		options?: PageObject,
-		controller = new AbortController(),
+		controller = new NativeAbortController(),
 	): Promise<unknown> => {
 		let done: Promise<unknown>;
 		try {
@@ -127,7 +141,15 @@ function aliasOf(native: PageObject): object {
 					once: true,
 				});
 			}
-			done = Promise.resolve(native.registerTool(tool, { ...options, signal }));
+			// The dictionary's members, read as Chrome reads them (inherited ones
+			// too), with this registration's signal.
+			const exposedTo = options?.exposedTo;
+			done = Promise.resolve(
+				native.registerTool(
+					tool,
+					exposedTo === undefined ? { signal } : { exposedTo, signal },
+				),
+			);
 		} catch (error) {
 			done = Promise.reject(error);
 		}
@@ -149,9 +171,14 @@ function aliasOf(native: PageObject): object {
 			for (const [controller, held] of live)
 				if (held === wanted) controller.abort();
 		},
-		// As the polyfill's `provide`: all read and checked first (an invalid
-		// tool changes nothing), at most `MAX_TOOLS`; a name registered with
-		// registerTool keeps its tool; a name twice, the first.
+		// As the polyfill's `provide`: all read and checked first, by its rules
+		// and Chrome's for the name and description (an invalid tool changes
+		// nothing), at most `MAX_TOOLS`; a name registered here with
+		// registerTool keeps its tool (one Chrome is still to refuse too); a
+		// name twice, the first. Should Chrome refuse one all the same (a name
+		// registered on `document.modelContext` itself, a frame without the
+		// "tools" feature), the others given with it go too: none of them, not
+		// a part, and the promise rejects.
 		provideContext: (value) => {
 			try {
 				const given = value?.tools;
@@ -162,20 +189,32 @@ function aliasOf(native: PageObject): object {
 				const fresh: PageObject[] = [];
 				for (let i = 0; i < count; i++) {
 					const tool = given[i];
-					const name = readTool(tool).info.name;
-					if (taken.has(name)) continue;
-					taken.add(name);
+					const { info } = readTool(tool);
+					if (!TOOL_NAME.test(info.name) || info.description === "")
+						throw new PageError(
+							"InvalidStateError",
+							`the tool ${info.name} has an invalid name or no description`,
+						);
+					if (taken.has(info.name)) continue;
+					taken.add(info.name);
 					fresh.push(tool);
 				}
 				for (const controller of provided) controller.abort();
-				provided = new Set();
+				const now = new Set<AbortController>();
+				provided = now;
 				return Promise.all(
 					fresh.map((tool) => {
-						const controller = new AbortController();
-						provided.add(controller);
+						const controller = new NativeAbortController();
+						now.add(controller);
 						return register(tool, undefined, controller);
 					}),
-				).then(() => undefined);
+				).then(
+					() => undefined,
+					(error: unknown) => {
+						for (const controller of now) controller.abort();
+						throw error;
+					},
+				);
 			} catch (error) {
 				return Promise.reject(toPage(error));
 			}
@@ -283,7 +322,7 @@ function install(): void {
 
 	const methods: Record<string, (...args: PageObject[]) => unknown> = {
 		registerTool: (tool, options) => {
-			const controller = new AbortController();
+			const controller = new NativeAbortController();
 			return withUnregister(
 				settle(() =>
 					tools.register(tool, registrationSignal(options?.signal, controller)),

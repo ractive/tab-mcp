@@ -143,6 +143,7 @@ export function installWebMCP(win: Window): ExtensionContext | undefined {
 	const PageTypeError = pageWindow.TypeError as TypeErrorConstructor;
 	const PageAbortController =
 		pageWindow.AbortController as typeof AbortController;
+	const PageAbortSignal = pageWindow.AbortSignal as typeof AbortSignal;
 	// The page's object (through an Xray, for `exportFunction`) and the map.
 	const context: EventTarget = kept
 		? XPCNativeWrapper(kept.context as EventTarget)
@@ -250,26 +251,32 @@ export function installWebMCP(win: Window): ExtensionContext | undefined {
 		// A DOM object: the signal's Xray gives the native `aborted` and listeners.
 		(tool: unknown, options?: unknown) => {
 			// Each registration has a controller of the page's realm; its signal,
-			// with the page's own if it gave one (a `TypeError` of the page's if
-			// that is no AbortSignal, as in Chrome), is the registration's.
-			const controller = waive(new PageAbortController());
+			// with the page's own if it gave one (a `TypeError` if that is no
+			// AbortSignal, as in Chrome), is the registration's. Read through
+			// the Xrays: the browser's own, whatever the page replaced.
+			const controller = new PageAbortController();
 			const done = pagePromise(() => {
 				const given = (options as PageObject)?.signal;
-				let signal = controller.signal;
+				let signal: AbortSignal = controller.signal;
 				if (given !== undefined && given !== null) {
 					const both = new page.Array();
-					both.push(waive(given), controller.signal);
-					signal = page.AbortSignal.any(both);
+					both.push(waive(given), waive(controller.signal));
+					try {
+						signal = PageAbortSignal.any(both);
+					} catch {
+						throw new PageError("TypeError", "signal is not an AbortSignal");
+					}
 				}
-				tools.register(waive(tool), XPCNativeWrapper(signal) as SignalLike);
+				tools.register(waive(tool), signal as SignalLike);
 			});
 			// With `unregister()`, the MCP-B polyfill's older handle, whose
 			// React hook calls it when its effect ends (and throws, taking the
 			// page down, without it): the controller's `abort` bound with the
 			// page's own `bind`, a function of the page's realm that outlives
 			// this script (DEC-188); the next one listens to the signal again.
+			const pageController = waive(controller);
 			Reflect.defineProperty(waive(done), "unregister", {
-				value: controller.abort.bind(controller),
+				value: pageController.abort.bind(pageController),
 				configurable: true,
 				writable: true,
 			});

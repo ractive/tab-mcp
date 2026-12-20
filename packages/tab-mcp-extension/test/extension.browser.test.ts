@@ -1656,8 +1656,25 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					await context.registerTool(same);
 					stale.unregister();
 					const afterStale = await names();
+					// Chrome's rules checked first: a name it refuses changes nothing.
+					const chromeOnly = await context.provideContext({ tools: [tool("pc_five", "x"), tool("a b", "x")] }).then(() => "none", (e) => e.name);
+					const afterChromeOnly = await names();
+					// Refused by Chrome all the same (registered on document itself):
+					// none of the new ones stays.
+					const direct = new AbortController();
+					await document.modelContext.registerTool(tool("direct", "x"), { signal: direct.signal });
+					const refused = await context.provideContext({ tools: [tool("pc_six", "x"), tool("direct", "x")] }).then(() => "none", (e) => e.name);
+					const afterRefused = await names();
+					direct.abort();
+					// What it passes on to Chrome's object: getTools, the handlers.
+					const viaAlias = (await context.getTools()).map((t) => t.name).sort().join() === (await names()).join();
+					let fired = 0;
+					context.ontoolchange = () => { fired++; };
+					await context.registerTool(tool("evented", "x"));
+					await new Promise((resolve) => setTimeout(resolve, 100));
+					context.ontoolchange = null;
 					context.clearContext();
-					return { afterHandle, duplicate, afterDuplicate, afterUnregister, afterProvide, afterClear, afterTicks, afterProvideAgain, afterSignal, badSignal, overOwn, afterOverOwn, invalid, afterInvalid, afterStale, end: await names() };
+					return { afterHandle, duplicate, afterDuplicate, afterUnregister, afterProvide, afterClear, afterTicks, afterProvideAgain, afterSignal, badSignal, overOwn, afterOverOwn, invalid, afterInvalid, afterStale, chromeOnly, afterChromeOnly, refused, afterRefused, viaAlias, evented: fired > 0, end: await names() };
 				})()`);
 				expect(seen).toEqual({
 					afterHandle: ["old_provided"],
@@ -1675,6 +1692,12 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					invalid: "TypeError",
 					afterInvalid: ["mine", "pc_three"],
 					afterStale: ["mine", "pc_three", "same_object"],
+					chromeOnly: "InvalidStateError",
+					afterChromeOnly: ["mine", "pc_three", "same_object"],
+					refused: "InvalidStateError",
+					afterRefused: ["direct", "mine", "same_object"],
+					viaAlias: true,
+					evented: true,
 					end: [],
 				});
 				await waitForTools(
@@ -3039,13 +3062,37 @@ describe.skipIf(chrome === undefined)(
 			stale.unregister();
 			const afterStale = await names();
 			context.unregisterTool("handle_same");
-			return { duplicate, afterDuplicate, afterFirst, afterStale, resolved: String(await first) };
+			// A signal that is no AbortSignal; the page's own signal; both ends of one registration.
+			const badSignal = await context.registerTool(tool("handle_bad"), { signal: {} }).then(() => "none", (e) => (e instanceof TypeError ? "TypeError" : "other " + e));
+			const page = new AbortController();
+			const signalled = context.registerTool(tool("handle_signal"), { signal: page.signal });
+			await signalled;
+			page.abort();
+			const afterPageAbort = await names();
+			signalled.unregister();
+			await context.registerTool(tool("handle_signal"));
+			signalled.unregister();
+			const afterBoth = await names();
+			context.unregisterTool("handle_signal");
+			const reverse = new AbortController();
+			const handle = context.registerTool(tool("handle_reverse"), { signal: reverse.signal });
+			await handle;
+			handle.unregister();
+			await context.registerTool(tool("handle_reverse"));
+			reverse.abort();
+			const afterReverse = await names();
+			context.unregisterTool("handle_reverse");
+			return { duplicate, afterDuplicate, afterFirst, afterStale, badSignal, afterPageAbort, afterBoth, afterReverse, resolved: String(await first) };
 					})()`);
 					expect(seen).toEqual({
 						duplicate: "InvalidStateError",
 						afterDuplicate: ["handle_one"],
 						afterFirst: [],
 						afterStale: ["handle_same"],
+						badSignal: "TypeError",
+						afterPageAbort: [],
+						afterBoth: ["handle_signal"],
+						afterReverse: ["handle_reverse"],
 						resolved: "undefined",
 					});
 				},

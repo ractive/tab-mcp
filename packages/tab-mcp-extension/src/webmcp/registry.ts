@@ -197,6 +197,8 @@ export class ToolRegistry {
 		if (this.#tools.size >= MAX_TOOLS)
 			throw new PageError("QuotaExceededError", "too many tools");
 		if (signal !== undefined && signal !== null) {
+			// A guard: the polyfills pass a signal of their own making
+			// (`AbortSignal.any`, which refuses anything else first).
 			if (typeof signal.aborted !== "boolean")
 				throw new PageError("TypeError", "signal is not an AbortSignal");
 			// Aborted already: nothing to register (the draft).

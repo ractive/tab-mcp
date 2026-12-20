@@ -412,13 +412,37 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 			stale.unregister();
 			const afterStale = await names();
 			context.unregisterTool("handle_same");
-			return { duplicate, afterDuplicate, afterFirst, afterStale, resolved: String(await first) };
+			// A signal that is no AbortSignal; the page's own signal; both ends of one registration.
+			const badSignal = await context.registerTool(tool("handle_bad"), { signal: {} }).then(() => "none", (e) => (e instanceof TypeError ? "TypeError" : "other " + e));
+			const page = new AbortController();
+			const signalled = context.registerTool(tool("handle_signal"), { signal: page.signal });
+			await signalled;
+			page.abort();
+			const afterPageAbort = await names();
+			signalled.unregister();
+			await context.registerTool(tool("handle_signal"));
+			signalled.unregister();
+			const afterBoth = await names();
+			context.unregisterTool("handle_signal");
+			const reverse = new AbortController();
+			const handle = context.registerTool(tool("handle_reverse"), { signal: reverse.signal });
+			await handle;
+			handle.unregister();
+			await context.registerTool(tool("handle_reverse"));
+			reverse.abort();
+			const afterReverse = await names();
+			context.unregisterTool("handle_reverse");
+			return { duplicate, afterDuplicate, afterFirst, afterStale, badSignal, afterPageAbort, afterBoth, afterReverse, resolved: String(await first) };
 		})()`);
 		expect(seen).toEqual({
 			duplicate: "InvalidStateError",
 			afterDuplicate: ["handle_one"],
 			afterFirst: [],
 			afterStale: ["handle_same"],
+			badSignal: "TypeError",
+			afterPageAbort: [],
+			afterBoth: ["handle_signal"],
+			afterReverse: ["handle_reverse"],
 			resolved: "undefined",
 		});
 	});
