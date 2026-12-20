@@ -26,6 +26,7 @@ import {
 } from "../protocol.ts";
 import { relayProblem } from "../relay.ts";
 import { ALL_SITES } from "../tabs.ts";
+import { servedWindow } from "../worker/panel-window.ts";
 import { accountPanel } from "./account.ts";
 import { autoConnectPanel } from "./auto-connect.ts";
 import { CallsView, summaryText } from "./calls.ts";
@@ -119,7 +120,13 @@ if (FIREFOX) {
 	}
 }
 
-const { id: windowId } = await chrome.windows.getCurrent();
+/**
+ * The window whose panel this is: its own, or, in a panel window (Firefox,
+ * for a notification's click), the window it serves.
+ */
+const windowId =
+	servedWindow(globalThis.location?.search ?? "") ??
+	(await chrome.windows.getCurrent()).id;
 
 let port: chrome.runtime.Port | undefined;
 let state: PanelState | undefined;

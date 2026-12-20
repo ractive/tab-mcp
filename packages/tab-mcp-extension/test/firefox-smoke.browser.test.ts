@@ -25,7 +25,7 @@ import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
 import { FIREFOX_ID } from "../scripts/build.ts";
 import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
-import { findFirefox } from "./firefox.ts";
+import { findFirefox, Tab } from "./firefox.ts";
 import {
 	answerInPanel,
 	type CallResult,
@@ -36,6 +36,7 @@ import {
 	notificationFor,
 	OWN_TOOLS,
 	PAGE_TOOLS,
+	PANEL,
 	recorded,
 	type Stack,
 	start,
@@ -273,6 +274,61 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 		expect(result.content[0]?.text).toContain("recorded");
 		// Answered: the notification is cleared.
 		expect(Object.keys(await recorded(stack))).not.toContain(id);
+	});
+
+	test("a click on a question's notification: the panel in a window of its own beside the page's (Firefox gives the click no gesture for the sidebar); Allow there answers", async () => {
+		const asked = call(stack, "page_place_order", { item: "clicked" });
+		const [id] = await notificationFor(stack, "clicked");
+		const pageWindow = await stack.panel.eval<number>(
+			`browser.tabs.query({}).then((t) => t.find((x) => (x.url ?? "").startsWith(${JSON.stringify(stack.site)})).windowId)`,
+		);
+		// As Firefox calls it: no user gesture.
+		await inBackground(
+			stack,
+			`bg.tabMcpNotificationClicked(${JSON.stringify(id)})`,
+		);
+		const url = `${PANEL}?window=${pageWindow}`;
+		let found: { context: string } | undefined;
+		for (
+			const end = Date.now() + 10_000;
+			found === undefined && Date.now() < end;
+			await Bun.sleep(100)
+		)
+			found = (await stack.firefox.tabs()).find((t) =>
+				t.url.startsWith(`${PANEL}?`),
+			);
+		if (found === undefined)
+			throw new Error(
+				`no panel window; the tabs: ${JSON.stringify(await stack.firefox.tabs())}`,
+			);
+		const panelWindow = new Tab(stack.firefox, found.context);
+		try {
+			// For the page's window, as a popup window.
+			expect((await stack.firefox.tabs()).map((t) => t.url)).toContain(url);
+			expect(
+				await stack.panel.eval<string[]>(
+					`browser.windows.getAll({ windowTypes: ["popup"] }).then((w) => w.map((x) => x.type))`,
+				),
+			).toEqual(["popup"]);
+			// Its question, answered there once its wait is over.
+			const allow = `[...document.querySelectorAll('[data-question] button[data-answer="allow"]')].at(-1)`;
+			await panelWindow.waitFor(
+				`${allow} && ${allow}.getAttribute("aria-disabled") !== "true"`,
+				10_000,
+			);
+			await panelWindow.eval(`${allow}.click()`);
+			const result = await asked;
+			expect(result.isError).toBeFalsy();
+			expect(result.content[0]?.text).toContain("clicked");
+			// The panel opened: the notification did not come back.
+			expect(
+				Object.values(await recorded(stack)).some((n) =>
+					n.message.includes("clicked"),
+				),
+			).toBe(false);
+		} finally {
+			await panelWindow.close();
+		}
 	});
 
 	test("Firefox's real notifications API takes what the product passes (one, cleared at once)", async () => {

@@ -204,6 +204,10 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
 		withConnection((c) => c.pageChanged(id, tab.active));
 });
 chrome.windows.onFocusChanged.addListener(frontChanged);
+// A panel window (Firefox) goes with the window it served.
+chrome.windows.onRemoved.addListener((windowId) =>
+	withConnection((c) => c.windowRemoved(windowId)),
+);
 // Signed in, while nothing is pinned: the relay hears which browser is
 // in use, nothing more (DEC-233).
 chrome.windows.onFocusChanged.addListener((windowId) =>
@@ -265,9 +269,12 @@ chrome.runtime.onConnect.addListener((port) => {
 		port.name !== PANEL_PORT ||
 		!isPanelSender(port.sender ?? {}, chrome.runtime.id, {
 			origin: chrome.runtime.getURL("/").replace(/\/$/, ""),
-			// The Firefox test build: the tests open the panel in a tab
-			// (WebDriver BiDi cannot reach the sidebar).
-			inTab: FIREFOX && TAB_MCP_TEST,
+			// Firefox: the panel in a window of its own, for a notification's
+			// click (`PanelWindows`), is in a tab; so is the test build's
+			// panel (WebDriver BiDi cannot reach the sidebar). The page is
+			// not web accessible, and a content script's port carries its
+			// page's address, not the panel's.
+			inTab: FIREFOX,
 		})
 	) {
 		port.disconnect();
@@ -349,8 +356,12 @@ if (TAB_MCP_TEST && FIREFOX)
 				active: true,
 			}),
 	);
-// Closing and a click on the body come from Chrome's own events only: the
-// tests close one with chrome.notifications.clear (onClosed), and Chrome
-// gives no way to click one from outside.
+// Closing comes from Chrome's own events only: the tests close one with
+// chrome.notifications.clear (onClosed). A click on the body too in Chrome,
+// which gives no way to click one from outside; in Firefox the tests call
+// the handler as its click does (Firefox gives the click no gesture either).
 if (TAB_MCP_TEST)
-	Object.assign(globalThis, { tabMcpNotificationButton: notificationButton });
+	Object.assign(globalThis, {
+		tabMcpNotificationButton: notificationButton,
+		...(FIREFOX ? { tabMcpNotificationClicked: notificationClicked } : {}),
+	});
