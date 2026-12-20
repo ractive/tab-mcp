@@ -31,6 +31,21 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   `browserControl: "off"` turns it off. No new permission. `PRIVACY.md` has a "Browser
   control" section. Existing tools are unchanged.
 
+### Fixed
+
+- **Pages written to the earlier WebMCP drafts.** Where Chrome has WebMCP of its own as the
+  page loads (its flag, or an origin trial token in a response header), it has only
+  `document.modelContext`, and pages that register through `navigator.modelContext` (as
+  the drafts had it, and the MCP-B polyfill) offered no tools. After "Give access to all
+  sites" the extension now gives `navigator.modelContext` over Chrome's object, with
+  `unregisterTool`, `provideContext` and `clearContext` for what is registered there, so
+  their tools reach Chrome's registry and the AI app; a page can tell from it that the
+  extension is installed (`PRIVACY.md`). `registerTool()`'s promise, everywhere the
+  extension gives the API, has an `unregister()` method too (MCP-B's handle): the MCP-B
+  React hook called it when a component re-rendered, after a tool call, and took the
+  whole page down. A `signal` that is no `AbortSignal` is now refused with a `TypeError`,
+  as Chrome refuses it, also where the extension gives WebMCP itself.
+
 ## [0.5.1][extension-0.5.1] - 2026-12-19
 
 ### Changed

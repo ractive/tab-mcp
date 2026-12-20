@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Page written to the earlier WebMCP drafts</title>
+</head>
+<body>
+<p>Registers its tools through navigator.modelContext only, and only if it is there, as pages written to the earlier drafts do (a store demo, the MCP-B polyfill's React hook).</p>
+<script>
+	"use strict";
+	window.handles = {};
+	const context = navigator.modelContext;
+	if (context) {
+		window.handles.old_greeting = context.registerTool({
+			name: "old_greeting",
+			description: "Greets a name.",
+			inputSchema: {
+				type: "object",
+				properties: { name: { type: "string" } },
+				required: ["name"],
+			},
+			annotations: { readOnlyHint: true },
+			execute: ({ name }) => `Hello, ${name}!`,
+		});
+		context.provideContext({
+			tools: [
+				{
+					name: "old_provided",
+					description: "Given with provideContext.",
+					annotations: { readOnlyHint: true },
+					execute: () => "provided",
+				},
+			],
+		});
+	}
+</script>
+</body>
+</html>

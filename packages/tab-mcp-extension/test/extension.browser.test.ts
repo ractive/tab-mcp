@@ -1580,6 +1580,134 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		await waitForTools(stack, (n) => !n.includes("page_get_greeting"));
 	});
 
+	test("a page written to the earlier drafts registers through navigator.modelContext into Chrome's WebMCP", async () => {
+		await tab.goto(`${SITE}/navigator.html`);
+		await step(
+			"its tools are in Chrome's registry and reach the AI app",
+			async () => {
+				const world = await tab.isolatedWorld("tab-mcp browser extension");
+				expect(
+					await tab.eval(
+						`"modelContext" in document && !("modelContext" in navigator)`,
+						world,
+					),
+				).toBe(true);
+				await waitForTools(
+					stack,
+					(n) =>
+						n.includes("page_old_greeting") && n.includes("page_old_provided"),
+				);
+				const result = await call(stack, "page_old_greeting", { name: "Ada" });
+				expect(result.content).toEqual([{ type: "text", text: "Hello, Ada!" }]);
+			},
+		);
+		await step(
+			"unregister(), unregisterTool, provideContext and clearContext, over Chrome's signals",
+			async () => {
+				const seen = await tab.eval<Record<string, unknown>>(`(async () => {
+					const context = navigator.modelContext;
+					const names = async () => (await document.modelContext.getTools()).map((t) => t.name).sort();
+					const tool = (name, text) => ({ name, description: "d", execute: () => text });
+					const handle = window.handles.old_greeting;
+					await handle;
+					handle.unregister();
+					const afterHandle = await names();
+					const first = context.registerTool(tool("twice", "first"));
+					await first;
+					const second = context.registerTool(tool("twice", "second"));
+					const duplicate = await second.then(() => "none", (e) => e.name);
+					second.unregister();
+					const afterDuplicate = await names();
+					context.unregisterTool("twice");
+					const afterUnregister = await names();
+					await context.provideContext({ tools: [tool("new_provided", "x")] });
+					const afterProvide = await names();
+					await context.registerTool(tool("kept", "x"));
+					context.clearContext();
+					const afterClear = await names();
+					// In one tick: a registration counts from the call on.
+					const ticked = context.registerTool(tool("tick", "x"));
+					context.unregisterTool("tick");
+					await ticked.catch(() => {});
+					const pending = context.provideContext({ tools: [tool("pc_one", "x")] });
+					context.clearContext();
+					await pending.catch(() => {});
+					const afterTicks = await names();
+					await context.provideContext({ tools: [tool("pc_two", "x")] });
+					const afterProvideAgain = await names();
+					// The page's own signal ends its registration.
+					const page = new AbortController();
+					await context.registerTool(tool("signalled", "x"), { signal: page.signal });
+					page.abort();
+					const afterSignal = await names();
+					const badSignal = await context.registerTool(tool("bad", "x"), { signal: {} }).then(() => "none", (e) => e.name);
+					// provideContext as the polyfill's: a registerTool name keeps its
+					// tool, a name twice gives the first, an invalid tool changes nothing.
+					await context.registerTool(tool("mine", "own"));
+					const overOwn = await context.provideContext({ tools: [tool("mine", "provided"), tool("pc_three", "a"), tool("pc_three", "b")] }).then(() => "resolved", (e) => e.name);
+					const afterOverOwn = await names();
+					const invalid = await context.provideContext({ tools: [tool("pc_four", "x"), { name: "broken" }] }).then(() => "none", (e) => e.name);
+					const afterInvalid = await names();
+					// A handle ends its own registration, not a later one of the same tool.
+					const same = tool("same_object", "x");
+					const stale = context.registerTool(same);
+					await stale;
+					context.unregisterTool("same_object");
+					await context.registerTool(same);
+					stale.unregister();
+					const afterStale = await names();
+					// Chrome's rules checked first: a name it refuses changes nothing.
+					const chromeOnly = await context.provideContext({ tools: [tool("pc_five", "x"), tool("a b", "x")] }).then(() => "none", (e) => e.name);
+					const afterChromeOnly = await names();
+					// Refused by Chrome all the same (registered on document itself):
+					// none of the new ones stays.
+					const direct = new AbortController();
+					await document.modelContext.registerTool(tool("direct", "x"), { signal: direct.signal });
+					const refused = await context.provideContext({ tools: [tool("pc_six", "x"), tool("direct", "x")] }).then(() => "none", (e) => e.name);
+					const afterRefused = await names();
+					direct.abort();
+					// What it passes on to Chrome's object: getTools, the handlers.
+					const viaAlias = (await context.getTools()).map((t) => t.name).sort().join() === (await names()).join();
+					let fired = 0;
+					context.ontoolchange = () => { fired++; };
+					await context.registerTool(tool("evented", "x"));
+					await new Promise((resolve) => setTimeout(resolve, 100));
+					context.ontoolchange = null;
+					context.clearContext();
+					return { afterHandle, duplicate, afterDuplicate, afterUnregister, afterProvide, afterClear, afterTicks, afterProvideAgain, afterSignal, badSignal, overOwn, afterOverOwn, invalid, afterInvalid, afterStale, chromeOnly, afterChromeOnly, refused, afterRefused, viaAlias, evented: fired > 0, end: await names() };
+				})()`);
+				expect(seen).toEqual({
+					afterHandle: ["old_provided"],
+					duplicate: "InvalidStateError",
+					afterDuplicate: ["old_provided", "twice"],
+					afterUnregister: ["old_provided"],
+					afterProvide: ["new_provided"],
+					afterClear: [],
+					afterTicks: [],
+					afterProvideAgain: ["pc_two"],
+					afterSignal: ["pc_two"],
+					badSignal: "TypeError",
+					overOwn: "resolved",
+					afterOverOwn: ["mine", "pc_three"],
+					invalid: "TypeError",
+					afterInvalid: ["mine", "pc_three"],
+					afterStale: ["mine", "pc_three", "same_object"],
+					chromeOnly: "InvalidStateError",
+					afterChromeOnly: ["mine", "pc_three", "same_object"],
+					refused: "InvalidStateError",
+					afterRefused: ["direct", "mine", "same_object"],
+					viaAlias: true,
+					evented: true,
+					end: [],
+				});
+				await waitForTools(
+					stack,
+					(n) => !n.some((name) => name.startsWith("page_old")),
+				);
+			},
+		);
+	});
+
 	test("a pinned tab stays where calls go across a tab switch; list_tabs names the tabs; tab reaches another one and leaves the pin (DEC-230)", async () => {
 		// This tab with the tools, the other one without.
 		const other = await stack.browser.newPage(`${OTHER}/plain.html`);
@@ -2909,6 +3037,66 @@ describe.skipIf(chrome === undefined)(
 				})`);
 				await waitForTools(stack, (n) => n.includes("page_registered_later"));
 			});
+			await step(
+				"registerTool's promise has unregister() (the MCP-B handle): it removes that registration only",
+				async () => {
+					const seen = await stack.tab.eval<
+						Record<string, unknown>
+					>(`(async () => {
+						const context = navigator.modelContext;
+						const names = async () => (await context.getTools()).map((t) => t.name).filter((n) => n.startsWith("handle_"));
+						const tool = (name) => ({ name, description: "d", execute: () => name });
+						const first = context.registerTool(tool("handle_one"));
+						const second = context.registerTool(tool("handle_one"));
+						const duplicate = await second.then(() => "none", (e) => e.name);
+						second.unregister();
+						const afterDuplicate = await names();
+						first.unregister();
+						const afterFirst = await names();
+			// A handle ends its own registration, not a later one of the same tool.
+			const same = tool("handle_same");
+			const stale = context.registerTool(same);
+			await stale;
+			context.unregisterTool("handle_same");
+			await context.registerTool(same);
+			stale.unregister();
+			const afterStale = await names();
+			context.unregisterTool("handle_same");
+			// A signal that is no AbortSignal; the page's own signal; both ends of one registration.
+			const badSignal = await context.registerTool(tool("handle_bad"), { signal: {} }).then(() => "none", (e) => (e instanceof TypeError ? "TypeError" : "other " + e));
+			const page = new AbortController();
+			const signalled = context.registerTool(tool("handle_signal"), { signal: page.signal });
+			await signalled;
+			page.abort();
+			const afterPageAbort = await names();
+			signalled.unregister();
+			await context.registerTool(tool("handle_signal"));
+			signalled.unregister();
+			const afterBoth = await names();
+			context.unregisterTool("handle_signal");
+			const reverse = new AbortController();
+			const handle = context.registerTool(tool("handle_reverse"), { signal: reverse.signal });
+			await handle;
+			handle.unregister();
+			await context.registerTool(tool("handle_reverse"));
+			reverse.abort();
+			const afterReverse = await names();
+			context.unregisterTool("handle_reverse");
+			return { duplicate, afterDuplicate, afterFirst, afterStale, badSignal, afterPageAbort, afterBoth, afterReverse, resolved: String(await first) };
+					})()`);
+					expect(seen).toEqual({
+						duplicate: "InvalidStateError",
+						afterDuplicate: ["handle_one"],
+						afterFirst: [],
+						afterStale: ["handle_same"],
+						badSignal: "TypeError",
+						afterPageAbort: [],
+						afterBoth: ["handle_signal"],
+						afterReverse: ["handle_reverse"],
+						resolved: "undefined",
+					});
+				},
+			);
 		}, 130_000);
 	},
 );
