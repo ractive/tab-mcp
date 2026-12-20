@@ -133,6 +133,7 @@ describe("the child's environment", () => {
 		const { env, dropped } = childEnv({
 			PATH: "/bin",
 			ANTHROPIC_API_KEY: "k",
+			ANTHROPIC_AUTH_TOKEN: "a",
 			CLAUDE_CODE_OAUTH_TOKEN: "o",
 			CLAUDE_CODE_USE_VERTEX: "1",
 			ENABLE_TOOL_SEARCH: "true",
@@ -144,6 +145,7 @@ describe("the child's environment", () => {
 		});
 		expect(dropped).toEqual([
 			"ANTHROPIC_API_KEY",
+			"ANTHROPIC_AUTH_TOKEN",
 			"CLAUDE_CODE_OAUTH_TOKEN",
 			"ENABLE_TOOL_SEARCH",
 		]);

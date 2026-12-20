@@ -74,12 +74,16 @@ export interface RunRecord {
 	freshSession?: boolean;
 	/**
 	 * Claude in Chrome, run by the harness: the calls that only opened,
-	 * listed or closed its tabs or chose the browser (the harness does that
-	 * for the other arms), left out of `toolCalls`; turns and tokens still
-	 * include them.
+	 * listed or closed its tabs, chose the browser or first loaded the start
+	 * page (the harness does that for the other arms), left out of
+	 * `toolCalls`; turns, tokens and times still include them. Its presence
+	 * marks a run by the harness, not by hand.
 	 */
 	setupCalls?: number;
-	/** Claude in Chrome's actions by kind (setup, read, act, wait), a batch's items each. */
+	/**
+	 * Claude in Chrome's actions by kind (setup, read, act, script, navigate,
+	 * wait), a batch's items each.
+	 */
 	toolKinds?: Record<string, number>;
 	/**
 	 * Claude in Chrome: the sessions around the run, not counted in it (the
@@ -87,7 +91,9 @@ export interface RunRecord {
 	 */
 	helpers?: {
 		costUsd: number | null;
-		/** Whether the check session closed the run's tabs. */
+		/** Whether the task's state was reset before the run (`Task.reset`). */
+		reset: boolean;
+		/** Whether the check session closed the run's tab. */
 		closed: boolean;
 		error?: string;
 	};
@@ -327,7 +333,12 @@ export function report(records: RunRecord[], skips: Skip[] = []): string {
 	];
 	const groups = new Map<string, RunRecord[]>();
 	for (const record of records) {
-		const key = `${record.task}\u0000${record.arm}`;
+		// Runs by hand count every call: a row of their own.
+		const arm =
+			record.arm === "chrome" && record.setupCalls === undefined
+				? "chrome (by hand)"
+				: record.arm;
+		const key = `${record.task}\u0000${arm}`;
 		groups.set(key, [...(groups.get(key) ?? []), record]);
 	}
 	for (const [key, runs] of [...groups].sort(([a], [b]) =>
@@ -352,5 +363,5 @@ export function report(records: RunRecord[], skips: Skip[] = []): string {
 	]
 		.sort((a, b) => `${a.task} ${a.arm}`.localeCompare(`${b.task} ${b.arm}`))
 		.map((s) => `- ${s.task} (${s.arm}): ${s.reason}`);
-	return `${rows.join("\n")}\n\nMedians over the runs ("-": not known); "Errors" counts failed and refused tool calls; input tokens include the cached ones. Claude in Chrome's tool calls leave out those that only open, list or close its own tabs or choose the browser (\`setupCalls\` in its records), which the harness does for the other arms; its turns and tokens include them.\n${skipped.length > 0 ? `\nNot run (the last reason each):\n\n${skipped.join("\n")}\n` : ""}`;
+	return `${rows.join("\n")}\n\nMedians over the runs ("-": not known); "Errors" counts failed and refused tool calls; input tokens include the cached ones. Claude in Chrome's tool calls leave out those that only open, list or close its own tabs, choose the browser or first load the start page (\`setupCalls\` in its records), which the harness does for the other arms; its turns, tokens and times include them. It runs in the owner's profile, with its cache and cookies (only the task's own state is reset), where the other arms start with the site's data cleared. "chrome (by hand)": runs recorded with \`record\`, every call counted.\n${skipped.length > 0 ? `\nNot run (the last reason each):\n\n${skipped.join("\n")}\n` : ""}`;
 }

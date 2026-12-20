@@ -682,8 +682,11 @@ the six above: `control` (browser control, the page's tools left out), `webmcp` 
 page's own tools through tab-mcp, browser control left out; only where the extension
 sees page tools) and `chrome` (Claude in Chrome in the owner's own Chrome: since
 2026-12-20 a fresh `claude -p --chrome` a run with the same prompt, model, effort and
-counting; its calls for its own tabs and the browser counted apart, the page check
-run in its tab by resuming its session, see `chrome.ts`; `chrome --manual` and
+counting; its calls for its own tabs, the browser and the first load of the start
+page counted apart, its scripts and navigation as kinds of their own, what would ask
+refused (`--bypass` otherwise), the profile's cache and cookies kept but each task's
+own state reset, the page check run in its tab by resuming its session, see
+`chrome.ts`; `chrome --manual` and
 `record` stay for a run by hand). The tasks are the WebMCP site survey's, not the
 synthetic pages above: two local pages on `127.0.0.1` (a todo list with WebMCP tools,
 an order form), ractive.ch's todo and diagram, the pizza maker, the kanban and store

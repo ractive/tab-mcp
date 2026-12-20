@@ -110,9 +110,14 @@ const KEPT = new Set([
 /**
  * An API key or a long-lived token: with either, Claude Code keeps Claude in
  * Chrome off even with `--chrome` (it needs the `/login` session), so the
- * chrome arm's child goes without them.
+ * chrome arm's child goes without them (the tab-mcp arms keep them: run.ts
+ * warns when they differ so).
  */
-const LOGIN = new Set(["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]);
+export const LOGIN = new Set([
+	"ANTHROPIC_API_KEY",
+	"ANTHROPIC_AUTH_TOKEN",
+	"CLAUDE_CODE_OAUTH_TOKEN",
+]);
 /**
  * Set for every run, the same in every arm: every MCP tool's schema loaded
  * up front, none deferred behind a tool search (which `--tools ""` takes

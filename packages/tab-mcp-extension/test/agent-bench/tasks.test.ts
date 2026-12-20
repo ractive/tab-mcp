@@ -239,9 +239,9 @@ describe("the results", () => {
 				),
 			);
 			expect(table).toContain(
-				"| books | chrome | 1 | 1 | 60 | 20 | 12 | 11 | 1 |",
+				"| books | chrome (by hand) | 1 | 1 | 60 | 20 | 12 | 11 | 1 |",
 			);
-			expect(table).toContain("| local-todo | chrome | 3 | 1 |");
+			expect(table).toContain("| local-todo | chrome (by hand) | 3 | 1 |");
 		} finally {
 			rmSync(out, { recursive: true, force: true });
 		}
@@ -298,9 +298,9 @@ describe("the report", () => {
 		...over,
 	});
 
-	test("unknown counts stay unknown, skips are listed", () => {
+	test("unknown counts stay unknown, skips are listed, runs by hand apart", () => {
 		const table = report(
-			[run({}), run({ run: 2 })],
+			[run({ setupCalls: 0 }), run({ run: 2, setupCalls: 0 }), run({ run: 3 })],
 			[
 				{ task: "kanban", arm: "webmcp", at: "x", reason: "first" },
 				{ task: "kanban", arm: "webmcp", at: "y", reason: "no page tools" },
@@ -309,8 +309,9 @@ describe("the report", () => {
 		expect(table).toContain(
 			"| books | chrome | 2 | 0 | - | - | - | - | - | - | - |",
 		);
+		expect(table).toContain("| books | chrome (by hand) | 1 | 0 |");
 		expect(table).toContain("- kanban (webmcp): no page tools");
-		expect(table).not.toContain("first");
+		expect(table).not.toContain("(webmcp): first");
 	});
 
 	test("a run is never saved over another", async () => {

@@ -22,7 +22,7 @@
  *       [--model sonnet] [--effort <level>] [--out <dir>] [--opt-in] [--dry-run]
  *   bun run bench:agent chrome [--task <id>]… [--runs 3] [--model sonnet]
  *       [--effort <level>] [--browser <name>] [--allow-public] [--opt-in]
- *       [--out <dir>] [--dry-run]
+ *       [--bypass] [--out <dir>] [--dry-run]
  *   bun run bench:agent chrome --manual [--task <id>]… [--allow-public] [--opt-in] [--out <dir>]
  *   bun run bench:agent serve [--port 8765]
  *   bun run bench:agent record <filled-in file> [--out <dir>]
@@ -73,47 +73,52 @@
  * owner. Each run is a new session in a new empty folder, with the prompt as
  * it is and the other arms' model, effort and environment, except that the
  * login stays Claude Code's own (`/login`: with an API key or a long-lived
- * token Claude in Chrome stays off):
+ * token Claude in Chrome stays off; with one set, the arm warns that the
+ * other arms keep it):
  *
  *   ENABLE_TOOL_SEARCH=false \
  *   claude -p <prompt> --model sonnet --output-format stream-json --verbose
  *     --chrome --mcp-config <tmp>/mcp.json (no servers) --strict-mcp-config
  *     --tools "" --allowedTools mcp__claude-in-chrome
  *     --disallowedTools <its tools that wait for a person or send files>
- *     --permission-mode bypassPermissions --append-system-prompt <below>
+ *     --permission-prompts none --append-system-prompt <below>
  *     --setting-sources project --max-turns 80
  *
- * Nothing can answer a question in a `-p` session, hence the permission
- * mode; with `--tools ""` only Claude in Chrome's tools are there, and the
- * extension's own site permissions still apply (its setting to act without
- * asking is the owner's). The appended system prompt (`runInstructions`)
- * says to open a tab of its own for the task, to leave it open, and with
- * `--browser <name>` which connected browser to choose (needed when several
- * are connected: a `-p` session cannot ask). Its calls for its tabs and the
- * browser are counted apart (`setupCalls`), as the harness makes them for
- * the other arms; turns and tokens include them.
+ * Nothing can answer a question in a `-p` session, so what would ask (a
+ * site Claude in Chrome is not allowed on yet) is refused and counted as
+ * refused, as in the other arms; the sites are the owner's to allow in the
+ * extension. `--bypass` runs with `--permission-mode bypassPermissions`
+ * instead, which acts on any site without asking: only if refusals show
+ * that it is needed. The appended system prompt (`runInstructions`) says to
+ * open a tab of its own for the task, to leave it open, and with `--browser
+ * <name>` which connected browser to choose (needed when several are
+ * connected: a `-p` session cannot ask). Its calls for its tabs and the
+ * browser, and its first load of the start page, are counted apart
+ * (`setupCalls`), as the harness makes them for the other arms; turns,
+ * tokens and times include them. Scripts in the page (`javascript_tool`)
+ * and navigation elsewhere are kinds of their own in `toolKinds`, since the
+ * other arms have neither.
  *
  * After the run, the harness resumes its session to run the task's page
- * check with `javascript_tool` in the run's tab and to close the session's
- * tabs, and reads the check's result from that call's own output, not from
- * the model's words; then removes the session's transcript. A task whose
- * state stays in the browser is reset first in a session of its own
- * (`Task.reset`: only that task's own keys). Neither is counted in the run;
- * their cost is in the record's `helpers`. Claude in Chrome reaches only its
- * own session's tab group: the owner's other tabs stay untouched. No browser
+ * check with `javascript_tool` in the run's tab (the last one it acted in)
+ * and to close the session's tabs, and reads the check's result from that
+ * call's own output, not from the model's words; a call of anything but
+ * setup before the check fails it. Then it removes the session's
+ * transcript. A task whose state stays in the browser is reset first in a
+ * session of its own (`Task.reset`: only that task's own state; allbirds:
+ * the profile's allbirds cart, emptied). Both sessions get only the tools
+ * they need and the browser chosen; neither is counted in the run, their
+ * cost is in the record's `helpers`. The profile keeps its cache and
+ * cookies otherwise, where the other arms start with the site's data
+ * cleared (the report says so). Claude in Chrome reaches only its own
+ * session's tab group: the owner's other tabs stay untouched. No browser
  * lock: it uses no test browser. `--dry-run` prints the command lines and
  * prompts and checks that the scripts compile, and starts no model.
  */
 
-import {
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	rmSync,
-	unlinkSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
 	Client,
@@ -133,6 +138,7 @@ import {
 	childEnv,
 	disallowedFor,
 	isPageTool,
+	LOGIN,
 	missingFor,
 	offArm,
 	PINNED_ENV,
@@ -142,6 +148,8 @@ import {
 	toolOf,
 } from "./arms.ts";
 import {
+	browserInstruction,
+	CHECK_TOOLS,
 	checkCode,
 	checkPrompt,
 	checkResult,
@@ -150,11 +158,13 @@ import {
 	closedTabs,
 	compiles,
 	countChrome,
-	lastTab,
+	disallowedBut,
 	preparePrompt,
-	projectDirName,
+	RESET_TOOLS,
+	removeSessions,
+	resetFailure,
 	runInstructions,
-	scriptCall,
+	runTab,
 } from "./chrome.ts";
 import {
 	chromeRecord,
@@ -205,6 +215,7 @@ const { positionals, values } = parseArgs({
 		"dry-run": { type: "boolean", default: false },
 		browser: { type: "string" },
 		manual: { type: "boolean", default: false },
+		bypass: { type: "boolean", default: false },
 	},
 });
 const [command, file] = positionals;
@@ -879,25 +890,11 @@ async function spawnClaude(
 	};
 }
 
-/**
- * Remove the transcripts Claude Code kept for the working folder `cwd` (the
- * run's session, kept so that the check could resume it): the folders under
- * `projects` named after it (its random name ends them).
- */
-function removeSessions(cwd: string): void {
-	const root = join(
-		process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"),
-		"projects",
-	);
-	const suffix = `-${projectDirName(basename(cwd))}`;
-	try {
-		for (const name of readdirSync(root))
-			if (name.endsWith(suffix))
-				rmSync(join(root, name), { recursive: true, force: true });
-	} catch {
-		// No projects folder: nothing was kept.
-	}
-}
+/** Where Claude Code keeps its sessions' transcripts. */
+const PROJECTS = join(
+	process.env["CLAUDE_CONFIG_DIR"] ?? join(homedir(), ".claude"),
+	"projects",
+);
 
 /** A Claude in Chrome session around a run (the reset, the check): not counted. */
 const HELPER_TIMEOUT_MS = 5 * 60_000;
@@ -936,8 +933,13 @@ async function runChromeArm(): Promise<void> {
 		await Bun.write(mcpConfig, JSON.stringify({ mcpServers: {} }));
 		const { env, dropped } = childEnv(process.env);
 		say(
-			`Claude Code ${claudeVersion ?? "(none)"}\nClaude in Chrome in the owner's Chrome${values.browser ? `, the browser named "${values.browser}"` : " (the one connected or chosen)"}`,
+			`Claude Code ${claudeVersion ?? "(none)"}\nClaude in Chrome in the owner's Chrome${values.browser ? `, the browser named "${values.browser}"` : " (the one connected or chosen)"}${values.bypass ? "; permissions bypassed" : ""}`,
 		);
+		const login = dropped.filter((name) => LOGIN.has(name));
+		if (login.length > 0)
+			say(
+				`warning: ${login.join(", ")} set here: left out for Claude in Chrome (it needs the /login session), kept by the control and webmcp arms, which then run on another login`,
+			);
 		for (const task of tasks)
 			for (let i = 0; i < runs; i++) {
 				const run = dry ? 0 : nextRun(out, "chrome", task.id);
@@ -945,16 +947,29 @@ async function runChromeArm(): Promise<void> {
 					say(`skipped ${task.id}: ${MAX_RUNS} chrome runs recorded already`);
 					break;
 				}
-				const done = await chromeRun({
-					task,
-					run,
-					dry,
-					claude: claude ?? "claude",
-					claudeVersion,
-					mcpConfig,
-					env,
-					dropped,
-				});
+				let done: "done" | "skip";
+				try {
+					done = await chromeRun({
+						task,
+						run,
+						dry,
+						claude: claude ?? "claude",
+						claudeVersion,
+						mcpConfig,
+						env,
+						dropped,
+					});
+				} catch (error) {
+					const reason = `the run failed: ${error instanceof Error ? error.message : String(error)}`;
+					say(`skipped ${task.id}: ${reason}`);
+					saveSkip(out, {
+						task: task.id,
+						arm: "chrome",
+						at: new Date().toISOString(),
+						reason,
+					});
+					done = "skip";
+				}
 				if (done === "skip" || dry) break;
 			}
 	} finally {
@@ -972,7 +987,16 @@ async function chromeRun(c: ChromeContext): Promise<"done" | "skip"> {
 		model: values.model,
 		...(values.effort ? { effort: values.effort } : {}),
 		mcpConfig: c.mcpConfig,
+		...(values.bypass ? { bypass: true } : {}),
 	};
+	// The reset and the check: the browser chosen, only the tools they need.
+	const browser = browserInstruction(values.browser);
+	const helper = (allowed: readonly string[]) => ({
+		...common,
+		...(browser ? { append: browser } : {}),
+		disallowed: disallowedBut(allowed),
+		maxTurns: HELPER_TURNS,
+	});
 	const argv = chromeArgv({
 		...common,
 		prompt: promptOf(task, local),
@@ -997,6 +1021,16 @@ async function chromeRun(c: ChromeContext): Promise<"done" | "skip"> {
 			`afterwards, resuming the run's session:\n${checkPrompt(code, undefined)}`,
 		);
 		say(
+			`its command: ${chromeArgv({
+				...helper(CHECK_TOOLS),
+				prompt: "<the prompt above>",
+				resume: "<the run's session>",
+				persist: true,
+			})
+				.map((a) => JSON.stringify(a))
+				.join(" ")}`,
+		);
+		say(
 			`answer patterns: ${(task.check.answer ?? []).map(String).join(" ") || "(none)"}`,
 		);
 		for (const [what, script] of [
@@ -1013,13 +1047,13 @@ async function chromeRun(c: ChromeContext): Promise<"done" | "skip"> {
 	}
 	const cwd = tempDir("tab-mcp-bench-run-");
 	const costs: (number | undefined)[] = [];
+	let sessionId: string | undefined;
 	try {
 		if (task.reset) {
 			const prepared = await spawnClaude(
 				chromeArgv({
-					...common,
+					...helper(RESET_TOOLS),
 					prompt: preparePrompt(start, task.reset),
-					maxTurns: HELPER_TURNS,
 					persist: false,
 				}),
 				c.env,
@@ -1028,9 +1062,9 @@ async function chromeRun(c: ChromeContext): Promise<"done" | "skip"> {
 			);
 			const metrics = parseStream(prepared.stdout);
 			costs.push(metrics.costUsd);
-			const call = scriptCall(metrics.toolUses, task.reset);
-			if (call?.result === undefined || call.isError) {
-				const reason = `the reset before the run did not run (${call?.result?.slice(0, 200) ?? metrics.answer?.slice(0, 200) ?? prepared.stderr.trim().slice(0, 200)})`;
+			const failure = resetFailure(metrics.toolUses, task.reset, start);
+			if (failure !== undefined) {
+				const reason = `the reset before the run did not run: ${failure}${metrics.answer ? ` (it answered: ${metrics.answer.slice(0, 200)})` : prepared.stderr.trim() ? ` (${prepared.stderr.trim().slice(0, 200)})` : ""}`;
 				say(`skipped ${task.id}: ${reason}`);
 				saveSkip(out, {
 					task: task.id,
@@ -1044,22 +1078,27 @@ async function chromeRun(c: ChromeContext): Promise<"done" | "skip"> {
 		const at = new Date();
 		const ran = await spawnClaude(argv, c.env, cwd, RUN_TIMEOUT_MS);
 		const metrics = parseStream(ran.stdout);
+		sessionId = metrics.sessionId;
 		const answer = metrics.answer ?? "";
 		// The check and the closing of the tabs, in the run's own session: its
 		// tab group is the only one with the run's tab.
-		const tab = lastTab(metrics.toolUses);
+		const { tab, closed: closedByRun } = runTab(metrics.toolUses);
 		let page: PageCheck | undefined;
 		let missing: string | undefined;
-		let closed = false;
+		let closed = closedByRun;
 		let checkStream = "";
+		// A run that closed its tab leaves nothing to check: the session
+		// only closes the rest.
+		const check = closedByRun ? undefined : code;
+		if (closedByRun && code !== undefined)
+			missing = `the run closed its tab ${tab} itself`;
 		if (metrics.sessionId === undefined)
-			missing = "the run gave no session to resume";
+			missing ??= "the run gave no session to resume";
 		else {
 			const checked = await spawnClaude(
 				chromeArgv({
-					...common,
-					prompt: checkPrompt(code, tab),
-					maxTurns: HELPER_TURNS,
+					...helper(CHECK_TOOLS),
+					prompt: checkPrompt(check, tab),
 					resume: metrics.sessionId,
 					persist: true,
 				}),
@@ -1070,9 +1109,9 @@ async function chromeRun(c: ChromeContext): Promise<"done" | "skip"> {
 			checkStream = checked.stdout;
 			const after = parseStream(checked.stdout);
 			costs.push(after.costUsd);
-			closed = closedTabs(after.toolUses);
-			if (code !== undefined) {
-				const result = checkResult(after.toolUses, code, tab);
+			closed ||= closedTabs(after.toolUses, tab);
+			if (check !== undefined) {
+				const result = checkResult(after.toolUses, check, tab);
 				if ("page" in result) page = result.page;
 				else missing = result.missing;
 			}
@@ -1093,7 +1132,7 @@ async function chromeRun(c: ChromeContext): Promise<"done" | "skip"> {
 				metrics,
 				stderr: ran.stderr,
 			}) ?? checkError;
-		const count = countChrome(metrics.toolUses);
+		const count = countChrome(metrics.toolUses, start);
 		const known = costs.filter((x): x is number => x !== undefined);
 		const apiMs = metrics.apiMs ?? null;
 		const durationMs = metrics.durationMs ?? null;
@@ -1140,6 +1179,7 @@ async function chromeRun(c: ChromeContext): Promise<"done" | "skip"> {
 					known.length === costs.length && known.length > 0
 						? known.reduce((a, b) => a + b, 0)
 						: null,
+				reset: task.reset !== undefined,
 				closed,
 				...(missing && checkError === undefined ? { error: missing } : {}),
 			},
@@ -1153,12 +1193,15 @@ async function chromeRun(c: ChromeContext): Promise<"done" | "skip"> {
 				checkStream,
 			);
 		say(
-			`${record.ok ? "right" : "wrong"}: ${Math.round(ran.wallMs / 1000)} s, ${record.turns ?? "?"} turns, ${record.toolCalls} tool calls (and ${count.setupCalls} for its tabs), ${record.toolErrors} errors${error ? `; ${error}` : ""}${page ? `; page: ${page.detail}` : ""}${closed ? "" : "; its tabs may still be open"}`,
+			`${record.ok ? "right" : "wrong"}: ${Math.round(ran.wallMs / 1000)} s, ${record.turns ?? "?"} turns, ${record.toolCalls} tool calls (and ${count.setupCalls} for its tabs), ${record.toolErrors} errors${error ? `; ${error}` : ""}${page ? `; page: ${page.detail}` : ""}${(record.denied ?? 0) > 0 && !values.bypass ? `; ${record.denied} calls refused (what would have asked: allow the sites in Claude in Chrome, or --bypass)` : ""}${closed ? "" : "; its tab may still be open"}`,
 		);
 		say(`saved ${saved}`);
 		return "done";
 	} finally {
-		removeSessions(cwd);
+		if (removeSessions(PROJECTS, cwd).length === 0 && sessionId !== undefined)
+			say(
+				`note: no transcript of ${cwd} found under ${PROJECTS} to remove (the run's session may be kept there)`,
+			);
 		removeDir(cwd);
 	}
 }

@@ -48,14 +48,15 @@ export interface Task {
 	 * Run on the start page before a Claude in Chrome run, which works in the
 	 * owner's own browser profile: forgets the page's state an earlier run
 	 * left (the other arms start with the site's data cleared). Only the
-	 * task's own keys, nothing else of the site's.
+	 * task's own state, nothing else of the site's. It returns
+	 * `location.origin`, which shows that it ran on the task's site.
 	 */
 	reset?: string;
 }
 
 /** A reset that removes `keys` from the page's `localStorage`. */
 const forget = (...keys: string[]) =>
-	`(() => { for (const key of ${JSON.stringify(keys)}) localStorage.removeItem(key); return "reset"; })()`;
+	`(() => { for (const key of ${JSON.stringify(keys)}) localStorage.removeItem(key); return location.origin; })()`;
 
 /** The arms a task runs in. */
 export const armsOf = (task: Task): Arm[] =>
@@ -229,7 +230,10 @@ export const TASKS: Task[] = [
 		start: "https://www.allbirds.com/",
 		webmcp: true,
 		optIn:
-			"a real shop's anonymous session cart; never go past the cart (no checkout)",
+			"a real shop's anonymous session cart; never go past the cart (no checkout). In the Claude in Chrome arm it is the profile's own allbirds cart, emptied before each run",
+		// The owner's profile keeps the cart (a cookie): run 2 would start
+		// with run 1's Wool Runner in it.
+		reset: `await fetch("/cart/clear.js", { method: "POST" }).then((r) => (r.ok ? location.origin : "cart not cleared: " + r.status))`,
 		prompt:
 			"In the browser tab with {start}, find the men's Wool Runners, put one pair in size 10 into the cart, and read the cart back. Never go to checkout. Answer with what the cart holds.",
 		check: {
