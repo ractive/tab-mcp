@@ -9,7 +9,7 @@
  */
 
 import { changes } from "./diff.ts";
-import { isTextField } from "./fields.ts";
+import { dateFormat, isTextField } from "./fields.ts";
 import {
 	nameOf,
 	type Outline,
@@ -1395,7 +1395,26 @@ export class Engine {
 		html.focus({ preventScroll: true });
 		const notes: string[] = [];
 		const input = field.localName === "input" || field.localName === "textarea";
-		if (input) {
+		const format = dateFormat(field);
+		if (format !== undefined) {
+			// No insertText in a date field: its value, which the browser empties unless well formed.
+			const control = field as HTMLInputElement;
+			const before = control.value;
+			setValue(control, text);
+			if (control.value !== text) {
+				setValue(control, before);
+				throw new StepError(
+					`It takes ${format}: ${describe(resolved.role, resolved.name)}. Nothing was typed.`,
+				);
+			}
+			const view = document.defaultView;
+			if (view) {
+				control.dispatchEvent(
+					new view.Event("input", { bubbles: true, composed: true }),
+				);
+				control.dispatchEvent(new view.Event("change", { bubbles: true }));
+			}
+		} else if (input) {
 			const control = field as HTMLInputElement;
 			if (clear) control.select();
 			else {

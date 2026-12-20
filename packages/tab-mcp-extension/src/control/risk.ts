@@ -5,7 +5,7 @@
  * shows, or a refusal for what is never done.
  */
 
-import { isTextField, secretKind } from "./fields.ts";
+import { dateFormat, isTextField, secretKind } from "./fields.ts";
 import { nameOf, roleOf } from "./outline.ts";
 import type { AskMode } from "./protocol.ts";
 import {
@@ -145,7 +145,8 @@ function weights(form: HTMLFormElement): {
 		if (secret === "card") card = true;
 		if (field.localName !== "input" && field.localName !== "textarea") continue;
 		if (field.localName === "input" && type === "hidden") continue;
-		if (isTextField(field)) text++;
+		// A date is not what a search searches for: only free text counts.
+		if (isTextField(field) && dateFormat(field) === undefined) text++;
 	}
 	return { password, card, file, text };
 }

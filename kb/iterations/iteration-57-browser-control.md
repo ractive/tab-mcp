@@ -1363,6 +1363,26 @@ panel switch), 4c the texts and the model runs.
       changed and the batch stayed in the same document. Tools a page adds after the
       batch's wait are not seen.
 
+**Between 4a and 4b: the outline, from PR 3's scripted benchmark**
+
+- [x] Date and time fields (`type=date`, `time`, `datetime-local`, `month`, `week`)
+      are text boxes with a reference and their format as a mark (`[YYYY-MM-DD]`;
+      ARIA gives them no role). Typing sets the value; a value in another format is
+      refused ("It takes YYYY-MM-DD: …. Nothing was typed.") and the field keeps what it
+      had. They are not a search's text field in the risk check: a search form with a
+      from and to date still asks nothing.
+- [x] A custom list box (`role=listbox`, not a `select`) shows its options, each with a
+      reference, folded when long; a name from `aria-labelledby` text that shows is
+      not marked `(label)` (a hidden one, or hidden text inside a shown one, still is).
+- [x] A label's text that only repeats its field's name is left out (the field's line
+      has it), in the plain outline: inside the label, or a label for a field
+      elsewhere that is shown. A label stays when its field has no line (a styled
+      checkbox, a file or colour field) or lies outside the part asked for with `ref`.
+      About a fifth of a form's characters.
+- [x] `find`: a matching line in a list item, row or article brings the item's other
+      lines (items of at most 20 lines, as room allows, after the matches): a product's
+      price and stars beside its link.
+
 **PR 4b: the tool, the question, the frame**
 
 - [ ] `browser_act` with its kinds of step (click, type, select, key, scroll,
@@ -1384,9 +1404,16 @@ panel switch), 4c the texts and the model runs.
 
 - [ ] PRIVACY.md and the store texts (actions), A19 complete, the store description
       paragraph, AMO notes.
-- [ ] The performance plan's model runs before the release (Claude Code automated, at
-      most 3 runs per task and arm until the owner has seen the first numbers;
-      claude.ai and ChatGPT once each by hand).
+- [ ] The harness for the automated model runs (code, here or in its own pull request
+      if it grows): the tasks, the pages (the local ones on 127.0.0.1, PR 3's
+      benchmark pages reused, and the owner's examples on `ractive.ch/tab-mcp/`, which
+      need no account), and the counting of turns, tokens, time and errors per run.
+      Three arms per task: browser control (`browser_snapshot`, `browser_act`), the
+      page's own WebMCP tools through tab-mcp's existing page tools (on pages that
+      offer them; numbers for WebMCP against clicking, owner, 2026-12-20), and Claude
+      in Chrome. The task list comes from the research on which pages offer WebMCP
+      tools (bench-sites, 2026-12-20).
+- Not a pull request: running the harness is a release step (below).
 
 ### PR 5: extension, `navigate` on a switched-on site
 
@@ -1399,7 +1426,12 @@ Apart from PR 4 because it changes what existing tools do (decision 7).
 
 Release: the extension (0.6.0) after PR 4, or 0.6.0 after PR 3 and 0.7.0 after PR 4 if
 reading alone is worth having early. The owner updates the Chrome privacy form and the
-listing text in the release's steps (`kb/operations/chrome-web-store.md`).
+listing text in the release's steps (`kb/operations/chrome-web-store.md`). Before
+0.6.0: the team lead runs PR 4c's harness (at most 3 runs per task and arm until the
+owner has seen the first numbers; the Claude in Chrome arm through the owner's Chrome,
+with tools only the main session has), and the results go into the research note in a
+`kb/` pull request; the owner runs the tasks once each in claude.ai and in ChatGPT by
+hand.
 
 ## Acceptance criteria
 
