@@ -432,7 +432,7 @@ settings, the protocol or the API; the [changelogs](CHANGELOG.md) say what chang
 
 ## Development
 
-Requires [Bun](https://bun.sh) 1.4.5 or newer.
+Requires [Bun](https://bun.sh) 1.5.0 or newer.
 
 ```sh
 bun install

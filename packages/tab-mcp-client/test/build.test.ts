@@ -207,9 +207,11 @@ const STRING_PROBE = "Step by step, and what to do when it fails";
  * while `./react` imported the whole table, 13.2 KB with the button's few
  * texts inline (review of PR 181), 13.6 KB with registerTool's checks as the
  * WebMCP draft has them (DEC-227), 13.8 KB with a tool's own `_meta`
- * (iteration 57: 57 bytes in the core).
+ * (iteration 57: 57 bytes in the core). 14.25 KB since Bun 1.5.0: the built files
+ * are byte for byte those of 1.4.5, but `Bun.gzipSync` compresses them about
+ * 0.9% larger (14,291 B with 1.4.5, 14,418 B with 1.5.0).
  */
-const REACT_CLOSURE_LIMIT = 14 * 1024;
+const REACT_CLOSURE_LIMIT = 14.25 * 1024;
 
 test("the tunnel entry stands alone: no DOM, nothing of the page's library", async () => {
 	const result = await Bun.build({
