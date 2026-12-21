@@ -2,7 +2,8 @@
  * Browser control's risk check (iteration 57, "Risky actions: what asks"):
  * run in the content script at the moment of the action, from the page as
  * it is, never from the AI app's words. It returns the reasons a question
- * shows, or a refusal for what is never done.
+ * shows, or a refusal for what is never done, whatever the site's setting:
+ * what asks at which level is `consent.ts`'s to decide.
  */
 
 import {
@@ -19,7 +20,6 @@ import {
 	formFields,
 } from "./flat.ts";
 import { nameOf, roleOf } from "./outline.ts";
-import type { AskMode } from "./protocol.ts";
 import {
 	addressMatches,
 	type WordMatch,
@@ -37,7 +37,6 @@ export interface Risk {
 export interface PageContext {
 	/** The page's address. */
 	href: string;
-	ask: AskMode;
 }
 
 const BUTTON_OR_LINK =
@@ -369,15 +368,6 @@ function targetWords(target: Element, name: string, page: string): WordMatch[] {
 	return [...seen.values()];
 }
 
-/** The only reason where the site asks before every action and nothing else does. */
-export const EVERY = "the site is set to ask before every action";
-
-function finish(reasons: string[], context: PageContext): Risk {
-	if (context.ask === "every" && reasons.length === 0)
-		return { reasons: [EVERY] };
-	return { reasons };
-}
-
 /** A click on `element`, whose accessible name is `name` (if known). */
 export function clickRisk(
 	element: Element,
@@ -445,12 +435,12 @@ export function clickRisk(
 			(address !== undefined && downloadPath(address.pathname)))
 	)
 		reasons.push("it downloads a file");
-	return finish(reasons, context);
+	return { reasons };
 }
 
-/** Scrolling: a question only where the site asks before every action. */
-export function scrollRisk(context: PageContext): Risk {
-	return finish([], context);
+/** Scrolling: nothing to ask about (a question only where the site asks before every action). */
+export function scrollRisk(): Risk {
+	return { reasons: [] };
 }
 
 /** Typing `text` into `field`; `submit`: its form is submitted afterwards. */
@@ -472,7 +462,7 @@ export function typeRisk(
 		if (submission.refuse) return submission;
 		reasons.push(...submission.reasons);
 	}
-	return finish(reasons, context);
+	return { reasons };
 }
 
 /**
@@ -528,7 +518,7 @@ export function selectRisk(
 		if (submission.refuse) return submission;
 		reasons.push(...submission.reasons);
 	}
-	return finish([...new Set(reasons)], context);
+	return { reasons: [...new Set(reasons)] };
 }
 
 /** How far a key moves the choice in a list: ArrowDown one down, End to the last. */
@@ -594,7 +584,7 @@ function listRisk(
 		const options = Array.from(select.options);
 		const next = listIndex(select.selectedIndex, step, options.length);
 		const option = options[next];
-		if (!option || next === select.selectedIndex) return finish([], context);
+		if (!option || next === select.selectedIndex) return { reasons: [] };
 		return selectRisk(select, [(option.label || option.text).trim()], context);
 	}
 	const role = focused.getAttribute("role");
@@ -701,7 +691,7 @@ export function keyRisk(
 	if (list && focused?.localName === "select") return list;
 	const risk = fieldKeyRisk(key, focused, context, name);
 	if (!list || risk.refuse || list.reasons.length === 0) return risk;
-	const reasons = risk.reasons.filter((reason) => reason !== EVERY);
+	const reasons = [...risk.reasons];
 	for (const reason of list.reasons)
 		if (!reasons.includes(reason)) reasons.push(reason);
 	return { reasons };
@@ -725,15 +715,15 @@ function fieldKeyRisk(
 			refuse: "The user must type into this field themselves.",
 			reasons: [],
 		};
-	if (MOVES.has(key.key) && !modified) return finish([], context);
+	if (MOVES.has(key.key) && !modified) return { reasons: [] };
 	/** Enter or Space on a focused element: a button or link always asks (the page's keydown acts first), plus what a click on it weighs. */
 	const press = (element: Element, label: string): Risk => {
-		const click = clickRisk(element, { ...context, ask: "risky" }, name);
+		const click = clickRisk(element, context, name);
 		if (click.refuse) return click;
 		const reasons = activated(element).matches(BUTTON_OR_LINK)
 			? [`it may send or act: ${label} on a button or link`, ...click.reasons]
 			: click.reasons;
-		return finish(reasons, context);
+		return { reasons };
 	};
 	if (key.key === "Enter") {
 		if (field) {
@@ -741,21 +731,23 @@ function fieldKeyRisk(
 				field.localName === "textarea" ||
 				(field as HTMLElement).isContentEditable
 			)
-				return finish(["it may send or act: Enter in a field"], context);
+				return { reasons: ["it may send or act: Enter in a field"] };
 			// What the browser submits for Enter: the default button's click, or nothing.
 			const submission = enterSubmission(field, context);
 			if (submission.refuse) return submission;
 			// A search to another site asks like any submission there (rule 2).
 			if (searchField(field) && !modified)
-				return finish(submission.reasons, context);
-			return finish(
-				["it may send or act: Enter in a field", ...submission.reasons],
-				context,
-			);
+				return { reasons: submission.reasons };
+			return {
+				reasons: [
+					"it may send or act: Enter in a field",
+					...submission.reasons,
+				],
+			};
 		}
 		if (focused && focused !== focused.ownerDocument.body)
 			return press(focused, "Enter");
-		return finish(["it may be a keyboard shortcut"], context);
+		return { reasons: ["it may be a keyboard shortcut"] };
 	}
 	if (
 		key.key === " " &&
@@ -766,16 +758,16 @@ function fieldKeyRisk(
 		return press(focused, "Space");
 	if (field && !modified) {
 		if (secret === "code")
-			return finish(["it types into a one-time code field"], context);
-		return finish([], context);
+			return { reasons: ["it types into a one-time code field"] };
+		return { reasons: [] };
 	}
-	if (field && modified) return finish([], context);
+	if (field && modified) return { reasons: [] };
 	if (
 		printable(key.key) ||
 		modified ||
 		key.key === "Backspace" ||
 		key.key === "Delete"
 	)
-		return finish(["it may be a keyboard shortcut"], context);
-	return finish([], context);
+		return { reasons: ["it may be a keyboard shortcut"] };
+	return { reasons: [] };
 }

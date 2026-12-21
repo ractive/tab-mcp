@@ -80,6 +80,13 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   is current now, as it does for the selected tab (`[selected]`). `browser_screenshot`'s
   text states the page's viewport in CSS pixels next to the picture's size, so a point
   in the scaled picture can be read as a point in the page.
+- **Browser control: Allow once is for the reasons it showed (iteration 59, PR 5).**
+  After Allow once on a risky step, the step ran if the page was as it was when asked
+  (its address, the element, its form's values), even when it now looked risky for a
+  reason the question had not shown (a title "Delete" the page gave the button while
+  the user read the question, say). Now it asks again then, as a step of a batch allowed
+  with "Ask before every action" already did. Which steps ask and run is decided in one
+  place, with a table test of every combination.
 
 ### Fixed
 

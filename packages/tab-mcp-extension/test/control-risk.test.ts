@@ -24,7 +24,7 @@ import {
 } from "../src/control/risk.ts";
 
 const PAGE = "https://shop.example/products/1";
-const context = { href: PAGE, ask: "risky" as const };
+const context = { href: PAGE };
 let windows: Window[] = [];
 afterEach(() => {
 	for (const w of windows) w.close();
