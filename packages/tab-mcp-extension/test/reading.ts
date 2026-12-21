@@ -143,7 +143,10 @@ export async function readsThePage(h: Reading): Promise<void> {
 	// One element by its ref, with the page key.
 	const ref = /combobox "Size" \[(e\d+)\]/.exec(text)?.[1];
 	const one = textOf(await h.call("browser_snapshot", { ref, page }));
-	expect(one.split("\n")[2]).toMatch(/^- combobox "Size" \[e\d+\]:$/);
+	// After the header (and, without access to all sites, the pictures line).
+	expect(one.split("\n").find((line) => line.startsWith("- "))).toMatch(
+		/^- combobox "Size" \[e\d+\]:$/,
+	);
 	expect(one).not.toContain("Add one");
 	// A ref without its page key is refused.
 	const bare = await h.call("browser_snapshot", { ref });

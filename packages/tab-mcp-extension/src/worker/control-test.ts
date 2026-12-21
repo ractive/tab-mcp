@@ -8,6 +8,7 @@
 import type { AskMode } from "../control/protocol.ts";
 import { getTab, tabInFront } from "../tabs.ts";
 import { BrowserControl, type ControlQuestion } from "./control.ts";
+import { controlLoad } from "./control-host.ts";
 import type { ControlSites } from "./control-sites.ts";
 import {
 	cancelRun,
@@ -52,12 +53,8 @@ export function controlForTests() {
 			questions.push(question);
 			return answers.shift() ?? false;
 		},
-		waitForLoad: async (tabId) => {
-			for (let i = 0; i < 100; i++) {
-				if ((await chrome.tabs.get(tabId)).status === "complete") return;
-				await new Promise((resolve) => setTimeout(resolve, 100));
-			}
-		},
+		// The production wait, not a copy of its own (finding 3 of iteration 59).
+		waitForLoad: controlLoad,
 	});
 	return {
 		control,

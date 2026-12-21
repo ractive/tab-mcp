@@ -21,6 +21,7 @@ import {
 	BrowserControl,
 	type ControlDeps,
 	type ControlQuestion,
+	DOCUMENT_GONE,
 	FRAME_HOLD_MS,
 	KEY_CLASH,
 	localTab,
@@ -29,12 +30,14 @@ import {
 	OPENS_CHANGED,
 	OTHER_MEMBER,
 	OTHER_PAGE,
-	PAGE_CHANGED,
 	type PageTarget,
 	POLICY_OFF,
 	READ_DEADLINE_MS,
 	RUN_MARGIN_MS,
+	STAYED,
+	STAYED_END,
 	SWITCHED_OFF,
+	UNKNOWN_PAGE,
 } from "../src/worker/control.ts";
 import {
 	CONTROL_SITES_KEY,
@@ -331,7 +334,7 @@ describe("the gate, in order", () => {
 		expect(() => localTab("m_other:12", undefined)).toThrow(OTHER_MEMBER);
 	});
 
-	test("step 1: a reference goes to its own tab, also after a tab switch; a tab that disagrees, or an unknown page key, is refused", async () => {
+	test("step 1: a reference goes to its own tab, also after a tab switch; a tab that disagrees is refused", async () => {
 		const f = fake();
 		const control = new BrowserControl(f.deps);
 		const { snapshot } = await control.snapshot({});
@@ -350,12 +353,6 @@ describe("the gate, in order", () => {
 				signal,
 			),
 		).rejects.toThrow("The page is in another tab than the one tab names.");
-		await expect(
-			control.act(
-				{ page: "zz9999", steps: [{ op: "click", ref: "e1" }] },
-				signal,
-			),
-		).rejects.toThrow(OTHER_PAGE);
 		await expect(
 			control.act({ steps: [{ op: "click", ref: "e1" }] }, signal),
 		).rejects.toThrow(NEEDS_PAGE);
@@ -1152,19 +1149,180 @@ describe("the gate, in order", () => {
 		]);
 	});
 
-	test("Chrome: the document the refs name is gone (a reload): the page changed, nothing ran", async () => {
+	test("Chrome: the document the refs name is gone (a reload): nothing ran, and the answer is the page there now (finding 2)", async () => {
 		const f = fake();
 		const control = new BrowserControl(f.deps);
 		await control.snapshot({});
-		f.deps.run = async () => {
-			throw new Error("No document with id doc1 in tab with id 1.");
+		const run = f.deps.run;
+		f.deps.run = async (target, request, signal) => {
+			if (target.documentId !== undefined)
+				throw new Error("No document with id doc1 in tab with id 1.");
+			// The document there now, with a key of its own.
+			return run(target, { ...request, key: "p1bbbb" }, signal);
 		};
+		const outcome = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(outcome.error).toBe(DOCUMENT_GONE);
+		expect(outcome.failed).toBe(0);
+		expect(outcome.stale).toBe("page");
+		expect(outcome.steps).toEqual([]);
+		expect(outcome.snapshot?.key).toBe("p1bbbb");
+		expect(outcome.key).toBe("p1bbbb");
+		// Only the read ran there: no step.
+		expect(f.runs.at(-1)?.request.steps).toEqual([]);
+		// The same for a snapshot of a reference in the gone document.
+		const read = await control.snapshot({ page: "p1aaaa", ref: "e1" });
+		expect(read.stale).toBe(DOCUMENT_GONE);
+		expect(f.runs.at(-1)?.request.snapshot).toEqual({});
+	});
+
+	test("finding 3: a step after which the page may leave (beforeunload): it stayed (a download), or another page came", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		const froms: (string | undefined)[] = [];
+		f.deps.waitForLoad = async (_tabId, _signal, from) => {
+			froms.push(from);
+		};
+		// The read after the wait finds the same document: it stayed.
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [], leaving: true }],
+		});
+		const stayed = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e2" },
+				],
+			},
+			new AbortController().signal,
+		);
+		expect(froms).toEqual(["p1aaaa"]);
+		// No outline asked for: only which document is there.
+		expect(f.runs.at(-1)?.request.steps).toEqual([]);
+		expect(f.runs.at(-1)?.request.snapshot).toBeUndefined();
+		expect(stayed.steps[0]?.left).toBeUndefined();
+		expect(stayed.steps[0]?.leaving).toBeUndefined();
+		expect(stayed.steps[0]?.notes).toEqual([STAYED]);
+		expect(stayed.ended).toBe(STAYED_END);
+		expect(stayed.wentTo).toBeUndefined();
+		// Another document there: it left, the new page's outline.
+		f.answers.push(
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [], leaving: true }],
+			},
+			{
+				key: "p1bbbb",
+				url: `${SITE}/done`,
+				steps: [],
+				snapshot: snapshotOf("p1bbbb", `${SITE}/done`),
+			},
+		);
+		const went = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
+			new AbortController().signal,
+		);
+		// The read waits until the new page is quiet.
+		expect(f.runs.at(-1)?.request.quiet).toBe(true);
+		expect(went.steps[0]?.left).toBe(true);
+		expect(went.steps[0]?.leaving).toBeUndefined();
+		expect(went.key).toBe("p1bbbb");
+		expect(went.snapshot?.key).toBe("p1bbbb");
+		expect(went.ended).toBeUndefined();
+		expect(went.wentTo).toBe(`${SITE}/cart`);
+		// Without an outline: another key there is a page that left.
+		await control.snapshot({});
+		f.answers.push(
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [], leaving: true }],
+			},
+			{ key: "p1cccc", url: `${SITE}/cart`, steps: [] },
+		);
+		const plain = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(plain.steps[0]?.left).toBe(true);
+		expect(plain.steps[0]?.notes).toEqual([]);
+	});
+
+	test("an unknown page key (another browser's, from before a restart): nothing runs, the answer is the tab's page as it is now; through a tab that cannot be read, why", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		const outcome = await control.act(
+			{ page: "zz9999", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(outcome.error).toBe(UNKNOWN_PAGE);
+		expect(outcome.stale).toBe("page");
+		expect(outcome.steps).toEqual([]);
+		expect(outcome.snapshot?.key).toBe("p1aaaa");
+		expect(f.runs).toHaveLength(1);
+		expect(f.runs[0]?.request.steps).toEqual([]);
+		expect(f.runs[0]?.request.key).toBeUndefined();
+		// browser_snapshot with it: the whole page (find kept, ref dropped).
+		const read = await control.snapshot({
+			page: "zz9999",
+			ref: "e4",
+			find: "Total",
+		});
+		expect(read.stale).toBe(UNKNOWN_PAGE);
+		expect(f.runs.at(-1)?.request.snapshot).toEqual({ find: "Total" });
+		// The tab it names is on a site that is off: why, after what was wrong.
 		await expect(
 			control.act(
-				{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+				{ tab: "3", page: "zz9999", steps: [{ op: "click", ref: "e1" }] },
 				new AbortController().signal,
 			),
-		).rejects.toThrow(PAGE_CHANGED);
+		).rejects.toThrow(`${OTHER_PAGE} (Browser control is off on off.example.`);
+	});
+
+	test("the engine's stale answer (a reference renamed, another document's key) comes through with its outline", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [] }],
+			error: { index: 1, message: "e2 changed", stale: "element" },
+			snapshot: snapshotOf("p1aaaa", `${SITE}/cart`),
+			changes: "~ text: 1",
+		});
+		const outcome = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "click", ref: "e2" },
+				],
+				changes: true,
+			},
+			new AbortController().signal,
+		);
+		expect(outcome.stale).toBe("element");
+		expect(outcome.failed).toBe(1);
+		// An element's outline does not say what else changed: the list stays.
+		expect(outcome.changes).toBe("~ text: 1");
+		f.answers.push({
+			key: "p1cccc",
+			url: `${SITE}/cart`,
+			steps: [],
+			error: { index: 0, message: "stale", stale: "page" },
+			snapshot: snapshotOf("p1cccc", `${SITE}/cart`),
+		});
+		const read = await control.snapshot({ page: "p1aaaa", ref: "e2" });
+		expect(read.stale).toBe("stale");
+		expect(read.snapshot.key).toBe("p1cccc");
 	});
 
 	test("a page key already known for another tab is refused, not taken over", async () => {

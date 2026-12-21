@@ -28,8 +28,39 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   to all sites" takes away both grants. The refusal tells the AI app to point the user to
   Allow pictures instead of the icon. A click on the icon still works for that tab. No
   permission is added at install, so the update asks for nothing.
+- **Browser control: fewer calls (iteration 59, PR 1).** A page key or reference from
+  before the page changed (a reload, a new view, a renamed button) no longer costs a
+  `browser_snapshot`: `browser_act` and `browser_snapshot` answer with the page as it is
+  now, its new key and references (or the renamed element alone), and do nothing else.
+  `navigate`, `go_back`, `go_forward` and `reload` answer on a site browser control is
+  on for with the new page's outline as a second text block, once the page can be read
+  (not after its images and trackers); elsewhere they answer as before, byte for byte.
+  `wait_for` takes `timeout` (up to 30 s; 5 s as before without it). The snapshot's
+  header says when pictures cannot work yet, so the AI app does not try one first. A
+  step after which the page started to leave but stayed (a download, a cancelled
+  navigation) says so, and the next steps run; before, the batch ended as if the page
+  had gone.
+- **Browser control: a page's own parts of a control.** A wrapper that takes clicks
+  around one control, with no text or state of its own, is now that control's line, and
+  the clickable parts inside a button (a "Step Completed" badge, an icon) are the
+  button's: a wizard's step menu on Microsoft Partner Center is one line a step, no
+  longer four (28 lines to 7 in the test's menu).
 
 ### Fixed
+
+- **Browser control on single-page apps (found on Microsoft Partner Center).** A click
+  that shows another view at another address without loading a page now says the new
+  address in `browser_act`'s answer. The answer waits for a busy indicator the click
+  brought (a spinner, `aria-busy`) and a transition it started (a dialog fading in), and
+  for a dialog the page mounts up to 700 ms after the click, so it lists the dialog
+  instead of "Nothing changed". A click that something covers names the dialog that is
+  open, or the covering element's text, or says that an invisible layer lies over the
+  page. `find` with no whole-word match finds the word inside others ("ancel" finds
+  "Cancel") and says so.
+- **Browser control: disabled controls.** A control a disabled `fieldset` disables (not
+  in its first `legend`) is now marked `[disabled]` and a click or typing there is
+  refused, as for its own `disabled` or `aria-disabled="true"`; one place decides it for
+  the outline and the actions.
 
 - **Browser control: check boxes and radio buttons a page draws itself.** Where a page
   hides the native box (`opacity: 0`, `display: none`, an `sr-only` class) under a label

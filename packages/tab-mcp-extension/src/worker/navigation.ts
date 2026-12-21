@@ -17,6 +17,7 @@ import type {
 	ToolExecuteCallbackOptions,
 } from "@ractive-ch/tab-mcp-client";
 import { FIREFOX, PANEL } from "../browser.ts";
+import { CONTROL_GLOBAL } from "../control/protocol.ts";
 import type { PageHistory, PageInfo } from "../messages.ts";
 import type { Answer } from "../protocol.ts";
 import type { TargetTab } from "../tabs.ts";
@@ -36,6 +37,8 @@ export const LOAD_TIMEOUT_MS = 30_000;
 export const QUIET_MS = 1_000;
 /** An address longer than this is not opened. */
 export const MAX_URL = 8192;
+/** The readable mode asks whether the new document can be read this often. */
+export const READY_POLL_MS = 100;
 
 export const NAVIGATION_TOOL_NAMES = [
 	"navigate",
@@ -99,20 +102,74 @@ const message = (error: unknown) =>
  * `loading` is an event. A read out while it comes is dropped, whatever it
  * answers. A read asked after it answers `loading`, or the next page's
  * `complete`.
+ *
+ * The readable mode (`ready`, browser control's sites only) ends the wait
+ * sooner: once the tab shows another document than the one before the
+ * navigation (`documentNow`) and it is past `loading`, though images and
+ * trackers may still load. The old document never answers yes (it is the
+ * one before), so this mode cannot end on a page about to be left either.
  */
 export function waitForLoad(
 	events: TabEvents,
 	tabId: number,
 	start: () => Promise<unknown>,
-	options: { signal: AbortSignal; timeoutMs?: number; quietMs?: number },
+	options: {
+		signal: AbortSignal;
+		timeoutMs?: number;
+		quietMs?: number;
+		/**
+		 * The readable mode (iteration 59, finding 3): whether the tab shows a
+		 * new document that can be read now (past `loading`, its images and
+		 * trackers maybe not), asked every `READY_POLL_MS` from `start`'s end;
+		 * true ends the wait as `complete` does; undefined: it cannot tell
+		 * (no access), so only the status decides.
+		 */
+		ready?: () => Promise<boolean | undefined>;
+	},
 ): Promise<Loaded> {
-	const { signal, timeoutMs = LOAD_TIMEOUT_MS, quietMs = QUIET_MS } = options;
+	const {
+		signal,
+		timeoutMs = LOAD_TIMEOUT_MS,
+		quietMs = QUIET_MS,
+		ready,
+	} = options;
 	return new Promise<Loaded>((resolve, reject) => {
 		let started = false;
 		let done = false;
 		/** Status events so far: a read that saw one come while it was out is dropped. */
 		let seen = 0;
 		const timers: ReturnType<typeof setTimeout>[] = [];
+		/**
+		 * The readable mode's question, one at a time: a new document that
+		 * can be read ends the wait. One that does not answer within
+		 * `READY_POLL_MS * 10` (a document still loading its scripts) lets
+		 * the next be asked; the status still decides meanwhile.
+		 */
+		const probe = () => {
+			if (done || ready === undefined) return;
+			let answered = false;
+			const next = () => {
+				if (answered || done) return;
+				answered = true;
+				timers.push(setTimeout(probe, READY_POLL_MS));
+			};
+			const late = setTimeout(next, READY_POLL_MS * 10);
+			timers.push(late);
+			ready().then(
+				(yes) => {
+					clearTimeout(late);
+					if (done || answered) return;
+					if (yes === true) finish("complete");
+					else if (yes === false) next();
+					// undefined: it cannot tell, so no more questions.
+					else answered = true;
+				},
+				() => {
+					clearTimeout(late);
+					next();
+				},
+			);
+		};
 		const finish = (result: Loaded | Error) => {
 			if (done) return;
 			done = true;
@@ -174,6 +231,7 @@ export function waitForLoad(
 				if (status === undefined) return finish("closed");
 				if (status === "loading") started = true;
 				quietRead();
+				probe();
 			},
 			(error: unknown) =>
 				finish(error instanceof Error ? error : new Error(message(error))),
@@ -255,8 +313,36 @@ export interface NavigationChrome {
 	/** The page in `tab`; throws `page_info`'s access message if it may not be read. */
 	page(tab: TargetTab): Promise<PageInfo>;
 	history(tab: TargetTab): Promise<PageHistory>;
-	/** Take tab `tabId` a step and wait for it to load (`waitForLoad`). */
-	go(tabId: number, step: Step, signal: AbortSignal): Promise<Loaded>;
+	/**
+	 * Take tab `tabId` a step and wait for it to load (`waitForLoad`);
+	 * `readable`: only until the new page can be read.
+	 */
+	go(
+		tabId: number,
+		step: Step,
+		signal: AbortSignal,
+		readable?: boolean,
+	): Promise<Loaded>;
+}
+
+/**
+ * Browser control's part in a navigation's answer (iteration 57, decision
+ * 7 and PR 5; iteration 59, finding 3): where the page a navigation goes
+ * to is on a site the user switched browser control on for, the tool waits
+ * only until it can be read and answers with its outline too, so the AI app
+ * needs no browser_snapshot after it. Elsewhere it answers as before.
+ */
+export interface NavigationOutline {
+	/** Whether browser control is on for `origin`: the wait is the readable one. */
+	on(origin: string): Promise<boolean>;
+	/** browser_snapshot's text for the page in tab `tabId`, if browser control is on there; else undefined. */
+	read(tabId: number, signal: AbortSignal): Promise<string | undefined>;
+}
+
+/** A navigation's answer with the new page's outline as a second text block. */
+export interface NavigationWithOutline {
+	content: { type: "text"; text: string }[];
+	structuredContent: Record<string, unknown>;
 }
 
 /** A navigation question: the tab, the origin it is on, where it would go. */
@@ -406,7 +492,8 @@ async function navigation(
 	chrome: NavigationChrome,
 	ask: AskNavigation,
 	refresh: () => Promise<void>,
-): Promise<NavigationResult> {
+	outline?: NavigationOutline,
+): Promise<NavigationResult | NavigationWithOutline> {
 	const named = tabOf(args);
 	const tab = await chrome.target(named);
 	// Only a tab the extension may read now: this throws page_info's message.
@@ -433,7 +520,14 @@ async function navigation(
 		throw new Error(
 			"The tab AI apps work in changed meanwhile (another tab came to the front, or was pinned); it was not navigated. page_info says which page that is now.",
 		);
-	const loaded = await chrome.go(tab.id, target.step, options.signal);
+	// A page on a site browser control is on: until it can be read.
+	const readable =
+		outline !== undefined &&
+		target.origin !== undefined &&
+		(await outline.on(target.origin).catch(() => false));
+	const loaded = readable
+		? await chrome.go(tab.id, target.step, options.signal, true)
+		: await chrome.go(tab.id, target.step, options.signal);
 	if (loaded === "closed") throw new Error("The tab was closed.");
 	// The new page's page_<name> tools are offered before the answer.
 	await refresh().catch(() => {});
@@ -449,7 +543,36 @@ async function navigation(
 				"The tab was navigated, but AI apps work in another tab now; page_info says which page that is.",
 			...(loaded === "timeout" ? { loading: true as const } : {}),
 		};
-	return readAfter(chrome, tab.id, loaded);
+	const result = await readAfter(chrome, tab.id, loaded);
+	if (outline === undefined || "readable" in result) return result;
+	// On a site browser control is on (where the tab is now: a redirect may
+	// have moved it): its outline too, as browser_snapshot gives it.
+	const landed = originOf(result.url);
+	if (landed === undefined || !(await outline.on(landed).catch(() => false)))
+		return result;
+	const text = await outline
+		.read(tab.id, options.signal)
+		.catch(() => undefined);
+	if (text === undefined) return result;
+	return {
+		content: [
+			{ type: "text", text: JSON.stringify(result) },
+			{ type: "text", text },
+		],
+		structuredContent: JSON.parse(JSON.stringify(result)) as Record<
+			string,
+			unknown
+		>,
+	};
+}
+
+/** The origin of `url`; undefined for none (not an address). */
+function originOf(url: string): string | undefined {
+	try {
+		return new URL(url).origin;
+	} catch {
+		return undefined;
+	}
 }
 
 /** Tab `tabId` is still the tab the call goes to (none: it is not). */
@@ -474,6 +597,7 @@ export function navigationTools(
 	chrome: NavigationChrome,
 	ask: AskNavigation,
 	refresh: () => Promise<void>,
+	outline?: NavigationOutline,
 ): ModelContextTool[] {
 	// They change what the tab shows (and a GET can change things on a
 	// site): not read-only. Not consequential either: the extension asks
@@ -487,7 +611,16 @@ export function navigationTools(
 	const run =
 		(kind: Kind, name: string) =>
 		(args: Record<string, unknown>, options: ToolExecuteCallbackOptions) =>
-			navigation(kind, name, args ?? {}, options, chrome, ask, refresh);
+			navigation(
+				kind,
+				name,
+				args ?? {},
+				options,
+				chrome,
+				ask,
+				refresh,
+				outline,
+			);
 	return [
 		{
 			name: "navigate",
@@ -540,8 +673,65 @@ export function navigationTools(
 	];
 }
 
+/**
+ * Runs in the page's isolated world: which document this is (browser
+ * control's page key where its engine is in, else a mark of its own, made
+ * once) and its `readyState`.
+ */
+function documentMark(engineGlobal: string): [string, string] {
+	const scope = globalThis as Record<string, unknown>;
+	const engine = scope[engineGlobal] as { key?: unknown } | undefined;
+	if (typeof engine?.key === "string") return [engine.key, document.readyState];
+	if (typeof scope["__tabMcpDocument"] !== "string")
+		scope["__tabMcpDocument"] = crypto.randomUUID();
+	return [scope["__tabMcpDocument"] as string, document.readyState];
+}
+
+/**
+ * The document in tab `tabId`'s top frame: its mark (`documentMark`) and
+ * `readyState`; undefined where the extension may not run there.
+ */
+export async function documentNow(
+	tabId: number,
+): Promise<{ id: string; state: string } | undefined> {
+	const [first] = await chrome.scripting.executeScript({
+		target: { tabId, frameIds: [0] },
+		func: documentMark,
+		args: [CONTROL_GLOBAL],
+	});
+	const value = first?.result as [string, string] | undefined;
+	return Array.isArray(value) ? { id: value[0], state: value[1] } : undefined;
+}
+
+/**
+ * `waitForLoad`'s readable mode after leaving document `before` (its mark,
+ * or browser control's page key): yes once another document is there and
+ * past `loading`. No access to the tab: undefined, so only the status decides.
+ */
+export function readableAfter(
+	tabId: number,
+	before: string,
+	now: typeof documentNow = documentNow,
+): () => Promise<boolean | undefined> {
+	return async () => {
+		let found: { id: string; state: string } | undefined;
+		try {
+			found = await now(tabId);
+		} catch (error) {
+			const text = error instanceof Error ? error.message : String(error);
+			// No access to the page (another site, a browser page): ask no more.
+			if (/permission|cannot access|missing host/i.test(text)) return undefined;
+			// The document is being replaced: ask again.
+			return false;
+		}
+		return (
+			found !== undefined && found.id !== before && found.state !== "loading"
+		);
+	};
+}
+
 /** Chrome's tab events for `waitForLoad`. */
-const tabEvents: TabEvents = {
+export const tabEvents: TabEvents = {
 	watch(tabId, on) {
 		const updated = (id: number, change: { status?: string }) => {
 			if (id === tabId && change.status !== undefined) on.status(change.status);
@@ -584,13 +774,19 @@ export async function settledPage(
 
 /**
  * Take tab `tabId` a step (none needs a permission: `tabs.update`,
- * `goBack`, `goForward`, `reload`) and wait until it has loaded.
+ * `goBack`, `goForward`, `reload`) and wait until it has loaded; with
+ * `readable` (the page it goes to is on a site browser control is on)
+ * only until the new page can be read (`waitForLoad`'s readable mode).
  */
 export async function goInTab(
 	tabId: number,
 	step: Step,
 	signal: AbortSignal,
+	readable = false,
 ): Promise<Loaded> {
+	const before = readable
+		? await documentNow(tabId).catch(() => undefined)
+		: undefined;
 	const start = async () => {
 		try {
 			if (step === "back") await chrome.tabs.goBack(tabId);
@@ -611,5 +807,8 @@ export async function goInTab(
 			);
 		}
 	};
-	return waitForLoad(tabEvents, tabId, start, { signal });
+	return waitForLoad(tabEvents, tabId, start, {
+		signal,
+		...(before === undefined ? {} : { ready: readableAfter(tabId, before.id) }),
+	});
 }

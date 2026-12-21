@@ -3911,5 +3911,91 @@ describe.skipIf(chrome === undefined)(
 			const file = process.env["TAB_MCP_BENCH_OUT"];
 			if (file) await Bun.write(file, `${out}\n`);
 		}, 120_000);
+
+		test("calls per task (iteration 59, PR 1): a click after a reload, a click after navigate, a text that takes 7 s", async () => {
+			const text = (result: { content: { text?: string }[] }, block = 0) =>
+				result.content[block]?.text ?? "";
+			const keyOf = (answer: string) =>
+				/^Page ([a-z0-9]{6}) · /m.exec(answer)?.[1] ?? "";
+			const refOf = (answer: string, name: string) =>
+				new RegExp(`"${name}" \\[(e\\d+)\\]`).exec(answer)?.[1] ?? "";
+			const rows: string[] = [];
+			const tab = await stack.browser.newPage(`${SITE}/control.html`);
+			try {
+				await tab.activate();
+				// A click after a reload, with the key and reference from before it.
+				const before = text(await call(stack, "browser_snapshot"));
+				await tab
+					.eval("window.beforeReload = true; location.reload()")
+					.catch(() => {});
+				for (let i = 0; ; i++) {
+					const fresh = await tab
+						.eval<boolean>(
+							'window.beforeReload !== true && document.readyState === "complete"',
+						)
+						.catch(() => false);
+					if (fresh) break;
+					if (i > 100) throw new Error("the page did not reload");
+					await Bun.sleep(50);
+				}
+				let calls = 0;
+				const stale = text(
+					await call(stack, "browser_act", {
+						page: keyOf(before),
+						steps: [{ click: refOf(before, "Add one") }],
+					}),
+				);
+				calls++;
+				expect(stale).toContain("The page now:");
+				const done = text(
+					await call(stack, "browser_act", {
+						page: keyOf(stale),
+						steps: [{ click: refOf(stale, "Add one") }],
+					}),
+				);
+				calls++;
+				expect(done).toContain("Done: 1 of 1 step.");
+				expect(calls).toBe(2);
+				rows.push(
+					`a click after a reload: ${calls} calls (3 before: refused, browser_snapshot, browser_act)`,
+				);
+				// navigate, then a click on the new page.
+				calls = 0;
+				const went = await call(stack, "navigate", {
+					url: "/control.html?again",
+				});
+				calls++;
+				const outline = text(went, 1);
+				expect(outline).toContain('button "Add one"');
+				const clicked = text(
+					await call(stack, "browser_act", {
+						page: keyOf(outline),
+						steps: [{ click: refOf(outline, "Add one") }],
+					}),
+				);
+				calls++;
+				expect(clicked).toContain("Done: 1 of 1 step.");
+				expect(calls).toBe(2);
+				rows.push(
+					`a click after navigate: ${calls} calls (3 before: navigate, browser_snapshot, browser_act)`,
+				);
+				// A text that shows after 7 s.
+				await tab.eval(
+					'setTimeout(() => { const p = document.createElement("p"); p.textContent = "Report ready"; document.body.append(p); }, 7000); true',
+				);
+				const waited = text(
+					await call(stack, "browser_act", {
+						steps: [{ wait_for: "Report ready", timeout: 15 }],
+					}),
+				);
+				expect(waited).toContain("Done: 1 of 1 step.");
+				rows.push(
+					"a text that takes 7 s: 1 call (2 before: wait_for at most 5 s, then again)",
+				);
+			} finally {
+				await tab.close();
+			}
+			console.log(`\nCalls per task:\n${rows.join("\n")}\n`);
+		}, 60_000);
 	},
 );

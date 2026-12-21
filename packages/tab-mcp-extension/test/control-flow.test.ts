@@ -14,6 +14,7 @@ import {
 	DID_NOTHING_AGAIN,
 	Engine,
 	NO_REACTION,
+	STALE_PAGE,
 } from "../src/control/engine.ts";
 import { outline, Refs } from "../src/control/outline.ts";
 import {
@@ -285,9 +286,11 @@ describe("M8: a reference holds in its row only", () => {
 				allowed: { index: 0, token: asked.ask?.token as string },
 			},
 		);
-		expect(allowed.error?.message).toBe(
-			"The page changed since the snapshot. Call browser_snapshot again.",
-		);
+		expect(allowed.error?.message).toBe(STALE_PAGE);
+		expect(allowed.error?.stale).toBe("page");
+		// The page as it is now comes along: Gamma's button under its new ref.
+		expect(allowed.snapshot?.outline).toContain("Gamma");
+		expect(allowed.snapshot?.outline).not.toContain(`[${refs[1]}]`);
 		expect(deleted).toEqual([]);
 		// A new snapshot gives Gamma's button a ref of its own.
 		const now = engine.snapshot().outline;

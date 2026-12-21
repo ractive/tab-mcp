@@ -98,6 +98,9 @@ chrome.action.onClicked.addListener((tab) => {
 		...(tab.id === undefined ? {} : { tabId: tab.id }),
 		windowId: tab.windowId,
 	}).catch((error: unknown) => console.warn("tab-mcp: side panel", error));
+	// The click's `activeTab` lets pictures of the page be taken (DEC-244's fallback).
+	if (tab.id !== undefined && tab.url)
+		withConnection((c) => c.iconClicked(tab.id as number, tab.url as string));
 	// Only into a page of an http(s) site (DEC-142); elsewhere page_info says why.
 	// Its first injection starts here, in the click's gesture (`injectInto`).
 	if (tab.id !== undefined && isSitePage(tab.url ?? ""))

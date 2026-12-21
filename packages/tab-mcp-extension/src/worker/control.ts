@@ -48,6 +48,12 @@ export const NEEDS_PAGE =
 	"A ref needs its page key: give page from the snapshot's first line.";
 export const PAGE_CHANGED =
 	"The page changed since the snapshot. Call browser_snapshot again.";
+/** A page key this browser does not know, with the outline of the tab the call went to instead (iteration 59, finding 2). */
+export const UNKNOWN_PAGE =
+	"This page key is not a page of this browser now (another browser's, a closed tab's, or from before a restart), so nothing was done; the page in the tab is below as it is now, with its page key and references.";
+/** The document the page key names is gone from its tab (Chrome), with the outline of the one there now. */
+export const DOCUMENT_GONE =
+	"The page changed since the snapshot (it reloaded or went to another page), so nothing more was done; the page as it is now is below, with its new page key and references.";
 export const BEING_ASKED =
 	"The user is being asked about an action in this tab; wait for the answer.";
 export const POLICY_OFF =
@@ -63,6 +69,13 @@ export const NO_ANSWER =
 /** Browser control switched off for the site (the panel, the policy, its access gone) while a call ran there. */
 export const SWITCHED_OFF =
 	"Browser control was switched off on this site while the call ran, so nothing more was done.";
+
+/** A step whose page fired `beforeunload` and stayed (a download, a cancelled navigation). */
+export const STAYED =
+	"It started to go to another page, but the page stayed (a download, or a navigation that was cancelled).";
+/** The batch after such a step. */
+export const STAYED_END =
+	"The steps after it were not done: they were planned for a page that might have gone. Call again for them.";
 
 /** A run with steps may take its budget and this much more before the worker stops waiting. */
 export const RUN_MARGIN_MS = 10_000;
@@ -99,8 +112,12 @@ export interface ControlDeps {
 		question: ControlQuestion,
 		signal: AbortSignal,
 	): Promise<boolean | "unanswered">;
-	/** Wait until the page in the tab has loaded after a navigation. */
-	waitForLoad(tabId: number, signal: AbortSignal): Promise<void>;
+	/**
+	 * Wait until the page in the tab can be read after a navigation (or a
+	 * step whose page may be leaving); `from`: the page key of the document
+	 * the step ran in, which does not count as the new one.
+	 */
+	waitForLoad(tabId: number, signal: AbortSignal, from?: string): Promise<void>;
 	/**
 	 * Watch for tabs that `openerTabId` opens (a link with
 	 * `target="_blank"`); the function returned stops and says which.
@@ -182,6 +199,11 @@ export interface ControlQuestion extends Omit<AskAnswer, "token" | "index"> {
 export interface SnapshotOutcome {
 	tab: TargetTab;
 	snapshot: Snapshot;
+	/**
+	 * The page key or reference asked for no longer names what it did:
+	 * why, and `snapshot` is the page (or the element) as it is now.
+	 */
+	stale?: string;
 }
 
 export interface ActOutcome {
@@ -207,6 +229,11 @@ export interface ActOutcome {
 	lost?: { from: number; to: number };
 	/** A step failed: the steps after it did not run. */
 	error?: string;
+	/**
+	 * With `error`: the page key or a reference was stale, and `snapshot` is
+	 * the page as it is now (`page`) or the element (`element`).
+	 */
+	stale?: "page" | "element";
 	/** The batch ended early though nothing failed: why (the steps after it did not run). */
 	ended?: string;
 	/** The page went to another address; where. */
@@ -278,6 +305,13 @@ const originOf = (url: string) => {
 
 const pageOf = (tabId: number, documentId: string | undefined): PageTarget =>
 	documentId === undefined ? { tabId } : { tabId, documentId };
+
+/** What a call goes to: the tab, and with a page key its document. */
+interface CallTarget {
+	tab: TargetTab;
+	page?: PageTarget;
+	key?: string;
+}
 
 /** Page keys remembered at most (the oldest go first). */
 const MAX_PAGES = 500;
@@ -369,7 +403,7 @@ export class BrowserControl {
 		key: string | undefined,
 		refs: string[],
 		tab: string | undefined,
-	): Promise<{ tab: TargetTab; page?: PageTarget; key?: string }> {
+	): Promise<CallTarget> {
 		const deps = this.#deps;
 		for (const ref of refs)
 			if (!REF_PATTERN.test(ref))
@@ -598,22 +632,68 @@ export class BrowserControl {
 	 * `only` the controls.
 	 */
 	async snapshot(
-		options: { tab?: string; page?: string; app?: string } & SnapshotOptions,
+		options: {
+			tab?: string;
+			page?: string;
+			app?: string;
+			/** Right after a navigation: the page may still be drawing, so the read waits until it is quiet. */
+			quiet?: boolean;
+		} & SnapshotOptions,
 		signal?: AbortSignal,
 	): Promise<SnapshotOutcome> {
-		const { tab: tabArgument, page: key, app, ...what } = options;
+		const { tab: tabArgument, page: key, app, quiet, ...what } = options;
 		const refs = what.ref === undefined ? [] : [what.ref];
-		const target = await this.#target(key, refs, tabArgument);
-		return this.#inTurn(target.tab.id, app, async (tab) => {
-			const read = await this.#read(tab, target.page, target.key, what, signal);
-			return { tab: read.tab, snapshot: read.snapshot };
-		});
+		const target = await this.#known(key, refs, tabArgument);
+		if (target === undefined) {
+			// A page key not known here: the tab's page as it is now (finding 2).
+			const { ref: _, ...whole } = what;
+			const tab = await this.#deps.forCall(
+				localTab(tabArgument, this.#deps.ownMember()),
+			);
+			return this.#inTurn(tab.id, app, async (now) => {
+				const read = await this.#unknownRead(now, whole, signal);
+				return { ...read, stale: UNKNOWN_PAGE };
+			});
+		}
+		return this.#inTurn(target.tab.id, app, async (tab) =>
+			this.#read(tab, target.page, target.key, what, signal, quiet === true),
+		);
+	}
+
+	/** Step 1 (`#target`), but a page key this browser does not know: undefined. */
+	async #known(
+		key: string | undefined,
+		refs: string[],
+		tab: string | undefined,
+	): Promise<CallTarget | undefined> {
+		try {
+			return await this.#target(key, refs, tab);
+		} catch (error) {
+			if (error instanceof ControlError && error.message === OTHER_PAGE)
+				return undefined;
+			throw error;
+		}
+	}
+
+	/** The page in `tab` for a page key not known here; where it cannot be read, why, after `OTHER_PAGE`. */
+	async #unknownRead(
+		tab: TargetTab,
+		what: SnapshotOptions,
+		signal?: AbortSignal,
+	): Promise<{ tab: TargetTab; snapshot: Snapshot }> {
+		try {
+			return await this.#read(tab, undefined, undefined, what, signal);
+		} catch (error) {
+			if (!(error instanceof ControlError)) throw error;
+			throw new ControlError(`${OTHER_PAGE} (${error.message})`);
+		}
 	}
 
 	/**
 	 * Read the page through the engine: steps 2-4 on the address, then the
 	 * snapshot; where the page has moved on, its new address is checked
-	 * and the read made again.
+	 * and the read made again. A stale page key or reference reads the page
+	 * (or the element) as it is now, and says why (`stale`).
 	 */
 	async #read(
 		tab: TargetTab,
@@ -621,29 +701,59 @@ export class BrowserControl {
 		key: string | undefined,
 		what: SnapshotOptions,
 		signal?: AbortSignal,
-	): Promise<{ tab: TargetTab; snapshot: Snapshot }> {
+		quiet = false,
+	): Promise<SnapshotOutcome> {
 		for (let moves = 0; ; moves++) {
 			const { origin, ask, since } = await this.check(tab);
-			const { result } = await this.#run(
-				tab,
-				page,
-				{
-					...(key === undefined ? {} : { key }),
-					origin,
-					href: tab.url,
-					ask,
-					since,
-					steps: [],
-					snapshot: what,
-				},
-				signal,
-			);
-			if (result.error) throw new ControlError(result.error.message);
+			let ran: { result: RunResult };
+			try {
+				ran = await this.#run(
+					tab,
+					page,
+					{
+						...(key === undefined ? {} : { key }),
+						origin,
+						href: tab.url,
+						ask,
+						since,
+						steps: [],
+						snapshot: what,
+						...(quiet ? { quiet: true as const } : {}),
+					},
+					signal,
+				);
+			} catch (error) {
+				// Chrome: the document the page key names is gone; the one there now.
+				if (!this.#documentGone(page, error)) throw error;
+				const now = await this.#deps.getTab(tab.id);
+				if (!now) throw new ControlError(TAB_CLOSED);
+				const { ref: _, ...whole } = what;
+				const read = await this.#read(now, undefined, undefined, whole, signal);
+				return { ...read, stale: DOCUMENT_GONE };
+			}
+			const { result } = ran;
+			if (result.error) {
+				if (result.error.stale && result.snapshot)
+					return {
+						tab,
+						snapshot: result.snapshot,
+						stale: result.error.message,
+					};
+				throw new ControlError(result.error.message);
+			}
 			if (result.snapshot) return { tab, snapshot: result.snapshot };
 			if (result.moved === undefined || moves >= MAX_MOVES)
 				throw new ControlError(KEEPS_MOVING);
 			tab = { ...tab, url: result.moved };
 		}
+	}
+
+	/** Chrome's error for a run in a document that is gone from its tab (a reload, another page). */
+	#documentGone(page: PageTarget | undefined, error: unknown): boolean {
+		if (page?.documentId === undefined || error instanceof ControlError)
+			return false;
+		const message = error instanceof Error ? error.message : String(error);
+		return /no document with id/i.test(message);
 	}
 
 	/**
@@ -661,7 +771,30 @@ export class BrowserControl {
 		const refs = options.steps.flatMap((step) =>
 			"ref" in step && step.ref !== undefined ? [step.ref] : [],
 		);
-		const target = await this.#target(options.page, refs, options.tab);
+		const target = await this.#known(options.page, refs, options.tab);
+		if (target === undefined) {
+			// A page key not known here: nothing runs, the tab's page as it is now (finding 2).
+			const tab = await this.#deps.forCall(
+				localTab(options.tab, this.#deps.ownMember()),
+			);
+			return this.#inTurn(tab.id, options.app, async (now, stopped) => {
+				const read = await this.#unknownRead(
+					now,
+					{},
+					AbortSignal.any([signal, stopped]),
+				);
+				return {
+					tab: read.tab,
+					origin: originOf(now.url),
+					steps: [],
+					error: UNKNOWN_PAGE,
+					failed: 0,
+					stale: "page",
+					snapshot: read.snapshot,
+					key: read.snapshot.key,
+				};
+			});
+		}
 		return this.#inTurn(target.tab.id, options.app, async (tab, stopped) => {
 			const deps = this.#deps;
 			const origin = originOf(tab.url);
@@ -820,12 +953,29 @@ export class BrowserControl {
 				const now = await deps.getTab(tab.id);
 				if (!now) throw new ControlError(TAB_CLOSED);
 				const message = error instanceof Error ? error.message : String(error);
-				// Chrome: the document the refs name is gone before the run, so nothing ran in it.
-				if (
-					page?.documentId !== undefined &&
-					/no document with id/i.test(message)
-				)
-					throw new ControlError(PAGE_CHANGED);
+				// Chrome: the document the refs name is gone before the run, so
+				// nothing ran in it; the page there now, with its references.
+				if (this.#documentGone(page, error)) {
+					const read = await this.#read(
+						now,
+						undefined,
+						undefined,
+						{},
+						signal,
+					).catch((failed: unknown) => {
+						if (failed instanceof ControlError)
+							throw new ControlError(PAGE_CHANGED);
+						throw failed;
+					});
+					outcome.tab = read.tab;
+					outcome.error = DOCUMENT_GONE;
+					outcome.failed = options.steps.length - pending.length;
+					outcome.stale = "page";
+					outcome.snapshot = read.snapshot;
+					outcome.key = read.snapshot.key;
+					delete outcome.changes;
+					return outcome;
+				}
 				// The document went away under the run (a navigation, a reload,
 				// a form posted to its own address): its answer is lost, so which
 				// of the run's steps ran is not known.
@@ -837,13 +987,25 @@ export class BrowserControl {
 				const to = options.steps.length - 1;
 				if (gone && pending.length > 0) {
 					outcome.lost = { from, to };
-					return this.#after(outcome, tab.id, signal, read);
+					return this.#after(outcome, tab.id, signal, read, key);
 				}
 				throw new ControlError(
 					`The page stopped answering while ${pending.length === 0 ? "it was read" : `steps ${from + 1} to ${to + 1} ran`} (it may have reloaded or gone to another page), so what ran is not known. Call browser_snapshot to see the page. (${message.slice(0, 200)})`,
 				);
 			}
 			const result = ran.result;
+			// Only the fragment moved (a hash router's `#/listings`): the same
+			// checks hold, and the answer names the new address.
+			if (
+				result.url !== tab.url &&
+				result.url.split("#")[0] === tab.url.split("#")[0] &&
+				result.moved === undefined &&
+				!result.steps.some((step) => step.left)
+			) {
+				tab = { ...tab, url: result.url };
+				outcome.tab = tab;
+				outcome.wentTo = result.url;
+			}
 			first = false;
 			key = result.key;
 			outcome.key = result.key;
@@ -856,6 +1018,11 @@ export class BrowserControl {
 				outcome.error = result.error.message;
 				outcome.failed =
 					options.steps.length - pending.length + result.error.index;
+				if (result.error.stale && result.snapshot) {
+					outcome.stale = result.error.stale;
+					// The whole page now says what changed; an element's outline does not.
+					if (result.error.stale === "page") delete outcome.changes;
+				}
 				return outcome;
 			}
 			// No more steps; an address move still gets its check and its reading below.
@@ -911,8 +1078,16 @@ export class BrowserControl {
 				moves = 0;
 				continue;
 			}
-			if (result.steps.at(-1)?.left)
-				return this.#after(outcome, tab.id, signal, read);
+			const last = result.steps.at(-1);
+			if (last?.left || last?.leaving)
+				return this.#after(
+					outcome,
+					tab.id,
+					signal,
+					read,
+					result.key,
+					result.steps.length < pending.length,
+				);
 			if (result.moved !== undefined) {
 				// The same document at another address: check it, then go on.
 				moves = result.steps.length > 0 ? 0 : moves + 1;
@@ -952,28 +1127,92 @@ export class BrowserControl {
 		}
 	}
 
-	/** After a navigation: wait for the page, then its snapshot if browser control is on there. */
+	/**
+	 * After a navigation, or a step whose page may be leaving
+	 * (`beforeunload`): wait until the page can be read (`from`: the page
+	 * key of the document the step ran in, which the wait does not take for
+	 * the new one), then its snapshot if browser control is on there. The
+	 * same document read again did not leave (a download, a cancelled
+	 * navigation): the step says so, and no "It went to another page".
+	 */
 	async #after(
 		outcome: ActOutcome,
 		tabId: number,
 		signal: AbortSignal,
 		snapshot: boolean | undefined,
+		from?: string,
+		more = false,
 	): Promise<ActOutcome> {
-		await this.#deps.waitForLoad(tabId, signal);
+		await this.#deps.waitForLoad(tabId, signal, from);
 		const tab = await this.#deps.getTab(tabId);
 		if (!tab) throw new ControlError(TAB_CLOSED);
+		const last = outcome.steps.at(-1);
+		/** The step's page is gone: its result says so. */
+		const left = () => {
+			if (last?.leaving) {
+				delete last.leaving;
+				last.left = true;
+			}
+		};
 		outcome.tab = tab;
-		outcome.wentTo = tab.url;
 		try {
 			if (snapshot) {
-				const read = await this.#read(tab, undefined, undefined, {}, signal);
+				const read = await this.#read(
+					tab,
+					undefined,
+					undefined,
+					{},
+					signal,
+					true,
+				);
 				outcome.tab = read.tab;
-				outcome.wentTo = read.tab.url;
 				outcome.snapshot = read.snapshot;
 				outcome.key = read.snapshot.key;
-			} else await this.check(tab);
+				if (
+					last?.leaving &&
+					from !== undefined &&
+					read.snapshot.key === from &&
+					outcome.lost === undefined
+				) {
+					delete last.leaving;
+					last.notes.push(STAYED);
+					if (more) outcome.ended = STAYED_END;
+					return outcome;
+				}
+				left();
+				outcome.wentTo = read.tab.url;
+			} else {
+				const { origin, ask, since } = await this.check(tab);
+				// Whether the page stayed: the key of the document there now.
+				if (last?.leaving && from !== undefined && outcome.lost === undefined) {
+					const key = await this.#run(
+						tab,
+						undefined,
+						{ origin, href: tab.url, ask, since, steps: [] },
+						signal,
+					).then(
+						({ result }) =>
+							result.moved === undefined ? result.key : undefined,
+						// Not readable now (the document being replaced): it left.
+						(error) => {
+							if (error instanceof ControlError) throw error;
+							return undefined;
+						},
+					);
+					if (key === from) {
+						delete last.leaving;
+						last.notes.push(STAYED);
+						if (more) outcome.ended = STAYED_END;
+						return outcome;
+					}
+				}
+				left();
+				outcome.wentTo = tab.url;
+			}
 		} catch (error) {
 			if (!(error instanceof ControlError)) throw error;
+			left();
+			outcome.wentTo = tab.url;
 			outcome.stoppedThere = error.message;
 		}
 		return outcome;

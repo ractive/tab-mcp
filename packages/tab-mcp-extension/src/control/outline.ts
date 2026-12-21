@@ -243,7 +243,11 @@ export type Resolved =
 			context: string | undefined;
 			kind: RefKind;
 	  }
-	| { problem: "unknown" | "gone" };
+	| {
+			problem: "unknown" | "gone";
+			/** Where only the element's name changed since: the element. */
+			renamed?: Element;
+	  };
 
 /**
  * The references of one document: `e<n>`, valid with the document's page
@@ -255,7 +259,7 @@ export class Refs {
 	#byElement = new WeakMap<Element, RefEntry>();
 	#byRef = new Map<string, RefEntry>();
 	/** References given out once and no longer valid: the page changed under them. */
-	#retired = new Set<string>();
+	#retired = new Map<string, WeakRef<Element> | undefined>();
 
 	constructor(key: string = newPageKey()) {
 		this.key = key;
@@ -299,7 +303,11 @@ export class Refs {
 			if (kind === "act") known.kind = "act";
 			return known.ref;
 		}
-		if (known) this.#retire(known.ref);
+		if (known)
+			this.#retire(
+				known.ref,
+				known.role === role && known.context === context ? element : undefined,
+			);
 		const ref = `e${++this.#counter}`;
 		const entry = {
 			ref,
@@ -318,7 +326,14 @@ export class Refs {
 	resolve(ref: string): Resolved {
 		if (!REF_PATTERN.test(ref)) return { problem: "unknown" };
 		const entry = this.#byRef.get(ref);
-		if (!entry) return { problem: this.#retired.has(ref) ? "gone" : "unknown" };
+		if (!entry) {
+			if (!this.#retired.has(ref)) return { problem: "unknown" };
+			// Given a new reference when its name changed: the element as it is now.
+			const renamed = this.#retired.get(ref)?.deref();
+			return renamed?.isConnected
+				? { problem: "gone", renamed }
+				: { problem: "gone" };
+		}
 		const element = entry.element.deref();
 		if (!element?.isConnected) return { problem: "gone" };
 		return {
@@ -336,11 +351,12 @@ export class Refs {
 			if (!entry.element.deref()?.isConnected) this.#retire(ref);
 	}
 
-	#retire(ref: string): void {
+	/** `renamed`: the element, where only its name changed (it has a new reference). */
+	#retire(ref: string, renamed?: Element): void {
 		this.#byRef.delete(ref);
-		this.#retired.add(ref);
+		this.#retired.set(ref, renamed && new WeakRef(renamed));
 		if (this.#retired.size > 2_000) {
-			const oldest = this.#retired.values().next().value;
+			const oldest = this.#retired.keys().next().value;
 			if (oldest !== undefined) this.#retired.delete(oldest);
 		}
 	}
@@ -457,6 +473,40 @@ function implicitRole(element: Element): string {
 	copy.removeAttribute("role");
 	const role = getRole(copy) ?? "";
 	return ARIA_ROLES.has(role) ? role : "";
+}
+
+/** The controls a disabled `fieldset` disables (HTML's form-associated ones). */
+const FIELDSET_DISABLES = new Set([
+	"button",
+	"input",
+	"select",
+	"textarea",
+	"fieldset",
+]);
+
+/**
+ * Whether `element` is disabled as the browser takes it (dogfood c of
+ * iteration 59): its own `disabled` (a native control's, or a custom
+ * element's property), `aria-disabled="true"` on it, or a disabled
+ * `fieldset` around a native control (outside the fieldset's first
+ * `legend`), which `disabled` does not show. One rule for the outline's
+ * mark and the action's check.
+ */
+export function isDisabled(element: Element): boolean {
+	if ((element as HTMLButtonElement).disabled === true) return true;
+	if (element.getAttribute("aria-disabled") === "true") return true;
+	if (!FIELDSET_DISABLES.has(element.localName)) return false;
+	for (
+		let fieldset = element.parentElement?.closest("fieldset[disabled]");
+		fieldset;
+		fieldset = fieldset.parentElement?.closest("fieldset[disabled]")
+	) {
+		const legend = [...fieldset.children].find(
+			(child) => child.localName === "legend",
+		);
+		if (!legend?.contains(element)) return true;
+	}
+	return false;
 }
 
 /** The role of `element` as the outline names it. */
@@ -1179,13 +1229,7 @@ function marks(element: Element, role: string): string[] {
 		out.push("checked");
 	else if (checked === "mixed" || input.indeterminate === true)
 		out.push("checked=mixed");
-	if (
-		[element, ...(box ? [box] : [])].some(
-			(one) =>
-				(one as HTMLInputElement).disabled === true ||
-				one.getAttribute("aria-disabled") === "true",
-		)
-	)
+	if (isDisabled(element) || (box !== undefined && isDisabled(box)))
 		out.push("disabled");
 	// Only ARIA's tokens: a page's other words never go into a mark.
 	const expanded = (element.getAttribute("aria-expanded") ?? "").trim();
@@ -1473,7 +1517,30 @@ class Walker {
 		// A custom list box (not a `select`, listed above) shows its options.
 		if (LEAF.has(role) && role !== "listbox")
 			return { ...own, line: lineOf(true), children: [] };
-		const children = this.children(element, true);
+		let children = this.children(element, true);
+		// A control's own parts that take clicks (an icon's wrapper, a
+		// "Step Completed" badge in a wizard's step button) are its, not
+		// controls of their own: their lines go, what is in them stays.
+		if (OWN_PARTS.has(role)) children = this.#lifted(children, role, full);
+		// A wrapper that takes clicks around one control, with no text and
+		// no state of its own: the control's line only (dogfood d).
+		if (
+			role === "clickable" &&
+			states.every((mark) => mark === ref || mark === "hover")
+		) {
+			const lines = children.filter((child) => !("break" in child));
+			const [only] = lines;
+			if (
+				lines.length === 1 &&
+				only !== undefined &&
+				"line" in only &&
+				only.ref !== undefined &&
+				(name === "" || normalize(only.name ?? "").includes(normalize(name)))
+			) {
+				this.interactive--;
+				return only;
+			}
+		}
 		const shown = shownText(children);
 		const same = squash(full) === squash(shown);
 		// Children that are only the name's text add nothing.
@@ -1487,6 +1554,29 @@ class Walker {
 		const repeats =
 			this.#options.distill && name !== "" && squash(shown) !== "" && same;
 		return { ...own, line: lineOf(!repeats), children };
+	}
+
+	/**
+	 * `nodes` without the lines of clickable parts in a control of `role`
+	 * named `name`, what is in them kept: in one whose children are
+	 * presentational (`PRESENTATIONAL`) every such part (its name as text
+	 * where the control's name and its content do not have it); in a link
+	 * or an item, a part with no name or one in `name`.
+	 */
+	#lifted(nodes: OutlineNode[], role: string, name: string): OutlineNode[] {
+		const whole = normalize(name);
+		const every = PRESENTATIONAL.has(role);
+		return nodes.flatMap((node) => {
+			if (!("line" in node) || node.role !== "clickable") return [node];
+			const own = node.name ?? "";
+			const named = own === "" || whole.includes(normalize(own));
+			if (!named && !every) return [node];
+			this.interactive--;
+			const inner = this.#lifted(node.children, role, name);
+			return named || normalize(shownText(inner)).includes(normalize(own))
+				? inner
+				: [{ text: ` ${own} ` }, ...inner];
+		});
 	}
 
 	frame(frame: HTMLIFrameElement): OutlineNode[] {
@@ -1529,6 +1619,28 @@ class Walker {
 			: [];
 	}
 }
+
+/**
+ * Controls whose children are presentational in ARIA: what is in one is
+ * its, as a screen reader hears it (`Walker.#lifted`).
+ */
+const PRESENTATIONAL = new Set([
+	"button",
+	"tab",
+	"option",
+	"menuitemcheckbox",
+	"menuitemradio",
+	"checkbox",
+	"radio",
+	"switch",
+]);
+
+/**
+ * Controls whose parts are theirs: those of `PRESENTATIONAL`, a link and
+ * the items of a menu or a tree; a clickable part inside one names no
+ * control of its own (`Walker.#lifted`).
+ */
+const OWN_PARTS = new Set([...PRESENTATIONAL, "link", "menuitem", "treeitem"]);
 
 /** Roles whose long runs of children of one role are folded. */
 const FOLDS = new Set([
@@ -1750,14 +1862,16 @@ function controlsOnly(nodes: OutlineNode[]): OutlineNode[] {
 /**
  * The lines whose page words have `query` (whole words, case and accents
  * ignored; the outline's own words, roles and references, do not count),
- * each with the lines it is in.
+ * each with the lines it is in; `inWords`: also inside a word ("ancel"
+ * in "Cancel"), when no line has it as one.
  */
 function findLines(
 	{ lines, words, roles }: Lines,
 	query: string,
 	max: number,
+	inWords = false,
 ): { lines: string[]; matches: number } {
-	const wanted = normalize(query);
+	const wanted = inWords ? normalize(query).trim() : normalize(query);
 	const depth = (line: string) => line.length - line.trimStart().length;
 	const keep = new Set<number>();
 	/** The items the matches are in, as [first, last] lines: added as room allows. */
@@ -1885,14 +1999,25 @@ export function outline(
 	}
 	let lines = written.lines;
 	let matches: number | undefined;
+	/** No line has `find` as a word: the lines with it inside one. */
+	let inWords = false;
 	if (find !== "") {
-		const found = findLines(written, find, all.maxChars);
+		let found = findLines(written, find, all.maxChars);
+		if (found.matches === 0) {
+			const partial = findLines(written, find, all.maxChars, true);
+			if (partial.matches > 0) {
+				found = partial;
+				inWords = true;
+			}
+		}
 		lines = found.lines;
 		matches = found.matches;
 	}
 	const notesFor = (left: number) => {
 		const notes: string[] = [];
 		if (matches === 0) notes.push(`No line has “${find}”.`);
+		if (inWords)
+			notes.push(`(no line has “${find}” as a word: these have it inside one)`);
 		if (matches !== undefined && matches > MAX_MATCHES)
 			notes.push(
 				`(${matches - MAX_MATCHES} more lines have “${find}”; use a longer phrase, or ref for a part)`,
