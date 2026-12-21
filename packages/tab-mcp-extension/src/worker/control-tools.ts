@@ -82,8 +82,12 @@ export interface ControlToolsDeps {
 	/** The page's own WebMCP tools in `tab`, if it has any (or `undefined` if not known). */
 	ownTools(tab: TargetTab): Promise<OwnTools | undefined>;
 	tabWindow(tabId: number): Promise<TabWindow | undefined>;
-	/** The visible part of window `windowId`'s tab in front, as a data URL (`Camera`). */
-	capture(windowId: number): Promise<string>;
+	/**
+	 * The visible part of window `windowId`'s tab in front, as a data URL
+	 * (`Camera`); `ready` right before the browser's capture, which it
+	 * stops by throwing.
+	 */
+	capture(windowId: number, ready?: () => Promise<void>): Promise<string>;
 	/** A data URL decoded (`decoded`; the tests give their own). */
 	decode?: typeof decoded;
 	firefox: boolean;
@@ -520,10 +524,25 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 						const before = await deps.tabWindow(tab.id);
 						if (!before) throw new ControlError(TAB_CLOSED);
 						if (!before.active) throw new ControlError(NOT_IN_FRONT);
+						// The tab still in front of the same window, on the same
+						// page, right before the browser's capture (after the
+						// camera's waits): with `<all_urls>` it would take whatever
+						// tab is in front then (DEC-244).
+						const ready = async () => {
+							const now = await deps.tabWindow(tab.id);
+							if (!now) throw new ControlError(TAB_CLOSED);
+							if (
+								!now.active ||
+								now.windowId !== before.windowId ||
+								now.url !== tab.url
+							)
+								throw new ControlError(PICTURE_CHANGED);
+						};
 						let dataUrl: string;
 						try {
-							dataUrl = await deps.capture(before.windowId);
+							dataUrl = await deps.capture(before.windowId, ready);
 						} catch (error) {
+							if (error instanceof ControlError) throw error;
 							const text =
 								error instanceof Error ? error.message : String(error);
 							throw new ControlError(

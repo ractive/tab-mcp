@@ -139,17 +139,26 @@ export class Camera {
 		this.#sleep = sleep;
 	}
 
-	/** The visible part of window `windowId`'s tab in front, as a data URL. */
-	take(windowId: number): Promise<string> {
+	/**
+	 * The visible part of window `windowId`'s tab in front, as a data URL.
+	 * `ready` runs after the waits, right before each capture (the retry's
+	 * too), and throws if the window no longer shows the tab wanted: with
+	 * `<all_urls>` the browser captures whatever tab is in front (DEC-244),
+	 * so the check before the waits alone would leave a tab switched to
+	 * during them open to the picture.
+	 */
+	take(windowId: number, ready?: () => Promise<void>): Promise<string> {
 		const mine = this.#queue.then(async () => {
 			const wait = this.#last + CAPTURE_SPACING_MS - this.#now();
 			if (wait > 0) await this.#sleep(wait);
+			await ready?.();
 			this.#last = this.#now();
 			try {
 				return await this.#capture(windowId);
 			} catch (error) {
 				if (!String(error).includes(QUOTA)) throw error;
 				await this.#sleep(CAPTURE_RETRY_MS);
+				await ready?.();
 				this.#last = this.#now();
 				return this.#capture(windowId);
 			}

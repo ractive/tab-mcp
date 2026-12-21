@@ -71,7 +71,10 @@ function deps(over: Partial<ControlToolsDeps> = {}) {
 		},
 		ownTools: async () => undefined,
 		tabWindow: async () => ({ windowId: 7, active: true, url: TAB.url }),
-		capture: async () => "data:image/png;base64,AAAA",
+		capture: async (_windowId, ready) => {
+			await ready?.();
+			return "data:image/png;base64,AAAA";
+		},
 		decode: async () => ({
 			width: 3000,
 			height: 2000,
@@ -367,6 +370,31 @@ describe("browser_screenshot", () => {
 		}
 	});
 
+	test("another tab in front once the camera's waits are over: no capture, nothing sent", async () => {
+		// In front at the call; another tab (or another page) when the
+		// browser would capture: with `<all_urls>` it would take that tab.
+		for (const then of [
+			{ windowId: 7, active: false, url: TAB.url },
+			{ windowId: 7, active: true, url: "https://bank.example/" },
+		]) {
+			let reads = 0;
+			let captured = false;
+			const { shot } = deps({
+				tabWindow: async () =>
+					reads++ === 0 ? { windowId: 7, active: true, url: TAB.url } : then,
+				capture: async (_windowId, ready) => {
+					await ready?.();
+					captured = true;
+					return "data:image/png;base64,AAAA";
+				},
+			});
+			await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
+				PICTURE_CHANGED,
+			);
+			expect(captured).toBe(false);
+		}
+	});
+
 	test("too large even at the lowest quality: an error, no picture", async () => {
 		const { shot } = deps({
 			decode: async () => ({
@@ -452,9 +480,48 @@ describe("the picture's size and quality", () => {
 				now += ms;
 			},
 		);
-		expect(await camera.take(1)).toBe("shot at 1000");
+		let checks = 0;
+		expect(await camera.take(1, async () => void checks++)).toBe(
+			"shot at 1000",
+		);
 		expect(slept).toEqual([1000]);
+		// Checked before the capture and again before the retry.
+		expect(checks).toBe(2);
 		await expect(camera.take(1)).rejects.toThrow("Cannot access");
 		expect(calls).toBe(3);
+	});
+
+	test("the check runs after the wait, right before the capture; when it throws, nothing is captured", async () => {
+		let now = 1000;
+		const order: string[] = [];
+		const camera = new Camera(
+			async () => {
+				order.push(`capture at ${now}`);
+				return "shot";
+			},
+			() => now,
+			async (ms) => {
+				order.push(`sleep ${ms}`);
+				now += ms;
+			},
+		);
+		await camera.take(1);
+		await camera.take(1, async () => {
+			order.push(`check at ${now}`);
+		});
+		await expect(
+			camera.take(1, async () => {
+				throw new Error("another tab");
+			}),
+		).rejects.toThrow("another tab");
+		expect(order).toEqual([
+			"capture at 1000",
+			"sleep 600",
+			"check at 1600",
+			"capture at 1600",
+			"sleep 600",
+		]);
+		// The queue goes on after a refused check.
+		expect(await camera.take(1)).toBe("shot");
 	});
 });

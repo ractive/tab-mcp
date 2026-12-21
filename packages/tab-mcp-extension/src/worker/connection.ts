@@ -2380,7 +2380,7 @@ export class Connection {
 					? undefined
 					: { windowId: tab.windowId, active: tab.active, url: tab.url ?? "" };
 			},
-			capture: (windowId) => camera.take(windowId),
+			capture: (windowId, ready) => camera.take(windowId, ready),
 			firefox: FIREFOX,
 			inGroup: () => this.#signIn.group?.self !== undefined,
 			noteSite: (signal, origin) => {

@@ -110,6 +110,13 @@ opposite of what the switch promises. So:
   description says the same in short. The icon is no longer mentioned to users or AI apps.
 - **Fallback:** the click on the icon still grants `activeTab`, and a picture after it
   works as before (for that page in Firefox). It is not advertised.
+- **The tab is checked right before the capture** (review of the pull request): with
+  `<all_urls>` the browser captures whatever tab is in front of the window, where the
+  click's `activeTab` held only for the clicked tab. The camera waits up to 600 ms between
+  captures (1 s more on Chrome's quota), so the check that the tab is in front, in the
+  same window and on the same page now runs after those waits, right before each
+  `captureVisibleTab` (the retry's too), besides the checks before and after. What is
+  left is a switch away and back within the one capture call.
 - **What does not change:** browser control's gate. A picture is still taken only of a tab
   in front, on a site the user switched on and whose own access is held, while AI access
   is on. The extension still acts on http(s) pages only; `<all_urls>` would allow `file:`
