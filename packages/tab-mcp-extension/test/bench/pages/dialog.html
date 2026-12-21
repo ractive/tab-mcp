@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bench: a dialog with a long form</title>
+<style>
+	body { font: 14px sans-serif; margin: 20px; }
+	label { display: block; margin: 4px 0; }
+	.backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.3); }
+	.dialog { position: fixed; top: 20px; bottom: 20px; left: 50%; transform: translateX(-50%); width: 560px; overflow: auto; background: white; padding: 16px; border: 1px solid #333; }
+</style>
+</head>
+<body>
+<!-- A shop's back office: an orders table and a dialog with a long form
+     (about 6,000 characters of outline), mounted into a portal as a React
+     or Angular app does (iteration 59, PR 2: the diff cliff). -->
+<header>
+	<nav aria-label="Back office">
+		<a href="#orders" aria-current="page">Orders</a> <a href="#products">Products</a>
+		<a href="#customers">Customers</a> <a href="#reports">Reports</a> <a href="#settings">Settings</a>
+	</nav>
+</header>
+<main>
+	<h1>Orders</h1>
+	<p>Orders of the last 30 days. Open one to see its items, or edit the shipping profile.</p>
+	<button type="button" id="edit">Edit shipping profile</button>
+	<table>
+		<thead><tr><th>Order</th><th>Customer</th><th>Date</th><th>Total</th><th>Status</th><th></th></tr></thead>
+		<tbody id="orders"></tbody>
+	</table>
+</main>
+<div id="portal"></div>
+<script>
+	"use strict";
+	const names = ["Ada Keller", "Ben Moser", "Chiara Rossi", "Dan Weber", "Eva Huber", "Femi Okafor", "Gita Rao", "Hans Frei", "Ines Costa", "Jon Berg"];
+	const statuses = ["Paid", "Shipped", "Delivered", "Refunded"];
+	const orders = document.getElementById("orders");
+	for (let i = 0; i < 25; i++) {
+		const row = document.createElement("tr");
+		row.innerHTML = `<td>Order ${1001 + i}</td><td>${names[i % names.length]}</td><td>2026-12-${String(1 + (i % 28)).padStart(2, "0")}</td><td>CHF ${(19.9 + i * 7.35).toFixed(2)}</td><td>${statuses[i % statuses.length]}</td><td><a href="#order-${1001 + i}">Open order ${1001 + i}</a></td>`;
+		orders.append(row);
+	}
+	const sections = [
+		["Sender", ["Company name", "Contact person", "Street and number", "Postcode", "City", "Phone number"]],
+		["Return address", ["Company name for returns", "Street and number for returns", "Postcode for returns", "City for returns"]],
+		["Domestic parcels", ["Carrier account number", "Default parcel weight in grams", "Default parcel length in cm", "Default parcel width in cm", "Default parcel height in cm"]],
+		["International parcels", ["Customs declaration contact", "Tariff number for lamps", "Tariff number for mirrors", "Country of origin"]],
+		["Pick-up", ["Pick-up days", "Earliest pick-up time", "Latest pick-up time", "Instructions for the driver"]],
+		["Notifications", ["E-mail for shipping notices", "E-mail for returns", "Phone for delivery problems"]],
+		["Packaging", ["Box size for one lamp", "Box size for two lamps", "Box size for a mirror", "Filling material", "Tape colour"]],
+		["Labels", ["Label printer name", "Labels a sheet", "Left margin in mm", "Top margin in mm"]],
+		["Invoices", ["Invoice copy in the parcel", "Invoice language", "Invoice footer", "VAT number on the invoice"]],
+		["Carriers", ["Swiss Post customer number", "DHL account number", "DPD depot number", "Planzer customer number", "Courier contact"]],
+		["Warehouse", ["Warehouse name", "Loading dock", "Opening hours", "Contact at the warehouse"]],
+		["Returns policy", ["Days to return", "Restocking fee", "Who pays return shipping", "Return label in the parcel"]],
+		["Holidays", ["First day closed", "Last day closed", "Message to customers while closed"]],
+		["Customs", ["EORI number", "Customs broker", "Incoterms for business customers", "Incoterms for private customers"]],
+		["Dangerous goods", ["Lithium batteries in lamps", "UN number", "Packing instruction", "Person responsible"]],
+		["Gift orders", ["Gift wrap paper", "Gift card text", "Price on the delivery note"]],
+	];
+	const help = {
+		"Sender": "The sender printed on every label; customers see it on the parcel and in the tracking e-mail.",
+		"Return address": "Where customers send returns. Leave empty to use the sender's address.",
+		"Domestic parcels": "Used when an order has no weight or size of its own; the carrier may charge the difference.",
+		"International parcels": "Needed for parcels outside Switzerland; customs uses these on the declaration.",
+		"Pick-up": "The carrier picks parcels up on these days, between these times.",
+		"Notifications": "Who hears about delays, returns and parcels that could not be delivered.",
+		"Packaging": "The boxes the warehouse uses by default; an order with other items gets the next larger one.",
+		"Labels": "How labels are printed: the printer, how many go on a sheet, and where on the sheet they start.",
+		"Invoices": "What goes into the parcel with the goods, and how the invoice reads for customers abroad.",
+		"Carriers": "The accounts with each carrier; a carrier without an account is not offered at checkout.",
+		"Warehouse": "Where parcels are packed and picked up; the carrier's driver comes to this dock.",
+		"Returns policy": "What customers read on the return form, and what the shop charges for a return.",
+		"Holidays": "No parcels leave the warehouse between these days; orders wait until the day after.",
+		"Customs": "For parcels to customers outside Switzerland and the EU; without them a parcel waits at the border.",
+		"Dangerous goods": "Lamps with batteries need these on the label; a carrier refuses a parcel without them.",
+		"Gift orders": "How an order marked as a gift is packed, and whether the delivery note shows prices.",
+	};
+	document.getElementById("edit").addEventListener("click", () => {
+		const portal = document.getElementById("portal");
+		let form = "";
+		for (const [legend, fields] of sections) {
+			form += `<fieldset><legend>${legend}</legend><p>${help[legend]}</p>`;
+			for (const field of fields) form += `<label>${field} <input name="${field.toLowerCase().replace(/[^a-z]+/g, "-")}"></label>`;
+			form += "</fieldset>";
+		}
+		form += '<fieldset><legend>Service</legend><label><input type="radio" name="service" checked> Economy (2 to 3 days)</label><label><input type="radio" name="service"> Priority (next day)</label><label><input type="radio" name="service"> Express (same day, before 17:00)</label></fieldset>';
+		form += '<label>Label format <select name="format"><option>A4, four labels a sheet</option><option>A6, one label</option><option>100 × 150 mm thermal</option><option>62 mm roll</option></select></label>';
+		form += '<label><input type="checkbox" name="insure" checked> Insure parcels over CHF 500</label>';
+		form += '<label><input type="checkbox" name="saturday"> Saturday delivery where the carrier offers it</label>';
+		form += '<label><input type="checkbox" name="signature"> Ask for a signature on delivery</label>';
+		form += '<label>Note for the warehouse <textarea name="note"></textarea></label>';
+		portal.innerHTML =
+			'<div class="backdrop"></div>' +
+			'<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">' +
+			'<h2 id="dialog-title">Shipping profile</h2>' +
+			"<p>Changes apply to orders that are not shipped yet. Saved profiles are used for new labels at once.</p>" +
+			`<form>${form}</form>` +
+			'<button type="button" id="save">Save profile</button> <button type="button" id="cancel">Cancel</button>' +
+			"</div>";
+		portal.querySelector("#cancel").addEventListener("click", () => { portal.innerHTML = ""; });
+		portal.querySelector("#save").addEventListener("click", () => { portal.innerHTML = ""; });
+	});
+</script>
+</body>
+</html>

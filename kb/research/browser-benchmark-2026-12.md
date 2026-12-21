@@ -8,7 +8,7 @@ description: >-
   a form about 260 tokens, the long article cut at 48,000 characters (13,300 tokens),
   a picture about 47 KB of base64. With what the first run showed in the outlines,
   fixed in tab-mcp#315.
-timestamp: 2026-12-20T12:30:00+01:00
+timestamp: 2026-12-21T23:00:00+01:00
 tags: [research, extension, browser-control, performance, benchmark]
 ---
 # Browser control: the scripted benchmark's numbers
@@ -48,6 +48,24 @@ call, the first and the median. Tokens: characters / 3.6 for text; (width × hei
 - The long article's whole snapshot is over Claude Code's 10,000-token warning; that
   warning shows only in its transcript viewer (Ctrl+O), not to the model and not in the
   conversation. `find` gets the fact in 715 characters.
+
+## 2026-12-21, iteration 59 PR 2 (the diff cliff)
+
+Two tasks of `browser_act` (a click, its reference from a snapshot before; a fresh page
+each run), before and after the change list's middle step: past 4,000 characters the
+part of the page that holds every change (up to 7,000), else the first changes with
+where the rest are, instead of the whole page. Every text result now stays under 50,000
+characters (`MAX_RESULT`).
+
+| Task | Characters before | Characters after | Tokens after (est.) | Budget |
+| --- | ---: | ---: | ---: | ---: |
+| a click that opens a dialog of ~6,000 characters (`bench/dialog.html`) | 11,574 | 5,828 | 1,619 | 8,000 |
+| a click in a single-page app's menu, another view (`bench/spa.html`) | 7,217 | 5,952 | 1,654 | 6,500 |
+
+The second is the Partner Center case: another view at another address, without a load;
+before, the answer was the whole page (about 7,000 characters there too), now the new
+view's `main` alone. Its saving is the menu and header only, as the new view is most of
+the page. A click takes about 740 ms either way (the waits after the last step).
 
 ## What the outlines showed
 

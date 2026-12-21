@@ -519,6 +519,21 @@ describe("the gate, in order", () => {
 		expect(f.runs.at(-1)?.request.changes?.first).toBe(true);
 		expect(many.tooManyChanges).toBe(true);
 		expect(many.snapshot?.url).toBe(`${SITE}/cart`);
+		// Too many, all in one part (iteration 59, PR 2): the part, said so.
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [] }],
+			changes: '- dialog "Profile" [e9]:',
+			changesAs: "part",
+		});
+		const part = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
+			new AbortController().signal,
+		);
+		expect(part.changes).toBe('- dialog "Profile" [e9]:');
+		expect(part.changesAs).toBe("part");
+		expect(part.snapshot).toBeUndefined();
 		// A navigation: the new page's outline.
 		f.deps.waitForLoad = async () => {
 			tabs.set(1, { id: 1, url: `${SITE}/done`, title: "Done" });

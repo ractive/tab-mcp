@@ -243,6 +243,8 @@ export interface ActOutcome {
 	snapshot?: Snapshot;
 	/** With `changes`: what changed in the page ("Nothing changed." when nothing did). */
 	changes?: string;
+	/** Too many to list: `changes` is the part they are in, or the first of them (`RunResult`). */
+	changesAs?: "part" | "cut";
 	/** With `changes`: too many to list, so `snapshot` instead. */
 	tooManyChanges?: boolean;
 	/** Tabs the steps opened. */
@@ -975,6 +977,7 @@ export class BrowserControl {
 					outcome.snapshot = read.snapshot;
 					outcome.key = read.snapshot.key;
 					delete outcome.changes;
+					delete outcome.changesAs;
 					return outcome;
 				}
 				// The document went away under the run (a navigation, a reload,
@@ -1012,7 +1015,11 @@ export class BrowserControl {
 			outcome.key = result.key;
 			page = ran.page;
 			outcome.steps.push(...result.steps);
-			if (result.changes !== undefined) outcome.changes = result.changes;
+			if (result.changes !== undefined) {
+				outcome.changes = result.changes;
+				if (result.changesAs === undefined) delete outcome.changesAs;
+				else outcome.changesAs = result.changesAs;
+			}
 			if (result.tooManyChanges) outcome.tooManyChanges = true;
 			if (result.snapshot) outcome.snapshot = result.snapshot;
 			if (result.error) {
@@ -1022,7 +1029,10 @@ export class BrowserControl {
 				if (result.error.stale && result.snapshot) {
 					outcome.stale = result.error.stale;
 					// The whole page now says what changed; an element's outline does not.
-					if (result.error.stale === "page") delete outcome.changes;
+					if (result.error.stale === "page") {
+						delete outcome.changes;
+						delete outcome.changesAs;
+					}
 				}
 				return outcome;
 			}

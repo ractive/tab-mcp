@@ -15,6 +15,9 @@
  *   named as one; a save with a spinner answers once it is done.
  * - a: another view at another address, without a load: the answer has
  *   the address.
+ * - Iteration 59, PR 2: a chip's × with only an onclick keeps its line and
+ *   removes the chip; changes over the list's limit answer with the part
+ *   of the page they are in.
  */
 
 import { expect } from "bun:test";
@@ -56,7 +59,8 @@ export async function dogfood(h: Dogfood): Promise<void> {
 	expect(text).toMatch(
 		/- button "Packages" \[e\d+\]: Packages Step Completed\n/,
 	);
-	expect(text).not.toContain("clickable");
+	// No wrapper or badge of its own: the only clickable lines are the chips' × below.
+	expect(text.match(/clickable/g)).toHaveLength(2);
 	console.log(
 		`dogfood d: the step menu in ${
 			text
@@ -70,6 +74,17 @@ export async function dogfood(h: Dogfood): Promise<void> {
 				.join("\n").length
 		} characters`,
 	);
+	// A chip's × with only an onclick: a line and a reference of its own
+	// (the chip's folding keeps it); a click on it removes the chip only.
+	const chips = text
+		.split("\n")
+		.filter((line) => /clickable "×" \[e\d+\]/.test(line));
+	expect(chips).toHaveLength(2);
+	const cross = /\[(e\d+)\]/.exec(chips[0] ?? "")?.[1] as string;
+	const removed = await h.act([{ op: "click", ref: cross }]);
+	expect(removed.error).toBeUndefined();
+	expect(await h.page("window.dogfood.removed")).toEqual(["lamp"]);
+	expect(await h.page("window.dogfood.opened")).toEqual([]);
 	const packages = await h.act([{ op: "click", ref: refOf(text, "Packages") }]);
 	expect(packages.error).toBeUndefined();
 	expect(await h.page("window.dogfood.steps")).toEqual(["Packages"]);
@@ -143,6 +158,17 @@ export async function dogfood(h: Dogfood): Promise<void> {
 	expect(saved.error).toBeUndefined();
 	expect(saved.changes).toContain("Draft saved");
 	expect(saved.changes).not.toContain("progressbar");
+
+	// Over the change list's limit: the part of the page the changes are in.
+	const list = await h.act([
+		{ op: "click", ref: refOf(text, "List all packages") },
+	]);
+	expect(list.error).toBeUndefined();
+	expect(list.changesAs).toBe("part");
+	expect(list.snapshot).toBeUndefined();
+	expect(list.changes).toMatch(/^- list \[e\d+\]:\n/);
+	expect(list.changes).toContain("Package 1.0.90 for x64");
+	expect(list.changes).not.toContain("Ready for review");
 
 	// a: another view at another address, no load: the address is in the answer.
 	const next = await h.act([{ op: "click", ref: refOf(text, "Next step") }]);

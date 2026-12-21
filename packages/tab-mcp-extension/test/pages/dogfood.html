@@ -9,13 +9,16 @@
 	   mounted into a portal some time after the click and faded in, an
 	   invisible layer over the whole page, a button a fieldset disables and
 	   one a check box enables, a save with a spinner, an address change
-	   without a load. */
+	   without a load; chips whose × has only an onclick, and a list over
+	   the change list's limit (iteration 59, PR 2). */
 	body { font: 14px sans-serif; margin: 0; padding: 20px; }
 	section { margin-bottom: 16px; }
 	.entry { cursor: pointer; padding: 2px 0; }
 	.entry button { cursor: default; }
 	.badge { cursor: pointer; margin-left: 4px; }
 	.icon { cursor: pointer; display: inline-block; width: 10px; height: 10px; background: green; }
+	.chip { cursor: pointer; display: inline-block; padding: 2px 6px; border: 1px solid #999; border-radius: 10px; }
+	.chip .remove { margin-left: 4px; }
 	.backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.3); }
 	.dialog {
 		position: fixed; top: 80px; left: 50%; transform: translateX(-50%);
@@ -33,15 +36,15 @@
 	<h1 id="title">Product setup</h1>
 	<nav aria-label="Setup steps">
 		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
-		<div class="entry" onclick="step('Packages')"><button type="button">Packages<span class="badge" title="Step Completed" onclick="void 0"><i class="icon" onclick="void 0"></i></span></button></div>
+		<div class="entry" onclick="step('Packages')"><button type="button">Packages<span class="badge" title="Step Completed"><i class="icon"></i></span></button></div>
 		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
-		<div class="entry" onclick="step('Properties')"><button type="button">Properties<span class="badge" title="Step Completed" onclick="void 0"><i class="icon" onclick="void 0"></i></span></button></div>
+		<div class="entry" onclick="step('Properties')"><button type="button">Properties<span class="badge" title="Step Completed"><i class="icon"></i></span></button></div>
 		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
-		<div class="entry" onclick="step('Age ratings')"><button type="button">Age ratings<span class="badge" title="Step Completed" onclick="void 0"><i class="icon" onclick="void 0"></i></span></button></div>
+		<div class="entry" onclick="step('Age ratings')"><button type="button">Age ratings<span class="badge" title="Step Completed"><i class="icon"></i></span></button></div>
 		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
-		<div class="entry" onclick="step('Pricing')"><button type="button">Pricing<span class="badge" title="Step Completed" onclick="void 0"><i class="icon" onclick="void 0"></i></span></button></div>
+		<div class="entry" onclick="step('Pricing')"><button type="button">Pricing<span class="badge" title="Step Completed"><i class="icon"></i></span></button></div>
 		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
-		<div class="entry" onclick="step('Store listings')"><button type="button">Store listings<span class="badge" title="Step Completed" onclick="void 0"><i class="icon" onclick="void 0"></i></span></button></div>
+		<div class="entry" onclick="step('Store listings')"><button type="button">Store listings<span class="badge" title="Step Completed"><i class="icon"></i></span></button></div>
 		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
 		<div class="entry" onclick="step('Submission options')"><button type="button">Submission options</button></div>
 	</nav>
@@ -52,6 +55,16 @@
 		<button id="save" type="button">Save draft</button>
 		<span id="saved" role="status"></span>
 		<button id="next" type="button">Next step</button>
+	</section>
+	<section aria-label="Search terms">
+		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents lint/a11y/useSemanticElements: a chip's remove icon with only an onclick, as Fluent UI's tag picker has it -->
+		<div role="button" tabindex="0" class="chip" onclick="openChip('lamp')">lamp <span class="remove" onclick="removeChip(event, 'lamp')">×</span></div>
+		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents lint/a11y/useSemanticElements: a chip's remove icon with only an onclick, as Fluent UI's tag picker has it -->
+		<div role="button" tabindex="0" class="chip" onclick="openChip('mirror')">mirror <span class="remove" onclick="removeChip(event, 'mirror')">×</span></div>
+	</section>
+	<section aria-label="All packages">
+		<button type="button" id="list">List all packages</button>
+		<ul id="packages"></ul>
 	</section>
 	<section>
 		<fieldset disabled>
@@ -64,7 +77,21 @@
 </main>
 <div id="portal"></div>
 <script>
-	window.dogfood = { steps: [], done: 0, cancelled: 0, saved: 0 };
+	window.dogfood = { steps: [], done: 0, cancelled: 0, saved: 0, opened: [], removed: [] };
+	// The chips: a click opens one, its × removes it.
+	window.openChip = (name) => window.dogfood.opened.push(name);
+	window.removeChip = (event, name) => {
+		event.stopPropagation();
+		window.dogfood.removed.push(name);
+		event.target.closest(".chip").remove();
+	};
+	// A list over the change list's limit: the answer is the part it is in.
+	document.getElementById("list").addEventListener("click", () => {
+		let html = "";
+		for (let i = 1; i <= 90; i++)
+			html += `<li>Package 1.0.${i} for x64 and Arm64, uploaded 2026-12-${String(1 + (i % 28)).padStart(2, "0")}</li>`;
+		document.getElementById("packages").innerHTML = html;
+	});
 	// For the menu's onclick attributes.
 	window.step = (name) => {
 		window.dogfood.steps.push(name);
