@@ -21,6 +21,7 @@ import { originOf } from "../control/address.ts";
 import {
 	ACT_BUDGET_MS,
 	type AskAnswer,
+	isNamed,
 	MAX_STEPS,
 	PAGE_KEY_PATTERN,
 	REF_PATTERN,
@@ -47,6 +48,9 @@ export const OTHER_PAGE =
 	"This page key is not a page of this browser (another browser's, a closed tab's, or from before a restart). Call browser_snapshot there, or use_tab first.";
 export const NEEDS_PAGE =
 	"A ref needs its page key: give page from the snapshot's first line.";
+/** An element by role and name is looked for in the page the snapshot was of (phase 1 of finding 1, iteration 59). */
+export const NAMED_NEEDS_PAGE =
+	"A role and name needs the page key too: give page from the snapshot's first line.";
 export const PAGE_CHANGED =
 	"The page changed since the snapshot. Call browser_snapshot again.";
 /** A page key this browser does not know, with the outline of the tab the call went to instead (iteration 59, finding 2). */
@@ -804,8 +808,13 @@ export class BrowserControl {
 				`At most ${MAX_STEPS} steps in one call; nothing was done. Split them into several calls.`,
 			);
 		const refs = options.steps.flatMap((step) =>
-			"ref" in step && step.ref !== undefined ? [step.ref] : [],
+			"ref" in step && typeof step.ref === "string" ? [step.ref] : [],
 		);
+		if (
+			options.page === undefined &&
+			options.steps.some((step) => "ref" in step && isNamed(step.ref))
+		)
+			throw new ControlError(NAMED_NEEDS_PAGE);
 		const target = await this.#known(options.page, refs, options.tab);
 		if (target === undefined) {
 			// A page key not known here: nothing runs, the tab's page as it is now (finding 2).

@@ -114,23 +114,45 @@ export interface SnapshotOptions {
 	only?: "controls";
 }
 
+/**
+ * An element named by its role and its name as the outline shows them
+ * (`menuitem "Delete"`; finding 1 of iteration 59): found when the step
+ * runs, on the outline's walk (what shows), so a step can act on what an
+ * earlier step of the batch brought up. The role is exact; the name is
+ * compared as the outline compares names (case, accents, spaces and
+ * punctuation aside). None or several such elements: the step fails and
+ * lists them with their references; the first is never taken.
+ */
+export interface Named {
+	role: string;
+	name: string;
+}
+
+/** What a step acts on: a reference from a snapshot (`e10`), or a role and name. */
+export type Target = string | Named;
+
+/** A role at most this long in a step (the outline's roles are shorter). */
+export const MAX_TARGET_ROLE = 40;
+/** A name at most this long in a step: the outline cuts names at 200. */
+export const MAX_TARGET_NAME = 200;
+
 /** One thing to do in the page. */
 export type Step =
-	| { op: "click"; ref: string; double?: boolean }
+	| { op: "click"; ref: Target; double?: boolean }
 	| {
 			op: "type";
-			ref: string;
+			ref: Target;
 			text: string;
 			/** Replace what is there (the default) or add to it. */
 			clear?: boolean;
 			/** Submit the field's form afterwards. */
 			submit?: boolean;
 	  }
-	| { op: "select"; ref: string; values: string[] }
-	| { op: "key"; key: string; ref?: string }
+	| { op: "select"; ref: Target; values: string[] }
+	| { op: "key"; key: string; ref?: Target }
 	| {
 			op: "scroll";
-			ref?: string;
+			ref?: Target;
 			direction?: "up" | "down" | "left" | "right";
 			pages?: number;
 	  }
@@ -142,7 +164,26 @@ export type Step =
 			gone?: boolean;
 			/** At most this many milliseconds (default `WAIT_FOR_MS`), within the call's budget. */
 			timeout?: number;
+	  }
+	| {
+			op: "wait_for";
+			/** An element that shows in the page, by its role and name (any number of them). */
+			named: Named;
+			/** Wait until none shows. */
+			gone?: boolean;
+			/** At most this many milliseconds (default `WAIT_FOR_MS`), within the call's budget. */
+			timeout?: number;
 	  };
+
+/** Whether `target` is a role and name, not a reference. */
+export const isNamed = (target: Target | undefined): target is Named =>
+	typeof target === "object" && target !== null;
+
+/** A target as an answer names it: `e10`, or `menuitem "Delete"`. */
+export const targetName = (target: Target): string =>
+	isNamed(target)
+		? `${target.role} ${JSON.stringify(cutText(target.name, 60))}`
+		: target;
 
 /**
  * A step's kind: the key that names it in `browser_act` and its `op`. Each
