@@ -72,6 +72,43 @@ Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
 - **Saves.** One turn per UI stage; likely 3 to 6 turns on a todo-style page. Closes
   the "no reference for what the batch just made" class. Iteration 57's decision 11
   deferred this; this plan takes it up.
+- **Done in PR 4 (2026-12-21), phase 1 (decision B).** A step's `ref` (and `key`'s
+  `in`, `scroll`'s `ref`) is a reference or `{role, name}` (`Named`, `Target` in
+  `protocol.ts`; the schema an `anyOf`, the parser lower-cases the role). The engine
+  turns the step into one with its element's reference when the step starts
+  (`#concrete`, on `outlineTree`'s walk with 4× the budget, folding off), so the risk
+  check, the question, the state an Allow binds and the action all use the element
+  that was found. The name is compared by `sameName` (`outline.ts`: the outline's
+  `squash`, so case, accents, spaces and punctuation aside; a name of signs only as it
+  is, so "×" does not match every unnamed button). None: "No menuitem "X" shows in the
+  page now." with the elements of that role and those with that name, each with its
+  reference and row. Several: each match, and none is clicked. A walk cut short: only a
+  reference will do. The batch question keeps the element it named (` @<id>` after the
+  step's JSON in `Asked.steps`, so another element with the same name is not covered),
+  or ` @?` where none showed yet: such a step is listed by its role and name and runs
+  as listed only when it weighs nothing once it shows. Several matches fail the
+  question at once; `consent.ts` is unchanged. The ready wait for a next step by role
+  and name lasts until exactly one element matches and can be acted on. `wait_for`
+  takes `{role, name}` (until one shows; `gone`: none). The page key stays required
+  (`NAMED_NEEDS_PAGE` in the worker). Tests: `control.test.ts` (one, none, several, case
+  and spacing, the ready wait, the question and the Allow on the resolved element, the
+  batch question, `wait_for`, the page key, `sameName`), `act.test.ts`, and
+  `dogfood.ts` in Chrome and Firefox (the late, fading-in dialog's button by role and
+  name in the call that opens it).
+  Agent benchmark (control arm, Sonnet, 3 runs each, 2026-12-21, main at `c73bf8e`
+  against the branch): local todo 13/14/14 → 12/13/12 turns (median 14 → 12, 21 → 19 s),
+  ractive.ch todo 23/19/22 → 19/19/20 (median 22 → 19, 32 → 35 s), all right. On the local page
+  the model named 3 to 4 elements by role and name a run (the check boxes and the
+  delete buttons of the new rows); on ractive.ch it used the references from the change
+  lists. **The 10-turn criterion is not met, and this finding cannot meet it alone:**
+  each run had the same number of questions before and after (7 on the local page, 13
+  on ractive.ch: each `type` with `submit`, each delete). The benchmark answers Allow
+  once, and Allow once ends the batch after its step (`ALLOWED_ONE`, decision 5 of
+  iteration 57), so a run needs about one call per question, plus the snapshot and the
+  answer. After a few such stops the model also sent steps that ask nothing (check
+  boxes) one per call. Fewer turns there now depend on the question rules (the levels
+  and "Never ask" in work, or an Allow that covers the rest of the batch), not on
+  targeting.
 
 ### 2. A stale page key or reference carries the current outline (arch 3)
 
@@ -539,12 +576,12 @@ referenced line whose marks change is a `~` line), as `[selected]` does for a ta
 
 ### PR 4: targets by role and name (finding 1, phase 1; decision B)
 
-- [ ] Resolver on the outline's walk; schema, parser, errors with candidates.
-- [ ] `wait_for` by role and name.
-- [ ] Tests: none, one and several matches; a name that differs by case and spacing;
+- [x] Resolver on the outline's walk; schema, parser, errors with candidates.
+- [x] `wait_for` by role and name.
+- [x] Tests: none, one and several matches; a name that differs by case and spacing;
       the risk check and the question on the resolved element.
-- [ ] Agent benchmark on the todo pages: turns before and after.
-- [ ] Update the tool descriptions and, with it, nothing in `tools/list` while every
+- [x] Agent benchmark on the todo pages: turns before and after.
+- [x] Update the tool descriptions and, with it, nothing in `tools/list` while every
       site is off.
 
 ### PR 5: the Allow decision (finding 8)
