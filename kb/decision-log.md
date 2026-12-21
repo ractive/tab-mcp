@@ -7199,12 +7199,14 @@ fold of the AI access card) **and DEC-230** (how the panel says where AI apps wo
   it is for ("To take screenshots, and to read every tab without a click on tab-mcp's
   icon."); in the tab's part only where it is the way out (a tab tab-mcp may not read,
   tools that did not come or came too late).
-- **The dock** at the lower edge while an AI app runs a browser-control call: "<AI app> is
-  working in this tab" (or "on <host>"), "Stop also turns off browser control for this
-  site.", and Stop, which does what the page's frame's Stop does (panel command
-  `stop-tab`). Announced once per run (`role="status"`), its line in the glow's colours
-  does not move; the sticky bar and dock keep the focused element in sight
-  (`scroll-padding`).
+- **The dock** at the lower edge while an AI app runs browser control in a page, as long
+  as the page's frame shows (between calls too, `FRAME_HOLD_MS`): "<AI app> is working
+  in this tab" (or "on <host>"), "Stop also turns off browser control for this site.",
+  and Stop, which does what the page's frame's Stop does and takes the frame away
+  (panel command `stop-tab`). Announced once per run (`role="status"`), after Stop
+  "Stopped. Browser control is off for <host>."; the focus moves to the tab part. Its
+  line in the glow's colours does not move; the sticky bar and dock keep the focused
+  element in sight (`scroll-padding` from their measured heights).
 - **"Screenshot", not "picture"** (owner): "Allow screenshots", the tool's title
   "Screenshot of the tab", its description and refusals, the docs. Names in the code
   (`picture.ts`, `pictures` in the state) stay.

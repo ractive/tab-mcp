@@ -37,6 +37,7 @@ import {
 	displayWidth,
 	MAX_SHOWN,
 } from "../src/sidepanel/calls.ts";
+import { DOCK_NOTE } from "../src/sidepanel/control.ts";
 import { ANSWER_MS, Liveness, SYNC_MS } from "../src/sidepanel/liveness.ts";
 
 const SITE = "https://shop.example";
@@ -2484,6 +2485,60 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.take()).toEqual([{ type: "sign-out" }]);
 	});
 
+	test("the dock (iteration 61): who works where, said once per run; Stop sends stop-tab, the focus stays in the panel, and the stop is said", async () => {
+		const panel = await openPanel();
+		const plain = stateWith([]);
+		const tabId = 5;
+		const base: PanelState = {
+			...plain,
+			...(plain.tab ? { tab: { ...plain.tab, tabId } } : {}),
+		};
+		const working = (id: number) => ({
+			...base,
+			working: [
+				{
+					tabId: id,
+					app: "Claude",
+					origin: "https://shop.example",
+					host: "shop.example",
+				},
+			],
+		});
+		const dock = () => panel.$("#dock");
+		const said = () => panel.$("#dock-status")?.textContent;
+		panel.show(base);
+		expect(dock()?.hidden).toBe(true);
+		expect(panel.doc.body.hasAttribute("data-docked")).toBe(false);
+		panel.show(working(tabId));
+		expect(dock()?.hidden).toBe(false);
+		expect(panel.doc.body.hasAttribute("data-docked")).toBe(true);
+		expect(panel.$("#dock-title")?.textContent).toBe(
+			"Claude is working in this tab",
+		);
+		expect(panel.$("#dock-note")?.textContent).toBe(DOCK_NOTE);
+		expect(said()).toBe("Claude is working in this tab");
+		// Another tab: where, by its host.
+		panel.show(working(tabId + 1));
+		expect(panel.$("#dock-title")?.textContent).toBe(
+			"Claude is working on shop.example",
+		);
+		// The run ends by itself: nothing said, and the next run is said again.
+		panel.show(base);
+		expect(said()).toBe("");
+		panel.show(working(tabId));
+		expect(said()).toBe("Claude is working in this tab");
+		// Stop from the keyboard.
+		const stop = panel.$<HTMLButtonElement>("#dock-stop");
+		stop?.focus();
+		stop?.click();
+		expect(panel.sent.at(-1)).toEqual({ type: "stop-tab", tabId });
+		panel.show(base);
+		expect(dock()?.hidden).toBe(true);
+		expect(panel.doc.activeElement).not.toBe(stop);
+		expect(panel.doc.activeElement).not.toBe(panel.doc.body);
+		expect(said()).toBe("Stopped. Browser control is off for shop.example.");
+	});
+
 	test("the AI apps fold at the end, as Your browsers and Settings (iteration 61): its line names them without being opened", async () => {
 		const panel = await openPanel();
 		const fold = () => panel.$<HTMLDetailsElement>("#apps-fold");
@@ -2510,11 +2565,12 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		panel.show({ ...signedIn(), grants: [] });
 		expect(value()).toBe("Claude");
 		expect(texts(panel, "#grants .app-name")).toEqual(["Claude"]);
-		// Off, the AI apps kept: still listed; the line under it opens it.
+		// Off, the AI apps kept: still listed; the line under them is a hint,
+		// no problem: the fold stays as the user left it.
 		panel.show({ ...stateWith([]), status: "off" });
 		expect(value()).toBe("Claude");
 		expect(panel.$("#grants-note")?.hidden).toBe(false);
-		expect(fold()?.open).toBe(true);
+		expect(fold()?.open).toBe(false);
 	});
 
 	test("this browser comes first, the others in the relay's order, and is tagged in words", async () => {

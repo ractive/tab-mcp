@@ -98,8 +98,9 @@ While a call works in a page, the page shows a frame with "tab-mcp: <AI app> is 
 this page · Stop". Stop ends the calls on that site and switches browser control off for
 it. The side panel shows the same at its lower edge, a dock: "<AI app> is working in this
 tab" (for another tab: "… is working on <host>"), "Stop also turns off browser control for
-this site." and a Stop button that does what Stop in the page's frame does. A screen reader
-hears it once per run. Your own typing or clicking in the page ends a running call; browser control stays on.
+this site." and a Stop button that does what Stop in the page's frame does; it stays as
+long as the frame does, between calls too. A screen reader hears it once per run, and after
+Stop: "Stopped. Browser control is off for <host>." Your own typing or clicking in the page ends a running call; browser control stays on.
 
 When an AI app is connected to all the browsers of a group, the tools are announced per
 browser: a browser without any site switched on shows no `browser_*` tools, even when

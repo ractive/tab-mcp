@@ -150,7 +150,7 @@ export interface ControlDeps {
 	documentGone?(page: PageTarget): Promise<boolean | undefined>;
 	/** The user pressed Stop in a page of `origin`: browser control goes off there. */
 	switchOff?(origin: string): Promise<void>;
-	/** A call began or ended its turn in a tab (`working` changed): the panel's dock follows. */
+	/** A call began or ended its turn in a tab, or its frame went (`working` changed): the panel's dock follows. */
 	working?(): void;
 }
 
@@ -351,8 +351,8 @@ export class BrowserControl {
 	>();
 	/** Per tab, the timer that takes the frame away after the last call. */
 	readonly #hides = new Map<number, ReturnType<typeof setTimeout>>();
-	/** Tabs whose page may show the frame, and its site: a call named its AI app there, and it has not been taken away. */
-	readonly #framed = new Map<number, string>();
+	/** Tabs whose page may show the frame, its site and AI app: a call named its AI app there, and it has not been taken away. */
+	readonly #framed = new Map<number, { origin: string; app: string }>();
 
 	constructor(deps: ControlDeps) {
 		this.#deps = deps;
@@ -496,29 +496,40 @@ export class BrowserControl {
 				this.#hides.delete(tabId);
 				if (this.#running.has(tabId)) return;
 				this.#framed.delete(tabId);
+				this.#deps.working?.();
 				void hide(tabId).catch(() => {});
 			}, FRAME_HOLD_MS),
 		);
 	}
 
-	/** The calls running now, one per tab, for the panel's dock. */
+	/**
+	 * For the panel's dock, one per tab: the calls running now, and the runs
+	 * whose frame still shows between their calls (`FRAME_HOLD_MS`), so the
+	 * dock and its Stop stay as long as the frame and its Stop do.
+	 */
 	get working(): Working[] {
-		return [...this.#running]
-			.filter(([, call]) => call.origin !== "")
-			.map(([tabId, call]) => ({
-				tabId,
-				...(call.app === undefined ? {} : { app: call.app }),
-				origin: call.origin,
-			}));
+		const working = new Map<number, Working>();
+		for (const [tabId, { origin, app }] of this.#framed)
+			working.set(tabId, { tabId, app, origin });
+		for (const [tabId, call] of this.#running)
+			if (call.origin !== "" && !working.has(tabId))
+				working.set(tabId, {
+					tabId,
+					...(call.app === undefined ? {} : { app: call.app }),
+					origin: call.origin,
+				});
+		return [...working.values()];
 	}
 
 	/**
 	 * The user pressed Stop in the frame of the page in `tabId` (a page of
-	 * `origin`): the call running there ends (`STOPPED`), and browser
-	 * control goes off for the site. The calls queued after it find it off.
+	 * `origin`), or in the panel's dock (`fromPanel`): the call running there
+	 * ends (`STOPPED`), and browser control goes off for the site. The calls
+	 * queued after it find it off. From the panel, the page is told too: its
+	 * frame goes and its run stops, as when it pressed Stop itself.
 	 */
-	async stop(tabId: number, origin: string): Promise<void> {
-		this.siteOff(origin, STOPPED, tabId);
+	async stop(tabId: number, origin: string, fromPanel = false): Promise<void> {
+		this.siteOff(origin, STOPPED, fromPanel ? undefined : tabId);
 		await this.#deps.switchOff?.(origin);
 	}
 
@@ -533,7 +544,7 @@ export class BrowserControl {
 		for (const [id, call] of this.#running)
 			if (call.origin === origin) site.add(id);
 		for (const [id, framed] of this.#framed)
-			if (framed === origin) site.add(id);
+			if (framed.origin === origin) site.add(id);
 		this.#end(site, why, pressed);
 	}
 
@@ -550,6 +561,7 @@ export class BrowserControl {
 	 * runs, so a page works again when control comes back on.
 	 */
 	#end(tabs: Set<number>, why: string, pressed?: number): void {
+		const framed = [...tabs].some((id) => this.#framed.has(id));
 		for (const id of tabs) {
 			this.#running.get(id)?.stop.abort(new ControlError(why));
 			clearTimeout(this.#hides.get(id));
@@ -558,6 +570,8 @@ export class BrowserControl {
 			if (id !== pressed)
 				void this.#deps.hideFrame?.(id, why === STOPPED).catch(() => {});
 		}
+		// A run between its calls left the dock: no call's end says so.
+		if (framed) this.#deps.working?.();
 	}
 
 	/**
@@ -583,7 +597,8 @@ export class BrowserControl {
 		ends.throwIfAborted();
 		const app = call?.app;
 		if (call) call.origin = request.origin;
-		if (app !== undefined) this.#framed.set(tab.id, request.origin);
+		if (app !== undefined)
+			this.#framed.set(tab.id, { origin: request.origin, app });
 		const run = crypto.randomUUID();
 		const deadline =
 			request.steps.length === 0

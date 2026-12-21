@@ -1342,6 +1342,9 @@ function show(s: PanelState): void {
 	checkPositions();
 }
 
+/** Whether "Your browsers" had a notice or a problem in the last state. */
+let accountAlert = false;
+
 /**
  * The folds' lines (iteration 61), and a fold that has something to say
  * (a notice, a problem) opens: it is at the end, so nothing above it moves.
@@ -1358,20 +1361,22 @@ function showFolds(s: PanelState): void {
 				: `${members} · ${v.account.displayName}`,
 	);
 	const account = $<HTMLDetailsElement>("account");
-	if (
+	const alert =
 		!account.hidden &&
 		(!$("account-notice-box").hidden ||
 			!$("account-problem").hidden ||
-			!$("legacy").hidden)
-	)
-		account.open = true;
-	if (!$("grants-note").hidden) $<HTMLDetailsElement>("apps-fold").open = true;
+			!$("legacy").hidden);
+	// Once, as the notice or problem comes: the user may close the fold again.
+	if (alert && !accountAlert) account.open = true;
+	accountAlert = alert;
 }
 
 // --- The dock (iteration 61) ---
 
 /** The run the dock announced last ("<app> is working …"): once per run, not per call. */
 let dockSaid = "";
+/** The site whose run the dock's Stop ended, said once the dock goes. */
+let stoppedOn: string | undefined;
 
 /**
  * While an AI app runs a browser-control call: who and where, and Stop,
@@ -1381,10 +1386,25 @@ let dockSaid = "";
 function showDock(s: PanelState): void {
 	const working = s.working ?? [];
 	const call = working.find((w) => w.tabId === s.tab?.tabId) ?? working.at(0);
-	$("dock").hidden = call === undefined;
+	const dock = $("dock");
+	const stop = $("dock-stop");
+	if (call === undefined && !dock.hidden && document.activeElement === stop) {
+		// Stop pressed from the keyboard: the focus stays in the tab part.
+		const control = $("control-switch");
+		(control.offsetParent === null ? $("ai-switch") : control).focus();
+	}
+	dock.hidden = call === undefined;
 	document.body.toggleAttribute("data-docked", call !== undefined);
 	if (call === undefined) {
 		dockSaid = "";
+		// The next run is said again; a Stop, that it worked.
+		setText(
+			$("dock-status"),
+			stoppedOn === undefined
+				? ""
+				: `Stopped. Browser control is off for ${stoppedOn}.`,
+		);
+		stoppedOn = undefined;
 		return;
 	}
 	const here = call.tabId === s.tab?.tabId;
@@ -1393,7 +1413,8 @@ function showDock(s: PanelState): void {
 		: `${call.app} is working on ${call.host}`;
 	setText($("dock-title"), title);
 	setText($("dock-note"), DOCK_NOTE);
-	$("dock-stop").dataset["tab"] = String(call.tabId);
+	stop.dataset["tab"] = String(call.tabId);
+	stop.dataset["host"] = call.host;
 	const said = `${call.tabId} ${call.app}`;
 	if (said !== dockSaid) {
 		dockSaid = said;
@@ -1402,9 +1423,23 @@ function showDock(s: PanelState): void {
 }
 
 $("dock-stop").addEventListener("click", () => {
-	const tabId = Number($("dock-stop").dataset["tab"]);
-	if (Number.isInteger(tabId)) send({ type: "stop-tab", tabId });
+	const stop = $("dock-stop");
+	const tabId = Number(stop.dataset["tab"]);
+	if (!Number.isInteger(tabId)) return;
+	stoppedOn = stop.dataset["host"];
+	send({ type: "stop-tab", tabId });
 });
+
+/** The bar's and the dock's heights, for the scroll padding that keeps the focus out from under them. */
+if (typeof ResizeObserver === "function") {
+	const sizes = new ResizeObserver(() => {
+		const root = document.documentElement.style;
+		root.setProperty("--bar-height", `${$("bar").offsetHeight}px`);
+		root.setProperty("--dock-height", `${$("dock").offsetHeight}px`);
+	});
+	sizes.observe($("bar"));
+	sizes.observe($("dock"));
+}
 
 /** A state is being drawn: what moved is looked at once it is all drawn. */
 let showing = false;

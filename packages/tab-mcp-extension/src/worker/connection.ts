@@ -1481,7 +1481,10 @@ export class Connection {
 				const call = this.#control.control.working.find(
 					(c) => c.tabId === command.tabId,
 				);
-				if (call !== undefined) this.controlStop(call.tabId, call.origin);
+				if (call !== undefined)
+					this.#control.control
+						.stop(call.tabId, call.origin, true)
+						.catch(() => {});
 				return;
 			}
 			case "calls":

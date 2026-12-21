@@ -1617,6 +1617,84 @@ describe("the gate, in order", () => {
 		expect(hidden).toEqual([[2, true]]);
 	});
 
+	test("the panel's dock (iteration 61): `working` holds a run while its call runs and between its calls, as the frame does; it goes with the frame", async () => {
+		jest.useFakeTimers();
+		try {
+			const hidden: number[] = [];
+			let changes = 0;
+			const f = fake({
+				hideFrame: async (tabId) => {
+					hidden.push(tabId);
+				},
+				working: () => {
+					changes++;
+				},
+			});
+			const control = new BrowserControl(f.deps);
+			expect(control.working).toEqual([]);
+			// A call without an AI app is no run to show.
+			await control.snapshot({});
+			expect(control.working).toEqual([]);
+			await control.snapshot({ app: "Claude" });
+			expect(changes).toBeGreaterThan(0);
+			// Between its calls: still there, with Stop.
+			expect(control.working).toEqual([
+				{ tabId: 1, app: "Claude", origin: SITE },
+			]);
+			const before = changes;
+			jest.advanceTimersByTime(FRAME_HOLD_MS);
+			expect(hidden).toEqual([1]);
+			expect(control.working).toEqual([]);
+			expect(changes).toBe(before + 1);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+
+	test("Stop in the panel's dock (iteration 61): the call ends, the page is told (its frame goes, its run stops), the site goes off, the dock goes", async () => {
+		const hidden: [number, boolean | undefined][] = [];
+		const off: string[] = [];
+		let release: (() => void) | undefined;
+		let changes = 0;
+		const f = fake({
+			hideFrame: async (tabId, stop) => {
+				hidden.push([tabId, stop]);
+			},
+			switchOff: async (origin) => {
+				off.push(origin);
+			},
+			working: () => {
+				changes++;
+			},
+		});
+		const answer = f.deps.run;
+		f.deps.run = async (target, request, signal) => {
+			if (request.steps.length > 0)
+				await new Promise<void>((resolve) => {
+					release = resolve;
+				});
+			return answer(target, request, signal);
+		};
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({ app: "Claude" });
+		const acting = control
+			.act(
+				{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], app: "Claude" },
+				new AbortController().signal,
+			)
+			.catch((error: unknown) => String(error));
+		await Bun.sleep(1);
+		const before = changes;
+		await control.stop(1, SITE, true);
+		release?.();
+		expect(await acting).toContain(STOPPED);
+		// Unlike Stop in the page, which hid its frame itself.
+		expect(hidden).toEqual([[1, true]]);
+		expect(off).toEqual([SITE]);
+		expect(control.working).toEqual([]);
+		expect(changes).toBeGreaterThan(before);
+	});
+
 	test("M10: the AI app's cancel ends a snapshot too: the page is told to end the read, and the tab's next call goes on", async () => {
 		const cancelled: string[] = [];
 		let hold = true;

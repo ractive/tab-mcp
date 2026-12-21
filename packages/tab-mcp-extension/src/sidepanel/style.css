@@ -662,13 +662,21 @@ main:not(.signin-page) {
 	min-height: 100vh;
 }
 
-/* The sticky bar and the dock never cover what has the focus (WCAG 2.4.11). */
+/*
+ * The sticky bar and the dock never cover what has the focus (WCAG 2.4.11):
+ * their heights, as the panel measures them (they wrap where it is narrow).
+ */
+html {
+	--bar-height: 68px;
+	--dock-height: 76px;
+}
+
 html:has(.bar) {
-	scroll-padding-top: 76px;
+	scroll-padding-top: calc(var(--bar-height) + 8px);
 }
 
 html:has(body[data-docked]) {
-	scroll-padding-bottom: 84px;
+	scroll-padding-bottom: calc(var(--dock-height) + 8px);
 }
 
 main > .start,
@@ -1343,7 +1351,7 @@ button.info[aria-expanded="true"] {
 	overflow-wrap: anywhere;
 }
 
-.tab-card .tab-title + * {
+.tab-card .tab-title ~ #tab-host {
 	margin-top: -6px;
 }
 

@@ -30,10 +30,12 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   "All N" the whole list of up to 100; the panel asks for it as soon as it opens. At the
   end, folds that each say what they hold: "AI apps", "Your browsers" and "Settings". A
   fold with a notice or a problem opens by itself.
-- **A dock with Stop (iteration 61).** While an AI app runs a browser control call, the
-  panel's lower edge says "<AI app> is working in this tab" (or "… on <host>") and has
-  a Stop button that does what Stop in the page's frame does: the run ends and browser
-  control goes off for the site. Screen readers hear it once per run.
+- **A dock with Stop (iteration 61).** While an AI app runs browser control in a page (as
+  long as the page's frame shows, between its calls too), the panel's lower edge says
+  "<AI app> is working in this tab" (or "… on <host>") and has a Stop button that does
+  what Stop in the page's frame does: the run ends, the frame goes, and browser control
+  goes off for the site. Screen readers hear it once per run, and after Stop "Stopped.
+  Browser control is off for <host>."
 - **"Screenshots", not "pictures" (iteration 61).** "Allow pictures" is "Allow
   screenshots", and `browser_screenshot`'s title, description and refusal say
   screenshots. The refusal tells the AI app to use `browser_snapshot` meanwhile.
