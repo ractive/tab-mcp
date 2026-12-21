@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import type {
 	ModelContextTool,
 	RelayClient,
+	ToolCallClient,
 	ToolCallEnd,
 	ToolCallOutcome,
 	ToolCallStart,
@@ -230,6 +231,42 @@ describe("the record (DEC-226)", () => {
 		};
 		expect(await recent.wrap(tool).execute({}, options)).toBe("ran");
 		expect(recent.list[0]?.site).toBe("https://shop.example");
+	});
+
+	test("`wrap`: an AI app the library left unnamed (the account's, DEC-233) reaches the tool with its grant's name", async () => {
+		const { recent } = recorded((grantId) =>
+			grantId === "g2" ? "Claude Code" : undefined,
+		);
+		const seen: ToolCallClient[] = [];
+		const tool = recent.wrap({
+			name: "browser_act",
+			description: "",
+			inputSchema: { type: "object" },
+			execute: (_input, options) => {
+				seen.push(options.client);
+				return "ran";
+			},
+		});
+		const signal = new AbortController().signal;
+		const unnamed: RelayClient = {
+			kind: "relay",
+			grantId: "g2",
+			id: "https://claude.ai/oauth/claude-code-client-metadata",
+			host: "claude.ai",
+		};
+		await tool.execute({}, { signal, client: unnamed });
+		expect(seen[0]).toEqual({ ...unnamed, name: "Claude Code" });
+		// The library's name stays; an unknown grant, or a call not through
+		// the relay, as it came (the same object).
+		await tool.execute({}, { signal, client: CLAUDE });
+		const unknown = { ...unnamed, grantId: "g9" };
+		await tool.execute({}, { signal, client: unknown });
+		const webmcp: ToolCallClient = { kind: "webmcp" };
+		await tool.execute({}, { signal, client: webmcp });
+		expect(seen.slice(1)).toEqual([CLAUDE, unknown, webmcp]);
+		expect(seen[1]).toBe(CLAUDE);
+		expect(seen[2]).toBe(unknown);
+		expect(seen[3]).toBe(webmcp);
 	});
 
 	test("`watch`: starts until the connection goes, ends after it too (a call in flight as the relay changes)", () => {

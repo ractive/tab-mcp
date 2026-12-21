@@ -548,6 +548,26 @@ const allowedOn = async (
 ): Promise<string[]> =>
 	((await kv.get("allowedTools")) as AllowedTools | undefined)?.[origin] ?? [];
 
+describe("the panel's check of its port (sync)", () => {
+	test("answered at once with the state now, to that panel only, also with a command waiting", async () => {
+		const { c } = await connection({ tools: [] });
+		const panel = fakePanel();
+		const other = fakePanel();
+		const receive = c.addPanel(panel.port);
+		c.addPanel(other.port);
+		await Bun.sleep(20);
+		const states = (p: ReturnType<typeof fakePanel>) =>
+			p.posted.filter((m) => (m as { type?: string }).type === "state").length;
+		const [before, otherBefore] = [states(panel), states(other)];
+		// A connect waits on the relay in the commands' queue.
+		receive({ type: "connect" });
+		receive({ type: "sync" });
+		expect(states(panel)).toBe(before + 1);
+		expect(states(other)).toBe(otherBefore);
+		expect(panel.state()?.status).toBe(c.state.status);
+	});
+});
+
 describe("Always allow all from the panel (set-allowed-all)", () => {
 	test("Allow all takes only tools the worker offers on that origin now, that ask first, and that the panel listed", async () => {
 		const { c, kv } = await connection({

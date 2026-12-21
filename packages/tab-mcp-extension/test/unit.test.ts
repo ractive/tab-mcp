@@ -16,6 +16,9 @@ import {
 } from "../scripts/build.ts";
 import {
 	askBeforeSignIn,
+	browserAtStart,
+	browserNamed,
+	browserWithin,
 	openSidebar,
 	type RequestDataCollection,
 	SIGN_IN_DATA,
@@ -414,6 +417,63 @@ describe("page_info", () => {
 	});
 });
 
+describe("the browser's name (the Chrome build runs in Edge too)", () => {
+	const brands = (...names: string[]) => ({
+		userAgentData: { brands: names.map((brand) => ({ brand })) },
+	});
+	const EDGE_UA =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
+	const CHROME_UA =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+
+	test("by the brands: Edge, Chrome; the rest of Chromium has none", () => {
+		expect(
+			browserNamed(false, {
+				...brands("Microsoft Edge", "Not_A Brand", "Chromium"),
+				userAgent: EDGE_UA,
+			}),
+		).toBe("Edge");
+		expect(
+			browserNamed(false, {
+				...brands("Google Chrome", "Not_A Brand", "Chromium"),
+				userAgent: CHROME_UA,
+			}),
+		).toBe("Chrome");
+		// Brave, Opera, plain Chromium, Chrome for Testing: no name, also
+		// with Chrome's user agent (theirs say "Chrome/" too).
+		for (const others of [
+			brands("Brave", "Chromium", "Not_A Brand"),
+			brands("Opera", "Chromium"),
+			brands("Not:A-Brand", "Chromium"),
+		])
+			expect(
+				browserNamed(false, { ...others, userAgent: CHROME_UA }),
+			).toBeUndefined();
+	});
+
+	test("without brands: Edge by its user agent, else no name", () => {
+		expect(browserNamed(false, { userAgent: EDGE_UA })).toBe("Edge");
+		expect(browserNamed(false, { userAgent: CHROME_UA })).toBeUndefined();
+		expect(browserNamed(false, { userAgent: "Bun/1.4.5" })).toBeUndefined();
+		expect(browserNamed(false, undefined)).toBeUndefined();
+		// Brands that say nothing (an empty list) leave the user agent.
+		expect(browserNamed(false, { ...brands(), userAgent: EDGE_UA })).toBe(
+			"Edge",
+		);
+	});
+
+	test("Firefox is the build's, whatever the user agent says", () => {
+		expect(browserNamed(true, { userAgent: EDGE_UA })).toBe("Firefox");
+	});
+
+	test("no name: 'Your browser' to start a sentence, 'your browser' within one", () => {
+		expect(browserAtStart(undefined)).toBe("Your browser");
+		expect(browserWithin(undefined)).toBe("your browser");
+		expect(browserAtStart("Edge")).toBe("Edge");
+		expect(browserWithin("Edge")).toBe("Edge");
+	});
+});
+
 describe("refusals", () => {
 	test("a hidden address (no grant) is any page", () => {
 		expect(noAccess("").message).toContain("may not read this tab yet");
@@ -421,7 +481,7 @@ describe("refusals", () => {
 		expect(noAccess("https://shop.example/").reason).toBe("no-grant");
 		// The icon is in the toolbar, not on the tab; the host access button
 		// by its label (EQ 6, EQ 9).
-		expect(noAccess("").message).toContain("icon in Chrome's toolbar");
+		expect(noAccess("").message).toContain("icon in your browser's toolbar");
 		expect(noAccess("").message).toContain("Give access to all sites");
 	});
 
@@ -440,7 +500,7 @@ describe("refusals", () => {
 
 	test("a web page needs a click or host access", () => {
 		expect(noAccess("https://example.com/").message).toContain(
-			"The tab-mcp browser extension may not read this tab yet. The user can click its icon in Chrome's toolbar",
+			"The tab-mcp browser extension may not read this tab yet. The user can click its icon in your browser's toolbar",
 		);
 	});
 });

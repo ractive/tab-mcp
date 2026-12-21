@@ -65,6 +65,7 @@ const contentScript = { id: ID, url: "https://site.test/page", tab: { id: 1 } };
 const COMMANDS: PanelCommand[] = [
 	{ type: "hello", windowId: 1 },
 	{ type: "visible", visible: false },
+	{ type: "sync" },
 	{ type: "connect" },
 	{ type: "stop" },
 	{ type: "pair", on: true },
