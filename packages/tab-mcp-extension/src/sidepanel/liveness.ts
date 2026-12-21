@@ -7,8 +7,11 @@
  * calls worked. So while on screen the panel asks for the state again
  * (`sync`) when it has heard nothing for `SYNC_MS`, at once when it comes
  * back on screen, and connects again when no answer comes in `ANSWER_MS`.
- * In Firefox each `sync` also resets the event page's idle timer: a panel
- * on screen keeps the worker running, also with AI access off.
+ * In every browser, not only Firefox: Chrome's ports do tell of their
+ * end, but a state the worker failed to send is caught all the same. Each
+ * `sync` also resets the worker's idle timer (Firefox's event page,
+ * Chrome's and Edge's service worker): a panel on screen keeps the worker
+ * running, also with AI access off.
  */
 
 /** Heard nothing from the worker this long while on screen: ask for the state. */

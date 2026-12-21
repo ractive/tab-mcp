@@ -1363,17 +1363,17 @@ export class Connection {
 			// "allowed" writes overlap.
 			const command = parseCommand(raw);
 			if (command === undefined) return;
-			// Browser control's switch: in the control host's own order at
-			// once, not behind the panel's other commands (a connect waiting
-			// on the relay). The panel shows the click at once, so a call
-			// that comes after it must find the site on, and the gate waits
-			// for the sites' changes already begun (`ControlHost`).
 			// The panel's check of its port: answered at once, not behind a
 			// command still waiting (a connect waiting on the relay).
 			if (command.type === "sync") {
 				this.#send(panel);
 				return;
 			}
+			// Browser control's switch: in the control host's own order at
+			// once, not behind the panel's other commands (a connect waiting
+			// on the relay). The panel shows the click at once, so a call
+			// that comes after it must find the site on, and the gate waits
+			// for the sites' changes already begun (`ControlHost`).
 			if (
 				command.type === "set-control" ||
 				command.type === "set-control-ask"
