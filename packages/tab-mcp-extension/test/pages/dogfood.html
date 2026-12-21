@@ -82,6 +82,8 @@
 				'<p>Microsoft is reviewing this package for the store.</p>' +
 				'<button type="button" id="done">Done</button> ' +
 				'<button type="button" id="cancel">Cancel</button>' +
+				'<div style="position: relative"><button type="button" id="under">Under the bar</button>' +
+				'<div style="position: absolute; inset: 0; background: white">Sticky bar<span hidden> hidden words</span></div></div>' +
 				'</div>';
 			const dialog = portal.querySelector(".dialog");
 			const close = () => { portal.innerHTML = ""; };

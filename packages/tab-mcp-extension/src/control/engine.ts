@@ -446,6 +446,30 @@ function busyCount(
 	return count;
 }
 
+/** The document timeline's time now; undefined where there is none. */
+function timelineNow(document: Document): number | undefined {
+	const now = document.timeline?.currentTime;
+	return typeof now === "number" ? now : undefined;
+}
+
+/**
+ * The text `element` shows, spaced and cut to `MAX_COVER_NAME`: the
+ * rendered text where there is layout (no script, style or hidden text),
+ * else its text nodes outside script and style.
+ */
+function visibleText(element: Element): string {
+	const rendered = (element as HTMLElement).innerText;
+	const text =
+		typeof rendered === "string"
+			? rendered
+			: [...element.querySelectorAll("*")].some((one) =>
+						["script", "style"].includes(one.localName),
+					)
+				? ""
+				: (element.textContent ?? "");
+	return text.replace(/\s+/g, " ").trim();
+}
+
 /**
  * Whether a CSS transition or animation that started since `since` (the
  * document timeline's time) still runs and ends within `within` ms: a
@@ -1007,6 +1031,7 @@ export class Engine {
 					roots,
 					started,
 					busy: busyCount(document, roots),
+					timeline: timelineNow(document),
 				};
 				// Watched from before the step: a handler may change the page at once.
 				const mutations = new Mutations(document, target, roots);
@@ -1208,6 +1233,8 @@ export class Engine {
 			started: number;
 			/** The busy indicators shown before the step (`busyCount`). */
 			busy: number;
+			/** The document timeline's time before the step (`timelineNow`). */
+			timeline: number | undefined;
 		},
 		read: boolean,
 	): Promise<{ stillChanging: boolean; reacted: boolean | undefined }> {
@@ -1220,9 +1247,7 @@ export class Engine {
 		let stillChanging = false;
 		let reacted: boolean | undefined;
 		/** The step's time on the document timeline (animations started since count). */
-		const timeline = document.timeline?.currentTime;
-		const since =
-			typeof timeline === "number" ? timeline - (start - at.started) : 0;
+		const since = at.timeline ?? 0;
 		/**
 		 * Still on its way (dogfood b): a busy indicator the step brought
 		 * (more than before it), or a transition it started (a fade-in).
@@ -1939,37 +1964,52 @@ export class Engine {
 			// A box under its own label (Fluent UI's): a click there toggles it.
 			(closestFlat(hit, "label") as HTMLLabelElement | null)?.control !== target
 		) {
-			throw new StepError(this.#covered(hit));
+			throw new StepError(this.#covered(hit, target));
 		}
 		return target;
 	}
 
 	/**
-	 * Why a click cannot reach its element, `hit` being over it (dogfood
-	 * b): the dialog it is in or that is open, else its role and name or
-	 * text, else that an invisible layer lies over the page.
+	 * Why a click cannot reach `target`, `hit` being over it (dogfood b):
+	 * the dialog `hit` is in or that is open (one `target` is not in: in
+	 * its own dialog a sticky header is no dialog over the page), a modal
+	 * one first; else its role and name or visible text, else that an
+	 * invisible layer lies over the page.
 	 */
-	#covered(hit: Element): string {
+	#covered(hit: Element, target: Element): string {
 		const dialog = (element: Element) => {
 			const { name } = this.#describe(element);
 			return `dialog${name ? ` ${JSON.stringify(cutText(name, MAX_COVER_NAME))}` : ""}`;
 		};
+		const over = (element: Element) =>
+			!isOwn(element) && !within(target, element);
 		const own = closestFlat(hit, DIALOGS);
-		if (own)
+		if (own && over(own))
 			return `It is behind ${dialog(own)}, which is open over the page: act in the dialog, or close it first.`;
-		const open = [...hit.ownerDocument.querySelectorAll(DIALOGS)].find(
+		const shown = [...hit.ownerDocument.querySelectorAll(DIALOGS)].filter(
 			(element) =>
-				!isOwn(element) &&
+				over(element) &&
 				(typeof element.checkVisibility === "function"
 					? element.checkVisibility({ visibilityProperty: true })
 					: element.getClientRects().length > 0),
 		);
+		const modal = (element: Element) =>
+			element.getAttribute("aria-modal") === "true" ||
+			(() => {
+				try {
+					return element.matches("dialog:modal");
+				} catch {
+					return false;
+				}
+			})();
+		const open = shown.find(modal) ?? shown[0];
 		if (open)
 			return `Another element covers it while ${dialog(open)} is open over the page: act in the dialog, or close it first.`;
 		const { role, name } = this.#describe(hit);
 		if (name)
 			return `Another element covers it: ${describe(role, cutText(name, MAX_COVER_NAME))}.`;
-		const text = (hit.textContent ?? "").replace(/\s+/g, " ").trim();
+		// The text it shows (no script, style or hidden text), as the outline would.
+		const text = visibleText(hit);
 		if (text)
 			return `Another element covers it: ${role} with the text ${JSON.stringify(cutText(text, MAX_COVER_NAME))}.`;
 		return `Another element covers it: an invisible layer over the page (${hit.localName}); it may go once the page is done (wait_for, or a snapshot), or a key such as Escape closes it.`;

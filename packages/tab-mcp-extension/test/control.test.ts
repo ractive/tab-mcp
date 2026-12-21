@@ -2990,7 +2990,8 @@ describe("check boxes a page draws over a hidden native one", () => {
 			`<div onclick="" id="a">Open <button>Go</button></div>
 			<div onclick="" aria-expanded="false"><button>Menu</button></div>
 			<div onclick=""><button>One</button><button>Two</button></div>
-			<a href="/x">Help <span onclick="">Remove</span></a>`,
+			<a href="/x">Help <span onclick="">Remove</span></a>
+			<div role="tab">Doc 1 <span tabindex="0" onclick="">Close</span></div>`,
 		);
 		expect(lines(other)).toBe(
 			[
@@ -3004,6 +3005,10 @@ describe("check boxes a page draws over a hidden native one", () => {
 				'  - button "Two" [e7]',
 				// A part whose name is in the link's: the link's.
 				'- link "Help Remove" [e8]',
+				// One the keyboard reaches is a control of its own (review of PR 339).
+				"- tab [e10]:",
+				"  - text: Doc 1",
+				'  - clickable "Close" [e11]',
 			].join("\n"),
 		);
 	});

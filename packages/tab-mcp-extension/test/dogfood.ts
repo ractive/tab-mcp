@@ -111,6 +111,15 @@ export async function dogfood(h: Dogfood): Promise<void> {
 	);
 	expect(await h.page("window.dogfood.saved")).toBe(0);
 	const now = (await h.snapshot()).outline;
+	// In the dialog, behind a bar of the dialog: the bar, in the words it shows
+	// (not the dialog it is in; review of PR 339).
+	const under = await h.act([
+		{ op: "click", ref: refOf(now, "Under the bar") },
+	]);
+	expect(under.error).toStartWith("Another element covers it: ");
+	expect(under.error).toContain('"Sticky bar"');
+	expect(under.error).not.toContain("hidden words");
+	expect(under.error).not.toContain("dialog");
 	const closed = await h.act([{ op: "click", ref: refOf(now, "Cancel") }]);
 	expect(closed.error).toBeUndefined();
 	expect(await h.page("window.dogfood.cancelled")).toBe(1);

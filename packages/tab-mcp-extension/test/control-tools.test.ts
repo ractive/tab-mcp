@@ -40,6 +40,7 @@ import {
 	QUALITIES,
 	scaledSize,
 } from "../src/worker/picture.ts";
+import { memorySession } from "../src/worker/targets.ts";
 
 const TAB = { id: 1234, url: "https://shop.example/cart", title: "Your cart" };
 
@@ -328,6 +329,24 @@ describe("browser_snapshot's text", () => {
 		for (let id = 2; id <= 501; id++) chrome.clicked(id, "https://a.example/");
 		expect(chrome.mayWork(1, "https://a.example/")).toBe(false);
 		expect(chrome.mayWork(501, "https://a.example/")).toBe(true);
+	});
+
+	test("PictureNotes outlive the worker: kept in the session store, read back by the next one (review of PR 339)", async () => {
+		const session = memorySession();
+		const first = new PictureNotes(false, session);
+		await first.ready;
+		first.clicked(7, "https://a.example/one");
+		first.captured(8, "https://b.example/", false);
+		await Bun.sleep(0);
+		const next = new PictureNotes(false, session);
+		await next.ready;
+		expect(next.mayWork(7, "https://a.example/two")).toBe(true);
+		expect(next.mayWork(8, "https://b.example/")).toBe(false);
+		// Something else under the key: nothing read, no error.
+		await session.set({ pictureNotes: [["x", 1], 3, null] });
+		const odd = new PictureNotes(false, session);
+		await odd.ready;
+		expect(odd.mayWork(7, "https://a.example/")).toBe(false);
 	});
 
 	test("finding 2: a stale page key or reference: why, after the header, then the page as it is now", async () => {

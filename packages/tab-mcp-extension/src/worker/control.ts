@@ -718,7 +718,8 @@ export class BrowserControl {
 						since,
 						steps: [],
 						snapshot: what,
-						...(quiet ? { quiet: true as const } : {}),
+						// Once a read: a page that moved on is read at once.
+						...(quiet && moves === 0 ? { quiet: true as const } : {}),
 					},
 					signal,
 				);

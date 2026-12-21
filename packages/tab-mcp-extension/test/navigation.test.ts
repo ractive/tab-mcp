@@ -658,8 +658,33 @@ describe("the navigation tools", () => {
 		expect(JSON.stringify(off)).toBe(JSON.stringify(page));
 		expect(reads).toEqual([]);
 		expect(readable).toEqual([false, false]);
-		// On: until readable, and the outline.
+		// On: until readable, and the outline; the page's tools and
+		// page_info read again after it (its module scripts may register
+		// tools after the readable wait; review of PR 339).
 		sites.push(SHOP);
+		const late = make();
+		let infoReads = 0;
+		const pageOf = late.page;
+		late.page = async (t) => {
+			infoReads++;
+			const info = await pageOf(t);
+			return infoReads > 2
+				? { ...info, webmcp: { available: true, tools: 2 } }
+				: info;
+		};
+		const t = tools(late, "allow", outline);
+		const onLate = (await t.call("navigate", { url: "/sale" })) as {
+			content: { type: string; text: string }[];
+			structuredContent: unknown;
+		};
+		// The page before it, then after the readable wait and after the outline.
+		expect(infoReads).toBe(3);
+		expect(t.refreshed()).toBe(2);
+		expect(JSON.parse(onLate.content[0]?.text ?? "").webmcp).toEqual({
+			available: true,
+			tools: 2,
+		});
+		readable.length = 2;
 		const on = (await tools(make(), "allow", outline).call("navigate", {
 			url: "/sale",
 		})) as {
@@ -667,7 +692,7 @@ describe("the navigation tools", () => {
 			structuredContent: unknown;
 		};
 		expect(readable).toEqual([false, false, true]);
-		expect(reads).toEqual([9]);
+		expect(reads).toEqual([9, 9]);
 		expect(on.content).toHaveLength(2);
 		expect(JSON.parse(on.content[0]?.text ?? "")).toEqual(page);
 		expect(on.content[1]?.text).toContain('button "Buy" [e3]');

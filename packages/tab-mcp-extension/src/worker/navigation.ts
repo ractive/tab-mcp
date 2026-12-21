@@ -553,13 +553,22 @@ async function navigation(
 	const text = await outline
 		.read(tab.id, options.signal)
 		.catch(() => undefined);
-	if (text === undefined) return result;
+	// The readable wait can end before the page's deferred and module
+	// scripts ran (a page registering its WebMCP tools there): once the
+	// outline's read waited for the page to be quiet, its tools and
+	// page_info are read again, so the count is the page's.
+	let info: NavigationResult = result;
+	if (readable) {
+		await refresh().catch(() => {});
+		info = await readAfter(chrome, tab.id, loaded);
+	}
+	if (text === undefined || "readable" in info) return info;
 	return {
 		content: [
-			{ type: "text", text: JSON.stringify(result) },
+			{ type: "text", text: JSON.stringify(info) },
 			{ type: "text", text },
 		],
-		structuredContent: JSON.parse(JSON.stringify(result)) as Record<
+		structuredContent: JSON.parse(JSON.stringify(info)) as Record<
 			string,
 			unknown
 		>,
@@ -683,7 +692,9 @@ function documentMark(engineGlobal: string): [string, string] {
 	const engine = scope[engineGlobal] as { key?: unknown } | undefined;
 	if (typeof engine?.key === "string") return [engine.key, document.readyState];
 	if (typeof scope["__tabMcpDocument"] !== "string")
-		scope["__tabMcpDocument"] = crypto.randomUUID();
+		// Not `crypto.randomUUID`: a plain http page is no secure context.
+		scope["__tabMcpDocument"] =
+			`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 	return [scope["__tabMcpDocument"] as string, document.readyState];
 }
 

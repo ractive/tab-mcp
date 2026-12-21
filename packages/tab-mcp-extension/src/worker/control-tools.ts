@@ -36,7 +36,7 @@ import {
 } from "./act.ts";
 import { type BrowserControl, ControlError, TAB_CLOSED } from "./control.ts";
 import { decoded, fitPicture, toBase64 } from "./picture.ts";
-import { tabArgument } from "./targets.ts";
+import { type SessionArea, tabArgument } from "./targets.ts";
 import { TAB_ARGUMENT } from "./tools.ts";
 
 /**
@@ -110,12 +110,58 @@ export interface ControlToolsDeps {
  * yet" only where nothing says they may work, so a model does not spend a
  * turn on a picture that is refused.
  */
+/** `PictureNotes`' key in the session store. */
+const PICTURE_NOTES = "pictureNotes";
+
 export class PictureNotes {
 	readonly #firefox: boolean;
 	readonly #tabs = new Map<number, { scope: string; works: boolean }>();
+	readonly #session: SessionArea | undefined;
+	/**
+	 * The notes of the browser session read back (`session`): a click's
+	 * `activeTab` outlives the worker, which the browser may end and start
+	 * again meanwhile.
+	 */
+	readonly ready: Promise<void>;
 
-	constructor(firefox: boolean) {
+	constructor(firefox: boolean, session?: SessionArea) {
 		this.#firefox = firefox;
+		this.#session = session;
+		this.ready = this.#load();
+	}
+
+	async #load(): Promise<void> {
+		if (!this.#session) return;
+		try {
+			const saved = (await this.#session.get(PICTURE_NOTES))[PICTURE_NOTES];
+			if (!Array.isArray(saved)) return;
+			for (const entry of saved) {
+				if (!Array.isArray(entry)) continue;
+				const [tabId, scope, works] = entry as unknown[];
+				if (
+					typeof tabId === "number" &&
+					typeof scope === "string" &&
+					typeof works === "boolean" &&
+					!this.#tabs.has(tabId)
+				)
+					this.#tabs.set(tabId, { scope, works });
+			}
+		} catch {
+			// Not readable: as if none were kept.
+		}
+	}
+
+	#save(): void {
+		const entries = [...this.#tabs].map(([tabId, { scope, works }]) => [
+			tabId,
+			scope,
+			works,
+		]);
+		try {
+			this.#session?.set({ [PICTURE_NOTES]: entries }).catch(() => {});
+		} catch {
+			// No session store here (a test without the browser's): memory only.
+		}
 	}
 
 	/** What a click's `activeTab` holds for: Firefox one page, Chrome the origin. */
@@ -136,6 +182,7 @@ export class PictureNotes {
 			if (oldest === undefined) break;
 			this.#tabs.delete(oldest);
 		}
+		this.#save();
 	}
 
 	/** The user clicked the icon on the page in `tabId`. */
@@ -356,6 +403,7 @@ async function picturesKnownOff(
 ): Promise<boolean> {
 	const notes = deps.pictureNotes;
 	if (notes === undefined || deps.allSites === undefined) return false;
+	await notes.ready;
 	if (notes.mayWork(tab.id, tab.url)) return false;
 	return (await deps.allSites().catch(() => undefined)) === false;
 }

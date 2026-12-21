@@ -478,7 +478,7 @@ export class Connection {
 	#allSites = false;
 	#pictures = false;
 	/** The icon's clicks and the captures per tab, for the snapshot's pictures line. */
-	readonly #pictureNotes = new PictureNotes(FIREFOX);
+	readonly #pictureNotes = new PictureNotes(FIREFOX, chromeSession());
 	#tab: TabView | undefined;
 	#target: TargetView | undefined;
 	/** The pinned tab's title as last shown, for the panels once it is closed. */

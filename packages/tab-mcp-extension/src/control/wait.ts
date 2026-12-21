@@ -71,7 +71,7 @@ export const READY_MS = 2_000;
 /** A `wait_for` step: until its text shows (or no longer does), at most this. */
 export const WAIT_FOR_MS = 5_000;
 /** A read right after a navigation: until the page is quiet, at most this (finding 3 of iteration 59). */
-export const READABLE_MS = 5_000;
+export const READABLE_MS = 2_000;
 
 /** The waits' times (tests shorten them). */
 export interface Waits {

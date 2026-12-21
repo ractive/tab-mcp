@@ -1561,13 +1561,17 @@ class Walker {
 	 * named `name`, what is in them kept: in one whose children are
 	 * presentational (`PRESENTATIONAL`) every such part (its name as text
 	 * where the control's name and its content do not have it); in a link
-	 * or an item, a part with no name or one in `name`.
+	 * or an item, a part with no name or one in `name`. A part the
+	 * keyboard reaches (`tabindex` 0 or more: a tab's close button, a
+	 * tag's remove button) is a control of its own and keeps its line.
 	 */
 	#lifted(nodes: OutlineNode[], role: string, name: string): OutlineNode[] {
 		const whole = normalize(name);
 		const every = PRESENTATIONAL.has(role);
 		return nodes.flatMap((node) => {
 			if (!("line" in node) || node.role !== "clickable") return [node];
+			const tabindex = node.element?.getAttribute("tabindex");
+			if (tabindex != null && Number(tabindex) >= 0) return [node];
 			const own = node.name ?? "";
 			const named = own === "" || whole.includes(normalize(own));
 			if (!named && !every) return [node];
