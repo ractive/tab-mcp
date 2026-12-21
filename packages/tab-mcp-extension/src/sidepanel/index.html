@@ -205,7 +205,10 @@
 			<p id="control-lost" class="problem" role="alert" hidden></p>
 			<div id="control-on" class="control-on" hidden>
 				<label class="allow-switch"><input id="control-every" type="checkbox" role="switch" aria-checked="false"><span>Ask before every action</span></label>
-				<p id="control-picture" class="muted small"></p>
+				<div id="control-picture" class="control-picture">
+					<p id="control-picture-text" class="muted small"></p>
+					<div class="buttons"><button id="control-picture-allow" type="button" aria-describedby="control-picture-text"></button></div>
+				</div>
 			</div>
 			<p id="control-new" class="muted small" role="status" hidden></p>
 		</section>

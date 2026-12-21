@@ -372,13 +372,14 @@ passing on the WebMCP tools the page registered, and opening pages in that tab."
 
 | Permission | Justification |
 |---|---|
-| `activeTab` | Read the tab the user clicked the icon on: its address, title, language and the WebMCP tools the page registered, also after the AI app opened another page of the same origin in it. No access to other tabs; another origin in that tab needs another click (or the optional host access). Opening pages in the tab (an address, back, forward, reload) needs no permission; to another origin it asks the user first. Also a picture of the tab in front (`browser_screenshot`), only after the user's click on the icon there. |
+| `activeTab` | Read the tab the user clicked the icon on: its address, title, language and the WebMCP tools the page registered, also after the AI app opened another page of the same origin in it. No access to other tabs; another origin in that tab needs another click (or the optional host access). Opening pages in the tab (an address, back, forward, reload) needs no permission; to another origin it asks the user first. Also a picture of that tab (`browser_screenshot`) on a site the user turned browser control on for, after the user's click on the icon there, when the user did not allow pictures (below). |
 | `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none, so that a page with the tab-mcp client library offers its tools (DEC-223); and, on sites where the user turned on browser control, the script that reads the page's elements and clicks and types in it. |
 | `sidePanel` | The side panel shows the connection's state, the pairing address and code, the tab's tools and the questions before a tool runs or the tab goes to another site. |
 | `notifications` | Ask the user before a tool that is not read-only runs, or the tab goes to another site, while the side panel is not in front ("Allow once"; closing it declines). |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session` only: the id of the tab the user (or the AI app, with the user's setting) pinned as the one AI apps work in, for the current browser session. Nothing is stored in `storage.local` or `storage.sync`; every other setting is in the extension's IndexedDB. |
-| `http://*/*`, `https://*/*` (optional) | Asked for only when the user clicks "Give access to all sites": read every http(s) tab's WebMCP tools without a click on the icon. Or only the relay's site, when the user turns on the "Fill in the code for me" switch (off by default): on the relay's pairing page, read the AI app's name and host and the request's id from the form and, after the user allows it (or, for an AI app's host the user chose "Always allow" for, with a notification instead of a question), fill in the extension's pairing code and submit the form. Or one site's origin, when the user turns on browser control for that site (off by default): read the page's elements and click and type in it for the AI app. |
+| `<all_urls>` (optional) | Asked for only when the user clicks "Give access to all sites" or, in the browser control section, "Allow pictures": read every http(s) tab's WebMCP tools without a click on the icon, and take a picture of the tab in front (`browser_screenshot`) on sites the user turned browser control on for, when the AI app asks. Chrome's `tabs.captureVisibleTab` takes no narrower host permission (a site's own access, or `http://*/*` with `https://*/*`, is refused), so pictures need this or a click on the icon on each tab. The extension acts on http(s) pages only, not on `file:` pages. |
+| `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for up to 0.7.0; "Remove access to all sites" takes it away with `<all_urls>`. Or only the relay's site, when the user turns on the "Fill in the code for me" switch (off by default): on the relay's pairing page, read the AI app's name and host and the request's id from the form and, after the user allows it (or, for an AI app's host the user chose "Always allow" for, with a notification instead of a question), fill in the extension's pairing code and submit the form. Or one site's origin, when the user turns on browser control for that site (off by default): read the page's elements and click and type in it for the AI app. |
 
 **No `identity` permission** (DEC-233): the sign-in at the relay ("Sign in
 with Google", "Microsoft" or "GitHub" in the side panel) runs in a normal tab, which the
@@ -483,8 +484,9 @@ build steps and `control.js`'s source):
 > https://ractive.ch/tab-mcp/examples/todo/ and ask it to add a to-do with `browser_act`,
 > not the page's own tool (it types it and clicks Add): sending the form asks in the side
 > panel first, and a frame
-> with Stop marks the page while it acts. Click the icon on the tab, then ask for a
-> picture (`browser_screenshot`). Settings lists the site, with Remove.
+> with Stop marks the page while it acts. Click "Allow pictures" under Browser control
+> (the browser asks for access to all sites), then ask for a picture
+> (`browser_screenshot`). Settings lists the site, with Remove.
 
 **Store icon (128×128):** `packages/tab-mcp-extension/assets/store/icon-128.png`, the
 extension's icon at 96×96 with 16 px transparent on each side, as the

@@ -57,6 +57,7 @@ import {
 	askPage,
 	askTools,
 	callInTab,
+	EVERYWHERE,
 	getTab,
 	giveWebMCP,
 	isSitePage,
@@ -462,6 +463,7 @@ export class Connection {
 	/** Panel commands, one after the other. */
 	#commands: Promise<void> = Promise.resolve();
 	#allSites = false;
+	#pictures = false;
 	#tab: TabView | undefined;
 	#target: TargetView | undefined;
 	/** The pinned tab's title as last shown, for the panels once it is closed. */
@@ -2014,8 +2016,9 @@ export class Connection {
 	async #readTab(): Promise<void> {
 		if (this.#panels.size === 0) return;
 		const read = ++this.#tabRead;
-		const [allSites, { pin, elsewhere }, front] = await Promise.all([
+		const [allSites, pictures, { pin, elsewhere }, front] = await Promise.all([
 			chrome.permissions.contains(ALL_SITES),
+			chrome.permissions.contains(EVERYWHERE),
 			this.#targets.setting(),
 			tabInFront().catch(() => undefined),
 		]);
@@ -2085,6 +2088,7 @@ export class Connection {
 		if (browser !== undefined) target.browser = browser;
 		if (read !== this.#tabRead) return;
 		this.#allSites = allSites;
+		this.#pictures = pictures;
 		this.#target = target;
 		this.#tab = view;
 		this.#changed();
@@ -2236,6 +2240,7 @@ export class Connection {
 				? { replaced: { sibling: this.#replaced.sibling } }
 				: {}),
 			allSites: this.#allSites,
+			...(this.#pictures ? { pictures: true } : {}),
 			fillCode: this.#fillOn(),
 			fillLost: this.#fill.lost(this.#relay),
 			fillAlways: this.#fill.alwaysHosts(this.#relay),
@@ -2375,7 +2380,7 @@ export class Connection {
 					? undefined
 					: { windowId: tab.windowId, active: tab.active, url: tab.url ?? "" };
 			},
-			capture: (windowId) => camera.take(windowId),
+			capture: (windowId, ready) => camera.take(windowId, ready),
 			firefox: FIREFOX,
 			inGroup: () => this.#signIn.group?.self !== undefined,
 			noteSite: (signal, origin) => {

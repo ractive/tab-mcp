@@ -3,8 +3,9 @@
  * checks in Chrome (extension.browser.test.ts) and Firefox
  * (firefox-reading-smoke.browser.test.ts): off by default, switched on in
  * the panel, `browser_snapshot` through the relay to the AI app, the whole
- * result at most 50,000 characters, `browser_screenshot` after a click on
- * the icon, and Remove in Settings. On `pages/control.html`.
+ * result at most 50,000 characters, `browser_screenshot` (without a click
+ * on the icon once "Allow pictures" gave access to all sites), and Remove
+ * in Settings. On `pages/control.html`.
  */
 
 import { expect } from "bun:test";
@@ -12,7 +13,7 @@ import { OTHER_MEMBER } from "../src/worker/control.ts";
 import {
 	MAX_RESULT_CHARS,
 	NOT_IN_FRONT,
-	noClick,
+	noPictures,
 } from "../src/worker/control-tools.ts";
 import { MAX_PICTURE_BASE64 } from "../src/worker/picture.ts";
 
@@ -185,22 +186,31 @@ export async function atMostTheLimit(h: Reading): Promise<void> {
 	}
 }
 
-/**
- * The picture: without a click on the icon, what to do; after one, a JPEG
- * under 640 KiB with the address; of a tab not in front, the error.
- */
-export async function pictures(
-	h: Reading,
-	clickIcon: () => Promise<void>,
-	clicked: boolean,
-	background?: () => Promise<string>,
-): Promise<void> {
-	if (!clicked) {
-		const before = await h.call("browser_screenshot");
-		expect(before.isError).toBe(true);
-		expect(textOf(before)).toBe(noClick(h.firefox));
-		await clickIcon();
-	}
+/** How a browser's harness gets to pictures (DEC-244). */
+export type PictureAccess =
+	/** `<all_urls>` held already (Chrome's test build): no click anywhere. */
+	| { held: true }
+	| {
+			held: false;
+			/** The click on the icon on the page (`activeTab`), the fallback. */
+			clickIcon(): Promise<void>;
+			/** Another page of the site in the tab (a new document). */
+			newPage(): Promise<void>;
+			/** Firefox's own prompt for `<all_urls>`: what it says, and Allow. */
+			allowPrompt(): Promise<string>;
+	  };
+
+/** `PICTURE_HINT` as the Firefox build has it (the tests run Chrome's constants). */
+const PICTURE_HINT_FIREFOX =
+	"To take pictures of pages, tab-mcp needs access to all sites. Firefox asks you first.";
+
+const pictureHint = (h: Reading) =>
+	h.panel<string | null>(
+		`document.getElementById("control-picture").hidden ? null : document.getElementById("control-picture-text").textContent`,
+	);
+
+/** A picture comes: a JPEG under 640 KiB with the address. */
+async function takesAPicture(h: Reading): Promise<void> {
 	const result = await h.call("browser_screenshot");
 	expect(result.isError).toBeFalsy();
 	const [image, text] = result.content;
@@ -212,6 +222,69 @@ export async function pictures(
 		`A picture of the page as ${h.site} shows it (the page's own content). Tab `,
 	);
 	expect(text?.text).toMatch(/· \d+×\d+ pixels\.$/);
+}
+
+/** Refused for want of access, with what the user does: Allow pictures. */
+async function refused(h: Reading): Promise<void> {
+	const result = await h.call("browser_screenshot");
+	expect(result.isError).toBe(true);
+	expect(textOf(result)).toBe(noPictures(h.firefox));
+}
+
+/**
+ * Pictures (DEC-244). With `<all_urls>` held: no hint in the panel, a
+ * picture without a click. Without it: the hint and "Allow pictures", a
+ * refusal that points there; the click on the icon still works, for that
+ * page only in Firefox; "Allow pictures" in the panel, the browser's own
+ * prompt, Allow: the hint goes, and pictures come without a click, on a
+ * new page too. Of a tab not in front, the error.
+ */
+export async function pictures(
+	h: Reading,
+	access: PictureAccess,
+	background?: () => Promise<string>,
+): Promise<void> {
+	if (access.held) {
+		await until(
+			"no picture hint",
+			() => pictureHint(h),
+			(t) => t === null,
+		);
+		await takesAPicture(h);
+	} else {
+		expect(
+			await until(
+				"the picture hint",
+				() => pictureHint(h),
+				(t) => t !== null,
+			),
+		).toBe(PICTURE_HINT_FIREFOX);
+		expect(
+			await h.panel(
+				`document.getElementById("control-picture-allow").textContent`,
+			),
+		).toBe("Allow pictures");
+		await refused(h);
+		// The fallback: a click on the icon, for this page.
+		await access.clickIcon();
+		await takesAPicture(h);
+		await access.newPage();
+		await refused(h);
+		// Allow pictures: Firefox's prompt for access to all sites.
+		await h.click("#control-picture-allow");
+		expect(await access.allowPrompt()).toContain(
+			"Access your data for all websites",
+		);
+		await until(
+			"the hint gone",
+			() => pictureHint(h),
+			(t) => t === null,
+		);
+		await takesAPicture(h);
+		// A new page needs no click any more.
+		await access.newPage();
+		await takesAPicture(h);
+	}
 	if (background) {
 		const tab = await background();
 		const hidden = await h.call("browser_screenshot", { tab });

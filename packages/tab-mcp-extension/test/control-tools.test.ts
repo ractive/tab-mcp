@@ -1,8 +1,8 @@
 /**
  * Browser control's tools in the worker (iteration 57, PR 3): the text of
  * `browser_snapshot` (the header, the page's own tools, the whole result at
- * most 50,000 characters) and `browser_screenshot` (in front, the click on
- * the icon, the scale-and-quality loop), with the gate and the browser
+ * most 50,000 characters) and `browser_screenshot` (in front, without
+ * access to all sites, the scale-and-quality loop), with the gate and the browser
  * faked. The real path is in the browser tests.
  */
 
@@ -19,13 +19,14 @@ import {
 	MAX_OWN_TOOLS_LINE,
 	MAX_RESULT_CHARS,
 	NOT_IN_FRONT,
-	noClick,
+	noPictures,
 	ownToolsLine,
 	PICTURE_CHANGED,
 	RELAY_NOTE_ROOM,
 	resultLimit,
 	snapshotText,
 	TOO_LARGE,
+	wantsAccess,
 } from "../src/worker/control-tools.ts";
 import {
 	base64Length,
@@ -70,7 +71,10 @@ function deps(over: Partial<ControlToolsDeps> = {}) {
 		},
 		ownTools: async () => undefined,
 		tabWindow: async () => ({ windowId: 7, active: true, url: TAB.url }),
-		capture: async () => "data:image/png;base64,AAAA",
+		capture: async (_windowId, ready) => {
+			await ready?.();
+			return "data:image/png;base64,AAAA";
+		},
 		decode: async () => ({
 			width: 3000,
 			height: 2000,
@@ -310,19 +314,34 @@ describe("browser_screenshot", () => {
 		);
 	});
 
-	test("without the click on the icon: what to do, in Chrome and in Firefox", async () => {
-		const refuse = async () => {
-			throw new Error(
-				"Either the '<all_urls>' or 'activeTab' permission is required.",
-			);
+	test("without access to all sites: Allow pictures in the panel, not the icon, in Chrome and in Firefox", async () => {
+		// Each browser's own refusal (iteration 60's experiment).
+		const refusals = {
+			chrome: "Either the '<all_urls>' or 'activeTab' permission is required.",
+			firefox: "Missing activeTab permission",
 		};
 		for (const firefox of [false, true]) {
-			const { shot } = deps({ capture: refuse, firefox });
+			const message = firefox ? refusals.firefox : refusals.chrome;
+			expect(wantsAccess(message)).toBe(true);
+			const { shot } = deps({
+				capture: async () => {
+					throw new Error(message);
+				},
+				firefox,
+			});
 			await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
-				noClick(firefox),
+				noPictures(firefox),
 			);
 		}
-		expect(noClick(true)).toContain("Firefox asks again after every new page");
+		expect(noPictures(false)).toBe(
+			"Pictures are not allowed yet. The user can allow them under Browser control in the tab-mcp side panel: Allow pictures, which gives tab-mcp access to all sites. Use browser_snapshot to read the page meanwhile.",
+		);
+		expect(noPictures(true)).toContain(
+			"in the tab-mcp sidebar: Allow pictures",
+		);
+		for (const text of [noPictures(false), noPictures(true)])
+			expect(text).not.toContain("icon");
+		expect(wantsAccess("view is invisible")).toBe(false);
 		const { shot } = deps({
 			capture: async () => {
 				throw new Error("view is invisible");
@@ -348,6 +367,31 @@ describe("browser_screenshot", () => {
 			await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
 				PICTURE_CHANGED,
 			);
+		}
+	});
+
+	test("another tab in front once the camera's waits are over: no capture, nothing sent", async () => {
+		// In front at the call; another tab (or another page) when the
+		// browser would capture: with `<all_urls>` it would take that tab.
+		for (const then of [
+			{ windowId: 7, active: false, url: TAB.url },
+			{ windowId: 7, active: true, url: "https://bank.example/" },
+		]) {
+			let reads = 0;
+			let captured = false;
+			const { shot } = deps({
+				tabWindow: async () =>
+					reads++ === 0 ? { windowId: 7, active: true, url: TAB.url } : then,
+				capture: async (_windowId, ready) => {
+					await ready?.();
+					captured = true;
+					return "data:image/png;base64,AAAA";
+				},
+			});
+			await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
+				PICTURE_CHANGED,
+			);
+			expect(captured).toBe(false);
 		}
 	});
 
@@ -436,9 +480,48 @@ describe("the picture's size and quality", () => {
 				now += ms;
 			},
 		);
-		expect(await camera.take(1)).toBe("shot at 1000");
+		let checks = 0;
+		expect(await camera.take(1, async () => void checks++)).toBe(
+			"shot at 1000",
+		);
 		expect(slept).toEqual([1000]);
+		// Checked before the capture and again before the retry.
+		expect(checks).toBe(2);
 		await expect(camera.take(1)).rejects.toThrow("Cannot access");
 		expect(calls).toBe(3);
+	});
+
+	test("the check runs after the wait, right before the capture; when it throws, nothing is captured", async () => {
+		let now = 1000;
+		const order: string[] = [];
+		const camera = new Camera(
+			async () => {
+				order.push(`capture at ${now}`);
+				return "shot";
+			},
+			() => now,
+			async (ms) => {
+				order.push(`sleep ${ms}`);
+				now += ms;
+			},
+		);
+		await camera.take(1);
+		await camera.take(1, async () => {
+			order.push(`check at ${now}`);
+		});
+		await expect(
+			camera.take(1, async () => {
+				throw new Error("another tab");
+			}),
+		).rejects.toThrow("another tab");
+		expect(order).toEqual([
+			"capture at 1000",
+			"sleep 600",
+			"check at 1600",
+			"capture at 1600",
+			"sleep 600",
+		]);
+		// The queue goes on after a refused check.
+		expect(await camera.take(1)).toBe("shot");
 	});
 });

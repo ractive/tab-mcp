@@ -40,7 +40,7 @@ import { CONTROL_SCRIPT } from "../src/control/protocol.ts";
 import { PAIRING_SCRIPT } from "../src/fill.ts";
 import { CONTENT_SCRIPT, WEBMCP_MAIN_SCRIPT } from "../src/messages.ts";
 import { SIGN_IN_PAGE } from "../src/protocol.ts";
-import { SITE_MATCHES } from "../src/tabs.ts";
+import { ALL_SITES_ORIGINS, SITE_MATCHES } from "../src/tabs.ts";
 import { ICON_SIZES } from "./icons.ts";
 import { writeZip, zipNames } from "./zip.ts";
 
@@ -192,10 +192,16 @@ export function createManifest(
 			"storage",
 		],
 		storage: { managed_schema: MANAGED_SCHEMA },
-		// Sites only: http(s), the pages "allowed" and the navigation rules
-		// know (ES 9). Not `file:` pages.
-		optional_host_permissions: SITE_MATCHES,
-		...(options.test ? { host_permissions: SITE_MATCHES } : {}),
+		// Asked for from a click in the panel, none at install: the sites
+		// browser control is on for, and access to all sites as
+		// `<all_urls>`, which pictures need (DEC-244); `http://*/*` with
+		// `https://*/*` too, the grant of versions before it. The extension
+		// acts on http(s) pages only, the ones "allowed" and the navigation
+		// rules know (ES 9), not `file:` pages, whatever it holds.
+		optional_host_permissions: ALL_SITES_ORIGINS,
+		// The test build: access to all sites as the button gives it, as
+		// headless Chrome cannot answer its prompt.
+		...(options.test ? { host_permissions: ALL_SITES_ORIGINS } : {}),
 		web_accessible_resources: SIGN_IN_RESOURCES,
 		// Incognito tabs are not offered to the AI app, even where the user
 		// allows the extension there.
@@ -265,11 +271,17 @@ export function createFirefoxManifest(
 		// No `storage.managed_schema`: Firefox takes the policy without a
 		// schema (its `3rdparty` policy) and warns about the key when it
 		// loads the extension (Firefox bug 1771731).
-		optional_host_permissions: SITE_MATCHES,
+		// As in Chrome (DEC-244).
+		optional_host_permissions: ALL_SITES_ORIGINS,
 		web_accessible_resources: SIGN_IN_RESOURCES,
-		...(options.test || options.allSites
-			? { host_permissions: SITE_MATCHES }
-			: {}),
+		// The test build: the old grant (`http://*/*` with `https://*/*`)
+		// at install, so a test asks for `<all_urls>` through the panel and
+		// Firefox's own prompt; `--all-sites`: what the button gives now.
+		...(options.allSites
+			? { host_permissions: ALL_SITES_ORIGINS }
+			: options.test
+				? { host_permissions: SITE_MATCHES }
+				: {}),
 		incognito: "not_allowed",
 		// Chrome's default for Manifest V3. Firefox's adds
 		// `upgrade-insecure-requests`, which turns a relay on the loopback

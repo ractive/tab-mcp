@@ -40,7 +40,14 @@ import {
 	SERVER_NAME,
 } from "../src/protocol.ts";
 import { relayProblem } from "../src/relay.ts";
-import { ask, callFailed, noAccess } from "../src/tabs.ts";
+import {
+	ALL_SITES_ORIGINS,
+	allSitesToRemove,
+	ask,
+	callFailed,
+	EVERYWHERE,
+	noAccess,
+} from "../src/tabs.ts";
 import {
 	MAX_TOOLS,
 	PageError,
@@ -69,10 +76,13 @@ describe("manifest", () => {
 		const manifest = createManifest("1.2.3", { key: "KEY" });
 		expect(manifest["key"]).toBe("KEY");
 		expect(manifest["host_permissions"]).toBeUndefined();
-		// Sites only, no file: pages; no Incognito tabs (ES 9).
+		// Asked for from the panel, none at install: per site, and all
+		// sites as `<all_urls>`, which pictures need (DEC-244); the old grant
+		// of all sites stays removable. No Incognito tabs (ES 9).
 		expect(manifest["optional_host_permissions"]).toEqual([
 			"http://*/*",
 			"https://*/*",
+			"<all_urls>",
 		]);
 		expect(manifest["incognito"]).toBe("not_allowed");
 		expect(manifest["permissions"]).toEqual([
@@ -98,10 +108,49 @@ describe("manifest", () => {
 		]);
 	});
 
-	test("the test build has host access and no key; the store build neither", () => {
-		expect(createManifest("1.0.0", { test: true })).toMatchObject({
-			host_permissions: ["http://*/*", "https://*/*"],
+	test("access to all sites (DEC-244): asked for as <all_urls>, which pictures need; Remove access takes away every grant of it held", () => {
+		expect(EVERYWHERE).toEqual({ origins: ["<all_urls>"] });
+		expect(ALL_SITES_ORIGINS).toEqual([
+			"http://*/*",
+			"https://*/*",
+			"<all_urls>",
+		]);
+		// Given now.
+		expect(allSitesToRemove(["<all_urls>"])).toEqual({
+			origins: ["<all_urls>"],
 		});
+		// Given before iteration 60, and both: `<all_urls>` alone would keep
+		// http and https held.
+		expect(
+			allSitesToRemove(["http://*/*", "https://*/*", "https://shop.example/*"]),
+		).toEqual({ origins: ["http://*/*", "https://*/*"] });
+		expect(
+			allSitesToRemove(["https://*/*", "<all_urls>", "http://*/*"]),
+		).toEqual({ origins: ["http://*/*", "https://*/*", "<all_urls>"] });
+		// A site browser control is on for stays.
+		expect(allSitesToRemove(["https://shop.example/*"])).toEqual({
+			origins: [],
+		});
+	});
+
+	test("the test build has host access and no key; the store build neither", () => {
+		// `<all_urls>` too: pictures without a click, as after Allow pictures
+		// (headless Chrome cannot answer the prompt).
+		expect(createManifest("1.0.0", { test: true })).toMatchObject({
+			host_permissions: ["http://*/*", "https://*/*", "<all_urls>"],
+		});
+		// Firefox's test build has the old grant, and asks for `<all_urls>`
+		// through the panel in its tests; `--all-sites` has what the button gives.
+		expect(createFirefoxManifest("1.0.0", { test: true })).toMatchObject({
+			host_permissions: ["http://*/*", "https://*/*"],
+			optional_host_permissions: ["http://*/*", "https://*/*", "<all_urls>"],
+		});
+		expect(
+			createFirefoxManifest("1.0.0", { allSites: true })["host_permissions"],
+		).toEqual(["http://*/*", "https://*/*", "<all_urls>"]);
+		expect(
+			createFirefoxManifest("1.0.0", {})["host_permissions"],
+		).toBeUndefined();
 		const store = createManifest("1.0.0", {});
 		expect(store["key"]).toBeUndefined();
 		expect(store["host_permissions"]).toBeUndefined();

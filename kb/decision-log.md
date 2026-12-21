@@ -7044,3 +7044,29 @@ own object) and DEC-188.
   has none: over the extension's registry (Firefox, Chrome without WebMCP) and over
   Chrome's older `document.modelContext`. It checks a tool as the draft does and refuses one
   without `naturalLanguageProperties`, which the draft would not expose to an agent.
+
+## DEC-244: pictures need access to all sites; "Allow pictures" asks for `<all_urls>`, optional, from a click
+
+2026-12-21, [iteration 60](/iterations/iteration-60-pictures-without-click.md). The owner:
+"Clicking the icon will not be understood by users." Tried in the pinned test browsers:
+Chrome 156 and Firefox 160 take a picture of a tab (`tabs.captureVisibleTab`) only with
+`<all_urls>` or a click's `activeTab`; a site's own access, `http://*/*` with `https://*/*`
+(what "Give access to all sites" asked for) and `*://*/*` are all refused.
+
+- **What:** `<all_urls>` joins `http://*/*` and `https://*/*` in
+  `optional_host_permissions` (Chrome and Firefox); nothing new is required at install, so
+  an update asks for nothing and the Chrome extension is not disabled. "Allow pictures",
+  shown in the browser control section while a site is on and `<all_urls>` is not held,
+  asks for it through the browser's own prompt from the click. "Give access to all sites"
+  asks for `<all_urls>` too (the browsers' prompt text is the same as before); "Remove
+  access to all sites" removes every one of the three patterns held. The refusal points
+  the AI app to Allow pictures in the panel, not to the icon.
+- **Not the switch:** the per-site browser control switch still asks for the site alone.
+  Asking it for `<all_urls>` would make every switch access to all sites (every tab
+  readable without a click, WebMCP for every page), against what the switch promises.
+- **What stays:** the icon click (`activeTab`) still gives a picture of that tab, as a
+  fallback nobody is told about. Browser control's gate is unchanged: a picture only of a
+  tab in front, on a site switched on with its own access held, while AI access is on. The
+  extension acts on http(s) pages only, though `<all_urls>` would allow `file:` pages.
+- **Supersedes** iteration 35's choice of `http://*/*` with `https://*/*` over
+  `<all_urls>` for access to all sites (kept out `file:` pages; the code still does).

@@ -1,7 +1,8 @@
 /**
  * `browser_screenshot`'s picture (iteration 57): the visible part of the tab
- * in front of its window (`tabs.captureVisibleTab`, which needs `activeTab`:
- * the user clicked the tab-mcp icon on the tab; decision 3), scaled so its
+ * in front of its window (`tabs.captureVisibleTab`, which needs
+ * `<all_urls>`, "Allow pictures" in the panel, DEC-244; or a click on the
+ * icon on the page, `activeTab`, decision 3), scaled so its
  * long side is at most 1568 pixels, then JPEG with the quality lowered step
  * by step until the base64 fits 640 KiB, the cap A13 sets for a page
  * result's pictures. Both browsers: `OffscreenCanvas` and `convertToBlob`,
@@ -138,17 +139,26 @@ export class Camera {
 		this.#sleep = sleep;
 	}
 
-	/** The visible part of window `windowId`'s tab in front, as a data URL. */
-	take(windowId: number): Promise<string> {
+	/**
+	 * The visible part of window `windowId`'s tab in front, as a data URL.
+	 * `ready` runs after the waits, right before each capture (the retry's
+	 * too), and throws if the window no longer shows the tab wanted: with
+	 * `<all_urls>` the browser captures whatever tab is in front (DEC-244),
+	 * so the check before the waits alone would leave a tab switched to
+	 * during them open to the picture.
+	 */
+	take(windowId: number, ready?: () => Promise<void>): Promise<string> {
 		const mine = this.#queue.then(async () => {
 			const wait = this.#last + CAPTURE_SPACING_MS - this.#now();
 			if (wait > 0) await this.#sleep(wait);
+			await ready?.();
 			this.#last = this.#now();
 			try {
 				return await this.#capture(windowId);
 			} catch (error) {
 				if (!String(error).includes(QUOTA)) throw error;
 				await this.#sleep(CAPTURE_RETRY_MS);
+				await ready?.();
 				this.#last = this.#now();
 				return this.#capture(windowId);
 			}

@@ -1389,6 +1389,18 @@ button.pin[data-pinned="true"] .pin-slash {
 	gap: var(--s2);
 }
 
+/* Until pictures work: why, and "Allow pictures" under it (DEC-244). */
+.control-picture {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--s1);
+}
+
+.control-picture p {
+	margin: 0;
+}
+
 /* A checkout or a bank: the warning's colours, as the access notice. */
 .control-money {
 	padding: var(--s2) var(--s3);

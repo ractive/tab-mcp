@@ -13,6 +13,9 @@ import {
 	MONEY_LINE,
 	NEW_TOOLS,
 	NOT_ASKED,
+	NOT_ASKED_PICTURES,
+	PICTURE_BUTTON,
+	PICTURE_HINT,
 	POLICY_OFF,
 	promptLine,
 } from "../src/sidepanel/control.ts";
@@ -66,6 +69,8 @@ async function open(request: ControlPermissions["request"] = async () => true) {
 		on: $("control-on"),
 		every: $<HTMLInputElement>("control-every"),
 		picture: $("control-picture"),
+		pictureText: $("control-picture-text"),
+		pictureButton: $<HTMLButtonElement>("control-picture-allow"),
 		note: $("control-new"),
 		lost: $("control-lost"),
 		sites: $("control-sites"),
@@ -172,6 +177,44 @@ describe("browser control in the panel", () => {
 		expect(p.sent).toEqual([
 			{ type: "set-control", origin: ORIGIN, on: false },
 		]);
+	});
+
+	test("pictures: until <all_urls> is granted, the hint and Allow pictures, which asks for it from the click; then neither", async () => {
+		const p = await open();
+		const on = view({ on: true, granted: true });
+		p.show(state(on, { controlSites: [ORIGIN], allSites: true }));
+		// The old grant of all sites (http and https) takes no pictures.
+		expect(p.el.picture.hidden).toBe(false);
+		expect(p.el.pictureText.textContent).toBe(PICTURE_HINT);
+		expect(PICTURE_HINT).toBe(
+			"To take pictures of pages, tab-mcp needs access to all sites. Chrome asks you first.",
+		);
+		expect(p.el.pictureButton.textContent).toBe(PICTURE_BUTTON);
+		expect(PICTURE_BUTTON).toBe("Allow pictures");
+		expect(PICTURE_HINT).not.toContain("icon");
+		p.el.pictureButton.click();
+		// At once, in the click's gesture.
+		expect(p.requests).toEqual([{ origins: ["<all_urls>"] }]);
+		expect(p.sent).toEqual([]);
+		await p.settle();
+		expect(p.problems).toEqual([]);
+		// The worker's next state says it is granted: nothing more to do.
+		p.show(state(on, { controlSites: [ORIGIN], pictures: true }));
+		expect(p.el.picture.hidden).toBe(true);
+		// Only while the site is on (inside "on").
+		p.show(state(view({ granted: true })));
+		expect(p.el.on.hidden).toBe(true);
+	});
+
+	test("pictures: when the browser cannot ask, the panel says so", async () => {
+		const p = await open(() => Promise.reject(new Error("no")));
+		p.show(
+			state(view({ on: true, granted: true }), { controlSites: [ORIGIN] }),
+		);
+		p.el.pictureButton.click();
+		await p.settle();
+		expect(p.problems).toEqual([NOT_ASKED_PICTURES]);
+		expect(p.el.picture.hidden).toBe(false);
 	});
 
 	test("a blocked site's switch is disabled, says why, and a click sends nothing", async () => {

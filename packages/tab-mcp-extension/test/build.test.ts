@@ -160,7 +160,11 @@ test("the Firefox development build (--all-sites): host access at install, no te
 		firefox: true,
 		allSites: true,
 	});
-	expect(manifest["host_permissions"]).toEqual(["http://*/*", "https://*/*"]);
+	expect(manifest["host_permissions"]).toEqual([
+		"http://*/*",
+		"https://*/*",
+		"<all_urls>",
+	]);
 	expect(await Bun.file(join(outdir, "background.js")).text()).not.toContain(
 		TEST_HOOK,
 	);
