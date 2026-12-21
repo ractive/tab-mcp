@@ -327,15 +327,32 @@ export class RecentCalls {
 		this.#bySignal.set(signal, entry);
 	}
 
-	/** `tool` with an `execute` that binds its call first. */
+	/**
+	 * `tool` with an `execute` that binds its call first, and whose AI app
+	 * through the relay has its name: the library names it only from the
+	 * browser's own connected apps, not from those of the whole account
+	 * (DEC-233), whose calls would otherwise show only the host, "claude.ai"
+	 * for Claude Code, in the questions and on the page's frame.
+	 */
 	wrap(tool: ModelContextTool): ModelContextTool {
 		return {
 			...tool,
 			execute: (input, options) => {
 				this.bind(tool.name, options.client, options.signal);
-				return tool.execute(input, options);
+				const client = this.named(options.client);
+				return tool.execute(
+					input,
+					client === options.client ? options : { ...options, client },
+				);
 			},
 		};
+	}
+
+	/** `client`, with the name its grant has when the library gave it none. */
+	named(client: ToolCallClient): ToolCallClient {
+		if (client.kind !== "relay" || client.name) return client;
+		const name = this.#nameOf(client.grantId);
+		return name ? { ...client, name } : client;
 	}
 
 	/** Something more of the call whose `execute` got `signal`. */

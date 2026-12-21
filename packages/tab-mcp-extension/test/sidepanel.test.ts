@@ -38,6 +38,7 @@ import {
 	MAX_SHOWN,
 	summaryText,
 } from "../src/sidepanel/calls.ts";
+import { ANSWER_MS, Liveness, SYNC_MS } from "../src/sidepanel/liveness.ts";
 
 const SITE = "https://shop.example";
 /** The panel's waits (card.ts `ALLOW_DELAY_MS`, the shipped value). */
@@ -75,33 +76,39 @@ afterEach(async () => {
 });
 
 /**
- * main.ts as the Firefox build has it (`TAB_MCP_FIREFOX` true: its words,
- * its sidebar, its server name), bundled once into a folder of its own,
- * removed after the file's tests.
+ * main.ts bundled once into a folder of its own, removed after the file's
+ * tests: as the Firefox build has it (`TAB_MCP_FIREFOX` true: its words,
+ * its sidebar, its server name), or as the Chrome build, evaluated anew in
+ * each panel's window (browser.ts with it: it reads that window's
+ * `navigator` for the browser's name).
  */
-let firefoxMain: Promise<string> | undefined;
-let firefoxDir: string | undefined;
-function firefoxBundle(): Promise<string> {
-	firefoxMain ??= (async () => {
-		const result = await Bun.build({
-			entrypoints: [join(import.meta.dir, "../src/sidepanel/main.ts")],
-			target: "browser",
-			format: "esm",
-			define: { TAB_MCP_TEST: "true", TAB_MCP_FIREFOX: "true" },
-		});
-		const [output] = result.outputs;
-		if (!result.success || output === undefined)
-			throw new Error(`the Firefox panel did not build: ${result.logs}`);
-		firefoxDir = mkdtempSync(join(tmpdir(), "tab-mcp-firefox-panel-"));
-		const file = join(firefoxDir, "main.js");
-		await Bun.write(file, await output.text());
-		return file;
-	})();
-	return firefoxMain;
+const bundles = new Map<boolean, Promise<string>>();
+let bundleDir: string | undefined;
+function bundle(firefox: boolean): Promise<string> {
+	let built = bundles.get(firefox);
+	if (built === undefined) {
+		built = (async () => {
+			const result = await Bun.build({
+				entrypoints: [join(import.meta.dir, "../src/sidepanel/main.ts")],
+				target: "browser",
+				format: "esm",
+				define: { TAB_MCP_TEST: "true", TAB_MCP_FIREFOX: String(firefox) },
+			});
+			const [output] = result.outputs;
+			if (!result.success || output === undefined)
+				throw new Error(`the panel did not build: ${result.logs}`);
+			bundleDir ??= mkdtempSync(join(tmpdir(), "tab-mcp-panel-"));
+			const file = join(bundleDir, firefox ? "firefox.js" : "chrome.js");
+			await Bun.write(file, await output.text());
+			return file;
+		})();
+		bundles.set(firefox, built);
+	}
+	return built;
 }
 afterAll(() => {
-	if (firefoxDir !== undefined)
-		rmSync(firefoxDir, { recursive: true, force: true });
+	if (bundleDir !== undefined)
+		rmSync(bundleDir, { recursive: true, force: true });
 });
 
 /**
@@ -109,7 +116,13 @@ afterAll(() => {
  * it, its timers the window's (closed with it). `show` gives it a state as
  * the worker's port would.
  */
-async function openPanel(options: { firefox?: boolean } = {}) {
+async function openPanel(
+	options: {
+		firefox?: boolean;
+		/** The Chromium browser's brands (`navigator.userAgentData`): the Chrome build, bundled. */
+		brands?: string[];
+	} = {},
+) {
 	const win = new Window({
 		url: "chrome-extension://abcdefghijklmnopabcdefghijklmnop/sidepanel/index.html",
 	});
@@ -120,19 +133,28 @@ async function openPanel(options: { firefox?: boolean } = {}) {
 	const sent: PanelCommand[] = [];
 	let deliver: (message: unknown) => void = () => {};
 	let dropped: () => void = () => {};
-	const port = {
-		postMessage: (m: PanelCommand) => void sent.push(m),
-		onMessage: {
-			addListener: (l: (m: unknown) => void) => {
-				deliver = l;
+	/** The ports the panel opened, and those it gave up on itself (`disconnect`). */
+	let opened = 0;
+	let disconnected = 0;
+	// A port of its own each time: `deliver` and `dropped` are the newest's.
+	const newPort = () => {
+		opened++;
+		return {
+			postMessage: (m: PanelCommand) => void sent.push(m),
+			onMessage: {
+				addListener: (l: (m: unknown) => void) => {
+					deliver = l;
+				},
 			},
-		},
-		onDisconnect: {
-			addListener: (l: () => void) => {
-				dropped = l;
+			onDisconnect: {
+				addListener: (l: () => void) => {
+					dropped = l;
+				},
 			},
-		},
-		disconnect: () => {},
+			disconnect: () => {
+				disconnected++;
+			},
+		};
 	};
 	for (const key of GLOBALS) {
 		const value = (win as unknown as Record<string, unknown>)[key];
@@ -145,7 +167,7 @@ async function openPanel(options: { firefox?: boolean } = {}) {
 	g["chrome"] = {
 		windows: { getCurrent: async () => ({ id: 1 }) },
 		runtime: {
-			connect: () => port,
+			connect: newPort,
 			getURL: (path: string) =>
 				`chrome-extension://abcdefghijklmnopabcdefghijklmnop/${path}`,
 		},
@@ -157,9 +179,16 @@ async function openPanel(options: { firefox?: boolean } = {}) {
 			onRemoved: { addListener: () => {} },
 		},
 	};
-	await import(
-		`${options.firefox ? await firefoxBundle() : "../src/sidepanel/main.ts"}?panel=${windows.length}-${Date.now()}`
-	);
+	if (options.brands !== undefined)
+		Object.defineProperty(win.navigator, "userAgentData", {
+			value: { brands: options.brands.map((brand) => ({ brand })) },
+			configurable: true,
+		});
+	const main =
+		options.firefox || options.brands !== undefined
+			? await bundle(options.firefox === true)
+			: "../src/sidepanel/main.ts";
+	await import(`${main}?panel=${windows.length}-${Date.now()}`);
 	const doc = win.document as unknown as Document;
 	const panel = {
 		doc,
@@ -169,6 +198,16 @@ async function openPanel(options: { firefox?: boolean } = {}) {
 		post: (message: WorkerMessage) => deliver(message),
 		/** Chrome ends the port (the worker stopped, an update, a reload). */
 		drop: () => dropped(),
+		/** The ports opened so far, and those the panel gave up on. */
+		ports: () => ({ opened, disconnected }),
+		/** The panel comes on screen again (or goes, `hidden`). */
+		visibility: (state: "visible" | "hidden") => {
+			Object.defineProperty(win.document, "visibilityState", {
+				value: state,
+				configurable: true,
+			});
+			win.document.dispatchEvent(new win.Event("visibilitychange"));
+		},
 		/** The clock `ms` on, and the panel's own check of its waits run. */
 		later: (ms: number) => {
 			setSystemTime(Date.now() + ms);
@@ -485,6 +524,97 @@ describe("Recent activity (DEC-226)", () => {
 			),
 		).toBe(true);
 		expect(frames).toEqual([]);
+	});
+});
+
+describe("Liveness: when the panel asks for the state, and gives its port up", () => {
+	test("asks after SYNC_MS without a word, or at once when back on screen; one question at a time", () => {
+		const live = new Liveness(0);
+		expect(live.check(SYNC_MS - 1)).toBe("wait");
+		expect(live.check(SYNC_MS)).toBe("ask");
+		// Waiting for the answer: no second question.
+		expect(live.check(SYNC_MS + 1, true)).toBe("wait");
+		live.heard(SYNC_MS + 100);
+		expect(live.check(SYNC_MS + 200)).toBe("wait");
+		expect(live.check(SYNC_MS + 200, true)).toBe("ask");
+	});
+
+	test("no answer in ANSWER_MS: reconnect, then counts from there", () => {
+		const live = new Liveness(0);
+		expect(live.check(0, true)).toBe("ask");
+		expect(live.check(ANSWER_MS - 1)).toBe("wait");
+		expect(live.check(ANSWER_MS)).toBe("reconnect");
+		expect(live.check(ANSWER_MS + 1)).toBe("wait");
+		expect(live.check(ANSWER_MS + SYNC_MS)).toBe("ask");
+	});
+
+	test("any message counts as an answer", () => {
+		const live = new Liveness(0);
+		expect(live.check(SYNC_MS)).toBe("ask");
+		live.heard(SYNC_MS + 10);
+		expect(live.check(SYNC_MS + ANSWER_MS + 10)).toBe("wait");
+	});
+});
+
+describe("a port that died without a word (Firefox, after the computer slept)", () => {
+	const retrying = (): PanelState => ({ ...stateWith([]), status: "retrying" });
+	const stateText = (panel: Awaited<ReturnType<typeof openPanel>>) =>
+		panel.$("#state-text")?.textContent;
+
+	test("back on screen it asks for the state; the answer shows the worker's now", async () => {
+		const panel = await openPanel();
+		panel.show(retrying());
+		expect(stateText(panel)).toBe("Connection lost · reconnecting…");
+		panel.take();
+		panel.visibility("hidden");
+		expect(panel.take()).toEqual([{ type: "visible", visible: false }]);
+		panel.visibility("visible");
+		expect(panel.take()).toEqual(
+			expect.arrayContaining([
+				{ type: "visible", visible: true },
+				{ type: "sync" },
+			]),
+		);
+		panel.show(stateWith([]));
+		expect(stateText(panel)).toBe("Connected · Claude");
+		// Answered: on screen again soon after, it asks again (cheap), but
+		// one question at a time.
+		panel.visibility("visible");
+		panel.visibility("visible");
+		expect(panel.take().filter((c) => c.type === "sync")).toEqual([
+			{ type: "sync" },
+		]);
+		expect(panel.ports()).toEqual({ opened: 1, disconnected: 0 });
+	});
+
+	test("no answer in time: it gives the port up and connects again, which wakes the worker", async () => {
+		const panel = await openPanel();
+		panel.show(retrying());
+		panel.visibility("visible");
+		expect(panel.take()).toContainEqual({ type: "sync" });
+		// Not yet.
+		setSystemTime(Date.now() + 4_000);
+		panel.visibility("visible");
+		expect(panel.ports()).toEqual({ opened: 1, disconnected: 0 });
+		setSystemTime(Date.now() + 2_000);
+		panel.visibility("visible");
+		expect(panel.ports()).toEqual({ opened: 2, disconnected: 1 });
+		// The new port says hello as the first did; the restarted worker's
+		// state shows.
+		expect(panel.take()).toContainEqual({ type: "hello", windowId: 1 });
+		panel.show(stateWith([]));
+		expect(stateText(panel)).toBe("Connected · Claude");
+	});
+
+	test("hidden, it asks nothing", async () => {
+		const panel = await openPanel();
+		panel.show(retrying());
+		panel.visibility("hidden");
+		panel.take();
+		setSystemTime(Date.now() + 60_000);
+		await Bun.sleep(1_100); // the panel's check runs every second
+		expect(panel.take()).toEqual([]);
+		expect(panel.ports()).toEqual({ opened: 1, disconnected: 0 });
 	});
 });
 
@@ -1294,7 +1424,9 @@ describe("a tab the extension may not read (the owner's words, iteration 51)", (
 	};
 
 	test("Chrome: the line with the extension's icon after its words, the button, what access to all sites does", async () => {
-		const panel = await openPanel();
+		const panel = await openPanel({
+			brands: ["Not:A-Brand", "Chromium", "Google Chrome"],
+		});
 		panel.show(unreadable());
 		expect(seen(panel)).toEqual({
 			access:
@@ -1313,6 +1445,33 @@ describe("a tab the extension may not read (the owner's words, iteration 51)", (
 		// With access to all sites the button and its lines go, as before.
 		panel.show({ ...unreadable(), allSites: true });
 		expect(seen(panel).shown).toBe(false);
+	});
+
+	test("Edge (the Chrome build): its name, never Chrome's", async () => {
+		const panel = await openPanel({
+			brands: ["Microsoft Edge", "Not:A-Brand", "Chromium"],
+		});
+		panel.show(unreadable());
+		const shown = seen(panel);
+		expect(shown.access).toBe(
+			"Click the tab-mcp icon in Edge's toolbar or puzzle-piece menu to let it read this tab.",
+		);
+		expect(shown.note).toBe(
+			"This lets tab-mcp read every tab without a click. Edge asks you first.",
+		);
+		expect(panel.doc.body.textContent).not.toContain("Chrome");
+	});
+
+	test("another Chromium browser: no name, never a wrong one", async () => {
+		const panel = await openPanel({ brands: ["Brave", "Chromium"] });
+		panel.show(unreadable());
+		const shown = seen(panel);
+		expect(shown.access).toBe(
+			"Click the tab-mcp icon in your browser's toolbar or puzzle-piece menu to let it read this tab.",
+		);
+		expect(shown.note).toBe(
+			"This lets tab-mcp read every tab without a click. Your browser asks you first.",
+		);
 	});
 
 	test("Firefox: its words, its extensions panel, a click on every new page", async () => {
@@ -1702,7 +1861,7 @@ describe("where AI apps work (DEC-230)", () => {
 			}),
 		);
 		expect(panel.$("#tab-access")?.textContent).toBe(
-			"Go to the pinned tab and click the tab-mcp icon there, in Chrome's toolbar or puzzle-piece menu, to let it read that tab.",
+			"Go to the pinned tab and click the tab-mcp icon there, in your browser's toolbar or puzzle-piece menu, to let it read that tab.",
 		);
 		expect(panel.$("#tab-access img")).not.toBeNull();
 		panel.take();

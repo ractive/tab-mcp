@@ -2625,9 +2625,10 @@ describe.skipIf(chrome === undefined)(
 						`[document.getElementById("tab-access").textContent, document.getElementById("host-access").hidden, document.getElementById("allow-all").textContent]`,
 					);
 					// Chrome reports the address of this tab or hides it, depending on
-					// when it is asked: the same line either way.
+					// when it is asked: the same line either way. Chrome for Testing
+					// names only "Chromium" in its brands: no browser's name.
 					expect(access).toBe(
-						"Click the tab-mcp icon in Chrome's toolbar or puzzle-piece menu to let it read this tab.",
+						"Click the tab-mcp icon in your browser's toolbar or puzzle-piece menu to let it read this tab.",
 					);
 					expect([hidden, button]).toEqual([false, "Give access to all sites"]);
 					// The extension's icon in the line, loaded, 16 px; and at the

@@ -6,7 +6,7 @@ tags:
   - operations
   - release
   - extension
-timestamp: 2026-11-14T17:30:00+01:00
+timestamp: 2026-12-21T18:00:00+01:00
 ---
 
 # The tab-mcp browser extension in the Chrome Web Store, Microsoft Edge Add-ons and addons.mozilla.org
@@ -58,6 +58,49 @@ gives the zip whose SHA-256 `extension-release.yml` prints, with the same Bun ve
 
 Do not create the release with `gh release create`: then nothing builds the zip
 (`release.yml` treats `extension-v*` releases as a no-op). The tag push is the release.
+
+### Broad host permissions and review time (`<all_urls>`, PR 336)
+
+PR 336 (iteration 60, pictures without a click) put `<all_urls>` in
+`optional_host_permissions`. The question before the next store release: does an optional
+broad host permission make the review slower? Researched 2026-12-21. The short answer is
+that nobody outside Google knows. Plan for a slower review, and check the dashboard.
+
+- **Chrome Web Store, official.** The review-process page says: "Reviews may take longer
+  for extensions that request broad host permissions or sensitive execution permissions".
+  It also says: "Host permissions patterns like `*://*/*`, `https://*/*`, and `<all_urls>`
+  give extensions extensive access to the user's web activity". The signals that make a
+  reviewer "examine an extension more closely" include "dangerous permission requests"
+  and "significant code changes". Updates get the same review as new items. Most reviews
+  take "a few days", but one "can take up to a few weeks". After three weeks pending,
+  contact developer support. The page does not mention optional permissions, and neither
+  does the "Use of Permissions" policy ("Request access to the narrowest permissions
+  necessary"). Google states nothing either way about whether `<all_urls>` under
+  `optional_host_permissions` counts as "broad host permissions" for review.
+- **Chrome Web Store, unofficial.** Developer blogs quote a dashboard warning at upload:
+  "Due to the Host Permission, your extension may require an in-depth review which will
+  delay publishing." developer.chrome.com does not publish that text. The blogs
+  recommend `activeTab` plus `optional_host_permissions` to avoid the warning. That
+  suggests optional host permissions may not trigger it, but no confirmed case was found
+  for `<all_urls>` as an optional permission. **The check is our own upload:** if the
+  dashboard shows the in-depth-review warning for the package, it applies.
+- **Users.** Optional permissions are "granted by the user at runtime, instead of at
+  install time" (Declare permissions). So the update shows no new warning and does not
+  disable the extension. Only a new warning-triggering permission in `permissions`,
+  `host_permissions` or `content_scripts.matches` does that (Permission warnings). This
+  is an inference from the docs. No page says it in those words for an update.
+- **Microsoft Edge Add-ons.** Microsoft documents no extra review for host permissions,
+  optional or not. Certification "can take up to seven business days", also for updates.
+  Two things are named as lengthening it: remote code ("requires additional review, and
+  might increase certification time") and incomplete privacy disclosures ("additional
+  review, delayed certification, or rejection"). The extension "must request only the
+  minimum permissions that are necessary", each with a justification in Partner Center.
+  Editing a submission while it is in certification restarts the review.
+- **What to do at the release.** In the Chrome dashboard's justification of host
+  permissions, and in Partner Center's justification and certification notes, say what
+  `<all_urls>` is for. It is optional and asked for only from the panel's click ("Allow
+  pictures", "Give access to all sites"). It exists because `tabs.captureVisibleTab`
+  accepts only `<all_urls>` or `activeTab` (iteration 60's experiment).
 
 ## Build provenance
 
@@ -537,3 +580,10 @@ tool, is taken by hand if wanted.
 - [Chrome Web Store: privacy fields](https://developer.chrome.com/docs/webstore/cws-dashboard-privacy)
 - [Chrome Web Store program policies](https://developer.chrome.com/docs/webstore/program-policies)
 - [Chrome Web Store API](https://developer.chrome.com/docs/webstore/using-api)
+- [Chrome Web Store review process](https://developer.chrome.com/docs/webstore/review-process)
+- [Chrome Web Store policy: use of permissions](https://developer.chrome.com/docs/webstore/program-policies/permissions)
+- [Chrome extensions: declare permissions](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions)
+- [Chrome extensions: permission warnings](https://developer.chrome.com/docs/extensions/develop/concepts/permission-warnings)
+- [The dashboard's in-depth review warning, as developers quote it (unofficial)](https://dev.to/extensionbooster/host-permission-in-depth-review-warning-fix-guide)
+- [Microsoft Edge: publish an extension](https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/publish-extension)
+- [Microsoft Edge: update an extension](https://learn.microsoft.com/en-us/microsoft-edge/extensions/update/update-extension)
