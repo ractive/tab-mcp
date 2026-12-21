@@ -51,7 +51,7 @@ Privacy policy: [PRIVACY.md](PRIVACY.md).
 | `use_tab` | Pins a tab from `list_tabs`: calls without `tab` go there from now on, wherever you are, until another tab is pinned or you unpin it in the panel (which shows the pin). Only a tab `list_tabs` would list, else it fails as an id that names no tab. Answers with the tab's `page_info`. |
 | `browser_snapshot` | Browser control (below): an outline of the page's visible elements, each with a reference (`[hover]`: a control the page shows only while the pointer is over its row, which a click reaches as it is), under a header with the page key, the tab, address and title and the page's own WebMCP tools (called with `webmcp_call`). The whole result is at most 50,000 characters; the values of the fields it recognises as password, payment card or one-time code fields are left out; a frame of another origin is one line. Its text is the page's own (untrusted). Takes `tab`. Read-only. |
 | `browser_act` | Browser control: up to 16 steps in the page in one call, each naming its element by a reference from `browser_snapshot` (with the page key): `click`, `type` (replaces the text, or adds to it; may submit its form), `select` (a native list), `key`, `scroll`, `wait_for` (a text, at most 5 s). It stops at the first step that fails, that the page did not react to, that left the page, or that asked you. The answer says what each step did, which steps were not done and why, the tabs a step opened, the page's own WebMCP tools when they changed, and what changed in the page (over 4,000 characters, the part of the page that holds the changes, else the first of them and where the rest are; a new page's outline), at most 50,000 characters. Never types into fields it recognises as password or payment card fields, nor chooses in a card's expiry list. Takes `tab`. Marked destructive. |
-| `browser_screenshot` | Browser control: a JPEG of the visible part of the tab, in front of its window, under 640 KiB as base64. Only once you clicked "Allow pictures" in the panel's browser control section, which gives the extension access to all sites (`<all_urls>`: the browsers take pictures with no narrower access, DEC-244); or on a tab you clicked the extension's icon on (`activeTab`; in Firefox for that page only). Takes `tab`. Read-only. |
+| `browser_screenshot` | Browser control: a JPEG of the visible part of the tab, in front of its window, under 640 KiB as base64. Only once you clicked "Allow screenshots" in the panel's browser control part, which gives the extension access to all sites (`<all_urls>`: the browsers take screenshots with no narrower access, DEC-244); or on a tab you clicked the extension's icon on (`activeTab`; in Firefox for that page only). Takes `tab`. Read-only. |
 
 Every tool above that acts on a tab but `list_tabs` and `use_tab` takes an optional `tab`
 argument, a tab's id from `list_tabs` (a string): the call goes to that tab, whatever is
@@ -65,15 +65,18 @@ AI app then keep to their own tabs, while the pin is one for the browser.
 
 ### Browser control
 
-Off until you switch it on for a site: in the panel, the "Browser control" switch for
-the site of the tab, and under Settings the list "Sites AI apps can control", with Remove. Switching it on
+Off until you switch it on for a site: in the panel, the switch "Let AI apps control <host>"
+for the site of the tab, and under Settings the list "Sites AI apps can control", with Remove. Switching it on
 asks the browser for access to that site, unless the extension has it already; the
-site's tabs are then readable without a click. Pictures (`browser_screenshot`) need more:
-Chrome and Firefox let an extension take a picture of a tab only with access to all sites
+site's tabs are then readable without a click. Screenshots (`browser_screenshot`) need more:
+Chrome and Firefox let an extension take a screenshot of a tab only with access to all sites
 (`<all_urls>`), or after a click on its icon on that tab. While the extension has no such
-access, the section shows "Allow pictures", which asks the browser for it (also what "Give
-access to all sites" asks for); from then on pictures work on every site browser control
-is on for, without a click (DEC-244). `browser_snapshot`, `browser_act` and
+access, the part shows "Allow screenshots", which asks the browser for it (also what "Give
+access to all sites" in Settings asks for); from then on screenshots work on every site
+browser control is on for, without a click (DEC-244). The AI app is told the same when it
+asks too early: "Screenshots are not allowed yet", and to use `browser_snapshot` meanwhile.
+The explanation of what browser control allows sits behind "What does this allow?", open
+until the first site is switched on, closed after. `browser_snapshot`, `browser_act` and
 `browser_screenshot` are announced only while browser control is on for at least one site in
 this browser (and the policy below does not turn it off). Once announced they stay until
 AI access goes off. Some AI apps read the tool list once per conversation and see them
@@ -93,7 +96,10 @@ which turns that setting off for the site. tab-mcp cannot recognise every risky 
 
 While a call works in a page, the page shows a frame with "tab-mcp: <AI app> is using
 this page · Stop". Stop ends the calls on that site and switches browser control off for
-it. Your own typing or clicking in the page ends a running call; browser control stays on.
+it. The side panel shows the same at its lower edge, a dock: "<AI app> is working in this
+tab" (for another tab: "… is working on <host>"), "Stop also turns off browser control for
+this site." and a Stop button that does what Stop in the page's frame does. A screen reader
+hears it once per run. Your own typing or clicking in the page ends a running call; browser control stays on.
 
 When an AI app is connected to all the browsers of a group, the tools are announced per
 browser: a browser without any site switched on shows no `browser_*` tools, even when
@@ -113,41 +119,54 @@ Either a tab is pinned, or nothing is:
 Signed in at the relay, the pin is the group's: [Signing
 in](#signing-in-your-browsers-as-one-group-dec-233).
 
-The panel's card "AI apps work in" (the second, or the third while signed in) shows the tab AI apps work in:
-the tab in front while nothing is pinned, the pinned tab while one is, with its title,
-host, badges, notices (the extension may not read it, no WebMCP, no tools), tools and
-their "Offer" switches. So the tools and switches the card shows are always those of the
-tab AI apps' calls go to, never of a tab they do not work in. Before the title, an icon
-button with a pin, named for what a click does (its name and tooltip): "Pin this tab"
-while nothing is pinned (the pin outlined; unavailable where the extension may not read
-that tab, whose reason the card already gives) and "Unpin" while a tab is
-pinned (the pin filled; no pressed toggle, as its name says what a click does). Under the title a line says what the state means, "Follows the
-tab in front." or "Stays when you switch tabs.", so the state is said in words, never in
-the tooltip or a colour alone. A pinned tab that was closed shows "<title> (closed)" and
-no tools; "Unpin" unpins it. With a tab pinned and another tab in front, the title is a
-link-styled button (its name the title, its description "Go to the pinned tab") that brings the pinned tab to the front and
-focuses its window (`tabs.update`, `windows.update`, no permission); the card's notices
-then say "The pinned tab …" instead of "This page …" ("The pinned tab offers no
-tools.", and where the extension may not read it, to go to the pinned tab and click the
-icon there); and the card ends with the tab in front ("You are on shop.example.", its
-host, else its title) and, if the extension may read it, "Pin this tab instead", which
-pins it in one click. With nothing pinned and the tab in front on the website of a
-connected AI app (the same host as the app's verified one: a chat on claude.ai or
-chatgpt.com typed in this browser, where the AI app would work in its own chat), the
-card shows a note under the host, "This is your AI app's own website." and "Here it sees
-only its own chat. Go to the tab it should work in and click the pin next to its
-title."; the notes about a page without tools and the line at the card's end that says
+The panel's tab part (under "AI access", and under the first-run part until that is done)
+shows the tab AI apps work in: the tab in front while nothing is pinned, the pinned tab
+while one is. A sentence says which, and a button, a word with an icon, changes it:
+
+| State | Sentence | Button |
+|---|---|---|
+| nothing pinned | "AI apps work in this tab, the one in front." | Pin |
+| a tab pinned | "AI apps work in this tab, also when you switch to another." | Unpin |
+| pinned, another tab in front | "AI apps work in the pinned tab, also when you switch to another." | Unpin |
+
+Signed in, the browser is named: "…the one in front of this browser.", "…in this browser,
+also when you switch to another." So the state is said in words, never in an icon or a
+colour alone. Under the sentence come the tab's title as a heading and its host, then
+the browser control part, then a fold "This page's tools (N)" with the tools and their
+"Offer" switches (see below). So the tools and switches shown are always those of the
+tab AI apps' calls go to, never of a tab they do not work in. Pin is unavailable where the
+extension may not read the tab; the part gives the reason. A pinned tab that was closed
+shows "<title> (closed)" and no tools; Unpin unpins it. With a tab pinned and another tab
+in front, the title is a link-styled button (its name the title, its description "Go to
+the pinned tab") that brings the pinned tab to the front and focuses its window
+(`tabs.update`, `windows.update`, no permission); the notices then say "The pinned tab …"
+instead of "This page …" ("The pinned tab offers no tools.", and where the extension may
+not read it, to go to the pinned tab and click the icon there); and the part ends with
+the tab in front ("You are on shop.example.", its host, else its title) and, if the
+extension may read it, "Pin this tab instead", which pins it in one click. With nothing
+pinned and the tab in front on the website of a connected AI app (the same host as the
+app's verified one: a chat on claude.ai or chatgpt.com typed in this browser, where the
+AI app would work in its own chat), the part shows a note under the host, "This is your
+AI app's own website." and "Here it sees only its own chat. Go to the tab it should work
+in and pin it."; the notes about a page without tools and the line at the end that says
 how to pin this tab are then left out. It shows only where the extension may see the
 tab's address, and not for Claude Code, which has claude.ai's host and runs in a
-terminal. Like the switches that allow something, "Pin this tab" and "Pin
-this tab instead" take no click for 750 ms after they came, the tab they would pin changed or they
-moved; not after your own click turned the toggle on the same tab. The tool switches wait
-as before (DEC-228), keyed on the tab the card shows: unseen after it changed (a pin, an
+terminal. A page without tools shows one muted line, "This page offers no tools of its
+own.", no framed note. The fold "This page's tools (N)" says in its line what is in it,
+for example "1 asks first · 1 left out" or "all run without asking"; opened, it lists the
+tools, with "Always allow all tools on <host>" and the Offer switches. A tab that is not
+readable shows "Not readable" and no tools badge. "Give access to all sites" shows here
+only where it is the way out: a tab tab-mcp may not read, or a page whose tools could not
+come or came too late; its one place otherwise is Settings. Like the switches that allow
+something, "Pin this tab instead" and the tool switches take no click for 750 ms after
+they came, the tab they would pin changed or they moved; not after your own click turned
+the toggle on the same tab. The tool switches wait
+as before (DEC-228), keyed on the tab the part shows: unseen after it changed (a pin, an
 unpin, a tab switch with nothing pinned), in the unavailable look after its own list
 changed; a tab switch while a tab is pinned changes nothing in them. The pin is kept in `storage.session`,
 which the browser empties with every browser session (its tab ids start anew): after a
 browser start nothing is pinned. The title of a pinned tab that was closed is the one the
-worker last showed; after the worker stopped, the card says "The pinned tab (closed)".
+worker last showed; after the worker stopped, the panel says "The pinned tab (closed)".
 
 A question for a tab that is not the tab in front (the pinned one, or one a `tab`
 argument named) says "In another tab" with that tab's title, and "(pinned)" for the
@@ -346,7 +365,13 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   On a page without tools it says so, and that AI apps can still see its address and
   title and navigate the tab (`page_info` and the navigation tools); where WebMCP is
   off, that the extension adds it to https pages while AI access is on.
-- "Turn on AI access" (or the switch beside the card's heading "AI access") connects to
+- The panel's top is a sticky bar "AI access" with its switch and the connection's
+  sentence, always shown ("Connected · Claude, ChatGPT"). Until the first run is done, the
+  first-run part follows: what tab-mcp is, "Turn on AI access", "Connect your AI app" and
+  problems. Then the tab, "Recent activity", and folds at the end, each line saying what it
+  holds: "AI apps", "Your browsers" (signed in) and "Settings". A fold with a notice or a
+  problem opens by itself.
+- "Turn on AI access" (or the switch in the sticky bar) connects to
   the relay. While no AI app is connected, a line under the heading says what the
   extension does and names the relay. With no AI app connected yet ("Ready · no AI app
   connected yet"), the panel shows "Connect your AI app": the address for your AI app and a pairing
@@ -356,8 +381,7 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   "How do I add it?" under the address says how to add it in Claude, ChatGPT, Claude Code
   and Codex (the client library's steps, the commands each with a Copy), and links to the
   [connect page](https://ractive.ch/tab-mcp/connect/). A Copy the clipboard refuses
-  selects the text in place to copy by hand. Connected AI apps are listed under "Your AI
-  apps" (shown only with one listed), each with a dot
+  selects the text in place to copy by hand. Connected AI apps are listed in the fold "AI apps" (its line: the names, or "None yet"), each with a dot
   (green while connected, grey while off or connecting); while connected each has a
   Disconnect button (which asks first, and takes no double click). Only the relay can
   disconnect an AI app, so while off or connecting the list has no Disconnect and says why;
@@ -389,9 +413,10 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   nothing of it; with reduced motion the ring and the halo show without moving, in
   forced colours the ring is the system's highlight colour. The toolbar icon does not
   change with it.
-- "Recent activity", folded at the foot of the AI access card, lists the last 100 tool
-  calls of your AI apps through the extension, newest first, with their count in its
-  title (DEC-226): those that run without a question too. Each says when it
+- "Recent activity" shows the last three tool calls of your AI apps through the extension,
+  newest first, one line each (tool, outcome · AI app, time); "All N" shows the whole list
+  of up to 100 (DEC-226), "Fewer" folds it back. The panel asks the worker for the list
+  as soon as it opens. Calls that run without a question are listed too. Each says when it
   started (as your browser writes times), the tool as the AI app named it, how it went
   ("Running", "Waiting for your answer", "Ran", "Failed: <the error's first words>",
   "Not allowed by you", "Not answered in time", "Cancelled by the AI app", "The page did
@@ -505,7 +530,7 @@ e-mail address, and a link
 With an AI app connected already, "+ Connect another AI app" opens both. Signed in,
 "Disconnect all AI apps" reads "Disconnect all AI apps and sign out": it replaces this
 browser's secret, so the browser leaves the group too.
-Signed in, the card "Your browsers", right under "AI access", lists the browsers of the
+Signed in, the fold "Your browsers", near the end of the panel (its line: "<n> · <e-mail address>"), lists the browsers of the
 e-mail address. Without such a relay (an older or a self-hosted one without sign-in)
 neither is there and nothing else changes: the
 extension names `signin.v2` in its `hello` (the client library's `relayMessages`), and a
@@ -665,14 +690,14 @@ itself once, for "Signed in as <address> with <provider>".
 
 | Permission | Why |
 |---|---|
-| `activeTab` | Read the tab you click the icon on (its WebMCP tools), without access to other sites; and a picture of that tab (`browser_screenshot`) without access to all sites. |
+| `activeTab` | Read the tab you click the icon on (its WebMCP tools), without access to other sites; and a screenshot of that tab (`browser_screenshot`) without access to all sites. |
 | `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none (DEC-223). And, on sites where you turned on browser control, the script that reads the page's elements and clicks and types in it. |
 | `sidePanel` | The side panel: the connection's state, pairing, the tab's tools, the questions. |
 | `notifications` | Ask before a tool the page marks consequential runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session`: the pinned tab's id, for one browser session (DEC-230). `storage.managed`, read only: the relay address an organization set by policy ([For administrators](#for-administrators-the-relay-address-by-policy), DEC-238). Nothing goes into `storage.local` or `sync`. |
-| `<all_urls>` (optional) | Only after "Give access to all sites" or "Allow pictures" (DEC-244): read every tab of an http(s) site without a click, and take pictures of the tab in front where browser control is on (`browser_screenshot`; the browsers take a picture with no narrower host access). The extension still acts on http(s) pages only, not on `file:` pages. |
-| `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for before DEC-244 (Remove takes it away too): every tab of an http(s) site without a click, no pictures. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. Or one site, when you turn on browser control for it. |
+| `<all_urls>` (optional) | Only after "Give access to all sites" (in Settings) or "Allow screenshots" (DEC-244): read every tab of an http(s) site without a click, and take screenshots of the tab in front where browser control is on (`browser_screenshot`; the browsers take a screenshot with no narrower host access). The extension still acts on http(s) pages only, not on `file:` pages. |
+| `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for before DEC-244 (Remove takes it away too): every tab of an http(s) site without a click, no screenshots. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. Or one site, when you turn on browser control for it. |
 
 The manifest sets `"incognito": "not_allowed"`: Incognito tabs are never offered to an AI
 app. Its only web-accessible resource is `signin.html`, for `https://*/*` and the

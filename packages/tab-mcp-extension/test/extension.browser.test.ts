@@ -904,7 +904,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		expect(result.content[0]?.text).toContain("tea");
 	});
 
-	test("Recent activity lists a read-only call and a declined one, newest first, once opened, with the AI app's name (DEC-226)", async () => {
+	test("Recent activity lists a read-only call and a declined one, newest first, with the AI app's name, without a click (DEC-226, iteration 61)", async () => {
 		// The relay lists the AI app: its name comes with the calls.
 		await listTestApp(stack);
 		await listsTheCalls(
@@ -915,12 +915,9 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 				await answerInPanel(stack, "deny");
 				expect((await declined).isError).toBe(true);
 			},
-			() => stack.panel.click("#calls-summary"),
 			new URL(SITE).host,
 			TEST_APP,
 		);
-		// Closed again, as the Firefox check leaves it.
-		await stack.panel.eval(`document.getElementById("calls").open = false`);
 	});
 
 	test("the look: nothing past the panel's edge at 345, 360 and 420 px, no amber button, each scheme's tokens (DEC-160 to DEC-163)", async () => {
@@ -1218,8 +1215,8 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					await panel.eval(`(() => {
 					document.getElementById("setup").open = true;
 					document.querySelector("details.settings").open = true;
-					// "Recent activity" open: the question's call below lists its long arguments.
-					document.getElementById("calls").open = true;
+					// The whole of "Recent activity": the question's call below lists its long arguments.
+					if (document.getElementById("calls-all").getAttribute("aria-expanded") !== "true") document.getElementById("calls-all").click();
 					for (const id of ["local-problem", "replaced"]) document.getElementById(id).hidden = false;
 					document.getElementById("local-problem").textContent = "Could not reach the relay at https://${LONG}.example";
 					document.getElementById("replaced-text").textContent = "Another tab or program took over this address ${LONG}";
@@ -1346,7 +1343,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 							ink: root.getPropertyValue("--ink").trim(),
 							body: getComputedStyle(document.body).backgroundColor,
 							text: getComputedStyle(document.body).color,
-							section: getComputedStyle(document.querySelector("main > .card")).backgroundColor,
+							section: getComputedStyle(document.querySelector("main > .tab-card")).backgroundColor,
 							edge: getComputedStyle(document.getElementById("replaced-disconnect-all")).borderTopColor,
 							field: getComputedStyle(document.getElementById("relay")).borderTopColor,
 							strong: getComputedStyle(document.querySelector("#relay-form button")).backgroundColor,
@@ -1428,15 +1425,14 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						"tools-note",
 						`Offer, off: tab-mcp leaves the tool out on ${SITE}, for every connected AI app. tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides.`,
 						// Only the buttons that are an icon alone, with their name: the
-						// Copy buttons (the address, the two commands, the code), the
-						// pin, its state said under the title (DEC-230), and each
-						// tool's "Details" (DEC-235).
+						// Copy buttons (the address, the two commands, the code) and
+						// each tool's "Details" (DEC-235). The pin says "Pin" or
+						// "Unpin" in words since iteration 61.
 						[
 							"copy",
 							"copy",
 							"copy",
 							"copy-code",
-							"pin",
 							"info",
 							"info",
 							"info",
@@ -1764,7 +1760,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			url: `${SITE}/webmcp.html`,
 		});
 		await stack.panel.waitFor(
-			`document.getElementById("pin").dataset.pinned === "true" && document.getElementById("pin").getAttribute("aria-label") === "Unpin" && document.getElementById("pin-state").textContent === "Stays when you switch tabs." && !document.getElementById("go-pinned").hidden && !document.getElementById("pin-instead").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(SITE).host)} && [...document.querySelectorAll("#tools li")].some((li) => li.textContent.includes("get_greeting")) && document.getElementById("front-line").textContent === ${JSON.stringify(`You are on ${new URL(OTHER).host}.`)}`,
+			`document.getElementById("pin").dataset.pinned === "true" && document.getElementById("pin").getAttribute("aria-label") === "Unpin" && document.getElementById("pin-state").textContent === "AI apps work in the pinned tab, also when you switch to another." && !document.getElementById("go-pinned").hidden && !document.getElementById("pin-instead").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(SITE).host)} && [...document.querySelectorAll("#tools li")].some((li) => li.textContent.includes("get_greeting")) && document.getElementById("front-line").textContent === ${JSON.stringify(`You are on ${new URL(OTHER).host}.`)}`,
 		);
 		// The other tab is still in front: calls go to the pinned one, its
 		// page tools are offered.
@@ -2020,7 +2016,7 @@ describe.skipIf(chrome === undefined)(
 				await stack.panel.eval(
 					`[document.getElementById("state-text").textContent, document.getElementById("state").classList.contains("visually-hidden"), document.getElementById("pairing").hidden, document.getElementById("add-app").hidden, document.querySelector("#grants button")?.textContent]`,
 				),
-			).toEqual(["Connected · Test client", true, true, false, "Disconnect"]);
+			).toEqual(["Connected · Test client", false, true, false, "Disconnect"]);
 			// The row shows the state (a green dot), Disconnect is a button
 			// with an outline, not grey text that reads as a state.
 			expect(
@@ -3765,7 +3761,7 @@ describe.skipIf(chrome === undefined)(
 			await stack.tab.activate();
 			const first = await tabIdOf();
 			// A tab that had no click on the icon: the test build holds
-			// `<all_urls>`, as after Allow pictures (DEC-244).
+			// `<all_urls>`, as after Allow screenshots (DEC-244).
 			const tab = await stack.browser.newPage(`${SITE}/control.html`);
 			try {
 				await pictures(h(), { held: true }, async () => first);

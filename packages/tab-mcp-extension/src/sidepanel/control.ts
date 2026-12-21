@@ -1,10 +1,10 @@
 /**
- * Browser control in the panel (iteration 57, "The panel"): in the "AI apps
- * work in" card, for an http(s) tab, a switch per site, off by default.
+ * Browser control in the panel (iteration 57, "The panel"): in the tab part,
+ * for an http(s) tab, a switch per site, off by default.
  * Switching on asks the browser for the site's access first (the click is
  * the gesture `permissions.request` needs), unless the extension has it
- * already; then "Ask before every action" and, until pictures work, "Allow
- * pictures", which asks for access to all sites (`<all_urls>`, DEC-244).
+ * already; then "Ask before every action" and, until screenshots work, "Allow
+ * screenshots", which asks for access to all sites (`<all_urls>`, DEC-244).
  * In Settings, "Sites AI apps can control", each with Remove.
  */
 
@@ -14,20 +14,23 @@ import { EVERYWHERE } from "../tabs.ts";
 
 /** What the section says under its heading. */
 export const CONTROL_TEXT =
-	"Let AI apps read this site's pages, take pictures of them, click, type and scroll. What they read goes through the relay to your AI app. tab-mcp asks you before actions that look risky. It cannot recognise all of them.";
+	"Let AI apps read this site's pages, take screenshots of them, click, type and scroll. What they read goes through the relay to your AI app. tab-mcp asks you before actions that look risky. It cannot recognise all of them.";
 
 /**
  * Shown while the site is on and pictures do not work yet (DEC-244): the
  * browser lets an extension take pictures only with access to all sites.
  */
-export const PICTURE_HINT = `To take pictures of pages, tab-mcp needs access to all sites. ${BROWSER} asks you first.`;
+export const PICTURE_HINT = `To take screenshots of pages, tab-mcp needs access to all sites. ${BROWSER} asks you first.`;
 
 /** The button under `PICTURE_HINT`. */
-export const PICTURE_BUTTON = "Allow pictures";
+export const PICTURE_BUTTON = "Allow screenshots";
 
 /** After the first site was switched on. */
 export const NEW_TOOLS =
 	"Some AI apps see the new tools only in a new conversation.";
+
+/** Under the dock's line while an AI app works (iteration 61): what Stop does. */
+export const DOCK_NOTE = "Stop also turns off browser control for this site.";
 
 /** The switch's label. */
 export const switchLabel = (host: string) => `Let AI apps control ${host}`;
@@ -87,6 +90,8 @@ export interface ControlElements {
 	pictureText: HTMLElement;
 	pictureButton: HTMLButtonElement;
 	note: HTMLElement;
+	/** "What does this allow?", around `text` (iteration 61). */
+	why?: HTMLDetailsElement;
 	lost: HTMLElement;
 	sites: HTMLElement;
 	sitesList: HTMLElement;
@@ -158,6 +163,8 @@ export function controlPanel(
 	/** The first site was switched on in this panel: the note about new tools. */
 	let first = false;
 	let sitesShown = "";
+	/** Whether any site was on when "What does this allow?" was last set. */
+	let whyFor: boolean | undefined;
 
 	const render = () => {
 		const v = view;
@@ -184,6 +191,13 @@ export function controlPanel(
 		elements.every.checked = v.ask === "every";
 		elements.every.setAttribute("aria-checked", String(v.ask === "every"));
 		elements.note.hidden = !(first && on);
+		// Open until the first site is on, closed from then on (iteration
+		// 61); the user's own click on it counts until the next site.
+		const anyOn = sites.length > 0;
+		if (elements.why && anyOn !== whyFor) {
+			whyFor = anyOn;
+			elements.why.open = !anyOn;
+		}
 	};
 
 	elements.toggle.addEventListener("click", () => {

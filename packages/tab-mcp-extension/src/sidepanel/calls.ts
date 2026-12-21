@@ -25,6 +25,13 @@ export const CALLS_NOTE =
 /** The summary's text: the title and the count. */
 export const summaryText = (count: number) => `${CALLS_TITLE} (${count})`;
 
+/** How many calls the short list shows (iteration 61). */
+export const SHORT_CALLS = 3;
+
+/** The button that shows the whole list, and the one that shows the short one again. */
+export const allText = (count: number, open: boolean) =>
+	open ? "Fewer" : `All ${count}`;
+
 /** How the call went, in words. */
 export function outcomeText(call: CallView): string {
 	const by =
@@ -155,7 +162,12 @@ function update(row: Row, call: CallView): void {
 	if (shown === row.shown) return;
 	row.shown = shown;
 	row.li.dataset["state"] = call.state;
-	row.outcome.textContent = outcomeText(call);
+	// The AI app after the outcome, for the short list's one line (iteration
+	// 61); the full list shows it in its own line and hides this part.
+	const by = row.li.ownerDocument.createElement("span");
+	by.className = "call-by";
+	by.textContent = ` · ${call.app || call.host}`;
+	row.outcome.replaceChildren(outcomeText(call), by);
 	drawWho(row.who, call);
 }
 

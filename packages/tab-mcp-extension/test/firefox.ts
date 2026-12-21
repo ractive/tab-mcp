@@ -375,11 +375,12 @@ export class Tab {
 
 	/**
 	 * A real click (with the user activation an extension's
-	 * `permissions.request` needs) in the middle of element `selector`.
+	 * `permissions.request` needs) in the middle of element `selector`; in a
+	 * closed fold (iteration 61) the fold is opened first, as the user would.
 	 */
 	async click(selector: string): Promise<void> {
 		const box = await this.eval<{ x: number; y: number }>(
-			`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) throw new Error("no element " + ${JSON.stringify(selector)}); e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`,
+			`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) throw new Error("no element " + ${JSON.stringify(selector)}); for (let d = e.closest("details:not([open])"); d; d = d.parentElement?.closest("details:not([open])") ?? null) if (!d.querySelector(":scope > summary")?.contains(e)) d.open = true; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`,
 		);
 		await this.clickAt(box.x, box.y);
 	}

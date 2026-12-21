@@ -88,10 +88,17 @@ const readable = (
 ): tab is TabView & { tabId: number } =>
 	tab?.tabId !== undefined && tab.webmcp !== undefined;
 
-/** The line under the title while nothing is pinned. */
-export const FOLLOWS = "Follows the tab in front.";
-/** The line under the title while a tab is pinned. */
-export const STAYS = "Stays when you switch tabs.";
+/** The sentence over the title while nothing is pinned (iteration 61). */
+export const FOLLOWS = "AI apps work in this tab, the one in front.";
+/** The sentence over the title while a tab is pinned. */
+export const STAYS =
+	"AI apps work in this tab, also when you switch to another.";
+/** The sentence while the pinned tab is not the one in front. */
+export const STAYS_OTHER =
+	"AI apps work in the pinned tab, also when you switch to another.";
+/** The sentence while the group's pin is in another browser (DEC-233). */
+export const STAYS_ELSEWHERE =
+	"AI apps work in a tab pinned in another of your browsers.";
 
 /**
  * The line under the title, signed in (DEC-233): in which browser of the
@@ -99,12 +106,20 @@ export const STAYS = "Stays when you switch tabs.";
  * used last; pinned in this browser, this one. (The group's pin in another
  * browser: the title names it.)
  */
-function stateLine(pinned: boolean, browser: TargetView["browser"]): string {
-	if (browser === undefined) return pinned ? STAYS : FOLLOWS;
-	if (pinned) return "Stays when you switch tabs, in this browser.";
+function stateLine(
+	pinned: boolean,
+	browser: TargetView["browser"],
+	other = false,
+): string {
+	if (browser === undefined)
+		return pinned ? (other ? STAYS_OTHER : STAYS) : FOLLOWS;
+	if (pinned)
+		return other
+			? "AI apps work in the pinned tab, in this browser, also when you switch to another."
+			: "AI apps work in this tab, in this browser, also when you switch to another.";
 	return browser.self
-		? "Follows the tab in front, in this browser."
-		: `Follows the tab in front, in ${browser.label}.`;
+		? "AI apps work in this tab, the one in front of this browser."
+		: `AI apps work in the tab in front of ${browser.label}.`;
 }
 
 /** `apps`: the connected AI apps, of this browser and of the account. */
@@ -164,10 +179,10 @@ export function targetShown(
 			pinned: true,
 			canPin: false,
 			pinLabel: "Unpin",
-			stateLine: STAYS,
+			stateLine: STAYS_ELSEWHERE,
 			goPinned: false,
 			...frontPart,
-			note: "Pinned until you unpin it or pin another tab. Unpin applies to all your browsers.",
+			note: "Unpin applies to all your browsers.",
 			ownSite: false,
 		};
 	return {
@@ -176,12 +191,13 @@ export function targetShown(
 		pinned: true,
 		canPin: false,
 		pinLabel: "Unpin",
-		stateLine: stateLine(true, browser),
+		stateLine: stateLine(true, browser, front !== undefined),
 		goPinned: !pinned.closed && front !== undefined,
 		...frontPart,
+		// The sentence over the title says what the pin does (iteration 61).
 		note: pinned.closed
 			? `The pinned tab was closed. AI apps cannot work until you unpin it or pin another tab.${group}`
-			: `Pinned until you unpin it or pin another tab. An AI app can pin a tab too.${group}`,
+			: group.trim(),
 		ownSite: false,
 	};
 }

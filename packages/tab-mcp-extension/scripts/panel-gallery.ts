@@ -404,6 +404,11 @@ interface Shot {
 	/** A question's arguments, before the state (`question-args`). */
 	args?: { id: string; args: string }[];
 	widths?: number[];
+	/**
+	 * The panel's height, as a window gives it (iteration 61: what fits in
+	 * 880 and 700 px); without it, as tall as the content.
+	 */
+	heights?: number[];
 }
 
 const SHOTS: Shot[] = [
@@ -682,7 +687,78 @@ const SHOTS: Shot[] = [
 	{
 		name: "recent-calls-open",
 		state: base(),
-		click: `document.querySelector("#calls summary").click()`,
+		click: `document.getElementById("calls-all").click()`,
+	},
+	// Iteration 61: the daily panel at a window's height, and an AI app working.
+	{
+		name: "day",
+		state: base({
+			grants: [CLAUDE, CHATGPT],
+			tab: { ...shopTab(), control: controlView({ on: true }) },
+			controlSites: ["https://shop.example"],
+		}),
+		heights: [880, 700],
+	},
+	{
+		name: "day-no-tools",
+		state: base({
+			grants: [CLAUDE, CHATGPT],
+			tab: {
+				...shopTab([]),
+				title: "Overview | Partner Center",
+				host: "partner.microsoft.com",
+				origin: "https://partner.microsoft.com",
+				webmcp: { available: true, tools: 0 },
+				control: controlView({
+					origin: "https://partner.microsoft.com",
+					host: "partner.microsoft.com",
+					on: true,
+				}),
+			},
+			target: { pinned: { tabId: 7 } },
+			controlSites: ["https://partner.microsoft.com"],
+		}),
+		heights: [700],
+	},
+	{
+		name: "working",
+		state: base({
+			grants: [CLAUDE, CHATGPT],
+			calling: true,
+			tab: { ...shopTab(), control: controlView({ on: true }) },
+			controlSites: ["https://shop.example"],
+			working: [
+				{
+					tabId: 7,
+					app: "Claude (claude.ai)",
+					origin: "https://shop.example",
+					host: "shop.example",
+				},
+			],
+		}),
+		heights: [880],
+	},
+	{
+		name: "day-narrow",
+		state: base({
+			grants: [CLAUDE, CHATGPT],
+			tab: { ...shopTab(), control: controlView({ on: true }) },
+			controlSites: ["https://shop.example"],
+			working: [
+				{
+					tabId: 7,
+					app: "Claude (claude.ai)",
+					origin: "https://shop.example",
+					host: "shop.example",
+				},
+			],
+		}),
+		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],
+	},
+	{
+		name: "folds-open",
+		state: base({ grants: [CLAUDE, CHATGPT] }),
+		click: `for (const d of document.querySelectorAll(".fold, .tools-fold")) d.open = true`,
 	},
 	{
 		name: "relay-problem",
@@ -925,6 +1001,7 @@ async function render(
 	shot: Shot,
 	width: number,
 	scheme: "light" | "dark",
+	fixed?: number,
 ): Promise<Uint8Array> {
 	const metrics = (height: number) =>
 		page.send("Emulation.setDeviceMetricsOverride", {
@@ -933,7 +1010,7 @@ async function render(
 			deviceScaleFactor: 2,
 			mobile: false,
 		});
-	await metrics(900);
+	await metrics(fixed ?? 900);
 	await page.send("Emulation.setEmulatedMedia", {
 		features: [{ name: "prefers-color-scheme", value: scheme }],
 	});
@@ -944,6 +1021,10 @@ async function render(
 			`window.__gallery.post(${JSON.stringify({ type: "question-args", ...a })})`,
 		);
 	await page.eval(`window.__gallery.calls = ${JSON.stringify(CALLS)}`);
+	// The panel asks for the list as it starts (iteration 61): sent again now.
+	await page.eval(
+		`window.__gallery.post(${JSON.stringify({ type: "calls", calls: CALLS })})`,
+	);
 	await page.eval(`window.__gallery.details = ${JSON.stringify(DETAILS)}`);
 	// A question's time left as the worker would give it now: 55 s.
 	const state = {
@@ -962,10 +1043,13 @@ async function render(
 		await page.eval(shot.click);
 		await Bun.sleep(300);
 	}
-	const height = await page.eval<number>(
-		"Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)",
-	);
-	await metrics(Math.min(Math.max(height, 400), 6000));
+	if (fixed !== undefined) await metrics(fixed);
+	else {
+		const height = await page.eval<number>(
+			"Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)",
+		);
+		await metrics(Math.min(Math.max(height, 400), 6000));
+	}
 	await Bun.sleep(200);
 	const { data } = (await page.send("Page.captureScreenshot", {
 		format: "png",
@@ -1014,18 +1098,19 @@ try {
 		if (values.only !== undefined && !shot.name.includes(values.only)) continue;
 		const number = String(i + 1).padStart(2, "0");
 		for (const width of shot.widths ?? [WIDTH])
-			for (const scheme of ["light", "dark"] as const) {
-				const page = await browser.newPage("about:blank");
-				try {
-					const png = await render(page, shot, width, scheme);
-					const suffix = shot.widths ? `-${width}` : "";
-					const name = `${number}-${shot.name}${suffix}-${scheme}.png`;
-					await Bun.write(join(OUT, name), png);
-					written.push(name);
-				} finally {
-					await page.close();
+			for (const height of shot.heights ?? [undefined])
+				for (const scheme of ["light", "dark"] as const) {
+					const page = await browser.newPage("about:blank");
+					try {
+						const png = await render(page, shot, width, scheme, height);
+						const suffix = `${shot.widths ? `-${width}` : ""}${height === undefined ? "" : `-${height}`}`;
+						const name = `${number}-${shot.name}${suffix}-${scheme}.png`;
+						await Bun.write(join(OUT, name), png);
+						written.push(name);
+					} finally {
+						await page.close();
+					}
 				}
-			}
 	}
 	for (const [i, shot] of PAGES.entries()) {
 		if (values.only !== undefined && !shot.name.includes(values.only)) continue;

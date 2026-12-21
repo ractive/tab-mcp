@@ -16,6 +16,32 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Changed
 
+- **The side panel in the order of use (iteration 61).** A sticky bar "AI access" with its
+  switch and the connection's sentence ("Connected · Claude, ChatGPT") is always on top.
+  The first-run part (what tab-mcp is, "Turn on AI access", "Connect your AI app") shows
+  only until it is done. Then the tab: a sentence, "AI apps work in this tab, the one in
+  front." (pinned: "…, also when you switch to another."), with a button "Pin" or "Unpin"
+  that replaces the icon-only pin and the lines "Follows the tab in front." and "Stays
+  when you switch tabs."; then the tab's title and host, and browser control without its
+  heading, its explanation behind "What does this allow?" (open until the first site is
+  switched on). The page's tools are a fold "This page's tools (N)" whose line says what
+  is in it ("1 asks first · 1 left out", "all run without asking"); a page without tools
+  shows one muted line. "Recent activity" shows the last three calls, one line each, and
+  "All N" the whole list of up to 100; the panel asks for it as soon as it opens. At the
+  end, folds that each say what they hold: "AI apps", "Your browsers" and "Settings". A
+  fold with a notice or a problem opens by itself.
+- **A dock with Stop (iteration 61).** While an AI app runs a browser control call, the
+  panel's lower edge says "<AI app> is working in this tab" (or "… on <host>") and has
+  a Stop button that does what Stop in the page's frame does: the run ends and browser
+  control goes off for the site. Screen readers hear it once per run.
+- **"Screenshots", not "pictures" (iteration 61).** "Allow pictures" is "Allow
+  screenshots", and `browser_screenshot`'s title, description and refusal say
+  screenshots. The refusal tells the AI app to use `browser_snapshot` meanwhile.
+- **"Access to all sites" in Settings (iteration 61).** "Give access to all sites" and
+  "Remove access to all sites" sit in a Settings section of that name, with what it is for.
+  In the tab part the button shows only where it is the way out: a tab tab-mcp may not
+  read, or a page whose tools could not come or came too late.
+
 - **The page's tools follow the WebMCP draft's hints (DEC-245).** The extension asked
   before every tool the page did not mark read-only. Now it asks only before a tool the
   page marks `consequentialHint` (an order, a payment), every time, as the draft's

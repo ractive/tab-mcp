@@ -74,6 +74,8 @@ export const PRODUCT = "tab-mcp browser extension";
  */
 export const PANEL_TEXTS: Readonly<Record<string, string>> = {
 	"host-access-note": `This lets tab-mcp read every ${FIREFOX ? "page" : "tab"} without a click. ${BROWSER} asks you first.`,
+	// Settings' one place for the permission (iteration 61): what it is for.
+	"all-sites-note": `To take screenshots, and to read every ${FIREFOX ? "page" : "tab"} without a click on tab-mcp's icon. ${BROWSER} asks you first.`,
 };
 
 /**

@@ -241,7 +241,7 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 		);
 	});
 
-	test("Recent activity lists a read-only call and a declined one, newest first, once opened (DEC-226)", async () => {
+	test("Recent activity lists a read-only call and a declined one, newest first, at once (DEC-226, iteration 61)", async () => {
 		await listsTheCalls(
 			(expression) => stack.panel.eval(expression),
 			() => call(stack, "page_get_greeting", { name: "Ada" }),
@@ -250,11 +250,8 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 				await answerInPanel(stack, "deny");
 				expect((await declined).isError).toBe(true);
 			},
-			() => stack.panel.click("#calls-summary"),
 			new URL(stack.site).host,
 		);
-		// Closed again for the tests after.
-		await stack.panel.eval(`document.getElementById("calls").open = false`);
 	});
 
 	test("a question is a notification too: recorded with its text, and answered through it", async () => {

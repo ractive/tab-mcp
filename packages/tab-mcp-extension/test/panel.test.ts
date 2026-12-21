@@ -481,6 +481,7 @@ describe("the tab card's texts", () => {
 				doc.getElementById(id)?.textContent?.replace(/\s+/g, " ").trim();
 			// The button's label is set from one place (`allSitesButton`).
 			expect(text("allow-all")).toBe("");
+			expect(text("allow-all-settings")).toBe("");
 			expect(allSitesButton).toBe("Give access to all sites");
 			expect(text("disallow-all")).toBe("Remove access to all sites");
 			// What changes, and that the browser asks first (named as the panel starts).
@@ -553,14 +554,10 @@ describe("the tab card's texts", () => {
 			expect(doc.querySelector('label[for="relay"]')?.textContent).toBe(
 				"Server (relay)",
 			);
-			expect(text("no-tools")).toContain(
-				"AI apps can still see its address and title, and navigate the tab.",
-			);
-			// A framed note, its first sentence in bold (DEC-234).
-			expect(doc.getElementById("no-tools")?.className).toBe("tab-note");
-			expect(doc.querySelector("#no-tools strong")?.textContent).toBe(
-				"This page offers no tools.",
-			);
+			// One muted line (iteration 61): with browser control a page
+			// without tools is no dead end, and no frame points at it.
+			expect(text("no-tools")).toBe("This page offers no tools of its own.");
+			expect(doc.getElementById("no-tools")?.className).toBe("muted small");
 			// The chat in a tab of this browser (EQ 2): no standing note under
 			// the address; the tab card says it where it applies, on a
 			// connected AI app's own website (owner, 2026-11-30).
@@ -572,9 +569,9 @@ describe("the tab card's texts", () => {
 			);
 			// Settings is closed at first (owner, 2026-12-06): it holds the
 			// server's address, which few change, and, signed in, auto-connect.
-			expect(doc.querySelector("details.settings")?.hasAttribute("open")).toBe(
-				false,
-			);
+			// So are the other folds at the end, and the page's tools (iteration 61).
+			for (const id of ["settings", "apps-fold", "account", "tools-fold"])
+				expect(doc.getElementById(id)?.hasAttribute("open")).toBe(false);
 			// The look (DEC-160, DEC-161): the main actions are ink ("strong"),
 			// none is "primary" (amber in Overmark); nothing is in a tooltip
 			// alone; the line for the "Always allow" switches is there to be filled.
@@ -585,13 +582,10 @@ describe("the tab card's texts", () => {
 			).toEqual(["Turn on AI access", "Done", "Save", "Allow"]);
 			expect(doc.querySelector(".primary")).toBeNull();
 			// Tooltips only on the buttons that are an icon alone, with their
-			// name: the two Copy buttons, and the pin ("Pin this tab" /
-			// "Unpin"), whose state the line under the title says in words
-			// (DEC-230).
+			// name: the two Copy buttons. The pin says its word (iteration 61).
 			expect([...doc.querySelectorAll("[title]")].map((e) => e.id)).toEqual([
 				"copy",
 				"copy-code",
-				"pin",
 			]);
 			expect(doc.getElementById("copy")?.title).toBe("Copy address");
 			expect(doc.getElementById("copy-code")?.title).toBe("Copy code");
@@ -600,26 +594,30 @@ describe("the tab card's texts", () => {
 			expect(
 				[...doc.querySelectorAll("h2, h3, h4")].map((h) => h.textContent),
 			).toEqual([
+				// The bar (iteration 61).
 				"AI access",
-				// With an AI app listed, as "Your browsers" over the browsers.
-				"Your AI apps",
 				// Signed out, where the relay offers sign-in (DEC-233).
 				"Sign in for all your browsers",
 				"Connect your AI app",
 				// Signed in, with the code asked for: the two ways in.
 				"All your browsers",
 				"Only this browser",
-				// Signed in: right under AI access.
-				"Your browsers",
-				"AI apps work in",
-				"Tools",
-				// For an http(s) tab, under its tools (iteration 57).
-				"Browser control",
+				// The tab's title heads its card (iteration 61).
+				"–",
+				"Recent activity",
 				// In Settings, signed in where the relay offers it (iteration 55).
 				"Auto-connect",
+				// In Settings, the browser's one permission (iteration 61).
+				"Access to all sites",
 				// In Settings, with a site switched on (iteration 57).
 				"Sites AI apps can control",
 			]);
+			// The folds at the end: their titles in their lines.
+			expect(
+				[...doc.querySelectorAll(".fold > summary .fold-title")].map(
+					(e) => e.textContent,
+				),
+			).toEqual(["AI apps", "Your browsers", "Settings"]);
 			// The AI access switch is named by the card's heading: no second
 			// "AI access" beside it.
 			expect(

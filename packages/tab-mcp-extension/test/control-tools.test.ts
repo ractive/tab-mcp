@@ -298,7 +298,7 @@ describe("browser_snapshot's text", () => {
 		});
 		const line = picturesLine(false);
 		expect(line).toBe(
-			"Pictures (browser_screenshot): not allowed yet; the user allows them in the tab-mcp side panel.",
+			"Screenshots (browser_screenshot): not allowed yet; the user allows them in the tab-mcp side panel.",
 		);
 		expect(picturesLine(true)).toContain("in the tab-mcp sidebar.");
 		const off = ((await snap.execute({}, options)) as string).split("\n");
@@ -403,7 +403,7 @@ describe("browser_screenshot", () => {
 		);
 		expect(result.content[1]).toEqual({
 			type: "text",
-			text: "A picture of the page as https://shop.example shows it (the page's own content). Tab 1234 · Address: https://shop.example/cart · 1568×1045 pixels.",
+			text: "A screenshot of the page as https://shop.example shows it (the page's own content). Tab 1234 · Address: https://shop.example/cart · 1568×1045 pixels.",
 		});
 	});
 
@@ -422,7 +422,7 @@ describe("browser_screenshot", () => {
 			content: { type: string; text?: string }[];
 		};
 		expect(result.content[1]?.text).toBe(
-			"A picture of the page as https://shop.example shows it (the page's own content). Tab 1234 · Address: https://shop.example/cart · 1568×1045 pixels; the page's viewport is 1440×960 CSS pixels.",
+			"A screenshot of the page as https://shop.example shows it (the page's own content). Tab 1234 · Address: https://shop.example/cart · 1568×1045 pixels; the page's viewport is 1440×960 CSS pixels.",
 		);
 		expect(
 			viewportOf({ windowId: 7, active: true, url: "", width: 0, height: 10 }),
@@ -447,7 +447,7 @@ describe("browser_screenshot", () => {
 		);
 	});
 
-	test("without access to all sites: Allow pictures in the panel, not the icon, in Chrome and in Firefox", async () => {
+	test("without access to all sites: Allow screenshots in the panel, not the icon, in Chrome and in Firefox", async () => {
 		// Each browser's own refusal (iteration 60's experiment).
 		const refusals = {
 			chrome: "Either the '<all_urls>' or 'activeTab' permission is required.",
@@ -467,10 +467,10 @@ describe("browser_screenshot", () => {
 			);
 		}
 		expect(noPictures(false)).toBe(
-			"Pictures are not allowed yet. The user can allow them under Browser control in the tab-mcp side panel: Allow pictures, which gives tab-mcp access to all sites. Use browser_snapshot to read the page meanwhile.",
+			"Screenshots are not allowed yet. The user can allow them in the tab-mcp side panel: Allow screenshots, which gives tab-mcp access to all sites. Use browser_snapshot to read the page meanwhile.",
 		);
 		expect(noPictures(true)).toContain(
-			"in the tab-mcp sidebar: Allow pictures",
+			"in the tab-mcp sidebar: Allow screenshots",
 		);
 		for (const text of [noPictures(false), noPictures(true)])
 			expect(text).not.toContain("icon");
@@ -481,7 +481,7 @@ describe("browser_screenshot", () => {
 			},
 		});
 		await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
-			"The browser could not take a picture of the tab (view is invisible). Use browser_snapshot.",
+			"The browser could not take a screenshot of the tab (view is invisible). Use browser_snapshot.",
 		);
 	});
 

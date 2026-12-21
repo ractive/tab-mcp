@@ -730,7 +730,7 @@ describe("the browser_act tool", () => {
 		const t = tool(async () => outcome());
 		expect(t.title).toBe("Click, type and more in the page");
 		expect(t.description).toStartWith(
-			"Does several things in the page in one call: plan every step you can foresee from the snapshot (fill every field, then submit). It stops at the first step that fails or needs the user. The result says what each step did and what changed in the page; do not take a snapshot or a picture to check.",
+			"Does several things in the page in one call: plan every step you can foresee from the snapshot (fill every field, then submit). It stops at the first step that fails or needs the user. The result says what each step did and what changed in the page; do not take a snapshot or a screenshot to check.",
 		);
 		expect(t._meta).toEqual({ "anthropic/alwaysLoad": true });
 		expect(t.annotations).toEqual({

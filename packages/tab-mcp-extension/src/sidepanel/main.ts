@@ -31,7 +31,7 @@ import { allSitesToRemove, EVERYWHERE } from "../tabs.ts";
 import { servedWindow } from "../worker/panel-window.ts";
 import { accountPanel } from "./account.ts";
 import { autoConnectPanel } from "./auto-connect.ts";
-import { CallsView, summaryText } from "./calls.ts";
+import { allText, CallsView, SHORT_CALLS } from "./calls.ts";
 import {
 	allowDelayMs,
 	allowSiteView,
@@ -50,9 +50,11 @@ import {
 	switchShown,
 	toolRowView,
 	toolsNote,
+	toolsTitle,
+	toolsValue,
 	webmcpNote,
 } from "./card.ts";
-import { controlPanel } from "./control.ts";
+import { controlPanel, DOCK_NOTE } from "./control.ts";
 import { fillPanel } from "./fill.ts";
 import { Glow } from "./glow.ts";
 import { Liveness } from "./liveness.ts";
@@ -111,6 +113,7 @@ function setAccessText(element: HTMLElement, text: string): void {
 $("focus-hint").textContent = `Click into the ${PANEL} to answer.`;
 // The button's label in one place (`allSitesButton`).
 $("allow-all").textContent = allSitesButton;
+$("allow-all-settings").textContent = allSitesButton;
 
 // The browser's name where the panel's page names it (the page itself
 // names none): Firefox, Edge, Chrome or "Your browser".
@@ -205,8 +208,10 @@ function connect(): void {
 	if (windowId !== undefined) send({ type: "hello", windowId });
 	sendVisible();
 	if (pairing) send({ type: "pair", on: true });
-	// A restarted worker has a list of its own (empty): open, it comes again.
-	if (callsSection.open) send({ type: "calls", open: true });
+	// The last calls are always in sight (iteration 61): the list, and its
+	// changes, come from the worker while the panel is open; a restarted
+	// worker's list is its own (empty).
+	send({ type: "calls", open: true });
 	// Details asked of the worker before: asked again.
 	for (const name of openDetails) if (!details.has(name)) askDetails(name);
 }
@@ -242,23 +247,25 @@ document.addEventListener("visibilitychange", () => checkPort(true));
 
 // --- Recent activity (DEC-226) ---
 
-const callsSection = $<HTMLDetailsElement>("calls");
+/** The whole list is shown ("All N" clicked), not the last `SHORT_CALLS`. */
+let allCalls = false;
 const calls = new CallsView($("calls-list"), $("calls-empty"), {
 	drawn: () => showCallCount(),
 });
 
-/**
- * The count in the summary: the list's while open (it may be ahead of the
- * last state), else the state's.
- */
+/** "All N" (or "Fewer"), and the note that comes with the whole list. */
 function showCallCount(): void {
-	const count = callsSection.open ? calls.count : (state?.recentCalls ?? 0);
-	setText($("calls-summary"), summaryText(count));
+	const count = calls.count;
+	const button = $("calls-all");
+	setText(button, allText(count, allCalls));
+	button.hidden = count <= SHORT_CALLS && !allCalls;
+	button.setAttribute("aria-expanded", String(allCalls));
+	$("calls-list").toggleAttribute("data-short", !allCalls);
+	$("calls-note").hidden = !allCalls;
 }
 
-// Asked for when it opens, its changes while it is open; nothing while closed.
-callsSection.addEventListener("toggle", () => {
-	send({ type: "calls", open: callsSection.open });
+$("calls-all").addEventListener("click", () => {
+	allCalls = !allCalls;
 	showCallCount();
 });
 
@@ -363,9 +370,10 @@ function showConnection(s: PanelState): void {
 	if (s.status !== "on") addingApp = false;
 	const view = cardView(s, addingApp);
 	$("state").dataset["state"] = s.status;
+	// Always in sight in the bar (iteration 61): it names the AI apps.
 	setText($("state-text"), view.stateText);
-	$("state").classList.toggle("visually-hidden", !view.stateShown);
 	$("intro").hidden = !view.intro;
+	$("stays").hidden = !view.intro;
 	// The organization's address, also one that is not valid (DEC-238): not
 	// the relay used before it.
 	setText(
@@ -380,6 +388,7 @@ function showConnection(s: PanelState): void {
 	($("ai-switch") as HTMLInputElement).checked = shown.checked;
 	$("ai-switch").setAttribute("aria-checked", String(shown.checked));
 	$("connect").hidden = !view.turnOn;
+	$("connect-row").hidden = !view.turnOn;
 	$("problem").hidden = s.problem === undefined;
 	setText($("problem"), s.problem ?? "");
 	// Not while the organization's address is not valid: its "Disconnect
@@ -404,8 +413,14 @@ function showConnection(s: PanelState): void {
 		...s.grants.map((grant) => ({ grant, group: false })),
 		...(s.signIn?.grants ?? []).map((grant) => ({ grant, group: true })),
 	];
-	// Its heading, as "Your browsers" has one: only with an AI app listed.
-	$("grants-heading").hidden = listed.length === 0;
+	// The fold's line says who is connected without being opened.
+	setText(
+		$("apps-value"),
+		listed.length === 0
+			? "None yet"
+			: listed.map(({ grant }) => grant.name || grant.host).join(", "),
+	);
+	$("apps-none").hidden = listed.length > 0 || view.addApp;
 	$("grants").replaceChildren(
 		...listed.map(({ grant, group }) => {
 			const li = document.createElement("li");
@@ -948,8 +963,9 @@ function showTab(s: PanelState): void {
 	const tab = s.tab;
 	const shown = targetShown(tab, s.target, connectedApps(s));
 	$("own-site").hidden = !shown.ownSite;
-	$("host-access").hidden = s.allSites || shown.elsewhere;
-	$("allowed-all").hidden = !s.allSites || shown.elsewhere;
+	// Settings' one place for access to all sites (iteration 61).
+	$("allowed-all").hidden = !s.allSites;
+	$("all-sites-give").hidden = s.allSites;
 	// The pinned tab while another is in front: its title goes there.
 	setText($("tab-title-text"), shown.goPinned ? "" : shown.title);
 	$("tab-title-text").hidden = shown.goPinned;
@@ -972,15 +988,14 @@ function showTab(s: PanelState): void {
 			part.dataset["subject"] === "start" ? subject.Subject : subject.subject,
 		);
 	setText($("tab-host"), tab?.host ?? "");
-	const count = tab?.webmcp?.tools ?? 0;
+	// How many tools the page offers is the tools fold's line (iteration 61).
 	$("tab-badges").replaceChildren(
-		...(tab === undefined || tab.closed || shown.elsewhere
+		...(tab === undefined ||
+		tab.closed ||
+		shown.elsewhere ||
+		tab.webmcp !== undefined
 			? []
-			: tab.webmcp === undefined
-				? [badge("Not readable")]
-				: count > 0
-					? [badge(`${count} tool${count === 1 ? "" : "s"}`)]
-					: []),
+			: [badge("Not readable")]),
 	);
 	// The panel's own words for why it may not read the tab (EQ 6), with the
 	// extension's icon where they ask for a click on it.
@@ -1003,6 +1018,16 @@ function showTab(s: PanelState): void {
 	$("no-tools").hidden = note !== "no-tools";
 	$("no-webmcp").hidden = note !== "no-webmcp";
 	$("late-webmcp").hidden = note !== "late-webmcp";
+	// "Give access to all sites" in the card only where it is the way out:
+	// a tab tab-mcp may not read, or whose tools did not come (iteration 61).
+	$("host-access").hidden =
+		s.allSites ||
+		shown.elsewhere ||
+		!(
+			tab?.noAccess !== undefined ||
+			note === "no-webmcp" ||
+			note === "late-webmcp"
+		);
 	// The page changed what the switches are for (other tools, so also on
 	// or off, or they just came): they wait, so a click meant for one
 	// cannot turn another that the page just put there. Not when only the
@@ -1028,9 +1053,13 @@ function showTab(s: PanelState): void {
 		arm();
 	}
 	switchesShown = shownAs;
-	// "Tools" heads the list wherever there is one, and the site's switch
-	// where there is none.
-	$("tools-head").hidden = (tab?.tools.length ?? 0) === 0 && !allowSite.shown;
+	// The fold holds the list wherever there is one, and the site's switch
+	// where there is none; its line says how many and how they run.
+	const listed = tab?.tools.length ?? 0;
+	$("tools-fold").hidden = listed === 0 && !allowSite.shown;
+	$("tools-head").hidden = listed === 0 && !allowSite.shown;
+	setText($("tools-title"), toolsTitle(listed));
+	setText($("tools-value"), toolsValue(tab));
 	$("allow-site-row").hidden = !allowSite.shown;
 	setText($("allow-site-label"), alwaysAllowSite(tab?.host || "this site"));
 	const siteButton = $("allow-site") as HTMLInputElement;
@@ -1083,10 +1112,10 @@ function showTarget(s: PanelState): void {
 	// `data-pinned`, and the line under the title says the state, so nothing
 	// is in the tooltip alone.
 	pin.setAttribute("data-pinned", String(shown.pinned));
-	if (pin.getAttribute("aria-label") !== shown.pinLabel) {
+	if (pin.getAttribute("aria-label") !== shown.pinLabel)
 		pin.setAttribute("aria-label", shown.pinLabel);
-		pin.title = shown.pinLabel;
-	}
+	// The word in sight (iteration 61); its name keeps "this tab".
+	setText($("pin-word"), shown.pinned ? "Unpin" : "Pin");
 	setText($("pin-state"), shown.stateLine);
 	pinPossible = shown.pinned || shown.canPin;
 	const now = Date.now();
@@ -1228,6 +1257,7 @@ const browserControl = controlPanel(
 		pictureText: $("control-picture-text"),
 		pictureButton: $("control-picture-allow") as HTMLButtonElement,
 		note: $("control-new"),
+		why: $<HTMLDetailsElement>("control-why"),
 		lost: $("control-lost"),
 		sites: $("control-sites"),
 		sitesList: $("control-sites-list"),
@@ -1304,11 +1334,77 @@ function show(s: PanelState): void {
 		showQuestions(s.questions, s.expired);
 		showTab(s);
 		showTarget(s);
+		showFolds(s);
+		showDock(s);
 	} finally {
 		showing = false;
 	}
 	checkPositions();
 }
+
+/**
+ * The folds' lines (iteration 61), and a fold that has something to say
+ * (a notice, a problem) opens: it is at the end, so nothing above it moves.
+ */
+function showFolds(s: PanelState): void {
+	const v = s.signIn;
+	const members = v?.members?.length;
+	setText(
+		$("account-value"),
+		v?.account === undefined
+			? ""
+			: members === undefined
+				? v.account.displayName
+				: `${members} · ${v.account.displayName}`,
+	);
+	const account = $<HTMLDetailsElement>("account");
+	if (
+		!account.hidden &&
+		(!$("account-notice-box").hidden ||
+			!$("account-problem").hidden ||
+			!$("legacy").hidden)
+	)
+		account.open = true;
+	if (!$("grants-note").hidden) $<HTMLDetailsElement>("apps-fold").open = true;
+}
+
+// --- The dock (iteration 61) ---
+
+/** The run the dock announced last ("<app> is working …"): once per run, not per call. */
+let dockSaid = "";
+
+/**
+ * While an AI app runs a browser-control call: who and where, and Stop,
+ * at the panel's lower edge. The tab AI apps work in first; else the first
+ * other tab.
+ */
+function showDock(s: PanelState): void {
+	const working = s.working ?? [];
+	const call = working.find((w) => w.tabId === s.tab?.tabId) ?? working.at(0);
+	$("dock").hidden = call === undefined;
+	document.body.toggleAttribute("data-docked", call !== undefined);
+	if (call === undefined) {
+		dockSaid = "";
+		return;
+	}
+	const here = call.tabId === s.tab?.tabId;
+	const title = here
+		? `${call.app} is working in this tab`
+		: `${call.app} is working on ${call.host}`;
+	setText($("dock-title"), title);
+	setText($("dock-note"), DOCK_NOTE);
+	$("dock-stop").dataset["tab"] = String(call.tabId);
+	const said = `${call.tabId} ${call.app}`;
+	if (said !== dockSaid) {
+		dockSaid = said;
+		setText($("dock-status"), title);
+	}
+}
+
+$("dock-stop").addEventListener("click", () => {
+	const tabId = Number($("dock-stop").dataset["tab"]);
+	if (Number.isInteger(tabId)) send({ type: "stop-tab", tabId });
+});
 
 /** A state is being drawn: what moved is looked at once it is all drawn. */
 let showing = false;
@@ -1527,14 +1623,17 @@ $("pin-instead").addEventListener("click", () => {
 	send({ type: "pin", tabId });
 });
 
-$("allow-all").addEventListener("click", () => {
+$("allow-all-settings").addEventListener("click", askAllSites);
+$("allow-all").addEventListener("click", askAllSites);
+
+function askAllSites(): void {
 	$("local-problem").hidden = true;
 	// From the click: the browser asks the user. The worker hears of the
 	// change. `<all_urls>`, which pictures need too (DEC-244).
 	chrome.permissions
 		.request(EVERYWHERE)
 		.catch((error: unknown) => problem(String(error)));
-});
+}
 
 $("disallow-all").addEventListener("click", () => {
 	$("local-problem").hidden = true;

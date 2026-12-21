@@ -107,7 +107,7 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 	test("the whole text result is at most 50,000 characters on a page that reaches the limit", () =>
 		atMostTheLimit(h()));
 
-	test("browser_screenshot: refused without access, the icon's click for one page; Allow pictures and Firefox's prompt, then no click, on a new page too", async () => {
+	test("browser_screenshot: refused without access, the icon's click for one page; Allow screenshots and Firefox's prompt, then no click, on a new page too", async () => {
 		const page = `${stack.site}/control.html`;
 		try {
 			await pictures(h(), {

@@ -36,7 +36,6 @@ import {
 	CallsView,
 	displayWidth,
 	MAX_SHOWN,
-	summaryText,
 } from "../src/sidepanel/calls.ts";
 import { ANSWER_MS, Liveness, SYNC_MS } from "../src/sidepanel/liveness.ts";
 
@@ -295,27 +294,55 @@ describe("Recent activity (DEC-226)", () => {
 	async function opened() {
 		const panel = await openPanel();
 		panel.show({ ...stateWith([]), recentCalls: 2 });
-		const section = panel.$<HTMLDetailsElement>("#calls");
-		if (section === null) throw new Error("no #calls");
-		// happy-dom fires `toggle` as the attribute changes (a browser, a task later).
+		// The whole list ("All N"), or the last three again ("Fewer").
 		const toggle = (open: boolean) => {
-			section.open = open;
+			const all = panel.$<HTMLButtonElement>("#calls-all");
+			if ((all?.getAttribute("aria-expanded") === "true") !== open)
+				all?.click();
 		};
+		/** Each row's lines; the outcome without the short list's " · <AI app>". */
 		const rows = () =>
 			[...panel.doc.querySelectorAll("#calls-list > li")].map((li) =>
-				[...li.children].map((e) => e.textContent),
+				[...li.children].map((e) =>
+					e.classList.contains("call-outcome")
+						? e.firstChild?.textContent
+						: e.textContent,
+				),
 			);
-		const summary = () => panel.$("#calls-summary")?.textContent;
-		return { panel, section, toggle, rows, summary };
+		const all = () => panel.$("#calls-all");
+		return { panel, toggle, rows, all };
 	}
 
-	test("closed at first, its count from the state, nothing asked for until it opens", async () => {
-		const { panel, section, summary } = await opened();
-		expect(section.open).toBe(false);
-		expect(summary()).toBe(summaryText(2));
-		expect(panel.sent.some((c) => c.type === "calls")).toBe(false);
+	test("the list is asked for at once (iteration 61): the last three in sight, All N for the rest", async () => {
+		const { panel, all, toggle } = await opened();
+		expect(panel.sent.filter((c) => c.type === "calls")).toEqual([
+			{ type: "calls", open: true },
+		]);
+		expect(panel.$("#calls-title")?.textContent).toBe("Recent activity");
 		expect(panel.$("#calls-note")?.textContent).toBe(CALLS_NOTE);
+		expect(panel.$("#calls-note")?.hidden).toBe(true);
 		expect(panel.$("#calls-empty")?.textContent).toBe(CALLS_EMPTY);
+		panel.post({ type: "calls", calls: [call(1), call(2), call(3)] });
+		expect(all()?.hidden).toBe(true);
+		expect(panel.$("#calls-list")?.hasAttribute("data-short")).toBe(true);
+		panel.post({ type: "call", call: call(4) });
+		await panel.frame();
+		expect(all()?.hidden).toBe(false);
+		expect(all()?.textContent).toBe("All 4");
+		expect(all()?.getAttribute("aria-expanded")).toBe("false");
+		expect(all()?.getAttribute("aria-controls")).toBe("calls-list");
+		// The short line names the AI app after the outcome.
+		expect(panel.$("#calls-list .call-outcome")?.textContent).toBe(
+			"Ran · Claude",
+		);
+		toggle(true);
+		expect(all()?.textContent).toBe("Fewer");
+		expect(all()?.getAttribute("aria-expanded")).toBe("true");
+		expect(panel.$("#calls-list")?.hasAttribute("data-short")).toBe(false);
+		expect(panel.$("#calls-note")?.hidden).toBe(false);
+		toggle(false);
+		expect(all()?.textContent).toBe("All 4");
+		expect(panel.$("#calls-note")?.hidden).toBe(true);
 		// A list, no live region: the calls are not read out as they come.
 		expect(panel.$("#calls-list")?.tagName).toBe("OL");
 		expect(
@@ -325,12 +352,9 @@ describe("Recent activity (DEC-226)", () => {
 		).toHaveLength(0);
 	});
 
-	test("opened: it asks for the list, shows it newest first, follows each change, and stops asking once closed", async () => {
-		const { panel, toggle, rows, summary } = await opened();
+	test("the list newest first, each change followed", async () => {
+		const { panel, toggle, rows, all } = await opened();
 		toggle(true);
-		expect(panel.take().filter((c) => c.type === "calls")).toEqual([
-			{ type: "calls", open: true },
-		]);
 		panel.post({
 			type: "calls",
 			calls: [
@@ -377,7 +401,7 @@ describe("Recent activity (DEC-226)", () => {
 		panel.post({ type: "call", call: call(3, { state: "running" }) });
 		await panel.frame();
 		expect(rows()[0]?.[1]).toBe("Running");
-		expect(summary()).toBe(summaryText(3));
+		expect(all()?.textContent).toBe("Fewer");
 		panel.post({ type: "call", call: call(3, { state: "waiting" }) });
 		await panel.frame();
 		expect(rows()[0]?.[1]).toBe("Waiting for your answer");
@@ -388,10 +412,6 @@ describe("Recent activity (DEC-226)", () => {
 		// A state that comes meanwhile changes neither list nor count.
 		panel.show({ ...stateWith([]), recentCalls: 3 });
 		expect(rows()).toHaveLength(3);
-		toggle(false);
-		expect(panel.take().filter((c) => c.type === "calls")).toEqual([
-			{ type: "calls", open: false },
-		]);
 	});
 
 	test("each outcome in words", async () => {
@@ -646,7 +666,7 @@ describe("the glow while an AI app calls (DEC-225)", () => {
 		// Only the label's attribute: no text, name or aria-* value changed.
 		expect(spoken(panel.doc)).toEqual(before);
 		expect(panel.doc.querySelectorAll("[data-calling]")).toHaveLength(1);
-		expect(panel.$(".card-head .switch")?.hasAttribute("data-calling")).toBe(
+		expect(panel.$(".bar-head .switch")?.hasAttribute("data-calling")).toBe(
 			true,
 		);
 		// The relay's connection lost: no hold.
@@ -1052,8 +1072,13 @@ describe("Always allow all tools on the site, a switch over the list (DEC-237, D
 				?.firstElementChild?.textContent;
 		panel.show(stateWith([tool("place_order", true), tool("pay")]));
 		panel.later(WAIT_MS);
-		// Under the heading, with its host and the line that says what it adds.
-		expect(panel.$("#tools-head h3")?.textContent).toBe("Tools");
+		// In the tools' fold (iteration 61), its line saying how many and how
+		// they run; with its host and the line that says what it adds.
+		expect(panel.$("#tools-fold")?.hidden).toBe(false);
+		expect(panel.$("#tools-title")?.textContent).toBe("This page's tools (2)");
+		expect(panel.$("#tools-value")?.textContent).toBe(
+			"1 asks first · 1 left out",
+		);
 		expect(panel.$("#allow-site-row")?.hidden).toBe(false);
 		expect(panel.$("#allow-site-label")?.textContent).toBe(
 			"Always allow all tools on shop.example",
@@ -1082,6 +1107,9 @@ describe("Always allow all tools on the site, a switch over the list (DEC-237, D
 		expect(disabled(site())).toBeNull();
 		expect(badgeOf("place_order")).toBe("runs without asking: Allow all is on");
 		expect(badgeOf("pay")).toBe("runs without asking: Allow all is on");
+		expect(panel.$("#tools-value")?.textContent).toBe(
+			"all run without asking · 1 left out",
+		);
 		expect(own()?.checked).toBe(true);
 		expect(disabled(own())).toBeNull();
 		expect(own()?.getAttribute("aria-describedby")).toBe("tools-note");
@@ -1515,14 +1543,17 @@ describe("where AI apps work (DEC-230)", () => {
 	};
 	const shop = { tabId: 5, name: "shop.example", canPin: true };
 
-	test("the card's heading is where AI apps work, the toggle before the title; the card shows that tab", async () => {
+	test("where AI apps work is a sentence with Pin beside it, then the tab's title (iteration 61); the card shows that tab", async () => {
 		const panel = await openPanel();
 		panel.show(at({}));
-		expect(panel.$("#tab-heading")?.textContent).toBe("AI apps work in");
-		// The button first, then the title, on one line.
-		const line = panel.$(".tab-line");
-		expect(line?.firstElementChild?.id).toBe("pin");
-		expect(line?.lastElementChild?.id).toBe("tab-title");
+		// The sentence, then the button, on one line; the title is the heading.
+		const line = panel.$(".where");
+		expect(line?.firstElementChild?.id).toBe("pin-state");
+		expect(line?.lastElementChild?.id).toBe("pin");
+		expect(panel.$("#tab-card")?.getAttribute("aria-labelledby")).toBe(
+			"tab-title",
+		);
+		expect(panel.$("#tab-title")?.tagName).toBe("H2");
 		expect(panel.$("#tab-title")?.textContent).toBe("Shop");
 		expect(panel.$("#go-pinned")?.hidden).toBe(true);
 		// Pinned elsewhere: the pinned tab, its host and tools, not the tab in front.
@@ -1572,7 +1603,7 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(panel.take()).toEqual([{ type: "unpin" }]);
 	});
 
-	test("the pin: an icon named for what a click does (Pin this tab, Unpin), no pressed toggle; the line under the title says the state in words", async () => {
+	test("the pin: a word named for what a click does (Pin, Unpin), no pressed toggle; the sentence beside it says the state", async () => {
 		const panel = await openPanel();
 		const pin = () => panel.$<HTMLButtonElement>("#pin");
 		panel.show(at());
@@ -1580,17 +1611,15 @@ describe("where AI apps work (DEC-230)", () => {
 		// Named for the action, so no toggle: "Unpin, pressed" would say the
 		// opposite of the state.
 		expect(pin()?.hasAttribute("aria-pressed")).toBe(false);
-		expect(pin()?.textContent).toBe("");
+		// The word in sight; its name says the word and what it acts on.
+		expect(pin()?.textContent).toBe("Pin");
 		expect(pin()?.getAttribute("aria-label")).toBe("Pin this tab");
-		expect(pin()?.title).toBe("Pin this tab");
+		expect(pin()?.title).toBe("");
 		expect(pin()?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
 			"true",
 		);
-		// A crossed-out pin while nothing is pinned (the stroke is hidden while pinned).
-		expect(pin()?.querySelector("svg .pin-slash")).not.toBeNull();
-		expect(pin()?.querySelector("svg mask#pin-cut")).not.toBeNull();
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"Follows the tab in front.",
+			"AI apps work in this tab, the one in front.",
 		);
 		expect(pin()?.getAttribute("aria-describedby")).toBe("pin-state");
 		// No hint on how to pin: the button's name and tooltip say it, and
@@ -1609,17 +1638,13 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(pin()?.getAttribute("data-pinned")).toBe("true");
 		expect(pin()?.hasAttribute("aria-pressed")).toBe(false);
 		expect(pin()?.getAttribute("aria-label")).toBe("Unpin");
-		expect(pin()?.title).toBe("Unpin");
+		expect(pin()?.textContent).toBe("Unpin");
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"Stays when you switch tabs.",
+			"AI apps work in this tab, also when you switch to another.",
 		);
-		expect(panel.$("#pin-note")?.textContent).toBe(
-			"Pinned until you unpin it or pin another tab. An AI app can pin a tab too.",
-		);
-		expect(panel.$("#target")?.hidden).toBe(false);
-		expect(panel.$("#pin-status")?.textContent).toBe(
-			panel.$("#pin-note")?.textContent ?? "x",
-		);
+		// The sentence says it: no note under it.
+		expect(panel.$("#pin-note")?.textContent).toBe("");
+		expect(panel.$("#target")?.hidden).toBe(true);
 	});
 
 	test("the tab in front on a connected AI app's own website: a notice says which tab to pin, in place of the note at the card's end", async () => {
@@ -1642,16 +1667,17 @@ describe("where AI apps work (DEC-230)", () => {
 		panel.show(on("shop.example"));
 		expect(own()?.hidden).toBe(true);
 		// The connected AI app's website: the notice, a framed note with its
-		// first sentence in bold, right under the tab's host and badges.
+		// first sentence in bold, right under the tab's host and badges (and
+		// the pin's note, empty).
 		panel.show(on("claude.ai"));
 		expect(own()?.hidden).toBe(false);
 		expect(own()?.className).toBe("tab-note");
-		expect(own()?.previousElementSibling?.id).toBe("tab-badges");
+		expect(own()?.previousElementSibling?.id).toBe("target");
 		expect(own()?.querySelector("strong")?.textContent).toBe(
 			"This is your AI app's own website.",
 		);
 		expect(own()?.textContent).toContain(
-			"Here it sees only its own chat. Go to the tab it should work in and click the pin next to its title.",
+			"Here it sees only its own chat. Go to the tab it should work in and click “Pin” there.",
 		);
 		// "To keep AI apps in this tab, click the pin" would say the
 		// opposite: the card's end has nothing to say and is not there.
@@ -1745,7 +1771,7 @@ describe("where AI apps work (DEC-230)", () => {
 	test("the pinned tab's title, with another tab in front, goes to it; the notices then name the pinned tab, not this page", async () => {
 		const panel = await openPanel();
 		const go = () => panel.$<HTMLButtonElement>("#go-pinned");
-		const strong = () => panel.$("#no-tools strong")?.textContent;
+		const strong = () => panel.$("#no-tools")?.textContent;
 		// The tab in front: its notices say "This page".
 		const none = at({});
 		panel.show({
@@ -1754,7 +1780,7 @@ describe("where AI apps work (DEC-230)", () => {
 				? { tab: { ...none.tab, webmcp: { available: true, tools: 0 } } }
 				: {}),
 		} as PanelState);
-		expect(strong()).toBe("This page offers no tools.");
+		expect(strong()).toBe("This page offers no tools of its own.");
 		// The pinned tab, with another in front: "The pinned tab".
 		panel.show(
 			pinnedDocs(shop, { tools: [], webmcp: { available: true, tools: 0 } }),
@@ -1769,7 +1795,7 @@ describe("where AI apps work (DEC-230)", () => {
 			"Go to the pinned tab",
 		);
 		expect(panel.$("#tab-title")?.textContent).toBe("Docs");
-		expect(strong()).toBe("The pinned tab offers no tools.");
+		expect(strong()).toBe("The pinned tab offers no tools of its own.");
 		panel.show(
 			pinnedDocs(shop, { tools: [], webmcp: { available: false, tools: 0 } }),
 		);
@@ -1818,7 +1844,7 @@ describe("where AI apps work (DEC-230)", () => {
 			}),
 		);
 		expect(go()?.hidden).toBe(true);
-		expect(strong()).toBe("This page offers no tools.");
+		expect(strong()).toBe("This page offers no tools of its own.");
 	});
 
 	test("Pin waits after it came or the tab changed, then pins the tab shown; Pinned unpins at once, on the same tab Pin does not wait again", async () => {
@@ -2256,7 +2282,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Your AI app then opens a sign-in page. Type this code there:",
 		);
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"Follows the tab in front.",
+			"AI apps work in this tab, the one in front.",
 		);
 	});
 
@@ -2458,30 +2484,37 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.take()).toEqual([{ type: "sign-out" }]);
 	});
 
-	test("the AI apps under AI access have the heading Your AI apps, as the browsers have Your browsers; only with one listed", async () => {
+	test("the AI apps fold at the end, as Your browsers and Settings (iteration 61): its line names them without being opened", async () => {
 		const panel = await openPanel();
-		const heading = () => panel.$("#grants-heading");
-		// This browser's AI app: the heading, an h2 as "Your browsers".
+		const fold = () => panel.$<HTMLDetailsElement>("#apps-fold");
+		const value = () => panel.$("#apps-value")?.textContent;
+		// This browser's AI app: listed in the fold, named in its line.
 		panel.show(stateWith([]));
-		expect(heading()?.tagName).toBe(panel.$("#account-heading")?.tagName);
-		expect(heading()?.textContent).toBe("Your AI apps");
-		expect(heading()?.hidden).toBe(false);
+		expect(fold()?.tagName).toBe("DETAILS");
+		expect(fold()?.open).toBe(false);
+		expect(fold()?.querySelector("summary")?.textContent).toBe("AI appsClaude");
+		expect(fold()?.nextElementSibling?.id).toBe("account");
+		expect(panel.$("#account")?.nextElementSibling?.id).toBe("settings");
+		expect(value()).toBe("Claude");
 		expect(texts(panel, "#grants .app-name")).toEqual(["Claude"]);
-		// "AI access" with its switch stays the section's title.
+		// The bar names them too, always.
+		expect(panel.$("#state-text")?.textContent).toBe("Connected · Claude");
+		expect(panel.$("#state")?.className).toBe("state");
+		// "AI access" with its switch stays the bar's title.
 		expect(panel.$("#ai-heading")?.textContent).toBe("AI access");
-		// None: no heading over an empty list; the state line says it.
+		// None: the line says so.
 		panel.show({ ...stateWith([]), grants: [] });
-		expect(heading()?.hidden).toBe(true);
+		expect(value()).toBe("None yet");
 		expect(panel.$("#grants li")).toBeNull();
-		// Only the group's (signed in): the heading again.
+		// Only the group's (signed in): named again.
 		panel.show({ ...signedIn(), grants: [] });
-		expect(heading()?.hidden).toBe(false);
+		expect(value()).toBe("Claude");
 		expect(texts(panel, "#grants .app-name")).toEqual(["Claude"]);
-		// Off, the AI apps kept: still listed, still under it.
+		// Off, the AI apps kept: still listed; the line under it opens it.
 		panel.show({ ...stateWith([]), status: "off" });
-		expect(heading()?.hidden).toBe(false);
-		panel.show({ ...stateWith([]), status: "off", grants: [] });
-		expect(heading()?.hidden).toBe(true);
+		expect(value()).toBe("Claude");
+		expect(panel.$("#grants-note")?.hidden).toBe(false);
+		expect(fold()?.open).toBe(true);
 	});
 
 	test("this browser comes first, the others in the relay's order, and is tagged in words", async () => {
@@ -2809,26 +2842,19 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		);
 		// Signed in: no sign-in box.
 		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
-		// Your browsers is the card right under AI access.
+		// Your browsers is the fold after AI apps; its line names how many and the address.
 		expect(panel.$("#account")?.hidden).toBe(false);
-		expect(
-			panel
-				.$("#account")
-				?.previousElementSibling?.getAttribute("aria-labelledby"),
-		).toBe("ai-heading");
-		expect(panel.$("#tab-heading")?.textContent).toBe("AI apps work in");
+		expect(panel.$("#account")?.previousElementSibling?.id).toBe("apps-fold");
+		expect(panel.$("#account-value")?.textContent).toMatch(/^\d+ · /);
 		expect(panel.$("#tab-title")?.textContent).toBe("A tab in Chrome · work");
-		// The title names the browser: the line under it does not.
+		// The title names the browser; the sentence says where the pin is.
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"Stays when you switch tabs.",
+			"AI apps work in a tab pinned in another of your browsers.",
 		);
-		// The button before it, filled: Unpin unpins for the group.
-		expect(panel.$(".tab-line")?.firstElementChild?.id).toBe("pin");
+		// The button beside it, filled: Unpin unpins for the group.
+		expect(panel.$(".where")?.lastElementChild?.id).toBe("pin");
 		expect(panel.$("#pin")?.getAttribute("data-pinned")).toBe("true");
 		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Unpin");
-		expect(panel.$("#pin-state")?.textContent).toBe(
-			"Stays when you switch tabs.",
-		);
 		// No link: the tab is in another browser.
 		expect(panel.$("#go-pinned")?.hidden).toBe(true);
 		expect(panel.$("#tab-title")?.textContent).toBe("A tab in Chrome · work");
@@ -2859,7 +2885,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			target: { browser: { label: "Chrome on macOS", self: true } },
 		});
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"Follows the tab in front, in this browser.",
+			"AI apps work in this tab, the one in front of this browser.",
 		);
 		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Pin this tab");
 		expect(panel.$("#pin-note")?.textContent).toContain(
@@ -2871,7 +2897,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			target: { browser: { label: "Chrome · work", self: false } },
 		});
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"Follows the tab in front, in Chrome · work.",
+			"AI apps work in the tab in front of Chrome · work.",
 		);
 	});
 

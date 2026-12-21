@@ -138,7 +138,7 @@ describe("manifest", () => {
 	});
 
 	test("the test build has host access and no key; the store build neither", () => {
-		// `<all_urls>` too: pictures without a click, as after Allow pictures
+		// `<all_urls>` too: pictures without a click, as after Allow screenshots
 		// (headless Chrome cannot answer the prompt).
 		expect(createManifest("1.0.0", { test: true })).toMatchObject({
 			host_permissions: ["http://*/*", "https://*/*", "<all_urls>"],

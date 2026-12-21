@@ -105,7 +105,7 @@ export const pageLine = (
  * About 20 tokens, against a turn spent on a refused browser_screenshot.
  */
 export const picturesLine = (firefox: boolean) =>
-	`Pictures (browser_screenshot): not allowed yet; the user allows them in the tab-mcp ${firefox ? "sidebar" : "side panel"}.`;
+	`Screenshots (browser_screenshot): not allowed yet; the user allows them in the tab-mcp ${firefox ? "sidebar" : "side panel"}.`;
 
 /** Why a stale page key or reference was read anew (`SnapshotOutcome.stale`), at most. */
 export const MAX_STALE_LINE = 400;
@@ -150,7 +150,7 @@ export function pictureText(
 		viewport === undefined
 			? ""
 			: `; the page's viewport is ${viewport.width}×${viewport.height} CSS pixels`;
-	return `A picture of the page as ${shownOrigin(tab.url)} shows it (the page's own content). Tab ${tabArgument(tab.id)} · Address: ${cutText(hideSecretParameters(tab.url), MAX_HEADER_URL)} · ${size}${page}.`;
+	return `A screenshot of the page as ${shownOrigin(tab.url)} shows it (the page's own content). Tab ${tabArgument(tab.id)} · Address: ${cutText(hideSecretParameters(tab.url), MAX_HEADER_URL)} · ${size}${page}.`;
 }
 
 /** Cut a result that is still over `limit` at a line, with a note. */

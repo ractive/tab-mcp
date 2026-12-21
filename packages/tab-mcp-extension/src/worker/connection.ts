@@ -49,6 +49,7 @@ import {
 	type TabView,
 	type TargetView,
 	type WorkerMessage,
+	type WorkingView,
 } from "../protocol.ts";
 import { relayProblem } from "../relay.ts";
 import {
@@ -580,6 +581,7 @@ export class Connection {
 			askAction: (question, action, signal) =>
 				this.#askAction(question, action, signal),
 			pageTools: async (tab) => pageToolNames(this.#bridge, tab),
+			working: () => this.#tellPanels(),
 		});
 		[this.#mcp, this.#bridge] = this.#create(relay);
 		this.#watch(this.#mcp);
@@ -1475,6 +1477,13 @@ export class Connection {
 				else this.#pairingOff();
 				this.#changed();
 				return;
+			case "stop-tab": {
+				const call = this.#control.control.working.find(
+					(c) => c.tabId === command.tabId,
+				);
+				if (call !== undefined) this.controlStop(call.tabId, call.origin);
+				return;
+			}
 			case "calls":
 				panel.calls = command.open;
 				if (command.open)
@@ -2213,6 +2222,19 @@ export class Connection {
 		return this.#aiOn;
 	}
 
+	/** The dock's calls (iteration 61): only those that named an AI app, as the page's frame. */
+	#working(): { working?: WorkingView[] } {
+		const working = this.#control.control.working.flatMap((call) => {
+			if (call.app === undefined) return [];
+			let host = call.origin;
+			try {
+				host = new URL(call.origin).host;
+			} catch {}
+			return [{ tabId: call.tabId, app: call.app, origin: call.origin, host }];
+		});
+		return working.length === 0 ? {} : { working };
+	}
+
 	get state(): PanelState {
 		const mcp = this.#mcp;
 		const status = this.#status();
@@ -2249,6 +2271,7 @@ export class Connection {
 				: {}),
 			...(this.#tab !== undefined ? { tab: this.#tab } : {}),
 			...(this.#target !== undefined ? { target: this.#target } : {}),
+			...this.#working(),
 			...(this.#control.policyOff
 				? { controlOff: true as const }
 				: { controlSites: this.#control.sites }),

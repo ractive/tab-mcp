@@ -150,6 +150,16 @@ export interface ControlDeps {
 	documentGone?(page: PageTarget): Promise<boolean | undefined>;
 	/** The user pressed Stop in a page of `origin`: browser control goes off there. */
 	switchOff?(origin: string): Promise<void>;
+	/** A call began or ended its turn in a tab (`working` changed): the panel's dock follows. */
+	working?(): void;
+}
+
+/** A call running in a tab, as the panel's dock shows it (iteration 61). */
+export interface Working {
+	tabId: number;
+	/** Its AI app's name, if the call named one. */
+	app?: string;
+	origin: string;
 }
 
 /** A tab a call's step opened. */
@@ -449,12 +459,15 @@ export class BrowserControl {
 				const tab = await this.#deps.getTab(tabId);
 				if (!tab) throw new ControlError(TAB_CLOSED);
 				call.origin = originOf(tab.url);
+				this.#deps.working?.();
 				const value = await work(tab, stop.signal);
 				stop.signal.throwIfAborted();
 				return value;
 			} finally {
-				if (this.#running.get(tabId)?.stop === stop)
+				if (this.#running.get(tabId)?.stop === stop) {
 					this.#running.delete(tabId);
+					if (call.origin !== "") this.#deps.working?.();
+				}
 				// Any call's end starts the hold again, one without an AI app too.
 				if (this.#framed.has(tabId) && !stop.signal.aborted)
 					this.#holdFrame(tabId);
@@ -486,6 +499,17 @@ export class BrowserControl {
 				void hide(tabId).catch(() => {});
 			}, FRAME_HOLD_MS),
 		);
+	}
+
+	/** The calls running now, one per tab, for the panel's dock. */
+	get working(): Working[] {
+		return [...this.#running]
+			.filter(([, call]) => call.origin !== "")
+			.map(([tabId, call]) => ({
+				tabId,
+				...(call.app === undefined ? {} : { app: call.app }),
+				origin: call.origin,
+			}));
 	}
 
 	/**
