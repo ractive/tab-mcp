@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Check boxes test</title>
+<style>
+	/* Check boxes and radio buttons drawn by the page over a hidden native
+	   one, as component libraries render them: the markup and the rules
+	   that matter copied from Fluent UI 8 and 9, MUI and a plain sr-only
+	   input. */
+	body { font: 14px sans-serif; margin: 0; padding: 20px; }
+	section { margin-bottom: 16px; }
+	.sr-only {
+		position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+		overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+	}
+
+	/* Fluent UI 8 (@fluentui/react Checkbox.styles.ts) */
+	.ms-Checkbox { position: relative; display: flex; }
+	.ms-Checkbox-input { position: absolute; background: none; opacity: 0; }
+	.ms-Checkbox-label {
+		display: flex; align-items: flex-start; cursor: pointer;
+		position: relative; user-select: none;
+	}
+	.ms-Checkbox-checkbox {
+		display: flex; flex-shrink: 0; align-items: center; justify-content: center;
+		height: 20px; width: 20px; border: 1px solid #323130; border-radius: 2px;
+		box-sizing: border-box; overflow: hidden; margin-right: 4px;
+	}
+	.ms-Checkbox.is-checked .ms-Checkbox-checkbox { background: #0078d4; border-color: #0078d4; }
+	.ms-Checkbox-checkmark { opacity: 0; color: #fff; font-style: normal; }
+	.ms-Checkbox.is-checked .ms-Checkbox-checkmark { opacity: 1; }
+	.pc-option { cursor: pointer; padding: 4px; }
+	.pc-description { color: #605e5c; font-size: 12px; }
+
+	/* Fluent UI 9 (@fluentui/react-checkbox useCheckboxStyles.styles.ts) */
+	.fui-Checkbox {
+		position: relative; display: inline-flex; cursor: pointer;
+		vertical-align: middle; color: #424242;
+	}
+	.fui-Checkbox__input {
+		box-sizing: border-box; cursor: inherit; height: 100%; margin: 0;
+		opacity: 0; position: absolute; top: 0; left: 0; width: calc(16px + 2 * 8px);
+	}
+	.fui-Checkbox__indicator {
+		align-self: flex-start; box-sizing: border-box; flex-shrink: 0;
+		display: flex; align-items: center; justify-content: center; overflow: hidden;
+		border: 1px solid #616161; border-radius: 4px; margin: 8px;
+		fill: currentColor; pointer-events: none; width: 16px; height: 16px;
+	}
+	.fui-Checkbox__indicator svg { visibility: hidden; }
+	.fui-Checkbox__input:checked ~ .fui-Checkbox__indicator { background: #0f6cbd; color: #fff; }
+	.fui-Checkbox__input:checked ~ .fui-Checkbox__indicator svg { visibility: visible; }
+	.fui-Checkbox__label { align-self: center; cursor: inherit; padding: 8px 8px 8px 0; }
+
+	/* MUI (FormControlLabel, Checkbox and Radio on SwitchBase) */
+	.MuiFormControlLabel-root {
+		display: inline-flex; align-items: center; cursor: pointer;
+		vertical-align: middle; margin-left: -11px; margin-right: 16px;
+	}
+	.MuiButtonBase-root {
+		display: inline-flex; align-items: center; justify-content: center;
+		position: relative; box-sizing: border-box; cursor: pointer;
+		user-select: none; vertical-align: middle; padding: 9px; border-radius: 50%;
+	}
+	.PrivateSwitchBase-input {
+		cursor: inherit; position: absolute; opacity: 0; width: 100%; height: 100%;
+		top: 0; left: 0; margin: 0; padding: 0; z-index: 1;
+	}
+	.MuiSvgIcon-root { width: 1em; height: 1em; font-size: 24px; fill: currentColor; }
+	.Mui-checked { color: #1976d2; }
+
+	/* A page's own: a display:none input, the row carries the state. */
+	.toggle-row { display: flex; gap: 8px; cursor: pointer; padding: 4px; }
+	.toggle-row .box { width: 16px; height: 16px; border: 1px solid #333; }
+	.toggle-row.is-checked .box { background: #333; }
+
+	/* A plain sr-only input in its label, the box drawn by the label. */
+	.plain, .pill { display: inline-flex; gap: 6px; padding: 4px 8px; }
+	.plain::before { content: ""; width: 14px; height: 14px; border: 1px solid #333; }
+	.pill { border: 1px solid #999; border-radius: 12px; }
+	.pill:has(:checked) { background: #333; color: #fff; }
+</style>
+</head>
+<body>
+<h1>Check boxes test</h1>
+
+<section id="fluent8">
+	<h2>Data</h2>
+	<!-- Partner Center's: Fluent UI 8 with a label and a description, in an option row that takes clicks. -->
+	<div class="pc-option">
+		<div class="ms-Checkbox is-checked is-enabled root-121">
+			<input type="checkbox" class="input-122 ms-Checkbox-input" id="checkbox-pii" checked>
+			<label class="ms-Checkbox-label label-123" for="checkbox-pii">
+				<div class="ms-Checkbox-checkbox checkbox-124" data-ktp-execute-target="true"><i data-icon-name="CheckMark" aria-hidden="true" class="ms-Checkbox-checkmark checkmark-125">&#xE73E;</i></div>
+				<div class="ms-Checkbox-text text-126"><div>Personally identifiable information</div><div class="pc-description">For example: name, address</div></div>
+			</label>
+		</div>
+	</div>
+	<div class="ms-Checkbox is-enabled root-121">
+		<input type="checkbox" class="input-122 ms-Checkbox-input" id="checkbox-location">
+		<label class="ms-Checkbox-label label-123" for="checkbox-location">
+			<div class="ms-Checkbox-checkbox checkbox-124" data-ktp-execute-target="true"><i data-icon-name="CheckMark" aria-hidden="true" class="ms-Checkbox-checkmark checkmark-125">&#xE73E;</i></div>
+			<span class="ms-Checkbox-text text-126" title="Location">Location</span>
+		</label>
+	</div>
+</section>
+
+<section id="fluent9">
+	<span class="fui-Checkbox ___1hjh9ro r10zo65y">
+		<input type="checkbox" class="fui-Checkbox__input r1f1jvj5" id="checkbox-r1" checked>
+		<div aria-hidden="true" class="fui-Checkbox__indicator rh7rpnk"><svg class="fui-Icon-filled" fill="currentColor" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M9.76 3.2c.3.29.32.76.04 1.06l-4.25 4.5a.75.75 0 0 1-1.08.02L2.22 6.53a.75.75 0 0 1 1.06-1.06l1.7 1.7L8.7 3.24a.75.75 0 0 1 1.06-.04Z"></path></svg></div>
+		<label class="fui-Label fui-Checkbox__label r1fqtr10" for="checkbox-r1">Usage data</label>
+	</span>
+</section>
+
+<section id="mui">
+	<label class="MuiFormControlLabel-root MuiFormControlLabel-labelPlacementEnd css-1jaw3da">
+		<span class="MuiButtonBase-root MuiCheckbox-root MuiCheckbox-colorPrimary PrivateSwitchBase-root Mui-checked css-12wnr2w-MuiButtonBase-root-MuiCheckbox-root">
+			<input class="PrivateSwitchBase-input css-1m9pwf3" name="updates" type="checkbox" data-indeterminate="false" checked>
+			<svg class="MuiSvgIcon-root MuiSvgIcon-fontSizeMedium css-i4bv87-MuiSvgIcon-root" focusable="false" aria-hidden="true" viewBox="0 0 24 24" data-testid="CheckBoxIcon"><path d="M19 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.11 0 2-.9 2-2V5c0-1.1-.89-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"></path></svg>
+		</span>
+		<span class="MuiTypography-root MuiTypography-body1 MuiFormControlLabel-label css-ahj2mt-MuiTypography-root">Email me updates</span>
+	</label>
+	<div role="radiogroup" aria-label="Plan" class="MuiFormGroup-root MuiFormGroup-row css-qfz70r-MuiFormGroup-root">
+		<label class="MuiFormControlLabel-root MuiFormControlLabel-labelPlacementEnd css-1jaw3da">
+			<span class="MuiButtonBase-root MuiRadio-root MuiRadio-colorPrimary PrivateSwitchBase-root Mui-checked css-vqmohf-MuiButtonBase-root-MuiRadio-root">
+				<input class="PrivateSwitchBase-input css-1m9pwf3" name="plan" type="radio" value="free" checked>
+				<svg class="MuiSvgIcon-root css-11zohuh-MuiSvgIcon-root" focusable="false" aria-hidden="true" viewBox="0 0 24 24" data-testid="RadioButtonCheckedIcon"><path d="M8.465 8.465C9.37 7.56 10.62 7 12 7C14.76 7 17 9.24 17 12C17 13.38 16.44 14.63 15.535 15.535C14.63 16.44 13.38 17 12 17C9.24 17 7 14.76 7 12C7 10.62 7.56 9.37 8.465 8.465Z"></path></svg>
+			</span>
+			<span class="MuiTypography-root MuiTypography-body1 MuiFormControlLabel-label css-ahj2mt-MuiTypography-root">Free</span>
+		</label>
+		<label class="MuiFormControlLabel-root MuiFormControlLabel-labelPlacementEnd css-1jaw3da">
+			<span class="MuiButtonBase-root MuiRadio-root MuiRadio-colorPrimary PrivateSwitchBase-root css-vqmohf-MuiButtonBase-root-MuiRadio-root">
+				<input class="PrivateSwitchBase-input css-1m9pwf3" name="plan" type="radio" value="pro">
+				<svg class="MuiSvgIcon-root css-11zohuh-MuiSvgIcon-root" focusable="false" aria-hidden="true" viewBox="0 0 24 24" data-testid="RadioButtonUncheckedIcon"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z"></path></svg>
+			</span>
+			<span class="MuiTypography-root MuiTypography-body1 MuiFormControlLabel-label css-ahj2mt-MuiTypography-root">Pro</span>
+		</label>
+	</div>
+</section>
+
+<section id="plain">
+	<label class="plain"><input class="sr-only" type="checkbox" name="news"> Newsletter</label>
+	<fieldset>
+		<legend>Delivery</legend>
+		<label class="pill"><input class="sr-only" type="radio" name="ship" value="std" checked> Standard</label>
+		<label class="pill"><input class="sr-only" type="radio" name="ship" value="exp"> Express</label>
+	</fieldset>
+	<div class="toggle-row is-checked"><input type="checkbox" name="search" style="display:none" checked><span class="box"></span><span>Show in search</span></div>
+</section>
+
+<script>
+	// What the libraries do on a change: the root's class follows the box.
+	const sync = () => {
+		for (const input of document.querySelectorAll("input")) {
+			input.closest(".ms-Checkbox")?.classList.toggle("is-checked", input.checked);
+			input.closest(".MuiButtonBase-root")?.classList.toggle("Mui-checked", input.checked);
+			input.closest(".toggle-row")?.classList.toggle("is-checked", input.checked);
+		}
+	};
+	document.addEventListener("change", sync);
+	// The row's own click handler: its input is display:none.
+	const row = document.querySelector(".toggle-row");
+	row.addEventListener("click", () => {
+		const input = row.querySelector("input");
+		input.checked = !input.checked;
+		input.dispatchEvent(new Event("change", { bubbles: true }));
+	});
+	window.boxes = () =>
+		Object.fromEntries(
+			[...document.querySelectorAll("input")].map((input) => [
+				input.id || (input.type === "radio" ? input.value : input.name),
+				input.checked,
+			]),
+		);
+</script>
+</body>
+</html>

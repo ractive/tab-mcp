@@ -21,6 +21,7 @@ import {
 import { browserTests } from "../../../test/browser-gate.ts";
 import { type Snapshot, STOPPED, type Step } from "../src/control/protocol.ts";
 import type { ActOutcome } from "../src/worker/control.ts";
+import { checkBoxes } from "./checkboxes.ts";
 import { findFirefox } from "./firefox.ts";
 import { SharedFirefox, type Stack, start, useFirefox } from "./firefox-e2e.ts";
 
@@ -55,9 +56,9 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		pageKey = result.snapshot.key;
 		return result;
 	};
-	const act = (steps: Step[], withSnapshot = false) =>
+	const act = (steps: Step[], withSnapshot = false, changes = false) =>
 		inControl<ActOutcome>(
-			`t.control.act(${JSON.stringify({ page: pageKey, steps, snapshot: withSnapshot })}, new AbortController().signal)`,
+			`t.control.act(${JSON.stringify({ page: pageKey, steps, snapshot: withSnapshot, changes })}, new AbortController().signal)`,
 		);
 	const state = () =>
 		stack.tab.eval<{
@@ -256,6 +257,19 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 					archived: number;
 				}>("window.hoverState"),
 			).toMatchObject({ toggled: ["milk"], removed: ["eggs"], archived: 1 });
+		} finally {
+			await stack.tab.navigate(`${stack.site}/control.html`);
+		}
+	});
+
+	test("check boxes drawn over a hidden native one (Fluent UI 8 and 9, MUI, sr-only, display:none): a line each with its state; a click toggles it and the change list says so", async () => {
+		await stack.tab.navigate(`${stack.site}/checkboxes.html`);
+		try {
+			await checkBoxes({
+				snapshot: async () => (await snapshot()).snapshot,
+				act: (steps) => act(steps, false, true),
+				page: (expression) => stack.tab.eval(expression),
+			});
 		} finally {
 			await stack.tab.navigate(`${stack.site}/control.html`);
 		}

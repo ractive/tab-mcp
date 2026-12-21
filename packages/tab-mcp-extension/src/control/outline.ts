@@ -478,10 +478,231 @@ export function roleOf(element: Element, style?: CSSStyleDeclaration): string {
 		(element.parentElement as HTMLElement | null)?.isContentEditable !== true
 	)
 		return "textbox";
-	if (GENERIC.has(role) && style && clickable(element, style))
-		return "clickable";
-	return role;
+	if (!GENERIC.has(role)) return role;
+	const takesClicks = style !== undefined && clickable(element, style);
+	// A label or a clickable wrapper that is only a styled box's parts: the box.
+	if (tag === "label" || takesClicks) {
+		const box = boxOf(element);
+		if (box) return toggleRole(box) ?? role;
+	}
+	return takesClicks ? "clickable" : role;
 }
+
+/** The roles of a check box or radio button a page may draw itself (`boxOf`). */
+const BOX_ROLES = new Set(["checkbox", "radio", "switch"]);
+/** A box's wrapper is looked through up to this many elements. */
+const BOX_MAX = 64;
+
+/** The role of a native check box or radio button, or of an element with a box's role; else undefined. */
+function toggleRole(element: Element): string | undefined {
+	const explicit = explicitRole(element);
+	if (explicit !== undefined)
+		return BOX_ROLES.has(explicit) ? explicit : undefined;
+	if (element.localName !== "input") return undefined;
+	const type = (element.getAttribute("type") ?? "").toLowerCase();
+	return type === "checkbox" || type === "radio" ? type : undefined;
+}
+
+/** A control other than a box: a link, a button, a field, an element with a control's role. */
+function isControl(element: Element): boolean {
+	const role = explicitRole(element);
+	if (role !== undefined) return INTERACTIVE.has(role);
+	switch (element.localName) {
+		case "a":
+			return element.hasAttribute("href");
+		case "input":
+			return (element.getAttribute("type") ?? "").toLowerCase() !== "hidden";
+		case "button":
+		case "select":
+		case "textarea":
+		case "summary":
+			return true;
+		default: {
+			const editable = element.getAttribute("contenteditable");
+			return editable !== null && editable !== "false";
+		}
+	}
+}
+
+/**
+ * Whether `element` is hidden by its own style or attribute: what a page
+ * does to the native box it draws itself (`display: none`, `opacity: 0`,
+ * clipped to a pixel). Style only, so the walk and a step read it alike.
+ */
+function concealed(element: Element): boolean {
+	if ((element as HTMLElement).hidden) return true;
+	const style = element.ownerDocument.defaultView?.getComputedStyle(element);
+	if (!style) return false;
+	if (
+		style.display === "none" ||
+		hidesVisibility(style.visibility) ||
+		(style.opacity !== "" && Number.parseFloat(style.opacity) === 0)
+	)
+		return true;
+	if (
+		(style.clip !== "" && style.clip !== "auto") ||
+		(style.clipPath !== "" && style.clipPath !== "none")
+	)
+		return true;
+	return (
+		Number.parseFloat(style.width) <= 1 && Number.parseFloat(style.height) <= 1
+	);
+}
+
+/** A box's own name (from its labels, `aria-label`…), collapsed. */
+const boxName = (box: Element) =>
+	collapse(computeAccessibleName(box, nameOptions(box)));
+
+/**
+ * The text in `element`, with a space where a block starts or ends
+ * ("Title" and "For example" in two `div`s read "Title For example", where
+ * `textContent` runs them together); scripts and styles left out, and with
+ * `parts`, what is `aria-hidden` or hidden (a box's check mark, an icon
+ * font's glyph).
+ */
+function spacedText(element: Element, parts = false): string {
+	const view = element.ownerDocument.defaultView;
+	const pieces: string[] = [];
+	const walk = (node: Element) => {
+		for (const child of childrenOf(node)) {
+			if (child.nodeType === 3) {
+				pieces.push(child.textContent ?? "");
+				continue;
+			}
+			if (child.nodeType !== 1) continue;
+			const inner = child as Element;
+			if (SKIP.has(inner.localName)) continue;
+			const display = view?.getComputedStyle(inner).display ?? "";
+			if (
+				parts &&
+				(inner.getAttribute("aria-hidden") === "true" ||
+					(inner as HTMLElement).hidden ||
+					display === "none")
+			)
+				continue;
+			const block =
+				BLOCK.has(inner.localName) ||
+				(display !== "" &&
+					!display.startsWith("inline") &&
+					display !== "contents");
+			if (block) pieces.push(" ");
+			walk(inner);
+			if (block) pieces.push(" ");
+		}
+	};
+	walk(element);
+	return collapse(pieces.join(""));
+}
+
+/**
+ * The check box or radio button `host` is only the drawn parts of, as
+ * component libraries build one (Fluent UI, MUI, a `sr-only` input): a
+ * label of the box, or an element that takes clicks with the box in it,
+ * holding no other control, and no text beyond the box's name. A box
+ * without a name counts only where it is hidden itself (the host's text is
+ * its name then): a shown one in a clickable card is the card's.
+ */
+function boxOf(host: Element): Element | undefined {
+	if (toggleRole(host) !== undefined) return undefined;
+	let box: Element | undefined;
+	if (host.localName === "label") {
+		const control = (host as HTMLLabelElement).control;
+		if (control) {
+			if (toggleRole(control) === undefined) return undefined;
+			box = control;
+		}
+	}
+	let count = 0;
+	const onlyParts = (node: Element): boolean => {
+		for (const child of childrenOf(node)) {
+			if (child.nodeType !== 1) continue;
+			const inner = child as Element;
+			if (SKIP.has(inner.localName)) continue;
+			if (++count > BOX_MAX) return false;
+			let target: Element | null = null;
+			if (toggleRole(inner) !== undefined) target = inner;
+			else if (inner.localName === "label") {
+				target = (inner as HTMLLabelElement).control;
+				if (target && toggleRole(target) === undefined) return false;
+			} else if (isControl(inner)) return false;
+			if (target) {
+				if (box && box !== target) return false;
+				box = target;
+				// A box's own parts are not looked into.
+				if (target === inner) continue;
+			}
+			if (!onlyParts(inner)) return false;
+		}
+		return true;
+	};
+	if (!onlyParts(host) || !box) return undefined;
+	const name = boxName(box);
+	if (name === "") return concealed(box) ? box : undefined;
+	const text = spacedText(host, true);
+	return text === "" ||
+		normalize(name).includes(normalize(text)) ||
+		squash(name) === squash(text)
+		? box
+		: undefined;
+}
+
+/**
+ * The elements a drawn box's state may be on: the box and the host up to
+ * the element they are both in (a Fluent UI root with `is-checked`).
+ */
+function boxParts(box: Element, host: Element): Element[] {
+	const parts = new Set<Element>();
+	let top: Element | undefined;
+	for (
+		let node: Element | null = box, n = 0;
+		node && n < 8;
+		node = upOf(node), n++
+	) {
+		parts.add(node);
+		if (inFlatTree(host, node)) {
+			top = node;
+			break;
+		}
+	}
+	for (
+		let node: Element | null = host, n = 0;
+		node && n < 8 && top !== undefined;
+		node = upOf(node), n++
+	) {
+		parts.add(node);
+		if (node === top) break;
+	}
+	parts.add(host);
+	return [...parts];
+}
+
+/**
+ * A drawn box's state: a native box's own (`checked`, `indeterminate`,
+ * what the page's script keeps; a class such as `is-checked` only follows
+ * it); else `aria-checked` on the box, or on its host or a wrapper between
+ * them where the box has none.
+ */
+function boxState(box: Element, host: Element): string | undefined {
+	const input = box as HTMLInputElement;
+	const own = box.getAttribute("aria-checked");
+	if (box.localName === "input") {
+		if (input.checked || own === "true") return "checked";
+		return input.indeterminate || own === "mixed" ? "checked=mixed" : undefined;
+	}
+	const aria =
+		own ??
+		boxParts(box, host)
+			.map((part) => part.getAttribute("aria-checked"))
+			.find((value) => value !== null);
+	if (aria === "true") return "checked";
+	return aria === "mixed" ? "checked=mixed" : undefined;
+}
+
+/** The box `element` is the drawn parts of (`boxOf`), where its role is the box's. */
+const drawnBox = (element: Element, role: string) =>
+	BOX_ROLES.has(role) && toggleRole(element) === undefined
+		? boxOf(element)
+		: undefined;
 
 /**
  * The values of the hidden fields (password, card, code) a name can take
@@ -566,11 +787,15 @@ function nameOptions(
 }
 
 function fullName(element: Element, role: string): string {
-	let name = collapse(computeAccessibleName(element, nameOptions(element)));
-	if (name === "" && role === "clickable")
-		name = collapse(element.textContent ?? "");
+	// A drawn box's parts are named as the box, or by their text.
+	const box = drawnBox(element, role);
+	let name = box
+		? boxName(box)
+		: collapse(computeAccessibleName(element, nameOptions(element)));
+	if (name === "" && (role === "clickable" || box))
+		name = spacedText(element, box !== undefined);
 	if (name !== "")
-		for (const value of secretValues(element))
+		for (const value of secretValues(box ?? element))
 			name = name.replaceAll(value, "(hidden)");
 	return name;
 }
@@ -931,8 +1156,12 @@ function marks(element: Element, role: string): string[] {
 			(/^h([1-6])$/.exec(element.localName)?.[1] || undefined);
 		if (level) out.push(`level=${level}`);
 	}
+	const box = drawnBox(element, role);
 	const checked = element.getAttribute("aria-checked");
-	if (
+	if (box) {
+		const state = boxState(box, element);
+		if (state) out.push(state);
+	} else if (
 		(element.localName === "input" &&
 			(input.type === "checkbox" || input.type === "radio") &&
 			input.checked) ||
@@ -942,8 +1171,11 @@ function marks(element: Element, role: string): string[] {
 	else if (checked === "mixed" || input.indeterminate === true)
 		out.push("checked=mixed");
 	if (
-		input.disabled === true ||
-		element.getAttribute("aria-disabled") === "true"
+		[element, ...(box ? [box] : [])].some(
+			(one) =>
+				(one as HTMLInputElement).disabled === true ||
+				one.getAttribute("aria-disabled") === "true",
+		)
 	)
 		out.push("disabled");
 	// Only ARIA's tokens: a page's other words never go into a mark.
@@ -988,6 +1220,8 @@ class Walker {
 
 	/** The element the outline is of: a label's field outside it is not in the answer. */
 	readonly #root: Element;
+	/** The drawn boxes given a line (`#drawn`): a box's other labels add none. */
+	readonly #boxes = new Set<Element>();
 
 	constructor(refs: Refs, options: OutlineOptions, root: Element) {
 		this.#refs = refs;
@@ -1070,6 +1304,10 @@ class Walker {
 		const view = element.ownerDocument.defaultView;
 		const style = view ? view.getComputedStyle(element) : undefined;
 		const role = roleOf(element, style);
+		if (BOX_ROLES.has(role) && toggleRole(element) === undefined) {
+			const drawn = this.#drawn(element, role);
+			if (drawn) return drawn;
+		}
 		if (
 			GENERIC.has(role) ||
 			(NAMED_ONLY.has(role) &&
@@ -1091,10 +1329,52 @@ class Walker {
 	}
 
 	/**
+	 * The line of a box the page draws itself, for `host`, a label or
+	 * wrapper that is only its parts (`boxOf`): the box's own where it shows
+	 * (here if it is inside, else where it is); else one line for the box,
+	 * on a label of it inside the host where one shows (a click there
+	 * toggles it), else on the host. Once per box: its other labels add
+	 * nothing.
+	 */
+	#drawn(host: Element, role: string): OutlineNode[] | undefined {
+		const box = boxOf(host);
+		if (!box) return undefined;
+		if (this.#boxes.has(box)) return [];
+		if (inFlatTree(box, this.#root) && shows(box, this.#options))
+			return inFlatTree(box, host) ? this.element(box) : [];
+		const labels = [...((box as HTMLInputElement).labels ?? [])];
+		/** A label of the box that shows and is a line of it too. */
+		const line = (one: Element) => {
+			if (!shows(one, this.#options)) return false;
+			const view = one.ownerDocument.defaultView;
+			return (
+				roleOf(one, view ? view.getComputedStyle(one) : undefined) === role
+			);
+		};
+		// A host with no words (a switch's track): its label with words has the line.
+		if (
+			spacedText(host, true) === "" &&
+			labels.some(
+				(one) =>
+					!inFlatTree(one, host) &&
+					inFlatTree(one, this.#root) &&
+					spacedText(one, true) !== "" &&
+					line(one),
+			)
+		)
+			return [];
+		this.#boxes.add(box);
+		const label = labels.find(
+			(one) => one !== host && inFlatTree(one, host) && line(one),
+		);
+		return [this.node(label ?? host, role)];
+	}
+
+	/**
 	 * A label's nodes without the text that only repeats its field's name:
 	 * the field's line has it. A label for a field elsewhere that is shown
-	 * goes whole; one whose field is not shown (a styled checkbox) stays,
-	 * as the user clicks it.
+	 * goes whole; one whose field is not shown stays, as the user clicks it
+	 * (a label of a check box drawn by the page is the box's line: `#drawn`).
 	 */
 	#labelled(label: HTMLLabelElement, children: OutlineNode[]): OutlineNode[] {
 		const control = label.control;

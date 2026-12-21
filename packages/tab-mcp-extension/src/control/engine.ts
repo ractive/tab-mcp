@@ -1657,7 +1657,13 @@ export class Engine {
 			rect.left + rect.width / 2,
 			rect.top + rect.height / 2,
 		);
-		if (hit && !within(hit, target) && !within(target, hit)) {
+		if (
+			hit &&
+			!within(hit, target) &&
+			!within(target, hit) &&
+			// A box under its own label (Fluent UI's): a click there toggles it.
+			(closestFlat(hit, "label") as HTMLLabelElement | null)?.control !== target
+		) {
 			const cover = this.#describe(hit);
 			throw new StepError(
 				`Another element covers it: ${describe(cover.role, cover.name)}.`,

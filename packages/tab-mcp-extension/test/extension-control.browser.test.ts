@@ -38,6 +38,7 @@ import {
 	type Served,
 	type Worker,
 } from "./browser.ts";
+import { checkBoxes } from "./checkboxes.ts";
 
 setDefaultTimeout(30_000);
 
@@ -59,6 +60,7 @@ async function serve(url: string): Promise<Served> {
 	if (
 		![SITE, OTHER].includes(origin) ||
 		![
+			"checkboxes.html",
 			"control.html",
 			"frame.html",
 			"hover.html",
@@ -635,6 +637,21 @@ describe.skipIf(chrome === undefined)(
 				).toBe("");
 			} finally {
 				await hover.close();
+				await page.activate();
+			}
+		});
+
+		test("check boxes drawn over a hidden native one (Fluent UI 8 and 9, MUI, sr-only, display:none): a line each with its state; a click toggles it and the change list says so", async () => {
+			const boxes = await browser.newPage(`${SITE}/checkboxes.html`);
+			await boxes.activate();
+			try {
+				await checkBoxes({
+					snapshot: async () => (await snapshot()).snapshot,
+					act: (steps) => act(steps, false, true),
+					page: (expression) => boxes.eval(expression),
+				});
+			} finally {
+				await boxes.close();
 				await page.activate();
 			}
 		});
