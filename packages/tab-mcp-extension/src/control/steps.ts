@@ -8,7 +8,14 @@
  */
 
 import { isTextField } from "./fields.ts";
-import type { Step, StepKind, StepOf, StepResult } from "./protocol.ts";
+import type {
+	Named,
+	Step,
+	StepKind,
+	StepOf,
+	StepResult,
+	Target,
+} from "./protocol.ts";
 import {
 	activated,
 	clickRisk,
@@ -37,8 +44,12 @@ export interface Resolved {
 
 /** What the engine does for a step's row: its lookups and actions in the page. */
 export interface StepPage {
-	/** `ref`'s element, still what the snapshot showed (else a stale reference throws). */
-	resolve(ref: string): Resolved;
+	/**
+	 * The element a step names: a reference's, still what the snapshot
+	 * showed (else a stale reference throws); a role and name's, the one
+	 * element that shows so now (else a step error lists what does).
+	 */
+	resolve(target: Target): Resolved;
 	/** The element a step acts on: its ref's, for a key without one the focused element. */
 	target(step: Step, focus?: Element): Element | undefined;
 	/** The focused element, through shadow roots and same-origin frames. */
@@ -66,7 +77,7 @@ export interface StepPage {
 	): Promise<StepResult>;
 	scroll(step: StepOf<"scroll">): StepResult;
 	waitFor(
-		text: string,
+		what: string | Named,
 		gone: boolean,
 		started: number,
 		until: number,
@@ -288,7 +299,7 @@ const waitFor: PageKind<"wait_for"> = {
 	risk: () => ({ reasons: [] }),
 	run: (step, page, run) =>
 		page.waitFor(
-			step.text,
+			"named" in step ? step.named : step.text,
 			step.gone === true,
 			run.started,
 			run.until,
@@ -298,7 +309,10 @@ const waitFor: PageKind<"wait_for"> = {
 	unanswered: () => undefined,
 	ready: "there",
 	verb: (step) => (step.gone ? "wait until this is gone:" : "wait for"),
-	named: (step) => `“${step.text}”`,
+	named: (step) =>
+		"named" in step
+			? `${step.named.role} “${step.named.name}”`
+			: `“${step.text}”`,
 	focusAfter: (_, __, focus) => focus,
 	fills: false,
 	acts: false,

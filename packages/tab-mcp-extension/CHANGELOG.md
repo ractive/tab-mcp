@@ -14,6 +14,22 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ## Unreleased
 
+### Added
+
+- **Browser control: an element by its role and name (iteration 59, PR 4).** A
+  `browser_act` step can name its element by its role and name as the outline shows
+  them, `{"click": {"role": "menuitem", "name": "Delete"}}`, instead of a reference:
+  it is found when the step runs, among what shows, so one call goes through what an
+  earlier step of it brings up (a menu's items, a dialog's buttons, a new row), where
+  each stage cost a call and a snapshot before. The name is compared as the outline
+  compares names (case, accents, spaces and punctuation aside). If no element or
+  several show so, the step fails and lists them with their references, so the next
+  call can use one; the first is never taken. The risk check and the question are on
+  the element found, and an Allow is for that element: another one with the same name
+  asks again. `wait_for` takes a role and name too (until one shows, or with `gone`
+  none does). The page key stays required, as for a reference. With every site off
+  nothing changes (`tools/list` as in 0.5.1).
+
 ### Changed
 
 - **The page's tools follow the WebMCP draft's hints (DEC-245).** The extension asked
