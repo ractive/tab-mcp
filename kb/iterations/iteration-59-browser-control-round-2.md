@@ -87,7 +87,13 @@ Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
   step's JSON in `Asked.steps`, so another element with the same name is not covered),
   or ` @?` where none showed yet: such a step is listed by its role and name and runs
   as listed only when it weighs nothing once it shows. Several matches fail the
-  question at once; `consent.ts` is unchanged. The ready wait for a next step by role
+  question at once; after a step listed as ` @?` that may move the focus, a key without
+  `in` is listed as acting where the focus is by then, unweighed (` @?` too), so it
+  asks again at run time if it weighs anything (review of PR 345: else it was judged
+  and allowed for the field focused before). A question and its check after the Allow
+  walk the page once for all their lookups. A role and name that shows on no control (a
+  dialog, a row) says so and lists the controls in it. Names compare with their numbers
+  as written ("Pay $1.00" is not "Pay $100"). `consent.ts` is unchanged. The ready wait for a next step by role
   and name lasts until exactly one element matches and can be acted on. `wait_for`
   takes `{role, name}` (until one shows; `gone`: none). The page key stays required
   (`NAMED_NEEDS_PAGE` in the worker). Tests: `control.test.ts` (one, none, several, case

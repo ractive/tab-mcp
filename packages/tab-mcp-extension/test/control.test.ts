@@ -3674,5 +3674,68 @@ describe("targets by role and name (iteration 59, finding 1)", () => {
 		expect(sameName("", "×")).toBe(false);
 		expect(sameName("Close", "Clone")).toBe(false);
 		expect(sameName("Hacker Newsnew", "hacker news new")).toBe(true);
+		// Numbers as written: the spaces and signs between digits count (review of PR 345).
+		expect(sameName("Pay $100", "Pay $1.00")).toBe(false);
+		expect(sameName("Transfer 1,000", "Transfer 10.00")).toBe(false);
+		expect(sameName("Pay $1.00", "pay 1.00")).toBe(true);
+	});
+
+	test("a role and name that shows on no control (a dialog): said so, with the controls in it", async () => {
+		const document = page(
+			`<div role="dialog" aria-label="Settings"><button>Save</button><button>Close</button></div>`,
+		);
+		const engine = new Engine(document, fast);
+		const outline = engine.snapshot().outline;
+		const result = await run(engine, [
+			{ op: "click", ref: { role: "dialog", name: "Settings" } },
+		]);
+		expect(result.error?.message).toBe(
+			`dialog "Settings" shows, but a step does not act on a dialog: act on a control in it: button "Save" [${refOf(outline, "Save")}], button "Close" [${refOf(outline, "Close")}].`,
+		);
+	});
+
+	test("Ask before every action: after a step whose element does not show yet, a key without in is not judged where the focus was (review of PR 345)", async () => {
+		const document = page(`
+			<textarea aria-label="Notes"></textarea>
+			<div role="button" tabindex="-1" id="reply">Reply</div>
+			<div id="slot"></div>`);
+		const keys: string[] = [];
+		$(document, "#reply").addEventListener("click", () => {
+			const field = document.createElement("input");
+			field.setAttribute("aria-label", "Reply");
+			field.addEventListener("keydown", (e) =>
+				keys.push(`reply:${(e as KeyboardEvent).key}`),
+			);
+			$(document, "#slot").append(field);
+		});
+		$(document, "textarea").addEventListener("keydown", (e) =>
+			keys.push(`notes:${(e as KeyboardEvent).key}`),
+		);
+		const engine = new Engine(document, fast);
+		const outline = engine.snapshot().outline;
+		($(document, "textarea") as HTMLTextAreaElement).focus();
+		const steps: Step[] = [
+			{ op: "click", ref: refOf(outline, "Reply") },
+			{ op: "type", ref: { role: "textbox", name: "Reply" }, text: "Hi" },
+			{ op: "key", key: "Enter" },
+		];
+		const asked = await run(engine, steps, { ask: "every" });
+		expect(asked.ask?.steps).toEqual([
+			{ verb: "click", target: "button “Reply”", reasons: [] },
+			{ verb: "type into", target: "textbox “Reply”", reasons: [], text: "Hi" },
+			{
+				verb: "press Enter in",
+				target: "the element the focus is in by then",
+				reasons: [],
+			},
+		]);
+		const ran = await run(engine, steps, {
+			ask: "every",
+			allowed: { index: 0, token: asked.ask?.token ?? "", offset: 0 },
+		});
+		// Enter in the new field weighs something: asked again, on that field.
+		expect(ran.steps).toHaveLength(2);
+		expect(ran.ask).toMatchObject({ index: 2, target: "textbox “Reply”" });
+		expect(keys).toEqual([]);
 	});
 });

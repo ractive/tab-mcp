@@ -105,16 +105,26 @@ const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
 const squash = (text: string) => normalize(text).replace(/\s+/g, "");
 const cut = cutText;
 
+/** The numbers in a text, in order ("1 00" for "$1.00", "100" for "$100"). */
+const numbers = (text: string) =>
+	normalize(text)
+		.match(/\p{N}+/gu)
+		?.join(" ") ?? "";
+
 /**
  * Whether an element's `name` is the one a step gives (`Named`, finding 1
  * of iteration 59), compared as the outline compares names: equal words,
- * case, accents, spaces and punctuation aside (a cut name's "…" too). A
- * name of signs only ("×", "+") is compared as it is, spaces collapsed and
- * case aside: without words it would equal every element with no name.
+ * case, accents, spaces and punctuation aside (a cut name's "…" too), and
+ * the same numbers in the same order, so spaces and signs between digits
+ * still count. A name of signs only ("×", "+") is compared as it is,
+ * spaces collapsed and case aside: without words it would equal every
+ * element with no name.
  */
 export function sameName(name: string, wanted: string): boolean {
 	const words = squash(wanted);
-	if (words !== "") return squash(name) === words;
+	// Numbers as the names write them: "$1.00" is not "$100" (review of PR 345).
+	if (words !== "")
+		return squash(name) === words && numbers(name) === numbers(wanted);
 	return (
 		collapse(name).toLocaleLowerCase() === collapse(wanted).toLocaleLowerCase()
 	);

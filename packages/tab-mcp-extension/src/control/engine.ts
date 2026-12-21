@@ -166,6 +166,17 @@ function candidates(lines: readonly Rendered[]): string {
 		: shown;
 }
 
+/**
+ * Whether `step`, acting on an element that does not show yet, may move
+ * the focus there: a click, typing, a choice, a key in it; a scroll and a
+ * wait do not.
+ */
+const movesFocus = (step: Step) =>
+	step.op !== "scroll" && step.op !== "wait_for";
+
+/** A key without `in` after such a step, in a batch's question. */
+const FOCUS_UNKNOWN = "the element the focus is in by then";
+
 /** A role and name as a question names them to the user: `menuitem “Delete”`. */
 const askedNamed = (named: Named) => `${named.role} “${named.name}”`;
 
@@ -496,6 +507,8 @@ export class Engine {
 	 * none to the document.
 	 */
 	readonly #batches = new Map<string, Lines>();
+	/** One walk for a question's or a check's lookups by role and name (`#oneWalk`). */
+	#walkMemo: { walk?: { lines: Rendered[]; stopped: boolean } } | undefined;
 	/** Element numbers for questions' states (`#idOf`). */
 	readonly #ids = new WeakMap<Element, number>();
 	#lastId = 0;
@@ -1404,6 +1417,18 @@ export class Engine {
 		named: Named,
 		act: boolean,
 	): { found: Rendered[]; lines: Rendered[]; stopped: boolean } {
+		const { lines, stopped } = this.#walkMemo?.walk ?? this.#namedWalk();
+		const found = lines.filter(
+			(line) =>
+				line.role === named.role &&
+				(!act || line.ref !== undefined) &&
+				sameName(line.name ?? "", named.name),
+		);
+		return { found, lines, stopped };
+	}
+
+	/** The page's lines in walk order, for `#lookup`; kept in `#walkMemo` while one is open. */
+	#namedWalk(): { lines: Rendered[]; stopped: boolean } {
 		const document = this.#document;
 		const { tree, stopped, roots } = outlineTree(
 			document.body ?? document.documentElement,
@@ -1422,13 +1447,23 @@ export class Engine {
 			}
 		};
 		walk(tree);
-		const found = lines.filter(
-			(line) =>
-				line.role === named.role &&
-				(!act || line.ref !== undefined) &&
-				sameName(line.name ?? "", named.name),
-		);
-		return { found, lines, stopped };
+		const walked = { lines, stopped };
+		if (this.#walkMemo) this.#walkMemo.walk = walked;
+		return walked;
+	}
+
+	/**
+	 * `work` with one walk for every role and name it looks up: a batch's
+	 * question and its check after the Allow run without a pause, so the
+	 * page cannot change between their lookups (review of PR 345).
+	 */
+	#oneWalk<T>(work: () => T): T {
+		this.#walkMemo = {};
+		try {
+			return work();
+		} finally {
+			this.#walkMemo = undefined;
+		}
 	}
 
 	/**
@@ -1460,6 +1495,26 @@ export class Engine {
 				line.ref !== undefined &&
 				sameName(line.name ?? "", named.name),
 		);
+		// The role and name show, but on no control (a row, a heading, a dialog).
+		const shown = lines.find(
+			(line) =>
+				line.role === named.role &&
+				line.ref === undefined &&
+				sameName(line.name ?? "", named.name),
+		);
+		if (shown) {
+			const controls: Rendered[] = [];
+			const collect = (nodes: Rendered[]) => {
+				for (const line of nodes) {
+					if (line.ref !== undefined) controls.push(line);
+					collect(line.children);
+				}
+			};
+			collect(shown.children);
+			throw new StepError(
+				`${what} shows, but a step does not act on a ${named.role}: act on a control in it${controls.length > 0 ? `: ${candidates(controls)}` : ""}.`,
+			);
+		}
 		const parts = [`No ${what} shows in the page now.`];
 		if (sameNamed.length > 0)
 			parts.push(`With that name: ${candidates(sameNamed)}.`);
@@ -1494,10 +1549,10 @@ export class Engine {
 		place: number,
 	): string {
 		const json = JSON.stringify(step);
-		if (!("ref" in step) || !isNamed(step.ref)) return json;
 		const unseen = `${json} @?`;
 		if (asked !== undefined && !asked.one && asked.steps[place] === unseen)
 			return unseen;
+		if (!("ref" in step) || !isNamed(step.ref)) return json;
 		const element = this.#target(real);
 		return `${json} @${element ? this.#idOf(element) : "?"}`;
 	}
@@ -1506,10 +1561,18 @@ export class Engine {
 	 * `step` as a batch's question sees it: with its element by role and
 	 * name found (`real`; undefined where none shows yet), and its JSON as
 	 * `#coverJson` makes it. Several that show so fail the question.
+	 * `lost`: an earlier step of the batch acts on an element that does not
+	 * show yet, so where the focus will be is not known; a step that acts
+	 * where the focus is (a key without `in`) is then unseen too (review of
+	 * PR 345: else it would be judged, and its Allow kept, for the field
+	 * focused before).
 	 */
-	#asAsked(step: Step): { real: Step | undefined; json: string } {
+	#asAsked(step: Step, lost = false): { real: Step | undefined; json: string } {
 		const json = JSON.stringify(step);
-		if (!("ref" in step) || !isNamed(step.ref)) return { real: step, json };
+		const ref = "ref" in step ? step.ref : undefined;
+		if (lost && ref === undefined && kindOf(step).atFocus)
+			return { real: undefined, json: `${json} @?` };
+		if (!isNamed(ref)) return { real: step, json };
 		try {
 			const real = this.#concrete(step);
 			const element = this.#target(real);
@@ -1672,14 +1735,22 @@ export class Engine {
 
 	/** Whether the page is as it was when `batch` was asked about: its address, and every risky step's state. */
 	#sameAsAsked(batch: Asked, steps: Step[]): boolean {
+		return this.#oneWalk(() => this.#sameAsAskedNow(batch, steps));
+	}
+
+	#sameAsAskedNow(batch: Asked, steps: Step[]): boolean {
 		if (withoutHash(this.#document.location.href) !== withoutHash(batch.href))
 			return false;
 		let focus: Element | undefined;
+		let lost = false;
 		try {
 			for (const [index, step] of steps.entries()) {
-				const { real, json } = this.#asAsked(step);
+				const { real, json } = this.#asAsked(step, lost);
 				if (batch.steps[index] !== json) return false;
-				if (real === undefined) continue;
+				if (real === undefined) {
+					if (movesFocus(step)) lost = true;
+					continue;
+				}
 				if (
 					batch.risky[index] &&
 					batch.states[index] !== this.#state(real, focus)
@@ -1764,6 +1835,15 @@ export class Engine {
 		| { ask: AskAnswer }
 		| { error: { index: number; message: string }; stale?: StaleRef }
 		| undefined {
+		return this.#oneWalk(() => this.#batchQuestionNow(steps));
+	}
+
+	#batchQuestionNow(
+		steps: Step[],
+	):
+		| { ask: AskAnswer }
+		| { error: { index: number; message: string }; stale?: StaleRef }
+		| undefined {
 		const items: AskStep[] = [];
 		const batch: Asked = {
 			one: false,
@@ -1777,11 +1857,13 @@ export class Engine {
 		let actions = 0;
 		let stopsAfter: number | undefined;
 		let focus: Element | undefined;
+		/** An earlier step acts on an element not shown yet: where the focus will be is not known. */
+		let lost = false;
 		for (const [index, step] of steps.entries()) {
 			let risk: Risk;
 			let found: { real: Step | undefined; json: string };
 			try {
-				found = this.#asAsked(step);
+				found = this.#asAsked(step, lost);
 				// None shows so yet: listed by its role and name, weighed when it runs.
 				risk = found.real ? this.#risk(found.real, focus) : { reasons: [] };
 			} catch (error) {
@@ -1796,7 +1878,14 @@ export class Engine {
 			if (risk.refuse) return { error: { index, message: risk.refuse } };
 			const { real, json } = found;
 			const risky = risk.reasons.length > 0;
-			items.push(this.#asking(real ?? step, risk.reasons, focus));
+			const item = this.#asking(real ?? step, risk.reasons, focus);
+			const named = "ref" in step && isNamed(step.ref);
+			items.push(
+				real === undefined && !named
+					? { ...item, target: FOCUS_UNKNOWN }
+					: item,
+			);
+			if (real === undefined && named && movesFocus(step)) lost = true;
 			batch.steps.push(json);
 			batch.risky.push(risky);
 			batch.reasons.push(risk.reasons);
