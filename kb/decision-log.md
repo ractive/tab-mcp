@@ -2754,6 +2754,10 @@ mirroring is on); whether it stays is for iteration F and EX 11.
 
 ## DEC-141: Page tools ask in the bridge, not through the library's confirmation
 
+**Superseded by DEC-245:** the bridge asks only before a tool the page marks
+`consequentialHint` (the WebMCP draft); a tool that is merely not read-only runs
+without a question, and the AI app decides.
+
 **Amended by DEC-214:** `destructiveHint` is no longer "not read-only" but what the page
 says with `consequentialHint`; the bridge still asks before every call of a tool that is
 not read-only.
@@ -3824,6 +3828,10 @@ Branch `release/per-package-changelog`.
   `resolvePointer` stay in the client's core (CC).
 
 ## DEC-184: A tool's switch in tab-mcp for Chrome is "Always allow", off by default (owner)
+
+**Superseded by DEC-245 for the switch:** a tool's switch is "Offer", on by default (off
+leaves the tool out), and the "select all" over the list went. The colour rule below
+stays.
 
 2026-11-15, before the first store release; amends DEC-154 and DEC-176.
 
@@ -5037,6 +5045,10 @@ click should go where it is safe, and the address stays the one fixed address pe
   production relay (`createTestRelay` needs `development: true`).
 
 ## DEC-214: A page tool's `destructiveHint` is what the page says with `consequentialHint`
+
+**Superseded by DEC-245:** a tool without hints is an ordinary tool (the WebMCP draft's
+defaults are false), not a consequential one; `destructiveHint` is still
+`consequentialHint`, and only such a tool asks.
 
 2026-11-22; amends DEC-141 and DEC-022 for page tools. The extension told the AI app
 that every page tool that is not read-only is destructive (`destructiveHint: !readOnly`,
@@ -6784,6 +6796,9 @@ repeat their button), and said: keep the halo, try the rest.
 
 ## DEC-237: "Always allow all tools on <host>", a site's switch (owner)
 
+**Amended by DEC-245:** the switch is the only thing that lets a consequential tool run
+without asking, and its note says so; the tools' own switches are "Offer" now.
+
 2026-12-06. The owner: "Always allow all" allows the tools loaded now; a tool that
 appears on another page of the site is not allowed, which can be explained but is
 unexpected. Advised against making that switch mean the whole site (it would allow
@@ -7026,6 +7041,9 @@ run, at most one browser of each kind at a time instead of one browser.
 
 ## DEC-243: the mirror registers with the browser's toolManager first; the extension gives pages one
 
+**Amended by DEC-245:** the extension's `toolManager` registers a tool without
+`naturalLanguageProperties` (the draft does) and does not give it to the AI app.
+
 2026-12-20, [iteration 58](/iterations/iteration-58-webmcp-tool-manager.md). The WebMCP
 draft moved registration to `window.toolManager` with the tool's description nested in
 `naturalLanguageProperties` (webmcp#416) and `executeTool()` to `Tool.execute()`
@@ -7070,3 +7088,79 @@ Chrome 156 and Firefox 160 take a picture of a tab (`tabs.captureVisibleTab`) on
   extension acts on http(s) pages only, though `<all_urls>` would allow `file:` pages.
 - **Supersedes** iteration 35's choice of `http://*/*` with `https://*/*` over
   `<all_urls>` for access to all sites (kept out `file:` pages; the code still does).
+
+## DEC-245: the extension follows the WebMCP draft's hints for page tools: only consequential tools ask (owner)
+
+2026-12-21. The owner: the tab-mcp extension plays the browser's part for WebMCP (the AI
+app outside the browser is the MCP host), so it follows the WebMCP draft
+(<https://webmachinelearning.github.io/webmcp/>, W3C Community Group draft) for a page's
+own tools. **Supersedes DEC-141** ("the bridge asks before every call of a tool that is
+not read-only") **and DEC-214** (a tool without hints counts as consequential, MCP's
+`destructiveHint` default), **and DEC-184's** "Always allow" switch per tool and its
+"select all"; **amends DEC-237** (the site's switch now also covers consequential tools,
+and says so) and **DEC-243** (a `toolManager` tool without `naturalLanguageProperties`
+is registered, not refused). Closes decision D of [iteration
+59](/iterations/iteration-59-browser-control-round-2.md).
+
+What the draft says, and what the extension does with it (`src/hints.ts`):
+
+| The page's hints | The draft | tab-mcp asks | The AI app's `page_<name>` tool |
+|---|---|---|---|
+| none, or all false | every hint defaults to false (§3 "annotations", §4.3.1 `ToolAnnotations`) | no: the AI app decides | `readOnlyHint: false`, `destructiveHint: false` |
+| `readOnlyHint` | "does not modify any state and only reads data" (§4.3.1) | no | `readOnlyHint: true`, `destructiveHint: false` |
+| `consequentialHint` | "significant, real-world, or non-reversible" (§4.3.1); the signal to "enforce mandatory user confirmation prompts before executing high-stakes tools" (§6.4.5) | before every call, unless "Always allow all tools on <host>" is on | `readOnlyHint: false`, `destructiveHint: true` |
+| both | contradictory | as `consequentialHint`: the reading that asks | as `consequentialHint` |
+| `untrustedContentHint` | the output "requires heightened security handling" (§4.3.1, §6.4.4) | no change | every page tool is `untrustedContentHint: true` and every result is marked untrusted (DEC-166), whatever the page says |
+| `debugging` | "for debugging and developer tooling rather than end-user interactions" (§4.3.1) | not offered | none; no setting offers it (a setting was left out: nobody asked for one) |
+
+Every `page_<name>` tool also carries `openWorldHint: true` (it acts on a web site the
+AI app does not control; MCP's default, said). §6.4.6 says agents "cannot rely solely on
+site-asserted tool descriptions or annotations": the AI app gets the hints, and the
+extension's other guards stay (the origin in each description, the tool checked again
+before it runs, the arguments checked, results cut and marked).
+
+- **Questions:** only a consequential tool asks, every time, in the panel or a
+  notification as before. The question has no "Always allow on <host>": nothing allows
+  such a tool on its own. Under its buttons a line: "<host> marks this tool as one to
+  confirm. Only “Always allow all tools on <host>” lets such tools run without asking."
+  An answer `site` that comes anyway counts as Allow once.
+- **"Always allow all tools on <host>"** (DEC-237, kept, owner): on, every tool of the
+  site runs without asking, the consequential ones too. Its note says it plainly: "Also
+  the tools this site marks to confirm, such as an order or a payment, and the tools it
+  offers later." No step before it turns on (DEC-237).
+- **The tools' switches** are "Offer" now, on by default: off leaves the tool out on that
+  site (exact origin), for every AI app: no `page_<name>` tool, `webmcp_tools` lists it
+  with "the user left it out in the tab-mcp panel", `webmcp_call` refuses it. Stored as
+  `leftOutTools` (origin → names). The old `allowedTools` ("Always allow" by tool) is
+  dropped at the next start, not carried over: it meant "do not ask", which ordinary
+  tools no longer do, and a consequential tool must not run unasked by it. The "select
+  all" over the list went (owner). A row shows "only reads", "always asks" or, with the
+  site's switch on, "runs without asking: Allow all is on", then its switch and
+  "Details". The panel's command `set-allowed` became `set-offered`; `set-allowed-all`
+  went.
+- **Exposure** (§3, §4.3.3, §4.7, §5.2): the draft's observation for the browser agent
+  takes every tool whose natural language properties are not null, of every frame, with
+  its origin; `exposedTo` decides which *documents* discover a tool through
+  `getTools()` (§4.3.3, §4.4), not what the browser agent sees. So the extension honours
+  no `exposedTo` for itself (decision D): it reads the top document's tools, as before.
+  - A tool registered with `toolManager` without `naturalLanguageProperties` "is not
+    exposed to the browser agent" (§3, §4.3.1): `getTools()` lists it with an empty
+    description and a `null` input schema (§4.4), and the content script leaves such a
+    tool out (`forAgent`), from the list and from `page_info`'s count. The extension's
+    own `toolManager` (DEC-243) now registers such a tool (the draft resolves) instead of
+    refusing it; over Chrome's older registration it registers nothing, as that one would
+    give the tool to Chrome's own agent.
+  - Permissions Policy `tools` (§4.7, §6.4.1): a document not allowed the feature cannot
+    register or discover tools; where the browser has WebMCP it enforces this itself. The
+    extension's own WebMCP runs only in the top frame, so frames have none to register
+    with, and the extension reads no frame's tools on its own. A top document served with
+    `Permissions-Policy: tools=()` in a browser without WebMCP still gets the extension's
+    `toolManager`: the extension cannot read the header there (it has no `webRequest`).
+    Not done; an open point.
+- **What a page author notices:** a tool without hints runs without a question through
+  the extension (it asked before); set `consequentialHint: true` on every tool that
+  orders, pays, sends or deletes. A page built with the client library is unchanged for
+  its own tools: its mirror registers `consequentialHint` from `consequentialHint ??
+  destructiveHint` (DEC-209), so a tool that asks there asks through the extension.
+- **Backwards compatibility:** none beyond the draft. The older flat registration is read
+  as before; its hints mean what the draft says.

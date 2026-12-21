@@ -403,7 +403,10 @@ Found 2026-12-21 by the owner with the Firefox extension on Microsoft Partner Ce
   clicked into the page and then asked the AI app to go on, by a second or two.
 - **D. Does the extension honour `exposedTo` of `window.toolManager`?** If not, the
   snapshot's "This page offers N tools" line can name tools the page did not mean for
-  it.
+  it. **Closed by DEC-245:** `exposedTo` decides which documents discover a tool, not
+  what the browser agent sees (WebMCP draft §4.3.3, §5.2), so the extension honours none
+  for itself; it leaves out what the draft keeps from the agent, a tool registered
+  without `naturalLanguageProperties`, from the list and from that line's count.
 - **E. Does the Allow refactor (finding 8) go ahead before any new step kind?**
   Recommended yes, with the table test first; it touches the one place that enforces
   "risky steps ask", so the owner reviews that PR in person.

@@ -1,28 +1,41 @@
 /**
- * The page tools the user allowed to run without asking, per site: in the
- * side panel a tool's "Always allow" switch, on. Kept in the
- * worker's IndexedDB by exact origin and the page's tool name, so another
- * site's tool of the same name still asks.
+ * What the user chose for a site's page tools, kept in the worker's
+ * IndexedDB by exact origin (DEC-245):
+ *
+ * - The tools left out: in the side panel a tool's "Offer" switch, off. Such
+ *   a tool is not offered to AI apps. By the page's tool name, so another
+ *   site's tool of the same name is still offered.
+ * - The sites all of whose tools run without asking, consequential ones and
+ *   those the site offers later too: "Always allow all tools on <host>"
+ *   (DEC-237).
+ *
+ * Before DEC-245 a tool's switch was "Always allow" (`allowedTools`): it let
+ * a tool that is not read-only run without asking. Only consequential tools
+ * ask now, and those never on their own, so that list is dropped, not
+ * carried over.
  */
 
 import type { Kv } from "./kv.ts";
 
-const KEY = "allowedTools";
+const KEY = "leftOutTools";
+/** DEC-184's "Always allow" by tool, dropped (DEC-245). */
+const OLD_KEY = "allowedTools";
 
-/** Origin → the page's tool names allowed there. */
-export type AllowedTools = Record<string, string[]>;
+/** Origin → the page's tool names left out there. */
+export type LeftOutTools = Record<string, string[]>;
 
-export async function loadAllowed(kv: Kv): Promise<AllowedTools> {
-	const stored = await kv.get(KEY);
+export async function loadLeftOut(kv: Kv): Promise<LeftOutTools> {
+	const [stored, old] = await Promise.all([kv.get(KEY), kv.get(OLD_KEY)]);
+	if (old !== undefined) await kv.remove(OLD_KEY);
 	return typeof stored === "object" && stored !== null
-		? (stored as AllowedTools)
+		? (stored as LeftOutTools)
 		: {};
 }
 
 /**
- * Whether tools of `origin` may be allowed at all: only an http(s) origin
+ * Whether tools of `origin` may be chosen for at all: only an http(s) origin
  * names one site. Every opaque origin (a sandboxed frame, a data: page) is
- * "null", and allowing a tool there would allow it on all of them.
+ * "null", and a choice there would hold for all of them.
  */
 export function allowable(origin: string): boolean {
 	try {
@@ -36,53 +49,42 @@ export function allowable(origin: string): boolean {
 	}
 }
 
-export function isAllowed(
-	allowed: AllowedTools,
+export function isLeftOut(
+	leftOut: LeftOutTools,
 	origin: string,
 	name: string,
 ): boolean {
-	return allowable(origin) && allowed[origin]?.includes(name) === true;
+	return allowable(origin) && leftOut[origin]?.includes(name) === true;
 }
 
 /**
- * Allow or stop allowing `name` on `origin`; returns the new state. An
- * origin that cannot be allowed (see `allowable`) changes nothing.
+ * Leave `name` out on `origin` (`out`), or offer it again; returns the new
+ * state. An origin that cannot be chosen for (see `allowable`) changes
+ * nothing.
  */
-export function setAllowed(
+export async function setLeftOut(
 	kv: Kv,
 	origin: string,
 	name: string,
-	on: boolean,
-): Promise<AllowedTools> {
-	return setAllowedMany(kv, origin, [name], on);
-}
-
-/** Allow or stop allowing all of `toolNames` on `origin`, in one write. */
-export async function setAllowedMany(
-	kv: Kv,
-	origin: string,
-	toolNames: readonly string[],
-	on: boolean,
-): Promise<AllowedTools> {
-	const allowed = await loadAllowed(kv);
-	if (!allowable(origin)) return allowed;
-	const names = new Set(allowed[origin] ?? []);
-	for (const name of toolNames)
-		if (on) names.add(name);
-		else names.delete(name);
-	if (names.size > 0) allowed[origin] = [...names].sort();
-	else delete allowed[origin];
-	await kv.set({ [KEY]: allowed });
-	return allowed;
+	out: boolean,
+): Promise<LeftOutTools> {
+	const leftOut = await loadLeftOut(kv);
+	if (!allowable(origin)) return leftOut;
+	const names = new Set(leftOut[origin] ?? []);
+	if (out) names.add(name);
+	else names.delete(name);
+	if (names.size > 0) leftOut[origin] = [...names].sort();
+	else delete leftOut[origin];
+	await kv.set({ [KEY]: leftOut });
+	return leftOut;
 }
 
 const SITES_KEY = "allowedSites";
 
 /**
- * The sites all of whose page tools run without asking, also the tools the
- * site offers later: in the side panel "Always allow all tools on <host>",
- * on (DEC-237). By exact origin, beside the tools allowed by name, which it
- * leaves as they are: turned off, those apply again.
+ * The sites all of whose page tools run without asking, also the
+ * consequential ones and the tools the site offers later: in the side panel
+ * "Always allow all tools on <host>", on (DEC-237, DEC-245). By exact origin.
  */
 export type AllowedSites = readonly string[];
 

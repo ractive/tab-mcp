@@ -33,11 +33,8 @@ import { accountPanel } from "./account.ts";
 import { autoConnectPanel } from "./auto-connect.ts";
 import { CallsView, summaryText } from "./calls.ts";
 import {
-	allowAllLabel,
-	allowAllView,
 	allowDelayMs,
 	allowSiteView,
-	alwaysAllowNote,
 	alwaysAllowSite,
 	cardView,
 	confirms,
@@ -51,6 +48,8 @@ import {
 	type SwitchIntent,
 	switchExpiry,
 	switchShown,
+	toolRowView,
+	toolsNote,
 	webmcpNote,
 } from "./card.ts";
 import { controlPanel } from "./control.ts";
@@ -504,8 +503,8 @@ const NOTICE_MS = 15_000;
  * Until when the panel's controls that allow something take no click after
  * its layout moved under the pointer (a notice at the top came or went, the
  * button over the list changed): a click meant for what was there must not
- * land on "Always allow all" or an "Always allow" switch that came there
- * instead (ES 5). Shown: they wait in the disabled look.
+ * land on "Always allow all tools on <host>" or an "Offer" switch that
+ * came there instead (ES 5). Shown: they wait in the disabled look.
  */
 let movedUntil = 0;
 /**
@@ -532,8 +531,8 @@ const quiet = (): boolean => Date.now() < quietUntil;
  */
 let toolsQuietUntil = 0;
 const toolsQuiet = (): boolean => quiet() || Date.now() < toolsQuietUntil;
-/** The button over the tool list as last shown: its visibility, label and tools. */
-let allowAllShown = "";
+/** The switches over and in the tool list as last shown: the tools, the site. */
+let switchesShown = "";
 /**
  * The tab the panel shows, and whether its tools were read since it came to
  * the front (the worker gives `origin` once they were). The list that comes
@@ -708,12 +707,9 @@ function arm(): void {
 	// `aria-disabled`, not `disabled`: a focused control keeps its focus and
 	// its place in the tab order during the wait (EQ 11).
 	for (const control of document.querySelectorAll<HTMLElement>(
-		"input.always-allow, #allow-tools, #allow-site",
+		"input.offer, #allow-site",
 	))
-		setAvailable(
-			control,
-			control.dataset["covered"] === undefined && now >= movedUntil,
-		);
+		setAvailable(control, now >= movedUntil);
 	setAvailable($("pin"), pinPossible && now >= Math.max(movedUntil, pinUntil));
 	setAvailable($("pin-instead"), now >= Math.max(movedUntil, insteadUntil));
 	account.arm(now, movedUntil);
@@ -763,35 +759,24 @@ function badge(text: string, kind = ""): HTMLElement {
 }
 
 /**
- * The tool's "Always allow" switch, for this site: on, it runs without
- * asking, for every connected AI app; off (the default), it asks before each
- * call. A switch with a label that stays, not a badge that changes its text
- * (EQ 9, EQ 11). On grants, as a permission switch does (DEC-184).
+ * The tool's "Offer" switch, for this site (DEC-245): on (the default), AI
+ * apps get it; off, tab-mcp leaves it out, for every connected AI app. A
+ * switch with a label that stays, not a badge that changes its text (EQ 9,
+ * EQ 11).
  */
-function alwaysAllowSwitch(
-	origin: string,
-	tool: ToolView,
-	covered: boolean,
-): HTMLElement {
+function offerSwitch(origin: string, tool: ToolView): HTMLElement {
 	const label = document.createElement("label");
 	label.className = "allow-switch";
 	const input = document.createElement("input");
 	input.type = "checkbox";
-	input.className = "always-allow";
+	input.className = "offer";
 	input.setAttribute("role", "switch");
-	// The site's switch is on (DEC-237): on whatever its own state, and it
-	// takes no click until that one is off.
-	input.checked = tool.allowed || covered;
-	if (covered) input.dataset["covered"] = "";
+	input.checked = tool.offered;
 	input.dataset["tool"] = tool.name;
-	input.setAttribute("aria-label", `Always allow: ${tool.title ?? tool.name}`);
+	input.setAttribute("aria-label", `Offer: ${tool.title ?? tool.name}`);
 	// What on and off do is a line over the list, not a tooltip (DEC-160).
-	// Covered: the site's switch, the one that turns it off, is named too.
-	input.setAttribute(
-		"aria-describedby",
-		covered ? "always-allow-note allow-site-label" : "always-allow-note",
-	);
-	setAvailable(input, !covered && Date.now() >= movedUntil);
+	input.setAttribute("aria-describedby", "tools-note");
+	setAvailable(input, Date.now() >= movedUntil);
 	input.addEventListener("click", (event) => {
 		// During the wait after the layout moved the click does nothing.
 		if (isUnavailable(input) || toolsQuiet()) {
@@ -799,14 +784,14 @@ function alwaysAllowSwitch(
 			return;
 		}
 		send({
-			type: "set-allowed",
+			type: "set-offered",
 			origin,
 			name: tool.name,
 			on: input.checked,
 		});
 	});
 	const text = document.createElement("span");
-	text.textContent = "Always allow";
+	text.textContent = "Offer";
 	text.setAttribute("aria-hidden", "true");
 	label.append(input, text);
 	return label;
@@ -868,9 +853,7 @@ function toggleDetails(name: string): void {
 }
 
 function toolItem(
-	origin: string,
-	canAllow: boolean,
-	covered: boolean,
+	tab: TabView | undefined,
 	tool: ToolView,
 	index: number,
 ): HTMLElement {
@@ -903,16 +886,10 @@ function toolItem(
 		blockId,
 	);
 	info.addEventListener("click", () => toggleDetails(tool.name));
-	side.append(
-		tool.problem
-			? badge("left out")
-			: tool.readOnly
-				? badge("only reads")
-				: canAllow
-					? alwaysAllowSwitch(origin, tool, covered)
-					: badge("asks first", "asks"),
-		info,
-	);
+	const row = toolRowView(tab, tool);
+	if (row.badge) side.append(badge(row.badge.text, row.badge.kind));
+	if (row.offer) side.append(offerSwitch(tab?.origin ?? "", tool));
+	side.append(info);
 	li.append(name, side);
 	if (open) li.append(detailsBlock(document, blockId, details.get(tool.name)));
 	return li;
@@ -952,15 +929,7 @@ function drawTools(tab: TabView | undefined, fresh = false): void {
 				? `[data-details="${CSS.escape(active["details"])}"]`
 				: undefined;
 	$("tools").replaceChildren(
-		...(tab?.tools ?? []).map((tool, index) =>
-			toolItem(
-				tab?.origin ?? "",
-				tab?.canAllow === true,
-				tab?.canAllow === true && tab.siteAllowed === true,
-				tool,
-				index,
-			),
-		),
+		...(tab?.tools ?? []).map((tool, index) => toolItem(tab, tool, index)),
 	);
 	if (focused !== undefined)
 		$("tools").querySelector<HTMLElement>(focused)?.focus();
@@ -1034,12 +1003,11 @@ function showTab(s: PanelState): void {
 	$("no-tools").hidden = note !== "no-tools";
 	$("no-webmcp").hidden = note !== "no-webmcp";
 	$("late-webmcp").hidden = note !== "late-webmcp";
-	const allowAll = allowAllView(tab);
-	// The page changed what the switch over the list is for (other tools, so
-	// also on or off, or it just came): it and the switches below wait, so a
-	// click meant to turn it off cannot turn on a tool the page just added.
-	// Not when only the user's own click turned it: that would flicker. The
-	// list that comes with a switch to another tab waits unseen.
+	// The page changed what the switches are for (other tools, so also on
+	// or off, or they just came): they wait, so a click meant for one
+	// cannot turn another that the page just put there. Not when only the
+	// user's own click turned one: that would flicker. The list that comes
+	// with a switch to another tab waits unseen.
 	if (tab?.tabId !== shownTab) {
 		shownTab = tab?.tabId;
 		toolsRead = false;
@@ -1047,21 +1015,19 @@ function showTab(s: PanelState): void {
 	const switched = !toolsRead;
 	if (tab?.origin !== undefined) toolsRead = true;
 	const allowSite = allowSiteView(tab);
+	const offered = (tab?.tools ?? [])
+		.filter((t) => toolRowView(tab, t).offer)
+		.map((t) => t.name);
 	// The site too: the same tab on another site, with tools of the same
 	// names, puts another site's switches under the pointer.
-	const shownAs = JSON.stringify([
-		allowAll.shown,
-		allowAll.names,
-		allowSite.shown,
-		tab?.origin,
-	]);
-	if ((allowAll.shown || allowSite.shown) && shownAs !== allowAllShown) {
+	const shownAs = JSON.stringify([offered, allowSite.shown, tab?.origin]);
+	if ((offered.length > 0 || allowSite.shown) && shownAs !== switchesShown) {
 		if (switched)
 			toolsQuietUntil = Math.max(toolsQuietUntil, Date.now() + allowDelayMs);
 		else movedUntil = Date.now() + allowDelayMs;
 		arm();
 	}
-	allowAllShown = shownAs;
+	switchesShown = shownAs;
 	// "Tools" heads the list wherever there is one, and the site's switch
 	// where there is none.
 	$("tools-head").hidden = (tab?.tools.length ?? 0) === 0 && !allowSite.shown;
@@ -1071,26 +1037,12 @@ function showTab(s: PanelState): void {
 	siteButton.checked = allowSite.checked;
 	siteButton.setAttribute("aria-checked", String(allowSite.checked));
 	setAvailable(siteButton, Date.now() >= movedUntil);
-	$("allow-tools-row").hidden = !allowAll.shown;
-	const button = $("allow-tools") as HTMLInputElement;
-	button.checked = allowAll.checked;
-	button.setAttribute("aria-checked", String(allowAll.checked));
-	button.toggleAttribute("data-covered", allowAll.covered);
-	const scope = tab?.origin ?? "this site";
-	// What "Always allow" does, where a switch says it.
-	const switches = allowAll.shown || allowSite.shown;
-	$("always-allow-note").hidden = !switches;
-	setText($("always-allow-note"), switches ? alwaysAllowNote(scope) : "");
-	// No tooltip (DEC-160): the line under the switch names the site and
-	// "every connected AI app"; the count is the list below.
-	button.setAttribute("aria-label", allowAllLabel(allowAll, scope));
-	setAvailable(button, !allowAll.covered && Date.now() >= movedUntil);
-	// Covered: what turns it off is named for a screen reader.
-	button.setAttribute(
-		"aria-describedby",
-		allowAll.covered
-			? "always-allow-note allow-site-label"
-			: "always-allow-note",
+	// What the switches do and when tab-mcp asks, where a switch is.
+	const switches = offered.length > 0 || allowSite.shown;
+	$("tools-note").hidden = !switches;
+	setText(
+		$("tools-note"),
+		switches ? toolsNote(tab?.origin ?? "this site") : "",
 	);
 	drawTools(tab, true);
 }
@@ -1548,27 +1500,6 @@ $("allow-site").addEventListener("click", (event) => {
 		return;
 	}
 	send({ type: "set-allowed-site", origin: tab.origin, on: !view.checked });
-});
-
-$("allow-tools").addEventListener("click", (event) => {
-	const button = $("allow-tools") as HTMLInputElement;
-	const tab = state?.tab;
-	const view = allowAllView(tab);
-	if (
-		isUnavailable(button) ||
-		toolsQuiet() ||
-		!view.shown ||
-		tab?.origin === undefined
-	) {
-		event.preventDefault();
-		return;
-	}
-	send({
-		type: "set-allowed-all",
-		origin: tab.origin,
-		names: view.names,
-		on: view.on,
-	});
 });
 
 // The pin toggle: "Pin this tab" pins the tab shown, "Unpin" unpins. During

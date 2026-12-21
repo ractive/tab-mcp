@@ -167,7 +167,7 @@ export function createTools(
 			name: "webmcp_call",
 			title: "Call a tool of the page in the tab",
 			description:
-				"Calls a tool the page in the tab AI apps work in (or in the tab the tab argument names) registered with WebMCP, by the name webmcp_tools gives it (without page_). Use it when the tool's page_<name> tool is not in your tool list, which happens when the user switched tabs or the page changed its tools, and for the tools of another tab than the one AI apps work in. The same rules apply: the arguments must match the tool's schema, a tool not marked read-only asks the user first, and the answer is the page's own text.",
+				"Calls a tool the page in the tab AI apps work in (or in the tab the tab argument names) registered with WebMCP, by the name webmcp_tools gives it (without page_). Use it when the tool's page_<name> tool is not in your tool list, which happens when the user switched tabs or the page changed its tools, and for the tools of another tab than the one AI apps work in. The same rules apply: the arguments must match the tool's schema, a tool the page marks consequential asks the user first, and the answer is the page's own text.",
 			inputSchema: {
 				type: "object",
 				properties: {

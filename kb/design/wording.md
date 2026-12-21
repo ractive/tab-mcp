@@ -81,13 +81,14 @@ the decision; this file is the reference for new texts.
 
 ## Differences that stay
 
-- **"Always allow" covers different things.** In the extension: one site (exact origin),
-  for every connected AI app, until switched off in the tool list; its button names the
-  site ("Always allow on <host>"). In the library: one AI app on this page, until that AI
+- **"Always allow" covers different things.** In the extension: every tool of one site
+  (exact origin), those it marks to confirm included, for every connected AI app, until
+  switched off ("Always allow all tools on <host>", DEC-245); a question has no "Always
+  allow". In the library: one AI app on this page, until that AI
   app is disconnected, or until reload (`alwaysAllow: "until-reload"`, `storage: null`),
   then labelled "Allow until reload". The notes under each say the scope and duration.
-- **"all" against "everything".** The extension's "Always allow all" selects the tools
-  listed now on the site; a tool added later asks and turns it off. The library's "Always
+- **"all" against "everything".** The extension's "Always allow all tools on <host>"
+  covers the site's tools, later ones included (DEC-237). The library's "Always
   allow everything" covers every tool for that AI app, also future, changed and
   destructive ones (DEC-200).
 - **Other callers are not AI apps:** "an agent in this browser" (WebMCP; the label in a

@@ -41,8 +41,8 @@ Privacy policy: [PRIVACY.md](PRIVACY.md).
 | Tool | What it does |
 |---|---|
 | `page_info` | The tab AI apps work in (below): address (with its query and fragment), title, language, whether WebMCP is available on the page and how many tools it registered. Read-only; its text is the page's own (untrusted). |
-| `webmcp_tools` | The page's WebMCP tools, with the tab's id as `list_tabs` gives it (`tab`, a string): each one's `page_<name>` (only for the tab AI apps work in: another tab's tools, read for a `tab` argument, are called with `webmcp_call` and that `tab`), title, description, input schema (what `webmcp_call` checks the arguments against; 192 KB of schemas together at most, past that a tool says where its schema is), whether it only reads, whether it is destructive (as its `page_<name>` tool's hint), and why a tool is left out; empty with the reason when the tab has none or may not be read. |
-| `page_<name>` | One per tool the page in the tab AI apps work in registered. The list follows that tab and the page's `toolchange`. They take no `tab` argument (it could clash with the page's own arguments). Its hints for the AI app: `readOnlyHint` as the page marks it; `destructiveHint` false for a read-only tool, else as the page's `consequentialHint`, and true when a page that registers its tools with WebMCP itself gave the tool no annotations at all (nothing known). A page built with the tab-mcp client library always gives them: a tool without hints is not consequential there, so not destructive. The hint only describes the tool: every tool that is not read-only asks you all the same. |
+| `webmcp_tools` | The page's WebMCP tools, with the tab's id as `list_tabs` gives it (`tab`, a string): each one's `page_<name>` (only for the tab AI apps work in: another tab's tools, read for a `tab` argument, are called with `webmcp_call` and that `tab`), title, description, input schema (what `webmcp_call` checks the arguments against; 192 KB of schemas together at most, past that a tool says where its schema is), whether it only reads, whether it is consequential (tab-mcp asks the user first; its `page_<name>` tool's `destructiveHint`), and why a tool is left out (also one the user left out in the panel); empty with the reason when the tab has none or may not be read. |
+| `page_<name>` | One per tool the page in the tab AI apps work in registered. The list follows that tab and the page's `toolchange`. They take no `tab` argument (it could clash with the page's own arguments). Its hints for the AI app (DEC-245): `readOnlyHint` as the page marks it; `destructiveHint` as the page's `consequentialHint` (false when the page set none, the WebMCP draft's default); `openWorldHint` true (it acts on a web site); `untrustedContentHint` true, and every result is marked untrusted. tab-mcp asks the user before a consequential tool only; the others are the AI app's to decide about. |
 | `webmcp_call` | Calls a tool of the page by its name, with the same rules. For AI apps that read their tool list once (Claude, Codex): a `page_<name>` tool that came with a later tab is not in their list, but `webmcp_call` reaches it; with `tab`, so do the tools of another tab. |
 | `navigate` | Opens an http(s) address (or one relative to the page, `/sale`) in the tab, waits until it has loaded and answers with its `page_info`. |
 | `go_back`, `go_forward` | Back or forward one page in that tab, as the browser's buttons do, with the new page's `page_info`. |
@@ -116,7 +116,7 @@ in](#signing-in-your-browsers-as-one-group-dec-233).
 The panel's card "AI apps work in" (the second, or the third while signed in) shows the tab AI apps work in:
 the tab in front while nothing is pinned, the pinned tab while one is, with its title,
 host, badges, notices (the extension may not read it, no WebMCP, no tools), tools and
-"Always allow" switches. So the tools and switches the card shows are always those of the
+their "Offer" switches. So the tools and switches the card shows are always those of the
 tab AI apps' calls go to, never of a tab they do not work in. Before the title, an icon
 button with a pin, named for what a click does (its name and tooltip): "Pin this tab"
 while nothing is pinned (the pin outlined; unavailable where the extension may not read
@@ -178,22 +178,33 @@ The page's tools are the page's word:
 - Their descriptions reach the AI app starting with the page's origin (`From
   https://shop.example: …`), cut to 8000 characters (room for a page's how-to, as WebMCP has no server instructions), and all of a page's descriptions together to 64 KiB, the longest cut first; titles to 100. The origin is the one
   Chrome reports for the tab: a page that says it is another site gets no tools.
-- A tool the page marks read-only runs at once; every other one asks you each time
-  (see "Questions" below). "Always allow on <host>" in a question, or switching on
-  the tool's "Always allow" in the panel's list, allows the tool on that site (exact origin)
-  for every connected AI app, kept until you switch it off again. The switch
-  "Always allow the tools listed below" over the list does that for every tool listed at
-  that moment that asks first, in one step. It is on once none asks; turned off, every
-  one asks again. A tool the page registers later asks first, and the switch is off
-  again. Over it, "Always allow all tools on <host>" (DEC-237) is for the whole site
-  (exact origin): on, every tool of the site runs without asking, also tools it offers
-  later, on any of its pages, which nobody has seen yet. While it is on, the switches
-  under it are on and take no click; it leaves the tools allowed by name as they are,
-  and off, those apply again. It shows wherever the page's tools can be allowed and
-  it lists any, read-only ones too, and on any page of a site it is on for. When the page
-  changes which tools it is for, it waits 750 ms before it takes a click. All of these only for pages of an http(s)
-  site: pages with an opaque origin (`null`, such as sandboxed pages) always ask ("asks
-  first", no switch).
+- Who asks follows the page's WebMCP hints, as the [WebMCP
+  draft](https://webmachinelearning.github.io/webmcp/) has them (DEC-245); every hint is
+  false unless the page sets it:
+  - a tool marked `consequentialHint` ("significant, real-world, or non-reversible": an
+    order, a payment) asks you before every call (see "Questions" below). Its row in the
+    panel says "always asks". Nothing lets it run without asking on its own: the
+    question has no "Always allow on <host>".
+  - a tool marked `readOnlyHint` runs at once ("only reads" in its row).
+  - any other tool runs without a question from tab-mcp: the AI app decides, from the
+    hints it gets (`readOnlyHint`, `destructiveHint` from `consequentialHint`,
+    `openWorldHint`). A tool marked both read-only and consequential counts as
+    consequential.
+  - a tool marked `debugging` is not offered (no setting offers it).
+- "Always allow all tools on <host>" (DEC-237) is for the whole site (exact origin): on,
+  every tool of the site runs without asking, also the ones it marks to confirm (their
+  rows say "runs without asking: Allow all is on") and the tools it offers later, on any
+  of its pages, which nobody has seen yet. It shows wherever the page's tools can be
+  chosen for and it lists any, read-only ones too, and on any page of a site it is on
+  for.
+- Each tool's "Offer" switch, on by default, leaves the tool out when you turn it off:
+  for every connected AI app, on that site (exact origin), the AI app no longer gets its
+  `page_<name>` tool, `webmcp_tools` lists it as not offered ("the user left it out in
+  the tab-mcp panel") and `webmcp_call` refuses it, until you turn it on again. When the
+  page changes which tools the switches are for, they wait 750 ms before they take a
+  click. The switches only for pages of an http(s) site: on pages with an opaque origin
+  (`null`, such as sandboxed pages) there are none, and a consequential tool still always
+  asks.
 - Every row of the panel's tool list ends with a button with an "i" alone, "Details"
   (DEC-235): it opens a block under the row with the page's description of the tool and
   its input, a field each with its type in plain words ("text", "whole number", "one of
@@ -207,8 +218,8 @@ The page's tools are the page's word:
   changed (also while you were asked), the AI app is told to list the tools again. An
   answer is for the tool as you were asked about it: a page that registers it again
   with another title, description, schema or hint meanwhile gets nothing run.
-  "Always allow on <host>" is different: it is for the site's tool by name, whatever
-  its description says later.
+  A tool left out is different: it is left out by name, whatever its description says
+  later.
 - A tool that takes the tab to another page (a checkout, a search) is not a failure: the
   answer says the page changed while the tool ran, that the tool may have completed, and
   gives the new page's `page_info` once it has loaded; its tools are offered by then.
@@ -279,8 +290,8 @@ The page's tools are the page's word:
   installed and that you gave it the tab, and when. A page it told "on" is told once that it went off. A page without the library is
   told nothing.
 - Pictures from such a page (DEC-224). Right before the extension runs any of the
-  page's tools for an AI app, a read-only one too, it tells the page the tool, the
-  arguments and the AI app (for a read-only tool a "claim", which allows nothing: the
+  page's tools for an AI app, one it does not ask about too, it tells the page the tool, the
+  arguments and the AI app (for such a tool a "claim", which allows nothing: the
   page's own `onConfirm` still decides a tool that asks), and asks for the whole MCP
   result. A page with the client library from the release after 0.23 on then answers
   that call with its text, images, `structuredContent` and `isError`, which the
@@ -288,8 +299,8 @@ The page's tools are the page's word:
   page's pictures (a calculator's display, a diagram) as it does when connected to the
   page directly. Any other caller of the page's tools through WebMCP (the browser's own
   AI) gets the text as before, each picture a line "[image content left out: WebMCP
-  results are text.]". So such a page also learns which AI app calls its read-only
-  tools, while AI access is on; one with `trustExtension: false` ignores all of it and
+  results are text.]". So such a page also learns which AI app calls its tools that
+  do not ask, while AI access is on; one with `trustExtension: false` ignores all of it and
   gives the text.
 - The top frame's WebMCP, which lists the tools of the page and of its same-origin
   frames (the draft and Chrome's documentation say so; not tested here); tools of
@@ -380,7 +391,7 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   change with it.
 - "Recent activity", folded at the foot of the AI access card, lists the last 100 tool
   calls of your AI apps through the extension, newest first, with their count in its
-  title (DEC-226): read-only ones too, which run without a question. Each says when it
+  title (DEC-226): those that run without a question too. Each says when it
   started (as your browser writes times), the tool as the AI app named it, how it went
   ("Running", "Waiting for your answer", "Ran", "Failed: <the error's first words>",
   "Not allowed by you", "Not answered in time", "Cancelled by the AI app", "The page did
@@ -418,30 +429,31 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
 A tool that asks first asks in the side panel when the panel is open in the window of the
 tab the tool acts on, that window is in front, and the panel is not covered by another
 extension's panel for the tab (a question it shows goes out as a notification once it is
-covered): "Allow once" and "Always allow on <host>" work once the
+covered): "Allow once" works once the
 panel has been in front for 750 ms, so the click that brings it forward cannot approve
 (until then they keep their focus and place in the tab order, `aria-disabled`, and take
 no click). The panel's question names the AI app and the tool, then, each on a line of
 its own, the site the tool acts on ("Site (verified)") and the page's title for the tool
 ("Title (from the page)"), the arguments in full (they scroll when long) and the seconds
-left to answer. Its three buttons look alike: none is drawn to be the one to click.
+left to answer. Its buttons look alike: none is drawn to be the one to click. Under them
+a line says that the site marks the tool as one to confirm, and that only "Always allow
+all tools on <host>" lets such tools run without asking (DEC-245).
 Questions open in a modal dialog over the panel, wherever it is scrolled to; the rest of
 the panel is inert until the last one is answered or runs out, and Escape does not close
 it. A question that runs out leaves "Not answered in time: <tool> did not run." in the
 warning's tint: in the dialog in its card's place while other questions wait, else over
 the panel's top wherever it is scrolled to, for 15 s or until its OK. A screen reader hears one short line per question ("<app>
-asks to run <tool>"), not the card. For 750 ms after the dialog goes, the "Always allow"
-switches and the two over the list ignore a click, without changing their look, so
+asks to run <tool>"), not the card. For 750 ms after the dialog goes, the "Offer"
+switches and the site's switch over the list ignore a click, without changing their look, so
 the second click of a double click on "Allow once" does nothing there.
 
 Otherwise it asks in a Chrome notification, "Allow <tool>?" (the page's title of the tool,
 cut to 60 characters) with "On <site> · Closing this means Don't allow" below, naming the AI
 app (its name and its verified host) and the arguments in short (cut to 150 characters;
 when they are cut, the notification says "Input cut short: click to see all of it."),
-with the button "Allow once". "Always allow on <host>" is not on the notification: allowing a
-tool for good needs the whole question. A click on the notification's body opens the side
+with the button "Allow once". A click on the notification's body opens the side
 panel of the tab's window, where the question waits, the arguments in full, with Don't
-allow, "Allow once" and "Always allow on <host>", its 60 s still running (in Firefox,
+allow and "Allow once", its 60 s still running (in Firefox,
 which gives the click no gesture for the sidebar, the panel in a small window of its own
 beside the tab's window). Where Chrome does not open the panel, the notification shows
 again and the icon's "?" opens the panel. Don't allow is closing the
@@ -454,9 +466,9 @@ own call. Questions also show in every open side panel, so with notifications of
 not answer. At most 5 questions of one AI app wait at once; a further call of that app is
 declined without asking, and the app is told why.
 
-"Always allow on <host>" allows the tool on that site (exact origin) for every connected
-AI app, as switching on its "Always allow" in the panel's tool list does, until you
-switch it off again there.
+A page tool asks only when the page marks it `consequentialHint`, and then every time:
+no answer allows it for longer (DEC-245). Only "Always allow all tools on <host>" in the
+panel's tool list lets such tools run without asking, on that site.
 
 ## Filling in the code
 
@@ -656,7 +668,7 @@ itself once, for "Signed in as <address> with <provider>".
 | `activeTab` | Read the tab you click the icon on (its WebMCP tools), without access to other sites; and a picture of that tab (`browser_screenshot`) without access to all sites. |
 | `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none (DEC-223). And, on sites where you turned on browser control, the script that reads the page's elements and clicks and types in it. |
 | `sidePanel` | The side panel: the connection's state, pairing, the tab's tools, the questions. |
-| `notifications` | Ask before a tool that is not read-only runs while the side panel is not in front. |
+| `notifications` | Ask before a tool the page marks consequential runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session`: the pinned tab's id, for one browser session (DEC-230). `storage.managed`, read only: the relay address an organization set by policy ([For administrators](#for-administrators-the-relay-address-by-policy), DEC-238). Nothing goes into `storage.local` or `sync`. |
 | `<all_urls>` (optional) | Only after "Give access to all sites" or "Allow pictures" (DEC-244): read every tab of an http(s) site without a click, and take pictures of the tab in front where browser control is on (`browser_screenshot`; the browsers take a picture with no narrower host access). The extension still acts on http(s) pages only, not on `file:` pages. |
@@ -934,8 +946,8 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
   not packed; `--zip` needs `--store`.
 - `test/panel.test.ts`: the side panel's AI app card (the next step, the address only
   while pairing, the first look, Disconnect only while connected), "How do I add it?" and
-  its Copy buttons, its clicks (Disconnect's double click, the switch), "Always allow
-  all" over the tool list, the tab card's texts (an unreadable tab, no tools), the
+  its Copy buttons, its clicks (Disconnect's double click, the switch), the tool rows'
+  badges and "Always allow all tools on <host>", the tab card's texts (an unreadable tab, no tools), the
   labels and live regions of `index.html`, a question's countdown and its end, the AI
   access switch's glow (on while a call runs, held 5 s after, gone at once with the
   connection, calls that overlap).
@@ -959,7 +971,7 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
   port gives commands; a content script can only say its page's tools changed), the
   questions (notifications, the guard, late clicks, a click on the body and a panel
   Chrome refuses, cut arguments, the panel, the time limit), invisible characters, the
-  address secret's storage, "Always allow on <host>" (the site's "allowed"), the panel's status
+  address secret's storage, the tools left out and the sites allowed (DEC-245), the panel's status
   while the relay is out of reach, the calls running for the glow (the panels told when
   the first starts and the last ends), a panel's messages across the worker's start (their
   order, a failed start, a panel gone before it), a bundle without dynamic `import()`.
@@ -974,7 +986,7 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
   colours as computed, both switches' contrast; confirmation in the panel, the AI access
   switch's glow while a call runs and its hold, "Recent activity" after a read-only and a
   declined call, cancellation, `toolchange`, a forged
-  `document.modelContext`, a tool that takes the tab to another page, "Always allow on <host>")
+  `document.modelContext`, a tool that takes the tab to another page, "Always allow all tools on <host>")
   across navigations and tab switches; a `toolchange` read with one `getTools()`, and
   none with AI access off and the panel closed; with the panel closed
   (tools still run, questions as notifications, a panel closed during a question, a click

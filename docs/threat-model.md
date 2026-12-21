@@ -704,14 +704,23 @@ like any other, `chrome-extension://<id>` (A11).
 - **The site is the one Chrome reports.** The origin shown with a page's tools, and
   under which they are allowed, is checked against the address Chrome reports for the
   tab; a page that claims another site gets no tools.
-- **Hints can lie.** A tool the page marks read-only runs without asking; every other
-  tool asks the user each time, naming the page's origin. "Always allow on <host>" in
-  a question, or the tool's "Always allow" switched on in the side panel, stops the questions for a tool of one
-  exact http(s) origin, for every connected AI app, until the user takes it back. A tool
-  that changed while the question was open does not run. An allowed tool runs whatever
-  the AI app, or a prompt injection steering it, asks of it. A page can mark only its
-  own tools read-only, so a lie harms that page's own user session, which its scripts
-  could reach anyway.
+- **Hints can lie (DEC-245).** The extension follows the WebMCP draft's hints, which
+  default to false: a tool the page marks `consequentialHint` asks the user each time,
+  naming the page's origin, as the draft's "mandatory user confirmation prompts before
+  executing high-stakes tools" (§6.4.5); every other tool runs without the extension
+  asking, and the AI app, which gets the hints (`readOnlyHint`, `destructiveHint` from
+  `consequentialHint`), decides whether to ask. So a page that leaves the hint out of a
+  tool that orders or pays gets it run unasked through the extension, as through the
+  browser's own agent; the draft says an agent "cannot rely solely on site-asserted …
+  annotations" (§6.4.6), and only the AI app's own question stands in the way. Nothing
+  allows a consequential tool on its own: only "Always allow all tools on <host>" in the
+  side panel lets every tool of one exact http(s) origin run without asking, those it
+  marks to confirm and later ones included, for every connected AI app, until the user
+  takes it back; its note says so. A tool's "Offer" switch, off, leaves the tool out on
+  that origin. A tool that changed while the question was open does not run. An allowed
+  tool runs whatever the AI app, or a prompt injection steering it, asks of it. A page
+  can mark only its own tools, so a missing or false hint harms that page's own user
+  session, which its scripts could reach anyway.
 - **A call runs only where its tool was listed.** A call carries the id of the page its
   tool was listed from and the read-only claim it was offered with; the extension
   refuses it if the tab navigated since or the claim changed. So a page cannot offer a
@@ -757,17 +766,17 @@ like any other, `chrome-extension://<id>` (A11).
   extension still listens to. A page it told
   "on" hears `on: false` once when AI access goes off (also after the back/forward
   cache and after host access was withdrawn; after the extension was disabled or
-  updated, the next time the page speaks or is shown). Right before a tool runs that the user allowed (asked, or allowed for the site),
+  updated, the next time the page speaks or is shown). Right before a consequential tool runs that the user allowed (asked, or allowed for the site),
   the extension vouches for that one call to such a page: the tool, the arguments and
   the AI app, after its own checks (the page the tool was listed from, its read-only
   claim). The vouch is made in one place, after the user's answer and the check that
-  the tool is still the one asked about, and never for a read-only tool or a call that
+  the tool is still the one asked about, and never for another tool or a call that
   was not allowed; once the call settled, it is withdrawn. Right before an AI app's
-  call of a read-only tool, which nobody asks about, the extension tells such a page
+  call of any other tool, which the extension does not ask about, it tells such a page
   the same as a `claim` (DEC-224), withdrawn the same way: it allows nothing in the
   page, and it and the vouch ask the library for the whole MCP result, so that the AI
   app gets the page's pictures. The page so learns, while AI access is on, which AI
-  app calls each of its tools through the extension, read-only ones included, and
+  app calls each of its tools through the extension, those it does not ask about included, and
   with which arguments (which it gets anyway). What the page announces (the
   library's version, its app id, at most 64 AI apps connected to it directly) is the
   page's word and only feeds two lines in the panel. A page saying `hello` in a loop
@@ -779,7 +788,7 @@ like any other, `chrome-extension://<id>` (A11).
   reads a tab only after a click on its icon there, and only on that origin (the relay's
   pairing page, with the relay's site granted, is the exception below). With "Read all
   sites without a click" it reads every page in front: the AI app then gets the tools of whatever
-  site the user looks at, each call to a tool not marked read-only still asked. Only
+  site the user looks at, each call to a tool the page marks consequential still asked. Only
   http(s) pages, no `file:` pages and no Incognito tabs. The page's address goes to the
   AI app (`page_info`, navigation results) with its query and fragment, without a
   question, so a token in a link (a magic link, an OAuth callback) goes with it.
@@ -793,7 +802,8 @@ like any other, `chrome-extension://<id>` (A11).
   such a tab word for word as an id of no open tab, so a guessed id says nothing of it
   (not even that it is a browser page). A pinned tab that was closed fails the call; nothing goes to
   another tab instead. The rules of every call are those of the tab it goes to: the
-  questions, "Always allow" per site, the navigation questions.
+  questions, "Always allow all tools on <host>" per site, the tools left out there,
+  the navigation questions.
 - **Navigation.** `navigate`, `go_back`, `go_forward` and `reload` act only on a tab the
   extension may read. A page's text could tell the AI app to open another site: on the
   page's own origin a navigation runs without asking (as a link on the page would), to
@@ -805,22 +815,22 @@ like any other, `chrome-extension://<id>` (A11).
 - **Only the side panel gives commands.** The connection lives in the extension's service
   worker, which the extension's scripts in every page it may read can message. Commands
   (turning AI access on or off, pairing, disconnecting one AI app or all of them, the
-  relay, allowing tools, answers to questions) are taken only from the extension's own
+  relay, the tools' "Offer" switches and the site's switch, answers to questions) are taken only from the extension's own
   side panel, as Chrome reports the sender; anything else is dropped. Besides the panel,
   only the buttons of the extension's own notifications answer questions (see
-  Questions). "Always allow all" over the tool list allows
-  only the tools the extension itself offers on that site at that moment that are not
-  read-only, so a tool the page registers later still asks. From a page, the one message
+  Questions). A tool's "Offer" switch, off, only leaves a tool out, so a name from
+  the panel allows nothing. From a page, the one message
   accepted says that the page's tools changed. A compromised page can therefore not turn
   AI access on, allow a tool or answer a question.
 - **Questions.** When the side panel is open, on screen and in front in the window of the
   tab the call acts on, the question is there: its Allow buttons take a click only after
   the panel has been in front for 750 ms, so the click that brings it forward cannot
-  approve, and the page's scripts cannot reach the panel. Its three answers are buttons
+  approve, and the page's scripts cannot reach the panel. Its answers are buttons
   that look alike, so the card does not lean towards allowing. Otherwise a Chrome notification
   asks. It names the AI app (its declared name beside its verified host), the tool and,
   on a line of its own, the page's site, and the arguments in short, saying so when they
-  are cut; its one button is "Allow once" ("Always allow on <host>" needs the full question), and a
+  are cut; its one button is "Allow once" (nothing allows a consequential tool for good from a
+  question, DEC-245), and a
   click on the notification's body opens the side panel of the tab's window (in Firefox
   the panel in a window of its own, beside it), where the
   full question with all its arguments waits, its 60 s still running; where Chrome does
@@ -838,10 +848,10 @@ like any other, `chrome-extension://<id>` (A11).
   is Don't allow; with notifications off the icon shows "?" and the panel asks.
 - **AI access with no panel on screen.** AI access stays on with the panel closed and
   comes back after a browser start, an update or a reload when the user left it on; it
-  is turned on only from the side panel. The icon shows "on" while connected. Read-only
-  and allowed tools run with nothing on screen.
+  is turned on only from the side panel. The icon shows "on" while connected. The tools
+  that do not ask, and those of a site whose switch is on, run with nothing on screen.
 - **The extension's settings are out of web pages' reach.** The address secret, the
-  relay, the tools allowed per site and whether AI access is on are kept in IndexedDB in
+  relay, the sites allowed, the tools left out per site and whether AI access is on are kept in IndexedDB in
   the extension's own origin and opened by the service worker only. The extension's
   scripts in a page run in that page's origin and cannot open that database, so a page
   whose renderer is compromised can neither read the secret (and take the extension's place
@@ -1087,8 +1097,9 @@ These callers sit beside the AI apps of A2 and A6, and differ from them.
   takes vouches with its own code and ignores `withdraw`. A site whose `onConfirm`
   insists on its own rule sets `trustExtension: false`. The page also learns, while the extension serves it,
   which AI apps are connected to the extension (A13).
-- **The extension claims read-only calls and gets the whole result** (DEC-224). For a
-  tool the extension runs without asking (read-only), it sends a `claim` with the same
+- **The extension claims the calls it does not ask about and gets the whole result**
+  (DEC-224). For a tool the extension runs without asking (every tool not marked
+  `consequentialHint`, DEC-245), it sends a `claim` with the same
   fields; the call that matches it is named as the AI app's and allows nothing (the
   page's `onConfirm` decides a tool that asks, as for any WebMCP call; only the type
   `vouch` skips it, whatever else a message says). So `client.via` no longer means
@@ -1555,9 +1566,14 @@ each default.
   calls sent to it in clear text and can answer them falsely, steer calls to itself (the
   pin, the focus) or revoke the group's AI apps; the result names the member and every
   panel shows the target, nothing more (A17).
-- With the tab-mcp browser extension: a tool that runs without asking (marked read-only by the page,
-  or with its "Always allow" switch on for its site) does whatever the AI app asks of it, and another program on
-  the computer can click a notification or the side panel (A13).
+- With the tab-mcp browser extension: a tool that runs without asking (every tool the page
+  does not mark `consequentialHint`, and every tool of a site whose "Always allow all tools
+  on <host>" is on) does whatever the AI app asks of it, and only the AI app's own question
+  stands before it (DEC-245); a page that leaves the hint out of a tool that orders or pays
+  gets it run unasked. Another program on the computer can click a notification or the
+  side panel (A13). In a browser without WebMCP, a top document served with
+  `Permissions-Policy: tools=()` still gets the extension's WebMCP: the extension does not
+  see the header.
 - With browser control on for a site: the page's text reaches the AI app, and a prompt
   injection in it can make the AI app read more of that site (private data) and pass it
   on with its other tools; the picture shows other origins' frames and card digits as

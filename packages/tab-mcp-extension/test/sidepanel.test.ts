@@ -226,10 +226,15 @@ async function openPanel(
 	return panel;
 }
 
-const tool = (name: string, allowed = false): ToolView => ({
+/**
+ * A consequential tool of the page (DEC-245); its Offer switch off unless
+ * `offered`, so that a click on it offers the tool (the switches' tests).
+ */
+const tool = (name: string, offered = false): ToolView => ({
 	name,
 	readOnly: false,
-	allowed,
+	consequential: true,
+	offered,
 });
 
 /** The worker's state with the tab of `SITE` and its tools. */
@@ -270,7 +275,7 @@ const question = (id: string): QuestionSummary => ({
 	expiresAt: Date.now() + 60_000,
 });
 
-const switchOf = (name: string) => `input.always-allow[data-tool="${name}"]`;
+const switchOf = (name: string) => `input.offer[data-tool="${name}"]`;
 const allowOf = (id: string) =>
 	`[data-question="${id}"] button[data-answer="allow"]`;
 const disabled = (e: Element | null) => e?.getAttribute("aria-disabled");
@@ -663,8 +668,8 @@ describe("the glow while an AI app calls (DEC-225)", () => {
 	});
 });
 
-describe("a tool's Always allow switch", () => {
-	test("drawn from the worker's state: on where the site's tool is allowed (EQ 10)", async () => {
+describe("a tool's Offer switch (DEC-245)", () => {
+	test("drawn from the worker's state: on where the site's tool is offered, off where the user left it out", async () => {
 		const panel = await openPanel();
 		panel.show(stateWith([tool("place_order", true), tool("pay")]));
 		expect(panel.$<HTMLInputElement>(switchOf("place_order"))?.checked).toBe(
@@ -683,24 +688,24 @@ describe("a tool's Always allow switch", () => {
 			toggle?.getAttribute("role"),
 			toggle?.getAttribute("aria-label"),
 			toggle?.checked,
-		]).toEqual(["checkbox", "switch", "Always allow: place_order", false]);
+		]).toEqual(["checkbox", "switch", "Offer: place_order", false]);
 		panel.take();
 		toggle?.focus();
 		toggle?.click();
 		expect(panel.take()).toEqual([
-			{ type: "set-allowed", origin: SITE, name: "place_order", on: true },
+			{ type: "set-offered", origin: SITE, name: "place_order", on: true },
 		]);
 		// The worker's state draws the list anew: a new element, on, focused.
 		panel.show(stateWith([tool("place_order", true)]));
 		const drawn = panel.$<HTMLInputElement>(switchOf("place_order"));
 		expect(drawn).not.toBe(toggle);
 		expect(drawn?.checked).toBe(true);
-		expect(drawn?.getAttribute("aria-label")).toBe("Always allow: place_order");
+		expect(drawn?.getAttribute("aria-label")).toBe("Offer: place_order");
 		expect(panel.doc.activeElement).toBe(drawn);
 		// Switched back: sent off.
 		drawn?.click();
 		expect(panel.take()).toEqual([
-			{ type: "set-allowed", origin: SITE, name: "place_order", on: false },
+			{ type: "set-offered", origin: SITE, name: "place_order", on: false },
 		]);
 	});
 });
@@ -733,19 +738,24 @@ describe("a tool's Details", () => {
 					name: "search_docs",
 					title: "Search",
 					readOnly: true,
-					allowed: false,
+					consequential: false,
+					offered: true,
 				},
 				tool("place_order"),
 			]),
 		);
 		panel.take();
 		const info = () => panel.$<HTMLButtonElement>(infoOf("search_docs"));
-		// After the badge or the switch, at the row's end.
+		// After the badge and the switch, at the row's end.
 		expect(info()?.parentElement?.className).toBe("tool-side");
-		expect(info()?.previousElementSibling?.textContent).toBe("only reads");
+		expect(info()?.previousElementSibling?.className).toBe("allow-switch");
 		expect(
-			panel.$(infoOf("place_order"))?.previousElementSibling?.className,
-		).toBe("allow-switch");
+			info()?.previousElementSibling?.previousElementSibling?.textContent,
+		).toBe("only reads");
+		expect(
+			panel.$(infoOf("place_order"))?.previousElementSibling
+				?.previousElementSibling?.textContent,
+		).toBe("always asks");
 		expect(info()?.textContent).toBe("");
 		expect(info()?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
 			"true",
@@ -795,7 +805,8 @@ describe("a tool's Details", () => {
 					name: "search_docs",
 					title: "Search",
 					readOnly: true,
-					allowed: false,
+					consequential: false,
+					offered: true,
 				},
 				tool("place_order", true),
 			]),
@@ -817,7 +828,7 @@ describe("a tool's Details", () => {
 		});
 		expect(block()).toBe(same);
 		expect(
-			disabled(panel.$('input.always-allow[data-tool="place_order"]')),
+			disabled(panel.$('input.offer[data-tool="place_order"]')),
 		).toBeNull();
 		// Another answer: the block says the new text, and the switches of
 		// the rows under it, which moved, wait (DEC-228).
@@ -830,17 +841,15 @@ describe("a tool's Details", () => {
 		expect(block()?.querySelector(".tool-description")?.textContent).toBe(
 			"Search everything.",
 		);
-		expect(
-			disabled(panel.$('input.always-allow[data-tool="place_order"]')),
-		).toBe("true");
+		expect(disabled(panel.$('input.offer[data-tool="place_order"]'))).toBe(
+			"true",
+		);
 		panel.take();
-		panel
-			.$<HTMLInputElement>('input.always-allow[data-tool="place_order"]')
-			?.click();
+		panel.$<HTMLInputElement>('input.offer[data-tool="place_order"]')?.click();
 		expect(panel.take()).toEqual([]);
 		panel.later(WAIT_MS);
 		expect(
-			disabled(panel.$('input.always-allow[data-tool="place_order"]')),
+			disabled(panel.$('input.offer[data-tool="place_order"]')),
 		).toBeNull();
 
 		// A second click closes it; opened again, it is asked again. The rows
@@ -1025,74 +1034,7 @@ describe("a tool's Details", () => {
 	});
 });
 
-describe("Always allow all, a switch over the list", () => {
-	test("on allows the tools listed at the click; changed under the pointer it waits and allows nothing; off asks again", async () => {
-		const panel = await openPanel();
-		const head = () => panel.$<HTMLInputElement>("#allow-tools");
-		// The page's tools read, none yet; then the page registers one.
-		panel.show(stateWith([]));
-		panel.later(WAIT_MS);
-		panel.show(stateWith([tool("place_order")]));
-		// The switch just came: it waits, as a click meant for what was there
-		// before would land on it.
-		expect(disabled(head())).toBe("true");
-		panel.later(WAIT_MS);
-		expect(head()?.getAttribute("role")).toBe("switch");
-		expect(head()?.checked).toBe(false);
-		expect(disabled(head())).toBeNull();
-		panel.take();
-		head()?.click();
-		expect(panel.take()).toEqual([
-			{
-				type: "set-allowed-all",
-				origin: SITE,
-				names: ["place_order"],
-				on: true,
-			},
-		]);
-		panel.show(stateWith([tool("place_order", true)]));
-		expect(head()?.checked).toBe(true);
-		// The page registers another tool: off again, one more tool listed.
-		// A click right then (meant to turn it off) allows nothing.
-		panel.show(stateWith([tool("place_order", true), tool("late_order")]));
-		expect(head()?.checked).toBe(false);
-		expect(head()?.getAttribute("aria-label")).toBe(
-			`Always allow the tools listed below: 2 tools on ${SITE}, for every connected AI app`,
-		);
-		expect(disabled(head())).toBe("true");
-		// Not `disabled`: it stays in the tab order (EQ 11).
-		expect(head()?.disabled).toBe(false);
-		head()?.click();
-		expect(panel.take()).toEqual([]);
-		// After the wait, a click allows the rest.
-		panel.later(WAIT_MS);
-		head()?.click();
-		expect(panel.take()).toEqual([
-			{
-				type: "set-allowed-all",
-				origin: SITE,
-				names: ["place_order", "late_order"],
-				on: true,
-			},
-		]);
-		// All allowed: on; a click asks for all again.
-		panel.show(
-			stateWith([tool("place_order", true), tool("late_order", true)]),
-		);
-		expect(head()?.checked).toBe(true);
-		head()?.click();
-		expect(panel.take()).toEqual([
-			{
-				type: "set-allowed-all",
-				origin: SITE,
-				names: ["place_order", "late_order"],
-				on: false,
-			},
-		]);
-	});
-});
-
-describe("Always allow all tools on the site, a switch over the one for the listed tools (DEC-237)", () => {
+describe("Always allow all tools on the site, a switch over the list (DEC-237, DEC-245)", () => {
 	const site = () => panel$<HTMLInputElement>("#allow-site");
 	let panel$: <T extends HTMLElement>(selector: string) => T | null;
 	const allowed = (tools: ToolView[]): PanelState => {
@@ -1100,13 +1042,15 @@ describe("Always allow all tools on the site, a switch over the one for the list
 		return { ...s, ...(s.tab ? { tab: { ...s.tab, siteAllowed: true } } : {}) };
 	};
 
-	test("on asks the worker for the site; then every switch under it is on and takes no click; off asks again", async () => {
+	test("on asks the worker for the site; then the consequential tools say they run without asking; the Offer switches stay the user's", async () => {
 		const panel = await openPanel();
 		panel$ = panel.$;
-		const listed = () => panel.$<HTMLInputElement>("#allow-tools");
 		const own = () =>
-			panel.$<HTMLInputElement>('input.always-allow[data-tool="place_order"]');
-		panel.show(stateWith([tool("place_order"), tool("pay", true)]));
+			panel.$<HTMLInputElement>('input.offer[data-tool="place_order"]');
+		const badgeOf = (name: string) =>
+			panel.$(`input.offer[data-tool="${name}"]`)?.closest(".tool-side")
+				?.firstElementChild?.textContent;
+		panel.show(stateWith([tool("place_order", true), tool("pay")]));
 		panel.later(WAIT_MS);
 		// Under the heading, with its host and the line that says what it adds.
 		expect(panel.$("#tools-head h3")?.textContent).toBe("Tools");
@@ -1115,58 +1059,45 @@ describe("Always allow all tools on the site, a switch over the one for the list
 			"Always allow all tools on shop.example",
 		);
 		expect(panel.$("#allow-site-note")?.textContent).toBe(
-			"Also the tools this site offers later.",
+			"Also the tools this site marks to confirm, such as an order or a payment, and the tools it offers later.",
+		);
+		expect(panel.$("#tools-note")?.textContent).toBe(
+			`Offer, off: tab-mcp leaves the tool out on ${SITE}, for every connected AI app. tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides.`,
 		);
 		expect(site()?.getAttribute("role")).toBe("switch");
 		expect(site()?.checked).toBe(false);
-		expect(listed()?.closest("label")?.textContent).toBe(
-			"Always allow the tools listed below",
-		);
+		expect(badgeOf("place_order")).toBe("always asks");
+		expect(panel.$("#allow-tools")).toBeNull();
 		panel.take();
 		site()?.click();
 		expect(panel.take()).toEqual([
 			{ type: "set-allowed-site", origin: SITE, on: true },
 		]);
-		// The worker's state: on. The tools keep what they had, and show on.
-		panel.show(allowed([tool("place_order"), tool("pay", true)]));
+		// The worker's state: on. The consequential tools say they run
+		// unasked; each Offer switch is as it was and takes clicks.
+		panel.show(allowed([tool("place_order", true), tool("pay")]));
 		panel.later(WAIT_MS);
 		expect(site()?.checked).toBe(true);
 		expect(site()?.getAttribute("aria-checked")).toBe("true");
 		expect(disabled(site())).toBeNull();
-		for (const covered of [listed(), own()]) {
-			expect(covered?.checked).toBe(true);
-			expect(disabled(covered)).toBe("true");
-			// What turns it off is named for a screen reader.
-			expect(covered?.getAttribute("aria-describedby")).toBe(
-				"always-allow-note allow-site-label",
-			);
-			covered?.click();
-		}
-		expect(panel.take()).toEqual([]);
-		// A tool the site adds later is covered too: nothing goes off.
-		panel.show(allowed([tool("place_order"), tool("pay", true), tool("late")]));
-		panel.later(WAIT_MS);
-		expect(listed()?.checked).toBe(true);
-		expect(
-			panel.$<HTMLInputElement>('input.always-allow[data-tool="late"]')
-				?.checked,
-		).toBe(true);
-		// Off: the worker is asked, and the switches are their own again.
+		expect(badgeOf("place_order")).toBe("runs without asking: Allow all is on");
+		expect(badgeOf("pay")).toBe("runs without asking: Allow all is on");
+		expect(own()?.checked).toBe(true);
+		expect(disabled(own())).toBeNull();
+		expect(own()?.getAttribute("aria-describedby")).toBe("tools-note");
+		own()?.click();
+		expect(panel.take()).toEqual([
+			{ type: "set-offered", origin: SITE, name: "place_order", on: false },
+		]);
+		// Off: the worker is asked, and they always ask again.
 		site()?.click();
 		expect(panel.take()).toEqual([
 			{ type: "set-allowed-site", origin: SITE, on: false },
 		]);
-		panel.show(stateWith([tool("place_order"), tool("pay", true)]));
+		panel.show(stateWith([tool("place_order", true), tool("pay")]));
 		panel.later(WAIT_MS);
 		expect(site()?.checked).toBe(false);
-		expect(own()?.checked).toBe(false);
-		expect(disabled(own())).toBeNull();
-		expect(own()?.getAttribute("aria-describedby")).toBe("always-allow-note");
-		expect(listed()?.checked).toBe(false);
-		expect(disabled(listed())).toBeNull();
-		expect(listed()?.getAttribute("aria-describedby")).toBe(
-			"always-allow-note",
-		);
+		expect(badgeOf("place_order")).toBe("always asks");
 	});
 
 	test("it waits when it came, and when the same tab moved to another site with tools of the same names", async () => {
@@ -1213,14 +1144,17 @@ describe("Always allow all tools on the site, a switch over the one for the list
 	test("where it shows: with tools that can be allowed, and on a page of an allowed site without tools; the heading wherever tools are listed", async () => {
 		const panel = await openPanel();
 		panel$ = panel.$;
-		const readOnly = { name: "search", readOnly: true, allowed: false };
-		// Tools that only read: the heading and the site's switch, not the
-		// one for the listed tools.
+		const readOnly = {
+			name: "search",
+			readOnly: true,
+			consequential: false,
+			offered: true,
+		};
+		// Tools that only read: the heading, the site's switch, the line.
 		panel.show(stateWith([readOnly]));
 		expect(panel.$("#tools-head")?.hidden).toBe(false);
 		expect(panel.$("#allow-site-row")?.hidden).toBe(false);
-		expect(panel.$("#allow-tools-row")?.hidden).toBe(true);
-		expect(panel.$("#always-allow-note")?.hidden).toBe(false);
+		expect(panel.$("#tools-note")?.hidden).toBe(false);
 		// No tools: nothing of it.
 		panel.show(stateWith([]));
 		expect(panel.$("#tools-head")?.hidden).toBe(true);
@@ -1238,8 +1172,10 @@ describe("Always allow all tools on the site, a switch over the one for the list
 		});
 		expect(panel.$("#tools-head")?.hidden).toBe(false);
 		expect(panel.$("#allow-site-row")?.hidden).toBe(true);
-		expect(panel.$("#allow-tools-row")?.hidden).toBe(true);
-		expect(panel.$("#always-allow-note")?.hidden).toBe(true);
+		expect(panel.$("#tools-note")?.hidden).toBe(true);
+		// No switch in its row; it still always asks.
+		expect(panel.$("input.offer")).toBeNull();
+		expect(panel.$("#tools .badge")?.textContent).toBe("always asks");
 	});
 });
 
@@ -1253,9 +1189,9 @@ describe("a switch to another tab", () => {
 	const quietNow = (panel: { doc: Document }) =>
 		panel.doc.body.hasAttribute("data-quiet");
 
-	test("its list shows at once whether a tool is allowed and waits unseen; the page's own change waits in the disabled look", async () => {
+	test("its list shows at once whether a tool is offered and waits unseen; the page's own change waits in the disabled look", async () => {
 		const panel = await openPanel();
-		const head = () => panel.$<HTMLInputElement>("#allow-tools");
+		const head = () => panel.$<HTMLInputElement>("#allow-site");
 		// The panel opens on a tab: the list waits, unseen.
 		panel.show(onTab(1, stateWith([tool("place_order", true)])));
 		expect(panel.$<HTMLInputElement>(switchOf("place_order"))?.checked).toBe(
@@ -1285,7 +1221,7 @@ describe("a switch to another tab", () => {
 		panel.later(WAIT_MS);
 		panel.$<HTMLInputElement>(switchOf("clear"))?.click();
 		expect(panel.take()).toEqual([
-			{ type: "set-allowed", origin: SITE, name: "clear", on: true },
+			{ type: "set-offered", origin: SITE, name: "clear", on: true },
 		]);
 		// The same tab's page adds a tool: the wait in the disabled look.
 		panel.show(
@@ -1359,7 +1295,7 @@ describe("questions in the panel", () => {
 		expect(panel.doc.body.hasAttribute("data-quiet")).toBe(false);
 		toggle?.click();
 		expect(panel.take()).toEqual([
-			{ type: "set-allowed", origin: SITE, name: "place_order", on: true },
+			{ type: "set-offered", origin: SITE, name: "place_order", on: true },
 		]);
 	});
 });
@@ -2004,7 +1940,7 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(disabled(order())).toBeNull();
 		order()?.click();
 		expect(panel.take()).toEqual([
-			{ type: "set-allowed", origin: SITE, name: "order", on: true },
+			{ type: "set-offered", origin: SITE, name: "order", on: true },
 		]);
 	});
 
@@ -2969,7 +2905,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(disabled(toggle())).toBeNull();
 		toggle()?.click();
 		expect(panel.take()).toEqual([
-			{ type: "set-allowed", origin: SITE, name: "place_order", on: true },
+			{ type: "set-offered", origin: SITE, name: "place_order", on: true },
 		]);
 	});
 

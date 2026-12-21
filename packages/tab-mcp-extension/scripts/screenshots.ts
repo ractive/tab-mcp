@@ -221,19 +221,25 @@ try {
 		),
 	);
 	// The AI app draws how the extension works; the drawing tools run without
-	// asking ("Always allow" on), the others still ask.
+	// asking, and `layout`, which the page marks consequential, asks: allowed
+	// once here (DEC-245).
 	await panel.waitFor(`document.querySelectorAll("#tools li").length === 8`);
-	for (const name of ["add_shapes", "add_connectors", "layout"]) {
-		const toggle = `input.always-allow[data-tool="${name}"]`;
-		await panel.waitFor(takesClicks(toggle));
-		await panel.click(toggle);
-		await panel.waitFor(
-			`document.querySelector(${JSON.stringify(toggle)}).checked`,
-		);
-	}
-	const draw = async (name: string, args: Record<string, unknown>) => {
-		const result = await client?.callTool({ name, arguments: args });
+	const ready = `document.querySelector('[data-question] button[data-answer="allow"]')?.hasAttribute("aria-disabled") === false`;
+	const draw = async (
+		name: string,
+		args: Record<string, unknown>,
+		asks = false,
+	) => {
+		const called = client?.callTool({ name, arguments: args });
+		if (asks) {
+			await panel.waitFor(ready);
+			await panel.eval(
+				`document.querySelector('[data-question] button[data-answer="allow"]').click()`,
+			);
+		}
+		const result = await called;
 		if (result?.isError) throw new Error(`${name}: ${JSON.stringify(result)}`);
+		if (asks) await panel.waitFor(`!document.querySelector("[data-question]")`);
 	};
 	await draw("page_get_diagram", {});
 	await draw("page_add_shapes", {
@@ -263,20 +269,18 @@ try {
 			{ from: "you", to: "page", label: "yes" },
 		],
 	});
-	await draw("page_layout", { direction: "down" });
-	await panel.waitFor(takesClicks("#allow-tools"));
+	await draw("page_layout", { direction: "down" }, true);
+	await panel.waitFor(takesClicks("#allow-site"));
 	await pointerAway();
 	// The panel from its top, as it opens (the switches scrolled it).
 	await panel.eval(`window.scrollTo(0, 0)`);
 	await take("1-tools", tab, panel);
 
+	// A question comes only for a tool the page marks consequential (DEC-245).
 	const asked = client.callTool({
-		name: "page_update_elements",
-		arguments: {
-			changes: [{ id: "you", color: "orange" }],
-		},
+		name: "page_delete_elements",
+		arguments: { ids: ["you"] },
 	});
-	const ready = `document.querySelector('[data-question] button[data-answer="allow"]')?.hasAttribute("aria-disabled") === false`;
 	await panel.waitFor(ready);
 	await pointerAway();
 	await take("3-question", tab, panel);

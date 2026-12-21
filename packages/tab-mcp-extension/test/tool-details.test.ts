@@ -16,7 +16,7 @@ const offered = (more: Partial<Offered> = {}): Offered => ({
 	tool: "page_search_docs",
 	description: `From ${ORIGIN}: Search the documentation.`,
 	readOnly: true,
-	destructive: false,
+	consequential: false,
 	inputSchema: { type: "object", properties: {} },
 	...more,
 });

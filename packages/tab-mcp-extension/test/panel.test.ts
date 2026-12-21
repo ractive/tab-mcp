@@ -12,12 +12,9 @@ import type { PanelState, TabView } from "../src/protocol.ts";
 import {
 	ALLOW_DELAY_MS,
 	ALLOW_SITE_NOTE,
-	ALWAYS_ALLOW_ALL,
-	allowAllLabel,
-	allowAllView,
+	ALWAYS_ASKS,
 	allowDelayMs,
 	allowSiteView,
-	alwaysAllowNote,
 	alwaysAllowSite,
 	CONFIRM_DELAY_MS,
 	cardView,
@@ -28,11 +25,14 @@ import {
 	ICON_AFTER,
 	introText,
 	noAccessText,
+	RUNS_UNASKED,
 	type SwitchIntent,
 	switchExpiry,
 	switchShown,
 	TEST_ALLOW_DELAY_MS,
 	TEST_CONFIRM_DELAY_MS,
+	toolRowView,
+	toolsNote,
 	webmcpNote,
 } from "../src/sidepanel/card.ts";
 import {
@@ -487,10 +487,11 @@ describe("the tab card's texts", () => {
 			expect(text("host-access-note")).toBe(
 				"This lets tab-mcp read every tab without a click. Your browser asks you first.",
 			);
-			// A switch for all the tools' switches, named as they are.
-			const allowTools = doc.getElementById("allow-tools");
-			expect(allowTools?.getAttribute("role")).toBe("switch");
-			expect(allowTools?.closest("label")?.textContent).toBe(ALWAYS_ALLOW_ALL);
+			// The site's switch, and what it adds in its own words (DEC-245).
+			const allowSite = doc.getElementById("allow-site");
+			expect(allowSite?.getAttribute("role")).toBe("switch");
+			expect(text("allow-site-note")).toBe(ALLOW_SITE_NOTE);
+			expect(doc.getElementById("allow-tools")).toBeNull();
 			// Problems are announced; a question's card is not a live region
 			// (its arguments can be 1 MiB), a short line is.
 			expect(doc.getElementById("problem")?.getAttribute("role")).toBe("alert");
@@ -595,7 +596,7 @@ describe("the tab card's texts", () => {
 			expect(doc.getElementById("copy")?.title).toBe("Copy address");
 			expect(doc.getElementById("copy-code")?.title).toBe("Copy code");
 			expect(doc.getElementById("pin-state")).not.toBeNull();
-			expect(doc.getElementById("always-allow-note")?.hidden).toBe(true);
+			expect(doc.getElementById("tools-note")?.hidden).toBe(true);
 			expect(
 				[...doc.querySelectorAll("h2, h3, h4")].map((h) => h.textContent),
 			).toEqual([
@@ -630,9 +631,9 @@ describe("the tab card's texts", () => {
 		}
 	});
 
-	test("what Always allow does is a line for everyone, with the site (DEC-160)", () => {
-		expect(alwaysAllowNote("https://shop.example")).toBe(
-			"Always allow, on: the tool runs on https://shop.example without asking you, for every connected AI app. Off: tab-mcp asks you each time.",
+	test("what the switches do and when tab-mcp asks is a line for everyone, with the site (DEC-160, DEC-245)", () => {
+		expect(toolsNote("https://shop.example")).toBe(
+			"Offer, off: tab-mcp leaves the tool out on https://shop.example, for every connected AI app. tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides.",
 		);
 	});
 
@@ -664,7 +665,7 @@ describe("the tab card's texts", () => {
 	});
 });
 
-describe("Always allow all, over the tool list", () => {
+describe("the tool list's rows and the site's switch (DEC-237, DEC-245)", () => {
 	const tab = (tools: TabView["tools"], canAllow = true): TabView => ({
 		title: "Shop",
 		host: "shop.example",
@@ -673,60 +674,53 @@ describe("Always allow all, over the tool list", () => {
 		tools,
 		canAllow,
 	});
-	const order = { name: "order", readOnly: false, allowed: false };
-	const pay = { name: "pay", readOnly: false, allowed: false };
-	const read = { name: "read", readOnly: true, allowed: false };
-	const broken = {
-		name: "broken",
-		readOnly: false,
-		allowed: false,
-		problem: "too long",
-	};
+	const tool = (
+		name: string,
+		readOnly: boolean,
+		consequential: boolean,
+	): TabView["tools"][number] => ({
+		name,
+		readOnly,
+		consequential,
+		offered: true,
+	});
+	const add = tool("add", false, false);
+	const order = tool("order", false, true);
+	const read = tool("read", true, false);
+	const broken = { ...tool("broken", false, false), problem: "too long" };
 
-	test("for the listed tools that ask first, not read-only or left-out ones", () => {
-		expect(allowAllView(tab([order, pay, read, broken]))).toEqual({
-			shown: true,
-			checked: false,
-			names: ["order", "pay"],
-			on: true,
-			covered: false,
+	test("each row: what the page says, then its Offer switch; a consequential one always asks unless Allow all is on", () => {
+		const rows: [TabView["tools"][number], ReturnType<typeof toolRowView>][] = [
+			[add, { offer: true }],
+			[read, { badge: { text: "only reads", kind: "" }, offer: true }],
+			[order, { badge: { text: ALWAYS_ASKS, kind: "asks" }, offer: true }],
+			[broken, { badge: { text: "left out", kind: "" }, offer: false }],
+			// Left out by the user: still its switch, off.
+			[{ ...add, offered: false }, { offer: true }],
+		];
+		for (const [t, want] of rows)
+			expect(toolRowView(tab([t]), t)).toEqual(want);
+		const on = { ...tab([order]), siteAllowed: true as const };
+		expect(toolRowView(on, order)).toEqual({
+			badge: { text: RUNS_UNASKED, kind: "" },
+			offer: true,
 		});
-	});
-
-	test("some allowed: off, a click allows the rest; none asks: on, a click asks again", () => {
-		expect(allowAllView(tab([{ ...order, allowed: true }, pay]))).toMatchObject(
-			{ checked: false, on: true },
-		);
-		expect(
-			allowAllView(
-				tab([{ ...order, allowed: true }, { ...pay, allowed: true }, read]),
-			),
-		).toEqual({
-			shown: true,
-			checked: true,
-			names: ["order", "pay"],
-			on: false,
-			covered: false,
+		// Where nothing can be chosen (an opaque origin): no switch; it still asks.
+		expect(toolRowView(tab([order], false), order)).toEqual({
+			badge: { text: ALWAYS_ASKS, kind: "asks" },
+			offer: false,
 		});
+		expect(ALWAYS_ASKS).toBe("always asks");
+		expect(RUNS_UNASKED).toBe("runs without asking: Allow all is on");
 	});
 
-	test("its accessible name: the count, the site and every connected AI app", () => {
-		const site = "https://shop.example";
-		expect(allowAllLabel(allowAllView(tab([order, pay, read])), site)).toBe(
-			"Always allow the tools listed below: 2 tools on https://shop.example, for every connected AI app",
-		);
-		expect(
-			allowAllLabel(allowAllView(tab([{ ...order, allowed: true }])), site),
-		).toBe(
-			"Always allow the tools listed below: 1 tool on https://shop.example, for every connected AI app",
-		);
-	});
-
-	test("the site's switch (DEC-237): where the page lists tools that can be allowed, and wherever it is on; on, the switch for the listed tools is on and covered", () => {
+	test("the site's switch: where the page lists tools that can be allowed, and wherever it is on; it says plainly that it covers the tools to confirm", () => {
 		expect(alwaysAllowSite("shop.example")).toBe(
 			"Always allow all tools on shop.example",
 		);
-		expect(ALLOW_SITE_NOTE).toBe("Also the tools this site offers later.");
+		expect(ALLOW_SITE_NOTE).toBe(
+			"Also the tools this site marks to confirm, such as an order or a payment, and the tools it offers later.",
+		);
 		expect(allowSiteView(tab([order, read]))).toEqual({
 			shown: true,
 			checked: false,
@@ -737,26 +731,14 @@ describe("Always allow all, over the tool list", () => {
 		expect(allowSiteView(tab([order], false)).shown).toBe(false);
 		expect(allowSiteView(undefined)).toEqual({ shown: false, checked: false });
 		// On: also on a page of the site without tools, to turn it off there.
-		const on = (tools: TabView["tools"]): TabView => ({
-			...tab(tools),
-			siteAllowed: true,
-		});
-		expect(allowSiteView(on([]))).toEqual({ shown: true, checked: true });
-		expect(allowAllView(on([order, pay]))).toMatchObject({
+		expect(allowSiteView({ ...tab([]), siteAllowed: true })).toEqual({
 			shown: true,
 			checked: true,
-			covered: true,
 		});
 		// Never where tools cannot be allowed, whatever the state says.
 		expect(
 			allowSiteView({ ...tab([order], false), siteAllowed: true }),
 		).toEqual({ shown: false, checked: false });
-	});
-
-	test("hidden where tools cannot be allowed, or none asks first", () => {
-		expect(allowAllView(tab([order], false)).shown).toBe(false);
-		expect(allowAllView(tab([read, broken])).shown).toBe(false);
-		expect(allowAllView(undefined).shown).toBe(false);
 	});
 });
 

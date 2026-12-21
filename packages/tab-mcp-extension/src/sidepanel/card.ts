@@ -294,31 +294,15 @@ export function switchExpiry(
 	);
 }
 
-/** The switch over the tab's tool list, or why it is not there. */
-export interface AllowAllView {
-	shown: boolean;
-	/** On: every tool it is for is allowed. */
-	checked: boolean;
-	/** The tools it is for: listed, offered, not read-only. */
-	names: string[];
-	/** What a click asks for: allow them (true), or ask first again. */
-	on: boolean;
-	/** The site's switch is on (DEC-237): on, and it takes no click. */
-	covered: boolean;
-}
-
-/**
- * A switch for all the tools' "Always allow" switches (DEC-184), as a
- * "select all": the line over the list names the site and every connected
- * AI app (EQ 9).
- */
-export const ALWAYS_ALLOW_ALL = "Always allow the tools listed below";
-
 /** The switch for a whole site (DEC-237), with the host as the tab card shows it. */
 export const alwaysAllowSite = (host: string): string =>
 	`Always allow all tools on ${host}`;
-/** What it adds to the switch under it: the tools nobody has seen yet. */
-export const ALLOW_SITE_NOTE = "Also the tools this site offers later.";
+/**
+ * What it adds, under it, plainly (DEC-245): the tools the site marks to
+ * confirm, which nothing else lets run unasked, and those nobody has seen yet.
+ */
+export const ALLOW_SITE_NOTE =
+	"Also the tools this site marks to confirm, such as an order or a payment, and the tools it offers later.";
 
 /**
  * "Always allow all tools on <host>": there where tools can be allowed and
@@ -337,45 +321,42 @@ export function allowSiteView(tab: TabView | undefined): {
 }
 
 /**
- * What a tool's "Always allow" switch does on `site`: a line over the tool
- * list, for everyone, not a tooltip on each switch (DEC-160).
+ * What the tools' switches do on `site`, and when tab-mcp asks (DEC-245): a
+ * line over the tool list, for everyone, not a tooltip on each switch
+ * (DEC-160).
  */
-export const alwaysAllowNote = (site: string): string =>
-	`Always allow, on: the tool runs on ${site} without asking you, for every connected AI app. Off: tab-mcp asks you each time.`;
+export const toolsNote = (site: string): string =>
+	`Offer, off: tab-mcp leaves the tool out on ${site}, for every connected AI app. tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides.`;
 
-/**
- * "Always allow the tools listed below" for the tools listed now on a site
- * whose tools can be allowed: on once none asks; turned off, every one asks
- * again. Off while one asks, and a click allows the rest. A tool the page
- * adds later is not among them: it asks first, and the switch is off again.
- * `covered`: the site's switch is on, so this one is on and takes no click.
- */
-export function allowAllView(tab: TabView | undefined): AllowAllView {
-	const names = (tab?.tools ?? [])
-		.filter((t) => !t.readOnly && t.problem === undefined)
-		.map((t) => t.name);
-	const all =
-		names.length > 0 &&
-		(tab?.tools ?? []).every(
-			(t) => t.readOnly || t.problem !== undefined || t.allowed,
-		);
-	const covered = tab?.canAllow === true && tab.siteAllowed === true;
-	return {
-		shown: tab?.canAllow === true && names.length > 0,
-		checked: all || covered,
-		names,
-		on: !all,
-		covered,
-	};
+/** A consequential tool's badge (DEC-245). */
+export const ALWAYS_ASKS = "always asks";
+/** Its badge while "Always allow all tools on <host>" is on. */
+export const RUNS_UNASKED = "runs without asking: Allow all is on";
+
+/** What a tool's row shows at its end, before "Details" (DEC-245). */
+export interface ToolRowView {
+	/** What it does, if the page says: read only, or ask first. */
+	badge?: { text: string; kind: "" | "asks" };
+	/** Its "Offer" switch, where tools can be left out and it has no other problem. */
+	offer: boolean;
 }
 
-/**
- * The switch's accessible name: what it is for, how many tools, which site
- * and for whom, as the line over the list says to a sighted user; on or off
- * is its own state.
- */
-export function allowAllLabel(view: AllowAllView, site: string): string {
-	const n = view.names.length;
-	// Starts with the visible label, so speech input finds it (WCAG 2.5.3).
-	return `${ALWAYS_ALLOW_ALL}: ${n} ${n === 1 ? "tool" : "tools"} on ${site}, for every connected AI app`;
+/** The row of `tool` in `tab`'s list. */
+export function toolRowView(
+	tab: TabView | undefined,
+	tool: TabView["tools"][number],
+): ToolRowView {
+	if (tool.problem !== undefined)
+		return { badge: { text: "left out", kind: "" }, offer: false };
+	const offer = tab?.canAllow === true;
+	if (tool.consequential)
+		return {
+			badge:
+				offer && tab?.siteAllowed === true
+					? { text: RUNS_UNASKED, kind: "" }
+					: { text: ALWAYS_ASKS, kind: "asks" },
+			offer,
+		};
+	if (tool.readOnly) return { badge: { text: "only reads", kind: "" }, offer };
+	return { offer };
 }

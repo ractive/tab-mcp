@@ -656,7 +656,11 @@ describe("the vouch in the content script", () => {
 		definition: definitionOf({
 			name: "buy",
 			description: "Buys.",
-			annotations: { readOnlyHint: false, debugging: false },
+			annotations: {
+				readOnlyHint: false,
+				debugging: false,
+				consequentialHint: false,
+			},
 		}),
 	};
 
@@ -740,7 +744,7 @@ describe("the vouch in the bridge", () => {
 	});
 	const asking = (name: string): PageTool => ({
 		...readOnly(name),
-		annotations: {},
+		annotations: { consequentialHint: true },
 	});
 	const page = (tools: PageTool[], documentId = "doc-1"): PageTools => ({
 		url: "https://todo.example/",
@@ -853,6 +857,26 @@ describe("the vouch in the bridge", () => {
 			},
 		);
 		expect(calls).toEqual([{ name: "search", vouch: undefined }]);
+	});
+
+	test("an ordinary tool (no hints) runs unasked with a claim for an AI app, and not for another caller (DEC-245)", async () => {
+		const ordinary: PageTool = { ...readOnly("add"), annotations: {} };
+		const { calls, run, bridge } = await bridgeWith([ordinary], deny);
+		await run("page_add");
+		expect(calls.map((c) => [c.name, c.vouch?.allowed])).toEqual([
+			["add", false],
+		]);
+		await expect(
+			bridge.callByName(
+				"add",
+				{},
+				{
+					signal: new AbortController().signal,
+					client: { kind: "webmcp" },
+				},
+			),
+		).rejects.toThrow("The user did not allow this call.");
+		expect(calls.length).toBe(1);
 	});
 
 	test("no call and no vouch when the user did not allow it", async () => {

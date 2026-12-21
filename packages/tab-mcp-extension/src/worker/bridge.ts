@@ -15,14 +15,17 @@
  * Everything that comes from the page is the page's word: names, titles,
  * descriptions, schemas, hints and results. Texts are cut and descriptions
  * start with the page's origin (checked against the address Chrome reports);
- * results are marked untrusted and cut; a tool not marked read-only asks the
- * user every time (both ways of calling it ask here, through `confirm`); a
- * call runs only on the page its tool was listed from, with the read-only
- * claim it was offered with.
+ * results are marked untrusted and cut; a tool the page marks
+ * `consequentialHint` asks the user every time, unless all tools of its
+ * site are allowed (both ways of calling it ask here, through `confirm`),
+ * and any other tool runs without a question: the AI app decides (DEC-245,
+ * `../hints.ts`). A tool the user left out in the panel is not offered. A
+ * call runs only on the page its tool was listed from, with the claims it
+ * was offered with.
  *
  * A call the user allowed (asked, or allowed for its site) goes to the page
  * with a vouch, so that a page with the client library does not ask again
- * (DEC-207); an AI app's call of a read-only tool, which nobody asks about,
+ * (DEC-207); an AI app's call of any other tool, which nobody asks about,
  * with a claim, which allows nothing (DEC-224). Either tells the library to
  * answer with the whole MCP result, pictures included. Only
  * `#allowedThenRun` makes them, a vouch after the user's "allow" and the
@@ -41,6 +44,7 @@ import type {
 	ToolExecuteCallbackOptions,
 } from "@ractive-ch/tab-mcp-client";
 import { canonicalJson } from "../canonical.ts";
+import { consequentialOf, readOnlyOf } from "../hints.ts";
 import type {
 	CallResult,
 	PageLibrary,
@@ -423,10 +427,12 @@ export interface Offered {
 	description: string;
 	readOnly: boolean;
 	/**
-	 * It may change things the user cares about, as its `page_<name>` tool's
-	 * `destructiveHint` says (`destructiveOf`, DEC-214).
+	 * Marked `consequentialHint`: the extension asks before every call, and
+	 * its `page_<name>` tool's `destructiveHint` is true (DEC-245).
 	 */
-	destructive: boolean;
+	consequential: boolean;
+	/** The user left it out in the panel: not offered (`problem` says so). */
+	leftOut?: true;
 	/**
 	 * The arguments it takes, as offered (`webmcp_call` checks them against
 	 * it): only for a tool that is offered.
@@ -517,7 +523,7 @@ export interface LookedUp {
 }
 
 /**
- * Asks before a tool that is not read-only runs; resolves if it may run and
+ * Asks before a consequential tool runs; resolves if it may run and
  * rejects, with what to tell the AI app, if not.
  */
 export type Confirm = (
@@ -529,8 +535,13 @@ export type Confirm = (
 export interface BridgeOptions {
 	/** Called after each refresh (for the panel). */
 	changed?: () => void;
-	/** Asks the user; without it, every tool that is not read-only is refused. */
+	/** Asks the user; without it, every consequential tool is refused. */
 	confirm?: Confirm;
+	/**
+	 * Whether the user left the page's tool `name` out on `origin` (the
+	 * panel's switch, off): not offered. Without it, none is.
+	 */
+	leftOut?: (origin: string, name: string) => boolean;
 	/**
 	 * More of the call whose `execute` got `signal`, for "Recent activity"
 	 * (DEC-226): the site it runs on, that the page did not answer in time.
@@ -566,20 +577,8 @@ interface Callable {
 	title: string;
 	description: string;
 	validator: Validator;
-	/** Its `page_<name>` tool's `destructiveHint` (`destructiveOf`). */
-	destructive: boolean;
-}
-
-/**
- * The `destructiveHint` the AI app gets for a page tool (DEC-214): false for
- * a read-only one, else what the page says with `consequentialHint`, and
- * true when the page said nothing (no annotations: the worst case, MCP's
- * own default). It only describes the tool: the bridge asks before every
- * call of a tool that is not read-only all the same (DEC-141).
- */
-export function destructiveOf(tool: PageTool): boolean {
-	if (tool.annotations?.readOnlyHint === true) return false;
-	return tool.annotations?.consequentialHint !== false;
+	/** Marked `consequentialHint`: asks first (`Offered.consequential`). */
+	consequential: boolean;
 }
 
 /**
@@ -639,6 +638,7 @@ export class PageToolBridge {
 	#retried = false;
 	readonly #changed: () => void;
 	readonly #confirm: Confirm;
+	readonly #leftOut: NonNullable<BridgeOptions["leftOut"]>;
 	readonly #note: NonNullable<BridgeOptions["note"]>;
 	readonly #callIn: NonNullable<BridgeOptions["callIn"]>;
 	/** The registered tools by AI app name, with what they were made from. */
@@ -670,6 +670,7 @@ export class PageToolBridge {
 		this.#chrome = chrome;
 		this.#changed = options.changed ?? (() => {});
 		this.#confirm = options.confirm ?? refuse;
+		this.#leftOut = options.leftOut ?? (() => false);
 		this.#note = options.note ?? (() => {});
 		this.#callIn = options.callIn ?? (async () => true);
 		this.#timeoutMs = options.timeoutMs ?? CALL_TIMEOUT_MS;
@@ -806,12 +807,12 @@ export class PageToolBridge {
 	}
 
 	/**
-	 * Ask first for a tool that is not read-only (both ways of calling it),
+	 * Ask first for a consequential tool (both ways of calling it, DEC-245),
 	 * then run it if it is still the tool the user was asked about (`now`:
-	 * the tool of that name as its tab offers it after the question). An AI
-	 * app's call goes to the page with a vouch (allowed) or, for a
-	 * read-only tool, a claim: the one place either is made (DEC-207,
-	 * DEC-224).
+	 * the tool of that name as its tab offers it after the question). Any
+	 * other tool runs without a question: the AI app decides. An AI app's
+	 * call goes to the page with a vouch (allowed) or, for a tool nobody
+	 * asks about, a claim: the one place either is made (DEC-207, DEC-224).
 	 */
 	async #allowedThenRun(
 		callable: Callable,
@@ -822,7 +823,7 @@ export class PageToolBridge {
 		const { target } = callable;
 		const { client } = options;
 		this.#note(options.signal, { site: callable.origin });
-		if (!target.readOnly) {
+		if (callable.consequential) {
 			await this.#confirm(
 				{
 					tool: {
@@ -853,16 +854,21 @@ export class PageToolBridge {
 					`The page's tool ${cut(target.name, MAX_NAME)} changed while the user was asked; it did not run. webmcp_tools lists the page's tools now.`,
 				);
 		}
+		// The tools that run unasked are for AI apps through the relay, which
+		// decide about them (DEC-245); the extension mirrors nothing into
+		// WebMCP, so another caller gets only the read-only ones, as before.
+		if (!callable.consequential && !target.readOnly && client.kind !== "relay")
+			throw new Error("The user did not allow this call.");
 		// Allowed and still the same tool (the page may skip its own
-		// question), or read-only: the page learns the call is the
-		// extension's, for this AI app, and gives it the whole MCP result,
-		// pictures too. Only an AI app through the relay gets past `decide`;
-		// a read-only call of any other caller goes without.
+		// question), or one nobody asks about: the page learns the call is
+		// the extension's, for this AI app, and gives it the whole MCP
+		// result, pictures too. Only an AI app through the relay gets past
+		// `decide`; a read-only call of any other caller goes without.
 		return client.kind === "relay"
 			? this.#run(callable, input, options, {
 					nonce: crypto.randomUUID(),
 					app: { name: client.name ?? "", host: client.host },
-					allowed: !target.readOnly,
+					allowed: callable.consequential,
 				})
 			: this.#run(callable, input, options);
 	}
@@ -1029,8 +1035,9 @@ export class PageToolBridge {
 				more++;
 				continue;
 			}
-			const readOnly = pageTool.annotations?.readOnlyHint === true;
-			const destructive = destructiveOf(pageTool);
+			// The draft's hints, false unless the page set them (DEC-245).
+			const readOnly = readOnlyOf(pageTool.annotations);
+			const consequential = consequentialOf(pageTool.annotations);
 			const title = cut(pageTool.title ?? pageTool.name, MAX_TITLE);
 			const description = describe(tools.origin, pageTool.description, cap);
 			const entry: Offered = {
@@ -1038,13 +1045,21 @@ export class PageToolBridge {
 				...(pageTool.title ? { title: cut(pageTool.title, MAX_TITLE) } : {}),
 				description,
 				readOnly,
-				destructive,
+				consequential,
 			};
 			offered.push(entry);
-			// WebMCP's hint for tools meant for the page's developers (WM 8).
+			// WebMCP's hint for tools meant for the page's developers (WM 8):
+			// "intended for debugging and developer tooling rather than
+			// end-user interactions" (§4.3.1). No setting offers them.
 			if (pageTool.annotations?.debugging === true) {
 				entry.problem =
 					"it is marked as a debugging tool, for the page's developers";
+				continue;
+			}
+			// The user's switch in the panel, off (DEC-245).
+			if (this.#leftOut(tools.origin, pageTool.name)) {
+				entry.leftOut = true;
+				entry.problem = "the user left it out in the tab-mcp panel";
 				continue;
 			}
 			const name = bridgedName(pageTool.name);
@@ -1097,7 +1112,7 @@ export class PageToolBridge {
 				title,
 				description,
 				validator,
-				destructive,
+				consequential,
 			};
 			callable.set(pageTool.name, item);
 			wanted.push({ name, key, tool: this.#tool(item, name, schema) });
@@ -1167,8 +1182,9 @@ export class PageToolBridge {
 	 * The `page_<name>` tool for a page tool. Not `consequentialHint`: the
 	 * bridge asks itself (`confirm`), as `webmcp_call` does, so that the AI
 	 * app hears why a call did not run (not answered in time, too many
-	 * questions waiting) and not only "declined". `destructiveHint` passes
-	 * on what the page says about the tool, not that the bridge asks.
+	 * questions waiting) and not only "declined". The MCP hints pass on what
+	 * the page says about the tool (DEC-245): `readOnlyHint` its own,
+	 * `destructiveHint` its `consequentialHint`, the AI app's to act on.
 	 */
 	#tool(
 		callable: Callable,
@@ -1182,9 +1198,14 @@ export class PageToolBridge {
 			inputSchema: schema,
 			annotations: {
 				readOnlyHint: callable.target.readOnly,
-				// Always given: MCP's default for a missing one is true.
-				destructiveHint: callable.destructive,
-				// Whatever it answers is the page's.
+				// Always given: MCP's default for a missing one is true, the
+				// draft's for `consequentialHint` false.
+				destructiveHint: callable.consequential,
+				// It acts on a web site, which the AI app does not control
+				// (MCP's default, said).
+				openWorldHint: true,
+				// Whatever it answers is the page's: every result is marked
+				// untrusted (DEC-166), whatever the page's own hint says.
 				untrustedContentHint: true,
 			},
 			// It follows the tab calls go to (it can take no `tab` argument,

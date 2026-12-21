@@ -22,15 +22,13 @@ import {
 	startProblem,
 } from "../src/protocol.ts";
 import {
-	type AllowedTools,
 	allowable,
-	isAllowed,
+	isLeftOut,
 	isSiteAllowed,
-	loadAllowed,
 	loadAllowedSites,
-	setAllowed,
-	setAllowedMany,
+	loadLeftOut,
 	setAllowedSite,
+	setLeftOut,
 } from "../src/worker/allowed.ts";
 import type { LookedUp } from "../src/worker/bridge.ts";
 import { RunningCalls } from "../src/worker/calls.ts";
@@ -72,13 +70,7 @@ const COMMANDS: PanelCommand[] = [
 	{ type: "revoke", grantId: "g" },
 	{ type: "disconnect-all" },
 	{ type: "set-relay", relay: "https://relay.example" },
-	{ type: "set-allowed", origin: "https://site.test", name: "t", on: true },
-	{
-		type: "set-allowed-all",
-		origin: "https://site.test",
-		names: ["a", "b"],
-		on: true,
-	},
+	{ type: "set-offered", origin: "https://site.test", name: "t", on: false },
 	{ type: "set-allowed-site", origin: "https://site.test", on: true },
 	{ type: "answer", id: "q", answer: "allow" },
 	{ type: "tool-details", tabId: 5, name: "search_docs" },
@@ -268,15 +260,10 @@ describe("who may send what", () => {
 			{ type: "visible", visible: "no" },
 			{ type: "revoke", grantId: 1 },
 			{ type: "set-relay" },
-			{ type: "set-allowed", origin: "o", name: "n" },
-			{ type: "set-allowed-all", origin: "o", names: "a", on: true },
-			{ type: "set-allowed-all", origin: "o", names: [1], on: true },
-			{
-				type: "set-allowed-all",
-				origin: "o",
-				names: Array.from({ length: 65 }, (_, i) => `t${i}`),
-				on: true,
-			},
+			{ type: "set-offered", origin: "o", name: "n" },
+			// Gone with DEC-245.
+			{ type: "set-allowed", origin: "o", name: "n", on: true },
+			{ type: "set-allowed-all", origin: "o", names: ["a"], on: true },
 			{ type: "set-allowed-site", origin: "o" },
 			{ type: "set-allowed-site", origin: 1, on: true },
 			{ type: "tool-details", tabId: "5", name: "t" },
@@ -821,7 +808,7 @@ describe("questions", () => {
 		await asked;
 	});
 
-	test("Always allow on <host> is offered only for a page tool of an http(s) site, never for a navigation", async () => {
+	test("the site's switch is named only for a page tool of an http(s) site, never for a navigation", async () => {
 		const host = fakeHost();
 		const questions = new Questions(host);
 		const navigation = questions.ask(request(), {
@@ -850,8 +837,8 @@ describe("questions", () => {
 	});
 });
 
-describe("allowed tools", () => {
-	test("only for http(s) origins: an opaque origin (null) is never allowed", () => {
+describe("tools left out (DEC-245)", () => {
+	test("only for http(s) origins: an opaque origin (null) is never chosen for", () => {
 		expect(allowable("https://site.test")).toBe(true);
 		expect(allowable("http://127.0.0.1:3000")).toBe(true);
 		for (const origin of [
@@ -863,9 +850,29 @@ describe("allowed tools", () => {
 			"https://site.test/path",
 		])
 			expect(allowable(origin)).toBe(false);
-		const allowed = { null: ["t"], "https://site.test": ["t"] };
-		expect(isAllowed(allowed, "null", "t")).toBe(false);
-		expect(isAllowed(allowed, "https://site.test", "t")).toBe(true);
+		const leftOut = { null: ["t"], "https://site.test": ["t"] };
+		expect(isLeftOut(leftOut, "null", "t")).toBe(false);
+		expect(isLeftOut(leftOut, "https://site.test", "t")).toBe(true);
+		expect(isLeftOut(leftOut, "https://site.test", "u")).toBe(false);
+	});
+
+	test("kept by origin and name; off and on again; an opaque origin changes nothing; the old allowedTools goes", async () => {
+		const kv = memoryKv({ allowedTools: { "https://site.test": ["c"] } });
+		expect(await setLeftOut(kv, "https://site.test", "b", true)).toEqual({
+			"https://site.test": ["b"],
+		});
+		expect(await setLeftOut(kv, "https://site.test", "a", true)).toEqual({
+			"https://site.test": ["a", "b"],
+		});
+		expect(await setLeftOut(kv, "null", "a", true)).toEqual({
+			"https://site.test": ["a", "b"],
+		});
+		expect(await setLeftOut(kv, "https://site.test", "a", false)).toEqual({
+			"https://site.test": ["b"],
+		});
+		expect(await setLeftOut(kv, "https://site.test", "b", false)).toEqual({});
+		expect(await loadLeftOut(kv)).toEqual({});
+		expect(kv.data.has("allowedTools")).toBe(false);
 	});
 });
 
@@ -919,22 +926,9 @@ describe("the settings in IndexedDB", () => {
 	});
 });
 
-describe("allowing all of a site's tools in one step", () => {
-	test("one write for several names, only for an http(s) origin", async () => {
-		const kv = memoryKv({ allowedTools: { "https://site.test": ["c"] } });
-		expect(
-			await setAllowedMany(kv, "https://site.test", ["a", "b"], true),
-		).toEqual({ "https://site.test": ["a", "b", "c"] });
-		expect(
-			await setAllowedMany(kv, "https://site.test", ["a", "b", "c"], false),
-		).toEqual({});
-		expect(await setAllowedMany(kv, "null", ["a"], true)).toEqual({});
-	});
-});
-
 describe("allowing every tool of a site, also its later ones (DEC-237)", () => {
-	test("kept by origin beside the tools allowed by name, only for an http(s) origin", async () => {
-		const kv = memoryKv({ allowedTools: { "https://site.test": ["c"] } });
+	test("kept by origin beside the tools left out, only for an http(s) origin", async () => {
+		const kv = memoryKv({ leftOutTools: { "https://site.test": ["c"] } });
 		expect(await loadAllowedSites(kv)).toEqual([]);
 		expect(await setAllowedSite(kv, "https://site.test", true)).toEqual([
 			"https://site.test",
@@ -955,11 +949,11 @@ describe("allowing every tool of a site, also its later ones (DEC-237)", () => {
 		expect(isSiteAllowed(sites, "https://site.test:8443")).toBe(false);
 		expect(isSiteAllowed(sites, "https://shop.site.test")).toBe(false);
 		expect(isSiteAllowed(["null"], "null")).toBe(false);
-		// Off: gone; the tools allowed by name were never touched.
+		// Off: gone; the tools left out were never touched.
 		expect(await setAllowedSite(kv, "https://site.test", false)).toEqual([
 			"https://a.test",
 		]);
-		expect(await loadAllowed(kv)).toEqual({ "https://site.test": ["c"] });
+		expect(await loadLeftOut(kv)).toEqual({ "https://site.test": ["c"] });
 		// What is stored is read as a list of texts, whatever is there.
 		expect(await loadAllowedSites(memoryKv({ allowedSites: "x" }))).toEqual([]);
 		expect(
@@ -968,25 +962,20 @@ describe("allowing every tool of a site, also its later ones (DEC-237)", () => {
 	});
 });
 
-describe("deciding whether a page tool may run", () => {
-	/** A decider with a site's allowed tools in a memory kv. */
+describe("deciding whether a consequential page tool may run (DEC-245)", () => {
+	/** A decider with the allowed sites. */
 	function decider(reply: Answer | "timeout" | "busy" = "allow") {
-		const kv = memoryKv();
-		let allowed: AllowedTools = {};
+		const sites: string[] = [];
 		const asked: unknown[] = [];
 		const t = {
-			kv,
+			sites,
 			asked,
 			reply,
 			d: {
-				allowed: (origin: string, name: string) =>
-					isAllowed(allowed, origin, name),
+				siteAllowed: (origin: string) => isSiteAllowed(sites, origin),
 				ask: async (_r: ConfirmRequest, where: unknown) => {
 					asked.push(where);
 					return t.reply;
-				},
-				allow: async (origin: string, name: string) => {
-					allowed = await setAllowed(kv, origin, name, true);
 				},
 			},
 		};
@@ -1010,40 +999,39 @@ describe("deciding whether a page tool may run", () => {
 		]);
 	});
 
-	test("Always allow on <host>: the tool is allowed on its site, for every AI app and page (EQ 10)", async () => {
+	test("nothing allows the tool on its own: an answer the question no longer offers (site) counts as once", async () => {
 		const t = decider("site");
 		await decide(t.d, request(), page1);
-		expect(t.asked).toHaveLength(1);
-		// Written where the panel's "allowed" is, by the page's name of the tool.
-		expect(await loadAllowed(t.kv)).toEqual({
-			"https://site.test": ["place_order"],
-		});
 		t.reply = "deny";
-		// Another page of the site (a reload), another AI app: no question.
+		await expect(decide(t.d, request(), page1)).rejects.toThrow(
+			"did not allow",
+		);
+		expect(t.asked).toHaveLength(2);
+	});
+
+	test("Always allow all tools on <host>: no question there, for every AI app and page; another site still asks", async () => {
+		const t = decider("deny");
+		t.sites.push("https://site.test");
+		await decide(t.d, request(), page1);
 		await decide(t.d, request(), { ...page1, documentId: "doc-2" });
 		await decide(
 			t.d,
 			{ ...request(), client: { ...request().client, grantId: "g2" } },
 			page1,
 		);
-		expect(t.asked).toHaveLength(1);
-		// Another site's tool of the same name still asks.
+		expect(t.asked).toEqual([]);
 		await expect(
 			decide(t.d, request(), { ...page1, origin: "https://other.test" }),
 		).rejects.toThrow("did not allow");
-		expect(t.asked).toHaveLength(2);
+		expect(t.asked).toHaveLength(1);
 	});
 
 	test("never for an opaque origin; a refusal, a timeout or too many waiting say so", async () => {
-		const t = decider("site");
-		const opaque = { ...page1, origin: "null" };
-		// Allowed this once, but nothing is kept.
-		await decide(t.d, request(), opaque);
-		expect(await loadAllowed(t.kv)).toEqual({});
-		t.reply = "deny";
-		await expect(decide(t.d, request(), opaque)).rejects.toThrow(
-			"did not allow",
-		);
+		const t = decider("deny");
+		t.sites.push("null");
+		await expect(
+			decide(t.d, request(), { ...page1, origin: "null" }),
+		).rejects.toThrow("did not allow");
 		t.reply = "timeout";
 		await expect(decide(t.d, request(), page1)).rejects.toThrow(
 			"did not answer within 60 s",
@@ -1057,6 +1045,7 @@ describe("deciding whether a page tool may run", () => {
 
 	test("only AI apps through the relay", async () => {
 		const t = decider("allow");
+		t.sites.push("https://site.test");
 		await expect(
 			decide(t.d, { ...request(), client: { kind: "webmcp" } }, page1),
 		).rejects.toThrow("did not allow");

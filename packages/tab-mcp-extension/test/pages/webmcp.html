@@ -29,6 +29,7 @@
 	register({
 		name: "place_order",
 		description: "Places an order. Changes things.",
+		annotations: { consequentialHint: true },
 		inputSchema: {
 			type: "object",
 			properties: { item: { type: "string" } },

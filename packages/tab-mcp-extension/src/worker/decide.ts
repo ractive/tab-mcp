@@ -1,12 +1,13 @@
 /**
- * Whether a call of a page tool that is not read-only may run: allowed for
- * its site, or the user's answer to a question. "Always allow on <host>"
- * in a question allows the tool for its site, as the panel's "Always allow"
- * switch does (EQ 10, DEC-139: one way of not being asked, not two).
+ * Whether a call of a consequential page tool (`consequentialHint`, DEC-245)
+ * may run: all tools of its site are allowed ("Always allow all tools on
+ * <host>", DEC-237), or the user's answer to a question. Nothing allows such
+ * a tool on its own: the draft's place for "mandatory user confirmation
+ * prompts before executing high-stakes tools" (WebMCP §6.4.5), so the
+ * question has no "Always allow on <host>".
  */
 
 import type { ConfirmRequest } from "@ractive-ch/tab-mcp-client";
-import { allowable } from "./allowed.ts";
 import type { LookedUp } from "./bridge.ts";
 import {
 	MAX_QUESTIONS_PER_APP,
@@ -14,12 +15,11 @@ import {
 	type Questions,
 } from "./questions.ts";
 
-/** What `decide` needs: the allowed tools, a question, a way to allow one. */
+/** What `decide` needs: the allowed sites, a question. */
 export interface Decider {
-	allowed(origin: string, name: string): boolean;
+	/** "Always allow all tools on <host>" is on for `origin`. */
+	siteAllowed(origin: string): boolean;
 	ask: Questions["ask"];
-	/** Allow page tool `name` on `origin` from now on (the panel's "allowed"). */
-	allow(origin: string, name: string): Promise<void>;
 }
 
 /**
@@ -37,7 +37,7 @@ export async function decide(
 	const { client } = request;
 	if (client.kind !== "relay")
 		throw new Error("The user did not allow this call.");
-	if (d.allowed(tool.origin, tool.name)) return;
+	if (d.siteAllowed(tool.origin)) return;
 	const answer = await d.ask(
 		{ ...request, client },
 		{ tabId: tool.tabId, origin: tool.origin },
@@ -51,11 +51,5 @@ export async function decide(
 			`The user was asked and did not answer within ${QUESTION_TIMEOUT_MS / 1000} s.`,
 		);
 	if (answer === "deny") throw new Error("The user did not allow this call.");
-	// Only a page of a real site: opaque origins ("null") would all share one
-	// entry (the question does not offer it there either).
-	if (answer === "site" && allowable(tool.origin))
-		await d.allow(tool.origin, tool.name).catch((error: unknown) =>
-			// This call was allowed all the same; the next one asks again.
-			console.warn("tab-mcp: allowing a tool for its site", error),
-		);
+	// "allow" (a "site" the question no longer offers counts as once).
 }

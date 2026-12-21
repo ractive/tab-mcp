@@ -63,7 +63,7 @@ depends on how the page offers its tools:
 | The site | builds in `@ractive-ch/tab-mcp-client` and has a relay that allows its origin | calls `document.modelContext.registerTool()` where the page finds it; needs nothing of tab-mcp |
 | The user needs | any browser (Chrome, Edge, Firefox, Safari), and installs nothing | the tab-mcp browser extension, from the [Chrome Web Store](https://chromewebstore.google.com/detail/tab-mcp-browser-extension/jjhddplkjikmbpcobcnfebnglgjomfgh) in Chrome, from [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/tabmcp-browser-extension/dajcihibbfmlghajafpckpgefkkjgogn) in Edge or from [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/tab-mcp-browser-extension/) in Firefox; with Chrome's WebMCP off (no flag, the site not in the origin trial), its access to all sites too ([the extension](#the-tab-mcp-browser-extension)) |
 | The user connects | in the page: "Connect your AI app" shows the address and the code | in the extension's side panel, once: one address for whatever page is in front |
-| The user is asked | by the page, before a tool the site marked as consequential | by the extension, before a tool the page did not mark read-only, and before its navigation tools take the tab to another site |
+| The user is asked | by the page, before a tool the site marked as consequential | by the extension, before a tool the page marked as consequential (DEC-245), and before its navigation tools take the tab to another site |
 
 **If you run a site**, the client library reaches the most users: it works in every
 current browser and your users install nothing. You run a relay for it

@@ -324,8 +324,8 @@ Every pair passes in both schemes.
 | App row | Name 600, host as meta, Disconnect (small) at the end; `--rule` between rows. |
 | Pairing step | Sheet, 1 px `--rule`, radius 10, 12 px padding; address and code on `--wash`. |
 | Pill | 20 px, 12 / 16 / 600, tint and tone by the table above, 1.5 px transparent border. |
-| Tool row | Name (title, with the name in mono meta), its pill or switch; `--rule` between rows. |
-| Question | Sheet, 1 px `--edge`, radius 10, 12 px padding; arguments mono on `--wash`, at most 12em; Don't allow, Allow once and Always allow on <host>, all default buttons (DEC-180; Allow once was strong until iteration 43). In a modal `<dialog>` over the panel, the backdrop `--scrim` (DEC-185). |
+| Tool row | Its pill ("only reads", "always asks", "runs without asking: Allow all is on", "left out"), its "Offer" switch, then the name (title, with the name in mono meta); `--rule` between rows (DEC-245). |
+| Question | Sheet, 1 px `--edge`, radius 10, 12 px padding; arguments mono on `--wash`, at most 12em; Don't allow and Allow once, default buttons, and for a page tool a muted line under them pointing to "Always allow all tools on <host>" (DEC-180, DEC-245; Allow once was strong until iteration 43). In a modal `<dialog>` over the panel, the backdrop `--scrim` (DEC-185). |
 | Notice | `--warn-bg`, 1 px `--warn-edge`, radius 10, text `--ink`, one small default button. |
 | Problem | `--danger-bg`, 1 px `--danger`, radius 10, text `--ink`. |
 | Field | `--sheet`, 1 px `--edge`, radius 6; invalid: border `--danger`. |
@@ -414,8 +414,8 @@ Iteration 39, on the panel of iteration 36. The plan held; these points differ.
 - **The badge's text is set to white** (`chrome.action.setBadgeTextColor`): on
   `#a06c00` white is 4.53:1 and black 4.63:1, so Chrome's own choice could be either.
 - **A wait is flat, not dimmed.** The 750 ms waits of iteration 36 (`aria-disabled` on
-  "Allow once", "Always allow on <host>", "Always allow all" and the "Always allow"
-  switches) take the disabled colours; every hover rule leaves `:disabled` and
+  "Allow once", the site's switch and the tools' "Offer" switches, DEC-245) take the
+  disabled colours; every hover rule leaves `:disabled` and
   `[aria-disabled="true"]` out, and a test holds that.
 - **The switch's contrast** (EQ 17) is measured in Chrome for both switches against the
   paper: light 16.07 (knob on track) and 14.61 (track on paper) on, 3.86 and 3.51 off;

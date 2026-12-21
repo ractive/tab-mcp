@@ -115,10 +115,9 @@ const isObject = (value: unknown): boolean =>
  * description, schemas and annotations are in `naturalLanguageProperties`,
  * checked as that draft does: the dictionary's `required` members and its
  * schemas' objects (`TypeError`), a valid name and a description that is
- * not empty (`InvalidStateError`). A tool without them is refused: the
- * draft registers it without exposing it to an agent, and tab-mcp is that
- * agent's stand-in (the iteration's decision 4). The older, flat shape is
- * read as before.
+ * not empty (`InvalidStateError`). A tool without them is registered, as
+ * the draft registers it, but not for an agent (DEC-245). The older, flat
+ * shape is read as before.
  */
 export function readTool(raw: PageObject, nested = false): Entry {
 	if (raw === null || typeof raw !== "object")
@@ -129,6 +128,23 @@ export function readTool(raw: PageObject, nested = false): Entry {
 	const execute = raw.execute;
 	if (typeof execute !== "function")
 		throw new PageError("TypeError", `the tool ${name} has no execute`);
+	// Without `naturalLanguageProperties` the draft registers the tool for
+	// other documents and does not expose it to the browser agent (§3,
+	// §4.3.1): listed as `getTools()` lists it, which the content script
+	// leaves out (`forAgent`).
+	if (nested && raw.naturalLanguageProperties === undefined) {
+		if (!TOOL_NAME.test(name))
+			throw new PageError(
+				"InvalidStateError",
+				`the tool ${name} has an invalid name`,
+			);
+		return {
+			info: { name, description: "", inputSchema: null, outputSchema: null },
+			tool: raw,
+			execute,
+			nested: true,
+		};
+	}
 	const about: PageObject = nested ? propertiesOf(raw, name) : raw;
 	const info: ToolInfo = {
 		name,
@@ -166,10 +182,11 @@ export function readTool(raw: PageObject, nested = false): Entry {
 /** `raw`'s `naturalLanguageProperties`, with its required members, or a `PageError`. */
 function propertiesOf(raw: PageObject, name: string): PageObject {
 	const about = raw.naturalLanguageProperties;
-	if (about === undefined || about === null)
+	// `null` is a dictionary without its required members (WebIDL).
+	if (about === null)
 		throw new PageError(
 			"TypeError",
-			`the tool ${name} has no naturalLanguageProperties: tab-mcp offers only tools an agent can read`,
+			`the naturalLanguageProperties of the tool ${name} have no description`,
 		);
 	if (!isObject(about))
 		throw new PageError(

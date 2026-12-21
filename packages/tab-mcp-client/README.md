@@ -400,8 +400,14 @@ which ask nothing either.
 #### With the tab-mcp browser extension
 
 The [tab-mcp browser extension](https://github.com/ractive/tab-mcp/tree/main/packages/tab-mcp-extension)
-calls a page's tools through WebMCP for AI apps connected to it, and asks the user
-first about every tool that is not read-only. Unless `webmcp: false`, the page and the
+calls a page's tools through WebMCP for AI apps connected to it. It follows the WebMCP
+draft's hints (DEC-245): it asks the user first, every time, about a tool marked
+`consequentialHint` (a tool that asks, so also one marked only `destructiveHint`, which
+the mirror registers as `consequentialHint`), and runs every other tool when the AI app
+calls it; the AI app decides whether to ask, from the hints it gets. So mark every tool
+that orders, pays, sends, deletes or otherwise acts for good `consequentialHint: true`:
+a tool without hints is an ordinary tool, which the extension (and the browser's own
+agent) runs without a question. Unless `webmcp: false`, the page and the
 extension shake hands (DEC-207), so that a call is not asked twice and the page can say
 that an AI app reaches it through the extension:
 
@@ -420,7 +426,7 @@ that an AI app reaches it through the extension:
   while this tab is in front.", `ui.strings.viaExtension…`) and keeps everything else:
   a phone or another browser still connects to the page directly.
 - **A vouched call.** Right before the extension runs a tool the user allowed there
-  (asked and allowed, or covered by its "Always allow" switch), it tells the page the
+  (asked and allowed, or covered by its "Always allow all tools on <host>" switch), it tells the page the
   tool, the exact arguments and the AI app. The next WebMCP call of that tool with equal
   arguments (key order aside) within 2 seconds runs without `onConfirm`: the user just
   allowed exactly that call. Its caller in
@@ -436,13 +442,14 @@ that an AI app reaches it through the extension:
   browser, another extension, an `exposedTo` origin, a call after the 2 seconds) is an
   unvouched WebMCP call: `onConfirm` decides, without one it runs.
 - **A claimed call** (from the release after 0.23 on, DEC-224). Right before the
-  extension runs a tool it does not ask about (one marked `readOnlyHint`), it tells the
+  extension runs a tool it does not ask about (every tool not marked `consequentialHint`,
+  DEC-245), it tells the
   page the same as for a vouch, as a `claim`. The call that matches it is named as the
   extension's (`via`, `name`, `host`, as above, with `allowed: false`) and allows
   nothing: a tool that asks goes to `onConfirm` as for any WebMCP call. So `via` alone
   no longer means that the user allowed the call: a page that asks in `execute` itself
   skips its question only for `allowed: true`. The page learns which AI app calls its
-  read-only tools through the extension, while the extension's AI access is on.
+  tools that do not ask through the extension, while the extension's AI access is on.
 - **Pictures.** The extension asks for the whole MCP result with both (`result: "mcp"`),
   and the call that matches one resolves with it ([above](#webmcp)): an AI app
   connected through the extension gets a tool's images as one connected to the page
@@ -724,7 +731,9 @@ instructions, as the recipe does with a delimited block.
 
 ### Consequential tools
 
-Mark tools that change or delete something with `consequentialHint: true`. The page then
+Mark tools that change or delete something with `consequentialHint: true`; the tab-mcp
+browser extension and an agent that follows the WebMCP draft ask before such a tool too,
+and run a tool without it unasked ([with the extension](#with-the-tab-mcp-browser-extension)). The page then
 asks the user before every call of an AI app ("Don't allow" or "Allow once"), showing the
 AI app and the arguments. A refusal reaches the AI app as an error result, and so does a
 call whose tool was removed while the user was asked. A WebMCP call the tab-mcp browser
