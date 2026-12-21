@@ -201,7 +201,7 @@ set by policy, so that your users need not type it and cannot change it:
 
 ## Without Docker
 
-The relay is also on npm as `@ractive-ch/tab-mcp`. It needs [Bun](https://bun.sh) 1.4.5
+The relay is also on npm as `@ractive-ch/tab-mcp`. It needs [Bun](https://bun.sh) 1.5.0
 or newer; it does not run on Node.js.
 
 ```sh

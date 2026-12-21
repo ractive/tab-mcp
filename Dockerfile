@@ -17,7 +17,7 @@
 # in SQLite at /data/tab-mcp.db. A named volume inherits /data's owner; a
 # host directory mounted there must be writable by uid 65532.
 
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS build
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 AS build
 WORKDIR /src
 COPY LICENSE AI_NOTICE ./
 COPY packages/tab-mcp/package.json packages/tab-mcp/
@@ -28,7 +28,7 @@ RUN bun packages/tab-mcp/scripts/build.ts --no-declarations \
  && mkdir -p /out/app /out/data \
  && cp packages/tab-mcp/dist/main.js packages/tab-mcp/dist/main.js.map LICENSE AI_NOTICE /out/app/
 
-FROM oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a
+FROM oven/bun:1.5.0-distroless@sha256:68cb4fac8a13b70a8f4921ef471fef7978959debf5b7381210665a873b354df2
 LABEL org.opencontainers.image.title="tab-mcp" \
       org.opencontainers.image.description="Relay that lets AI apps call the MCP tools of a web page open in a browser tab" \
       org.opencontainers.image.source="https://github.com/ractive/tab-mcp" \
