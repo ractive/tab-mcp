@@ -2758,6 +2758,7 @@ describe("check boxes a page draws over a hidden native one", () => {
 				'- radio "Standard" [checked] [e8]',
 				'- radio "Express" [e9]',
 				'- checkbox "Show in search" [checked] [e10]',
+				'- checkbox "Plan A" [e11]',
 			].join("\n"),
 		);
 	});
@@ -2821,6 +2822,28 @@ describe("check boxes a page draws over a hidden native one", () => {
 				'- button "Bold" [pressed] [e6]',
 			].join("\n"),
 		);
+	});
+
+	test("a drawn box whose hidden input is disabled: marked so, and a click on it is refused", async () => {
+		const document = page(
+			`<div style="cursor:pointer" id="row"><input type="checkbox" disabled style="display:none"><span>Show in search</span></div>`,
+		);
+		let clicks = 0;
+		$(document, "#row").addEventListener("click", () => clicks++);
+		const engine = new Engine(document, fast);
+		const { outline: text } = engine.snapshot();
+		expect(text).toBe('- checkbox "Show in search" [disabled] [e1]');
+		const result = await engine.run({
+			key: engine.key,
+			origin: new URL(PAGE).origin,
+			href: PAGE,
+			ask: "risky",
+			steps: [{ op: "click", ref: "e1" }],
+		});
+		expect(result.error?.message).toBe(
+			'It is disabled: checkbox "Show in search".',
+		);
+		expect(clicks).toBe(0);
 	});
 
 	test("once per box: a shown box's clickable label, and a hidden box's second label, add no line", () => {

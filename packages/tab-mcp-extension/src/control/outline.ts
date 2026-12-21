@@ -549,6 +549,9 @@ function concealed(element: Element): boolean {
 	);
 }
 
+/** `spacedText` reads the style of this many elements at most. */
+const SPACED_MAX = 500;
+
 /** A box's own name (from its labels, `aria-label`…), collapsed. */
 const boxName = (box: Element) =>
 	collapse(computeAccessibleName(box, nameOptions(box)));
@@ -563,6 +566,7 @@ const boxName = (box: Element) =>
 function spacedText(element: Element, parts = false): string {
 	const view = element.ownerDocument.defaultView;
 	const pieces: string[] = [];
+	let elements = 0;
 	const walk = (node: Element) => {
 		for (const child of childrenOf(node)) {
 			if (child.nodeType === 3) {
@@ -572,6 +576,11 @@ function spacedText(element: Element, parts = false): string {
 			if (child.nodeType !== 1) continue;
 			const inner = child as Element;
 			if (SKIP.has(inner.localName)) continue;
+			// A big clickable (a panel, a backdrop): the rest without a style read each.
+			if (++elements > SPACED_MAX) {
+				pieces.push(" ", inner.textContent ?? "", " ");
+				continue;
+			}
 			const display = view?.getComputedStyle(inner).display ?? "";
 			if (
 				parts &&
@@ -699,7 +708,7 @@ function boxState(box: Element, host: Element): string | undefined {
 }
 
 /** The box `element` is the drawn parts of (`boxOf`), where its role is the box's. */
-const drawnBox = (element: Element, role: string) =>
+export const drawnBox = (element: Element, role: string) =>
 	BOX_ROLES.has(role) && toggleRole(element) === undefined
 		? boxOf(element)
 		: undefined;
@@ -1340,7 +1349,12 @@ class Walker {
 		const box = boxOf(host);
 		if (!box) return undefined;
 		if (this.#boxes.has(box)) return [];
-		if (inFlatTree(box, this.#root) && shows(box, this.#options))
+		// A box without a name has its host's words as its name: the host's line.
+		if (
+			boxName(box) !== "" &&
+			inFlatTree(box, this.#root) &&
+			shows(box, this.#options)
+		)
 			return inFlatTree(box, host) ? this.element(box) : [];
 		const labels = [...((box as HTMLInputElement).labels ?? [])];
 		/** A label of the box that shows and is a line of it too. */

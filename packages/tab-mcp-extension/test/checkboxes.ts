@@ -1,8 +1,9 @@
 /**
  * Check boxes and radio buttons a page draws over a hidden native one, as
  * component libraries build them (Fluent UI 8, as Microsoft Partner Center
- * has it, and 9; MUI; a `sr-only` input; a `display: none` one in a row
- * that takes clicks): the same checks in Chrome
+ * has it, and 9; MUI, also a box without a label in a card; a `sr-only`
+ * input; a `display: none` one in a row that takes clicks): the same
+ * checks in Chrome
  * (extension-control.browser.test.ts) and Firefox
  * (firefox-control-smoke.browser.test.ts), on `pages/checkboxes.html`.
  * Each is one line with its role, name and state, no wrapper lines; a
@@ -39,6 +40,7 @@ const BOXES: readonly [string, string, boolean, string][] = [
 	["radio", "Standard", true, "std"],
 	["radio", "Express", false, "exp"],
 	["checkbox", "Show in search", true, "search"],
+	["checkbox", "Plan A", false, "plan-a"],
 ];
 
 /** A box's line as the outline writes it. */
