@@ -822,6 +822,12 @@ export class PageToolBridge {
 	): Promise<unknown> {
 		const { target } = callable;
 		const { client } = options;
+		// Left out since it was offered: a `page_<name>` tool lives until the
+		// bridge's next read, which the switch only starts.
+		if (this.#leftOut(callable.origin, target.name))
+			throw new Error(
+				`The page's tool ${cut(target.name, MAX_NAME)} is not offered: the user left it out in the tab-mcp panel.`,
+			);
 		this.#note(options.signal, { site: callable.origin });
 		if (callable.consequential) {
 			await this.#confirm(

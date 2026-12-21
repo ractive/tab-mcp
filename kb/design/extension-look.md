@@ -149,8 +149,8 @@ icon are three more hex values in `worker/connection.ts`.
   the tests select by them.
 - **Status colours.** Overmark's four `--st-*` pairs are a mark's status; this
   extension has no marks. It has a connection (off, connecting or retrying or waiting
-  for an app, on, problem) and a tool's kind (runs without asking, asks first, set to
-  not ask, not offered). Two tokens are taken over under a name that fits both:
+  for an app, on, problem) and a tool's kind (only reads, always asks, runs without
+  asking with the site's switch on, not offered; DEC-245). Two tokens are taken over under a name that fits both:
   `--ok` and `--ok-bg` (Overmark's `--st-verified` values). The rest maps onto tokens
   already there:
 
@@ -161,9 +161,9 @@ icon are three more hex values in `worker/connection.ts`.
   | on | dot `--ok` | the sentence, in 600 |
   | problem | a red notice (the connection has no "problem" status, so no red dot) | the notice's text |
   | tool: read-only / not offered; a tab that cannot be read | pill `--wash`, text `--ink-2` | its word |
-  | tool: asks first, where it has no switch | pill `--warn-bg`, text `--warn` | its word |
+  | tool: always asks (consequential, DEC-245) | pill `--warn-bg`, text `--warn` | its words |
   | page: offers WebMCP tools | pill `--ok-bg`, text `--ok` | its words |
-  | tool: allowed on this site | the "Always allow" switch, on (iteration 36; DEC-184) | its label |
+  | tool: offered on this site | the "Offer" switch, on (DEC-245; was "Always allow", DEC-184) | its label |
 
   A pill is 20 px high, 12/16/600, pill radius, with a 1.5 px transparent border (in
   forced colours the border shows and is the pill's shape). Where H turns the
@@ -397,7 +397,8 @@ No behaviour changes: no text, no order of controls, no message of the protocol.
 
 Iteration 39, on the panel of iteration 36. The plan held; these points differ.
 
-- **The "allowed" pill is gone before this iteration** (iteration 36, DEC-154): a tool
+- **The "allowed" pill is gone before this iteration** (iteration 36, DEC-154; since
+  DEC-245 the switch is "Offer", on by default, beside the row's pill): a tool
   that can be allowed on the site has an "Ask first" switch ("Always allow" since
   DEC-184). It is drawn as the small
   switch (track 28 px, knob 12 px, the same rules as the AI access switch), where it was

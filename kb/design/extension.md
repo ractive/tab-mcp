@@ -347,8 +347,8 @@ with a second extension).
 | `reload` | navigates, never asks | Reloads the page in front, with its `page_info` |
 
 The side panel shows the connection and its apps, the pairing view, questions, the tab in
-front with its tools ("reads", "asks first", or an "Always allow" switch where a tool can be
-allowed on the site), and the relay address under
+front with its tools (each row "only reads", "always asks" or, with the site's switch
+on, "runs without asking: Allow all is on", and an "Offer" switch, DEC-245), and the relay address under
 Settings. While an AI app's call runs and 5 s after the last, the AI access switch glows
 (a many-coloured ring and a breathing halo, a style alone; DEC-225). "Recent calls",
 folded at the foot of the AI access card, lists the AI apps' last 100 calls, newest

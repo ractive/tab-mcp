@@ -2984,18 +2984,27 @@ describe("with browser control off everywhere, the AI app sees 0.5.1 (iteration 
 			const { execute: _, ...definition } = tool as ModelContextTool;
 			return JSON.parse(JSON.stringify(definition)) as unknown;
 		});
-		// Since 0.5.1 only webmcp_call's words on who asks changed (DEC-245).
+		// Since 0.5.1 only the words of webmcp_call and webmcp_tools on who
+		// asks changed (DEC-245).
 		const since = fixture.tools.map((tool) => {
 			const t = tool as { name: string; description: string };
-			return t.name === "webmcp_call"
-				? {
-						...t,
-						description: t.description.replace(
-							"a tool not marked read-only asks",
-							"a tool the page marks consequential asks",
-						),
-					}
-				: t;
+			if (t.name === "webmcp_call")
+				return {
+					...t,
+					description: t.description.replace(
+						"a tool not marked read-only asks",
+						"a tool the page marks consequential asks",
+					),
+				};
+			if (t.name === "webmcp_tools")
+				return {
+					...t,
+					description: t.description.replace(
+						"whether it only reads (others ask the user each time), whether it may change things the user cares about (destructive: the page says so, or says nothing about it), and why a tool is not offered.",
+						"whether it only reads, whether the page marks it consequential (consequential: tab-mcp asks the user before each call; the others run when you call them, so ask the user yourself where it matters), and why a tool is not offered (leftOut: the user left it out in the tab-mcp panel).",
+					),
+				};
+			return t;
 		});
 		expect(tools).toEqual(since);
 		expect(INSTRUCTIONS).toBe(fixture.instructions);

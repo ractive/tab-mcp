@@ -997,6 +997,15 @@ describe("the WebMCP draft's hints decide who asks (DEC-245)", () => {
 		out.clear();
 		await bridge.refresh();
 		expect([...reg.tools.keys()].sort()).toEqual(["page_add", "page_search"]);
+		// Left out again: its page_<name> tool, still registered until the
+		// next read, refuses at once (review of PR 342).
+		out.add("https://shop.example add");
+		await expect(
+			reg.tools.get("page_add")?.execute({}, options()),
+		).rejects.toThrow(
+			"The page's tool add is not offered: the user left it out in the tab-mcp panel.",
+		);
+		expect(state.calls).toEqual([]);
 	});
 });
 
