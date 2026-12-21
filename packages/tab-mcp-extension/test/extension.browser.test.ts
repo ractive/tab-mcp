@@ -60,6 +60,7 @@ import {
 import {
 	BENCH_CALLS,
 	type BenchRow,
+	MAX_RESULT,
 	median,
 	sizeOf,
 	table,
@@ -3883,6 +3884,18 @@ describe.skipIf(chrome === undefined)(
 					const times: number[] = [];
 					let size = { chars: 0, tokens: 0 };
 					for (let run = 0; run < RUNS; run++) {
+						if (bench.click !== undefined) {
+							// A fresh page each run: the click changed the last one.
+							if (run > 0) await tab.goto(`${SITE}/${bench.page}`);
+							const seen =
+								(await call(stack, "browser_snapshot")).content[0]?.text ?? "";
+							args["page"] = /^Page ([a-z0-9]{6}) · /m.exec(seen)?.[1];
+							const ref = new RegExp(`"${bench.click}" \\[(e\\d+)\\]`).exec(
+								seen,
+							)?.[1];
+							expect(ref, `${bench.task}: ${seen}`).toBeDefined();
+							args["steps"] = [{ click: ref }];
+						}
 						const begin = performance.now();
 						const result = await call(stack, bench.tool, args);
 						times.push(performance.now() - begin);
@@ -3902,6 +3915,8 @@ describe.skipIf(chrome === undefined)(
 						budget: bench.budget,
 					});
 					expect(size.chars, bench.task).toBeLessThanOrEqual(bench.budget);
+					if (bench.tool !== "browser_screenshot")
+						expect(size.chars, bench.task).toBeLessThanOrEqual(MAX_RESULT);
 				} finally {
 					await front?.close();
 					await tab.close();

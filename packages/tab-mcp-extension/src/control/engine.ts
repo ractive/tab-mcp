@@ -8,7 +8,7 @@
  * pages, React, Vue, Svelte, ProseMirror and Lexical take them.
  */
 
-import { changes } from "./diff.ts";
+import { type Changes, changes } from "./diff.ts";
 import { dateFormat, isTextField } from "./fields.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
 import {
@@ -36,6 +36,7 @@ import {
 	DEFAULT_OUTLINE,
 	MAX_CHANGES,
 	MAX_OUTLINE,
+	MAX_PART,
 	MAX_WAIT_TEXT,
 	MIN_OUTLINE,
 	type RunRequest,
@@ -1153,20 +1154,37 @@ export class Engine {
 		if (wanted !== undefined) {
 			baseline();
 			this.#batches.delete(wanted.batch);
-			let text: string | undefined;
+			let found: Changes | undefined;
 			try {
 				const now =
 					batch && !batch.stopped && !wholePage ? this.#tree() : undefined;
 				if (batch && now && !now.stopped)
-					text = changes(batch.tree, now.tree, MAX_CHANGES);
+					found = changes(batch.tree, now.tree, {
+						max: MAX_CHANGES,
+						part: MAX_PART,
+						// A part without a reference gets one for browser_snapshot, as a folded list does.
+						refOf: (line) =>
+							line.ref ??
+							(line.element && line.role
+								? this.refs.refFor(
+										line.element,
+										line.role,
+										line.name ?? "",
+										"view",
+									)
+								: undefined),
+					});
 			} catch {
 				// The steps ran: their results stay, with the outline.
-				text = undefined;
+				found = undefined;
 			}
 			if (wholePage) {
 				// The page's outline follows: it says what changed too.
-			} else if (text === undefined) result.tooManyChanges = true;
-			else result.changes = text;
+			} else if (found === undefined) result.tooManyChanges = true;
+			else {
+				result.changes = found.text;
+				if (found.kind !== "list") result.changesAs = found.kind;
+			}
 		}
 		if (stale !== undefined && result.error !== undefined) {
 			staleAnswer(stale, result.error.index);
@@ -1412,10 +1430,10 @@ export class Engine {
 				);
 			throw new StaleRef(ref, resolved.renamed);
 		}
-		// A folded list's ref is for reading the rest, not for acting on.
+		// A folded list's or a changed part's ref is for reading it, not for acting on.
 		if (use === "act" && resolved.kind === "view")
 			throw new StepError(
-				`${ref} is a folded list, for browser_snapshot's ref; act on an element in it.`,
+				`${ref} is a folded list or a part of the page, for browser_snapshot's ref; act on an element in it.`,
 			);
 		// The element must still be what the snapshot showed.
 		const view = resolved.element.ownerDocument.defaultView;

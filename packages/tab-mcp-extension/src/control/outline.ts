@@ -1521,7 +1521,8 @@ class Walker {
 		// A control's own parts that take clicks (an icon's wrapper, a
 		// "Step Completed" badge in a wizard's step button) are its, not
 		// controls of their own: their lines go, what is in them stays.
-		if (OWN_PARTS.has(role)) children = this.#lifted(children, role, full);
+		if (OWN_PARTS.has(role))
+			children = this.#lifted(children, role, full, element);
 		// A wrapper that takes clicks around one control, with no text and
 		// no state of its own: the control's line only (dogfood d).
 		if (
@@ -1561,22 +1562,36 @@ class Walker {
 	 * named `name`, what is in them kept: in one whose children are
 	 * presentational (`PRESENTATIONAL`) every such part (its name as text
 	 * where the control's name and its content do not have it); in a link
-	 * or an item, a part with no name or one in `name`. A part the
-	 * keyboard reaches (`tabindex` 0 or more: a tab's close button, a
-	 * tag's remove button) is a control of its own and keeps its line.
+	 * or an item, a part with no name or one in `name`. A part with an
+	 * action of its own (`ownAction`: a tab's close button, a chip's "×")
+	 * is a control of its own and keeps its line, unless it is all the
+	 * control shows (`shown`, the control's words: an icon-only button).
 	 */
-	#lifted(nodes: OutlineNode[], role: string, name: string): OutlineNode[] {
+	#lifted(
+		nodes: OutlineNode[],
+		role: string,
+		name: string,
+		control: Element,
+		shown?: string,
+	): OutlineNode[] {
 		const whole = normalize(name);
 		const every = PRESENTATIONAL.has(role);
+		// What the control shows: a part that is all of it (an icon-only
+		// button's glyph) is the control's, whatever its own action.
+		const all = shown ?? squash(shownText(nodes));
 		return nodes.flatMap((node) => {
 			if (!("line" in node) || node.role !== "clickable") return [node];
-			const tabindex = node.element?.getAttribute("tabindex");
-			if (tabindex != null && Number(tabindex) >= 0) return [node];
+			if (
+				node.element &&
+				squash(shownText([node])) !== all &&
+				ownAction(node.element, control)
+			)
+				return [node];
 			const own = node.name ?? "";
 			const named = own === "" || whole.includes(normalize(own));
 			if (!named && !every) return [node];
 			this.interactive--;
-			const inner = this.#lifted(node.children, role, name);
+			const inner = this.#lifted(node.children, role, name, control, all);
 			return named || normalize(shownText(inner)).includes(normalize(own))
 				? inner
 				: [{ text: ` ${own} ` }, ...inner];
@@ -1622,6 +1637,32 @@ class Walker {
 			? [{ line: `img ${quote(cut(name, MAX_NAME))}`, name, children: [] }]
 			: [];
 	}
+}
+
+/** A label that names a part's own action: a chip's remove, a tab's close. */
+const OWN_ACTION =
+	/^(remove|delete|close|dismiss|clear|cancel|entfernen|löschen|schliessen|schließen|supprimer|fermer)\b/i;
+/** A part that is only a cross: a remove or close button drawn as one. */
+const CROSS = /^[×✕✖✗⨯╳xX]$/;
+
+/**
+ * Whether a clickable part inside `control` does something of its own, so
+ * it keeps its line and reference (a chip's "×" in a chip that opens it):
+ * the keyboard reaches it (`tabindex` 0 or more), it has a click handler
+ * of its own (an `onclick` other than the control's), or its label or its
+ * text names an action of its own (`OWN_ACTION`, a cross).
+ */
+function ownAction(part: Element, control: Element): boolean {
+	const tabindex = part.getAttribute("tabindex");
+	if (tabindex !== null && Number(tabindex) >= 0) return true;
+	const handler = part.getAttribute("onclick")?.trim() ?? "";
+	if (handler !== "" && handler !== control.getAttribute("onclick")?.trim())
+		return true;
+	const label = collapse(
+		part.getAttribute("aria-label") ?? part.getAttribute("title") ?? "",
+	);
+	if (OWN_ACTION.test(label) || CROSS.test(label)) return true;
+	return CROSS.test(collapse(part.textContent ?? ""));
 }
 
 /**
@@ -1749,6 +1790,9 @@ export interface Rendered {
 	/** The element's role (`text` for a line of text). */
 	role?: string;
 	ref?: string;
+	/** The element and its name, for a reference to read it (the changes' part). */
+	element?: Element;
+	name?: string;
 	children: Rendered[];
 }
 
@@ -1803,6 +1847,8 @@ function render(nodes: OutlineNode[], ctx: Serializing): Rendered[] {
 				: { shown: `${node.name ?? ""} ${inline}` }),
 			...(node.role === undefined ? {} : { role: node.role }),
 			...(node.ref === undefined ? {} : { ref: node.ref }),
+			...(node.element === undefined ? {} : { element: node.element }),
+			...(node.name === undefined ? {} : { name: node.name }),
 		};
 		if (children.length === 0 || (onlyText && inline === ""))
 			out.push({ ...own, line: node.line, children: [] });

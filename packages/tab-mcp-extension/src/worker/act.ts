@@ -428,7 +428,18 @@ export function actText(
 	const pageLines = (now: string, said: string) =>
 		originOf(now) === originOf(start) ? said : `${contentLine(now)} ${said}`;
 	const listed = outcome.changes !== undefined && !outcome.tooManyChanges;
-	if (listed) lines.push(pageLines(url, "Changes:"), outcome.changes ?? "");
+	if (listed)
+		lines.push(
+			pageLines(
+				url,
+				outcome.changesAs === "part"
+					? "Too many changes to list; they are all in this part of the page, now:"
+					: outcome.changesAs === "cut"
+						? "Changes (too many to list them all):"
+						: "Changes:",
+			),
+			outcome.changes ?? "",
+		);
 	// A stale reference's element as it is now comes after the changes.
 	if (outcome.snapshot && (!listed || outcome.stale !== undefined)) {
 		lines.push(

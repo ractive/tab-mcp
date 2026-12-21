@@ -7,8 +7,13 @@
  * (extension.browser.test.ts) fails when a result grows past its budget in
  * characters; times are printed, not checked (too noisy for CI).
  *
- * Reading only so far (PR 3); the actions' tasks come with PR 4.
+ * Reading, and since iteration 59 PR 2 a click's answer on a page with a
+ * large change. No result over `MAX_RESULT` (Claude Code's limit before it
+ * writes a result to a file).
  */
+
+/** No result of the benchmark is longer, whatever its budget. */
+export const MAX_RESULT = 50_000;
 
 export interface BenchResult {
 	isError?: boolean;
@@ -20,8 +25,13 @@ export interface BenchCall {
 	task: string;
 	/** The page under `/bench/` (or `control.html` of test/pages), and its query. */
 	page: string;
-	tool: "browser_snapshot" | "browser_screenshot";
+	tool: "browser_snapshot" | "browser_screenshot" | "browser_act";
 	args?: Record<string, unknown>;
+	/**
+	 * With `browser_act`: a click on the element of this name, its
+	 * reference from a snapshot before (not timed); a fresh tab each run.
+	 */
+	click?: string;
 	/** The tab behind another one, not in front. */
 	behind?: boolean;
 	/** At most this many characters (text, or the picture's base64). */
@@ -114,6 +124,24 @@ export const BENCH_CALLS: BenchCall[] = [
 		behind: true,
 		budget: 1_300,
 		expect: 'button "Add one"',
+	},
+	// The diff cliff (iteration 59, PR 2): changes over 4,000 characters
+	// were the whole page; now the part that holds them, or the first ones.
+	{
+		task: "a click that opens a dialog of ~6,000 characters",
+		page: "bench/dialog.html",
+		tool: "browser_act",
+		click: "Edit shipping profile",
+		budget: 8_000,
+		expect: 'button "Save profile"',
+	},
+	{
+		task: "a click in a single-page app's menu (another view)",
+		page: "bench/spa.html",
+		tool: "browser_act",
+		click: "Pricing and availability",
+		budget: 6_500,
+		expect: "The address changed to",
 	},
 	{
 		task: "control page, picture",

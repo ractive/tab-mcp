@@ -208,25 +208,93 @@ function align(
 	return steps;
 }
 
+/** One line of the change list, and where it is in the page after. */
+interface Entry {
+	text: string;
+	/**
+	 * The lines of the page after that the change is in, from the top, the
+	 * changed line itself last where it is in the page after (an added or a
+	 * changed one): undefined for an unchanged line above changes.
+	 */
+	at?: Rendered[];
+}
+
+/** The deepest line all `entries`' changes are in or are (undefined: the top level). */
+function holding(entries: Entry[]): Rendered | undefined {
+	let common: Rendered[] | undefined;
+	for (const { at } of entries) {
+		if (at === undefined) continue;
+		if (common === undefined) {
+			common = at;
+			continue;
+		}
+		let same = 0;
+		while (
+			same < common.length &&
+			same < at.length &&
+			common[same] === at[same]
+		)
+			same++;
+		common = common.slice(0, same);
+		if (common.length === 0) return undefined;
+	}
+	return common?.at(-1);
+}
+
+/** Whether `lines`, written as the outline writes them, fit in `max` characters. */
+function fits(lines: Rendered[], max: number): boolean {
+	let left = max + 1;
+	const walk = (line: Rendered, depth: number): boolean => {
+		left -= 2 * depth + 3 + line.line.length + 1;
+		return left >= 0 && line.children.every((child) => walk(child, depth + 1));
+	};
+	return lines.every((line) => walk(line, 0));
+}
+
+/** What `changes` answers. */
+export type Changes =
+	/** Every change ("Nothing changed." when there are none). */
+	| { kind: "list"; text: string }
+	/** Too many to list: the smallest part of the page they are all in, as it is now. */
+	| { kind: "part"; text: string }
+	/** Too many to list, the part they are in too long: the first ones, and where the rest are. */
+	| { kind: "cut"; text: string };
+
+export interface ChangesOptions {
+	/** The list at most this long (characters). */
+	max: number;
+	/** The part's outline at most this long (at least `max`); past it, the cut list. */
+	part: number;
+	/**
+	 * A reference for a line (its own, or one for reading it with
+	 * browser_snapshot's ref): the cut list's pointer to the rest, and the
+	 * part's first line.
+	 */
+	refOf?: (line: Rendered) => string | undefined;
+}
+
 /**
- * The changes from `before` to `after` in at most `max` characters:
- * "Nothing changed." when there are none, undefined when they do not fit
- * (or the lines are too different to compare).
+ * The changes from `before` to `after`: all of them in at most `max`
+ * characters; else the smallest part of the page that holds them all, as
+ * it is now, in at most `part`; else the first changes in at most `max`,
+ * with how many more there are and the reference of the part they are in.
+ * Undefined when nothing at the top level stayed (another page, as good as
+ * new: its outline says more), when the rest are all over a page that
+ * fits in `part` (the page in one answer), or when the lines are too
+ * different to compare.
  */
 export function changes(
 	before: Rendered[],
 	after: Rendered[],
-	max: number,
-): string | undefined {
-	const out: string[] = [];
+	options: ChangesOptions,
+): Changes | undefined {
+	const { max, part, refOf } = options;
+	const out: Entry[] = [];
 	const budget = { pairs: 0 };
-	let size = 0;
-	const insert = (at: number, line: string) => {
-		size += line.length + 1;
-		if (size > max + 1) throw new TooMuch();
-		out.splice(at, 0, line);
-	};
-	const push = (line: string) => insert(out.length, line);
+	/** The lines of the page after that the lines compared now are in. */
+	const path: Rendered[] = [];
+	const insert = (at: number, entry: Entry) => out.splice(at, 0, entry);
+	const push = (entry: Entry) => out.push(entry);
 	/** How many lines of each kind `lines` has, for the lines that need a hint. */
 	const kinds = (lines: Rendered[]) => {
 		const counts = new Map<string, number>();
@@ -241,24 +309,34 @@ export function changes(
 		const first = firstNamed(line);
 		return first ? `${line.line} — ${first.line}` : line.line;
 	};
-	const all = (line: Rendered, pad: string) => {
-		push(`+ ${pad}${line.line}${line.children.length > 0 ? ":" : ""}`);
-		for (const child of line.children) all(child, `${pad}  `);
+	const all = (line: Rendered, pad: string, above: Rendered[]) => {
+		const at = [...above, line];
+		push({
+			text: `+ ${pad}${line.line}${line.children.length > 0 ? ":" : ""}`,
+			at,
+		});
+		for (const child of line.children) all(child, `${pad}  `, at);
 	};
+	/** Whether a line at the top level stayed as it was. */
+	let kept = false;
 	const compare = (old: Rendered[], now: Rendered[], pad: string) => {
 		const wasKinds = kinds(old);
 		const isKinds = kinds(now);
 		for (const step of align(old, now, budget)) {
 			if (step.kind === "removed")
-				push(`- ${pad}${told(step.before, wasKinds)}`);
-			else if (step.kind === "added") all(step.after, pad);
+				push({ text: `- ${pad}${told(step.before, wasKinds)}`, at: [...path] });
+			else if (step.kind === "added") all(step.after, pad, path);
 			else {
 				const { before: was, after: is } = step;
+				if (path.length === 0 && was.line === is.line) kept = true;
 				const at = out.length;
+				path.push(is);
 				compare(was.children, is.children, `${pad}  `);
+				path.pop();
 				const below = out.length > at ? ":" : "";
-				if (was.line !== is.line) insert(at, `~ ${pad}${is.line}${below}`);
-				else if (below) insert(at, `  ${pad}${told(is, isKinds)}:`);
+				if (was.line !== is.line)
+					insert(at, { text: `~ ${pad}${is.line}${below}`, at: [...path, is] });
+				else if (below) insert(at, { text: `  ${pad}${told(is, isKinds)}:` });
 			}
 		}
 	};
@@ -268,5 +346,64 @@ export function changes(
 		if (error instanceof TooMuch) return undefined;
 		throw error;
 	}
-	return out.length === 0 ? "Nothing changed." : out.join("\n");
+	if (out.length === 0) return { kind: "list", text: "Nothing changed." };
+	const size = (entries: Entry[]) =>
+		entries.reduce((sum, entry) => sum + entry.text.length + 1, 0) - 1;
+	if (size(out) <= max)
+		return { kind: "list", text: out.map((entry) => entry.text).join("\n") };
+	if (!kept) return undefined;
+	const inside = holding(out);
+	if (inside !== undefined) {
+		const lines: string[] = [];
+		// Its first line with a reference to read it again, if it has none.
+		let room = part - " [e9999999]".length + 1;
+		/** Its lines while they fit; false once they do not. */
+		const write = (line: Rendered, pad: string): boolean => {
+			const text = `${pad}- ${line.line}${line.children.length > 0 ? ":" : ""}`;
+			room -= text.length + 1;
+			if (room < 0) return false;
+			lines.push(text);
+			return line.children.every((child) => write(child, `${pad}  `));
+		};
+		if (write(inside, "")) {
+			const ref = inside.ref === undefined ? refOf?.(inside) : undefined;
+			if (ref !== undefined)
+				lines[0] = `- ${inside.line} [${ref}]${inside.children.length > 0 ? ":" : ""}`;
+			return { kind: "part", text: lines.join("\n") };
+		}
+	}
+	// The first changes, and the reference of the part the rest are in.
+	const note = (left: number, ref: string | undefined) =>
+		`(cut: ${left} more changed ${left === 1 ? "line" : "lines"}; call browser_snapshot ${ref === undefined ? "for the rest of the page (with find for a part of it)" : `with ref=${ref} for the part they are in`})`;
+	const changed = (entries: Entry[]) =>
+		entries.filter((entry) => entry.at !== undefined).length;
+	// Room for the note as it will read (the count has at most as many digits).
+	const room =
+		max -
+		Math.max(
+			note(changed(out), "e9999999").length,
+			note(changed(out), undefined).length,
+		) -
+		1;
+	let taken = 0;
+	let used = 0;
+	for (const entry of out) {
+		if (used + entry.text.length + 1 > room) break;
+		used += entry.text.length + 1;
+		taken++;
+	}
+	// An unchanged line with none of its changes after it says nothing.
+	while (taken > 0 && (out[taken - 1] as Entry).at === undefined) taken--;
+	const rest = out.slice(taken);
+	const where = holding(rest);
+	// The rest all over a small page: the page itself, in one answer, rather
+	// than the first changes and a second call for all of it.
+	if (where === undefined && fits(after, part)) return undefined;
+	return {
+		kind: "cut",
+		text: [
+			...out.slice(0, taken).map((entry) => entry.text),
+			note(changed(rest), where && (where.ref ?? refOf?.(where))),
+		].join("\n"),
+	};
 }
