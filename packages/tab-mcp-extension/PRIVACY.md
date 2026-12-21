@@ -63,8 +63,9 @@ its own events, which the extension still listens to. A page it told that AI acc
 on is told once that it went off. Right before one of its own
 tools runs for one of those AI apps, it also learns that tool's name, the arguments the
 page gets anyway, and which of those AI apps made the call: for a call the user allowed
-in the extension, so that the page does not ask the user a second time; for a
-read-only tool, which the extension runs without asking, so that the page answers that
+in the extension, so that the page does not ask the user a second time; for any
+other tool, which the extension runs without asking (it asks only before the tools the
+page marks to confirm), so that the page answers that
 AI app with the whole result, pictures included. When that call is over, the
 page is told that too, also after AI access went off. It learns nothing else: not who
 the user is, not the relay, not the extension's address, not other tabs. This
@@ -142,9 +143,9 @@ pinned tab's id alone in the browser's session storage, as said below):
   `claude.ai`), so that the panel can show them while AI access is off; replaced by the
   relay's list whenever it connects, emptied by "Disconnect all AI apps" and when the relay
   changes;
-- the tools the user allowed to run without asking, per site: the site's origin and the
-  tool names; and the sites all of whose tools the user allowed ("Always allow all tools
-  on <host>"): their origins;
+- the tools the user left out, per site ("Offer" off): the site's origin and the tool
+  names; and the sites all of whose tools the user allowed to run without asking, those
+  the site marks to confirm included ("Always allow all tools on <host>"): their origins;
 - the sites the user switched browser control on for: each site's origin, when it was
   switched on, whether it asks before every action, and whether the extension asked the
   browser for its access;
@@ -199,9 +200,10 @@ To the relay the user chose, and only while AI access is on:
   action what each step did and what changed in the page.
 
 The AI app can open pages in the tab AI apps work in, or in another tab the extension
-may read (`navigate`, `go_back`, `go_forward`, `reload`). A page tool that the page does not mark read-only runs only after the user
-allowed it, in the side panel or a notification, or after the user allowed that tool on
-that site. A navigation to another origin runs only after the user allowed it, each time;
+may read (`navigate`, `go_back`, `go_forward`, `reload`). A page tool that the page marks to confirm (`consequentialHint`) runs only after the
+user allowed it, each time, in the side panel or a notification, or after the user allowed
+all tools of that site; the page's other tools run when the AI app calls them, and the AI
+app decides whether to ask the user. A navigation to another origin runs only after the user allowed it, each time;
 a navigation on the page's own origin runs without a question, as a link on the page
 would. The relay passes the requests and
 results between the extension and the AI app; the AI app's own privacy policy applies to
@@ -215,7 +217,7 @@ To a page that uses the tab-mcp client library, inside the browser (see "What it
 above), only while AI access is on: the extension's name, that AI access is on, the
 names and verified hosts of the AI apps connected to the extension, and right before
 each call of one of the page's tools for such an AI app (one the user allowed in the
-extension, or a read-only one), the tool's name, its arguments and which AI app made
+extension, or one it runs without asking), the tool's name, its arguments and which AI app made
 the call; once AI access goes off, that it went off, and then only that a call
 made before is over. The page's script can send this on to its site, whose own
 privacy policy applies.

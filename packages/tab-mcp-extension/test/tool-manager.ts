@@ -17,7 +17,8 @@ interface Result {
 /** What the page sees of the extension's `toolManager`, and what it refuses. */
 const IN_PAGE = `(async () => {
 	const manager = window.toolManager;
-	const names = async () => (await document.modelContext.getTools()).map((t) => t.name).sort();
+	const all = async () => (await document.modelContext.getTools()).map((t) => t.name).sort();
+	const names = async () => (await all()).filter((n) => n !== "bare");
 	const nested = (name, about = {}) => ({
 		name,
 		naturalLanguageProperties: { description: "d", inputSchema: { type: "object" }, outputSchema: { type: "object" }, ...about },
@@ -28,6 +29,7 @@ const IN_PAGE = `(async () => {
 	const first = await names();
 	const ours = "toolManager" in window && !Object.hasOwn(window, "toolManager");
 	const bare = await kind(manager.registerTool({ name: "bare", execute: () => "x" }));
+	const bareListed = (await all()).includes("bare");
 	const noOutput = await kind(manager.registerTool(nested("no_output", { outputSchema: undefined })));
 	const badName = await kind(manager.registerTool(nested("a b")));
 	const taken = await kind(manager.registerTool(nested("new_greeting")));
@@ -50,18 +52,22 @@ const IN_PAGE = `(async () => {
 	manager.ontoolactivated = handler;
 	const handlerKept = manager.ontoolactivated === handler;
 	manager.ontoolactivated = null;
-	return { first, ours, bare, noOutput, badName, taken, flatTaken, withSignal, afterAbort, early, reason, fakeSignal, wait, handlerKept, end: await names() };
+	return { first, ours, bare, bareListed, noOutput, badName, taken, flatTaken, withSignal, afterAbort, early, reason, fakeSignal, wait, handlerKept, end: await names() };
 })()`;
 
 /**
  * The page's tool, waited for by `waitForGreeting`, called by the AI app
  * (`callGreeting`) with its object result as `structuredContent`; then the
- * page's own checks of the extension's `toolManager` (`evalInPage`).
+ * page's own checks of the extension's `toolManager` (`evalInPage`). A tool
+ * without `naturalLanguageProperties` is registered, not for the agent
+ * (DEC-245); `bareListed`: the page's `getTools()` lists it (the extension's
+ * registry does; over Chrome's own WebMCP it is not registered there).
  */
 export async function toolManagerPage(
 	waitForGreeting: () => Promise<unknown>,
 	callGreeting: () => Promise<Result>,
 	evalInPage: (expression: string) => Promise<unknown>,
+	bareListed = true,
 ): Promise<void> {
 	await waitForGreeting();
 	const result = await callGreeting();
@@ -70,7 +76,8 @@ export async function toolManagerPage(
 	expect(await evalInPage(IN_PAGE)).toEqual({
 		first: ["new_greeting"],
 		ours: true,
-		bare: "TypeError",
+		bare: "none",
+		bareListed,
 		noOutput: "TypeError",
 		badName: "InvalidStateError",
 		taken: "InvalidStateError",

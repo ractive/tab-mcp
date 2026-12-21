@@ -16,6 +16,7 @@ import { canonicalJson } from "./canonical.ts";
 import { connectPolyfill } from "./chrome/webmcp-port.ts";
 import { hideSecretParameters } from "./control/fields.ts";
 import { installWebMCP } from "./firefox/webmcp.ts";
+import { readOnlyOf } from "./hints.ts";
 import type {
 	CallResult,
 	ContentEvent,
@@ -253,7 +254,7 @@ export async function pageInfo(doc: Document = document): Promise<PageInfo> {
 		webmcp.note = FIREFOX_NO_WEBMCP_NOTE;
 	if (context !== undefined) {
 		try {
-			webmcp.tools = (await readsOf(context).get()).length;
+			webmcp.tools = (await readsOf(context).get()).filter(forAgent).length;
 		} catch (error) {
 			webmcp.error = message(error);
 		}
@@ -315,6 +316,18 @@ const hint = (annotations: Record<string, unknown> | undefined, key: string) =>
 	annotations?.[key] === true;
 
 /**
+ * Whether a listed tool is one for an agent: not one registered with
+ * `toolManager` without `naturalLanguageProperties`, which `getTools()`
+ * lists with an empty description and a `null` input schema (the draft,
+ * §4.4: "null if properties is null"; with them it is always an object).
+ * The extension's own registry lists such a tool the same way.
+ */
+export const forAgent = (tool: {
+	description?: unknown;
+	inputSchema?: unknown;
+}): boolean => !(tool.inputSchema === null && !tool.description);
+
+/**
  * The page's tools, as plain data; capped, so a page cannot make the message
  * (or the bridge's list) big. Tools a tab-mcp page mirrors into WebMCP are
  * among them: the extension cannot know whether the AI app is paired with
@@ -347,6 +360,9 @@ export async function pageTools(
 	const tools: PageTool[] = [];
 	let more = 0;
 	for (const tool of listed) {
+		// Registered without `naturalLanguageProperties`: "not exposed to the
+		// browser agent" (the draft, §3 and §5.2), whose part tab-mcp plays.
+		if (!forAgent(tool)) continue;
 		if (tools.length >= SEND_TOOLS) {
 			more++;
 			continue;
@@ -378,15 +394,11 @@ function offeredTool(tool: RegisteredTool): PageTool {
 		...(tool.outputSchema !== undefined && fits(tool.outputSchema)
 			? { outputSchema: tool.outputSchema }
 			: {}),
+		// The draft's defaults: a hint the page did not set is false (DEC-245).
 		annotations: {
 			readOnlyHint: hint(annotations, "readOnlyHint"),
 			debugging: hint(annotations, "debugging"),
-			// Only as the page gave it: Chrome fills in all four hints of a
-			// tool with annotations and lists none without, so a tool
-			// without it is one nothing is known about (DEC-214).
-			...(typeof annotations?.["consequentialHint"] === "boolean"
-				? { consequentialHint: annotations["consequentialHint"] }
-				: {}),
+			consequentialHint: hint(annotations, "consequentialHint"),
 		},
 	};
 }
@@ -449,7 +461,7 @@ export async function callTool(
 			error: `The page has no tool ${name} (any more).`,
 			gone: true,
 		};
-	if (hint(tool.annotations, "readOnlyHint") !== call.readOnly)
+	if (readOnlyOf(offeredTool(tool).annotations) !== call.readOnly)
 		return {
 			ok: false,
 			error: `The page changed what tool ${name} does since it was listed.`,

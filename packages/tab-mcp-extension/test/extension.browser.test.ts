@@ -611,12 +611,12 @@ async function answerInPanel(
 const takesClicks = (selector: string) =>
 	`(() => { const e = document.querySelector(${JSON.stringify(selector)}); return e !== null && e.getAttribute("aria-disabled") !== "true" && !document.body.hasAttribute("data-quiet"); })()`;
 
-/** A tool's "Always allow" switch in the panel's tool list. */
-const alwaysAllow = (name: string) => `input.always-allow[data-tool="${name}"]`;
+/** The site's "Always allow all tools on <host>" switch in the panel. */
+const ALLOW_SITE = "#allow-site";
 
-/** An expression: tool `name`'s "Always allow" switch is on (`true`) or off. */
-const alwaysAllowed = (name: string, on: boolean) =>
-	`document.querySelector(${JSON.stringify(alwaysAllow(name))})?.checked === ${on}`;
+/** An expression: the site's switch is on (`true`) or off. */
+const siteAllowedShown = (on: boolean) =>
+	`document.querySelector(${JSON.stringify(ALLOW_SITE)})?.checked === ${on}`;
 
 /** The worker's settings in its IndexedDB, read in the worker (`kv.ts`). */
 const kvAll = (worker: Worker) =>
@@ -648,25 +648,24 @@ const kvAll = (worker: Worker) =>
 	})`);
 
 /**
- * Wait until the worker has stored `name` as always allowed on `origin`
- * (`on`) or not: a switch in the panel flips on the click, before the worker's
+ * Wait until the worker has stored all tools of `origin` as allowed (`on`)
+ * or not: a switch in the panel flips on the click, before the worker's
  * write, and the worker answers calls from what it wrote.
  */
-async function workerAllows(
+async function workerAllowsSite(
 	stack: Stack,
 	origin: string,
-	name: string,
 	on: boolean,
 ): Promise<void> {
 	const end = Date.now() + 10_000;
 	for (;;) {
-		const all = (await kvAll(stack.worker))["allowedTools"] as
-			| Record<string, string[]>
+		const sites = (await kvAll(stack.worker))["allowedSites"] as
+			| string[]
 			| undefined;
-		if ((all?.[origin] ?? []).includes(name) === on) return;
+		if ((sites ?? []).includes(origin) === on) return;
 		if (Date.now() > end)
 			throw new Error(
-				`the worker never stored ${name} as ${on ? "allowed" : "asking"} on ${origin}: ${JSON.stringify(all)}`,
+				`the worker never stored ${origin} as ${on ? "allowed" : "asking"}: ${JSON.stringify(sites)}`,
 			);
 		await Bun.sleep(100);
 	}
@@ -845,17 +844,26 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		);
 	}, 220_000);
 
-	test("a tool not marked read-only asks in the side panel first", async () => {
+	test("a consequential tool asks in the side panel first, with no Always allow (DEC-245)", async () => {
 		const allowed = call(stack, "page_place_order", { item: "tea" });
-		// "Always allow on <host>" is offered too.
 		await stack.panel.waitFor(
-			`document.querySelector('[data-question] button[data-answer="site"]')`,
+			`document.querySelector('[data-question] button[data-answer="allow"]')`,
 		);
+		// Don't allow and Allow once only, and the line that names the one
+		// switch that lets such a tool run unasked.
 		expect(
 			await stack.panel.eval(
-				`document.querySelector('[data-question] button[data-answer="site"]').textContent`,
+				`[...document.querySelectorAll("[data-question] button[data-answer]")].map((b) => b.textContent)`,
 			),
-		).toBe(`Always allow on ${new URL(SITE).host}`);
+		).toEqual(["Don't allow", "Allow once"]);
+		const host = new URL(SITE).host;
+		expect(
+			await stack.panel.eval(
+				`[...document.querySelectorAll("[data-question] p")].map((p) => p.textContent).at(-1)`,
+			),
+		).toBe(
+			`${host} marks this tool as one to confirm. Only “Always allow all tools on ${host}” lets such tools run without asking.`,
+		);
 		// The verified site on a line of its own, the page's title apart.
 		const [ask, ...lines] = await stack.panel.eval<string[]>(
 			`[...document.querySelectorAll("[data-question] p")].slice(0, 3).map((p) => p.textContent)`,
@@ -1026,10 +1034,8 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					still.remove();
 					return result;
 				})()`);
-				await stack.panel.waitFor(
-					`document.querySelector("input.always-allow")`,
-				);
-				for (const selector of ["#ai-switch", "input.always-allow"]) {
+				await stack.panel.waitFor(`document.querySelector("input.offer")`);
+				for (const selector of ["#ai-switch", "input.offer"]) {
 					const measured: Record<string, unknown> = {};
 					for (const value of ["light", "dark"]) {
 						await stack.panel.send("Emulation.setEmulatedMedia", {
@@ -1202,7 +1208,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					// The tab's tools with their switches, and the address and the code.
 					if (adding) await panel.click("#add-app");
 					await panel.waitFor(
-						`!document.getElementById("pairing").hidden && !document.getElementById("tools-head").hidden && document.querySelector("input.always-allow") !== null`,
+						`!document.getElementById("pairing").hidden && !document.getElementById("tools-head").hidden && document.querySelector("input.offer") !== null`,
 					);
 					await holds();
 					// "How do I add it?" (its commands) and Settings open, and the two
@@ -1357,9 +1363,9 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 							features: [{ name: "prefers-color-scheme", value }],
 						});
 					await scheme("light");
-					// Wait for the "Always allow all" switch to take clicks
-					// again: it is flat for a moment after the layout moved.
-					await panel.waitFor(takesClicks("#allow-tools"));
+					// Wait for the site's switch to take clicks again: it is
+					// flat for a moment after the layout moved.
+					await panel.waitFor(takesClicks("#allow-site"));
 					expect(await read()).toEqual({
 						paper: "#f6f4ee",
 						ink: "#1b2130",
@@ -1399,18 +1405,18 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						onArmed: "rgb(17, 20, 26)",
 					});
 					// Nothing is said in a tooltip alone: the address is shown whole,
-					// what "Always allow" does is a line over the list, and the pin
+					// what the switches do is a line over the list, and the pin
 					// button's state is the line under the title.
 					expect(
 						await panel.eval(`(() => {
 						const address = document.getElementById("address");
-						const input = document.querySelector("input.always-allow");
+						const input = document.querySelector("input.offer");
 						return [
 							address.title,
 							address.scrollWidth <= address.clientWidth,
 							input.closest("label").title,
 							input.getAttribute("aria-describedby"),
-							document.getElementById("always-allow-note").textContent,
+							document.getElementById("tools-note").textContent,
 							// As the panel is drawn now, not only as its HTML is.
 							[...document.querySelectorAll("[title]")].map((e) => e.id || e.className),
 						];
@@ -1419,8 +1425,8 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						"",
 						true,
 						"",
-						"always-allow-note",
-						`Always allow, on: the tool runs on ${SITE} without asking you, for every connected AI app. Off: tab-mcp asks you each time.`,
+						"tools-note",
+						`Offer, off: tab-mcp leaves the tool out on ${SITE}, for every connected AI app. tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides.`,
 						// Only the buttons that are an icon alone, with their name: the
 						// Copy buttons (the address, the two commands, the code), the
 						// pin, its state said under the title (DEC-230), and each
@@ -1723,6 +1729,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			() => waitForTools(stack, (n) => n.includes("page_new_greeting")),
 			() => call(stack, "page_new_greeting", { name: "Ada" }),
 			(expression) => tab.eval(expression),
+			false,
 		);
 		// In Chrome's registry: the content script reads it there.
 		const world = await tab.isolatedWorld("tab-mcp browser extension");
@@ -2258,22 +2265,22 @@ describe.skipIf(chrome === undefined)(
 			// A write after it: the worker opens the database again (made anew).
 			await stack.panel.eval(`(async () => {
 				const port = chrome.runtime.connect({ name: "panel" });
-				port.postMessage({ type: "set-allowed", origin: "${SITE}", name: "place_order", on: true });
+				port.postMessage({ type: "set-offered", origin: "${SITE}", name: "place_order", on: false });
 				await new Promise((resolve) => setTimeout(resolve, 300));
 				port.disconnect();
 			})()`);
 			const end = Date.now() + 10_000;
 			let kv = await kvAll(stack.worker);
-			while (kv["allowedTools"] === undefined) {
+			while (kv["leftOutTools"] === undefined) {
 				if (Date.now() > end)
 					throw new Error(`no write after the reopen: ${JSON.stringify(kv)}`);
 				await Bun.sleep(100);
 				kv = await kvAll(stack.worker);
 			}
-			expect(kv["allowedTools"]).toEqual({ [SITE]: ["place_order"] });
+			expect(kv["leftOutTools"]).toEqual({ [SITE]: ["place_order"] });
 			// It holds across the next start.
 			await restartWorker();
-			expect((await kvAll(stack.worker))["allowedTools"]).toEqual({
+			expect((await kvAll(stack.worker))["leftOutTools"]).toEqual({
 				[SITE]: ["place_order"],
 			});
 		});
@@ -3218,15 +3225,15 @@ describe.skipIf(chrome === undefined)(
 				},
 			);
 			await step(
-				"with the extension's Always allow on, the AI app's call runs with no question in the page",
+				"with the extension's Always allow all tools on, the AI app's call runs with no question in the page",
 				async () => {
-					const toggle = alwaysAllow("complete_todo");
+					const toggle = ALLOW_SITE;
 					await stack.panel.waitFor(takesClicks(toggle));
 					await stack.panel.click(toggle);
 					// The click flips the switch at once; the worker's write comes after,
 					// and a call before it would still be asked (or, off, not asked).
-					await workerAllows(stack, SITE, "complete_todo", true);
-					await stack.panel.waitFor(alwaysAllowed("complete_todo", true));
+					await workerAllowsSite(stack, SITE, true);
+					await stack.panel.waitFor(siteAllowedShown(true));
 					const result = await call(stack, "page_complete_todo", { id: 1 });
 					expect(result.isError).toBeFalsy();
 					expect(result.content[0]?.text).toContain("Todo 1 is done.");
@@ -3241,8 +3248,8 @@ describe.skipIf(chrome === undefined)(
 					});
 					await stack.panel.waitFor(takesClicks(toggle));
 					await stack.panel.click(toggle);
-					await workerAllows(stack, SITE, "complete_todo", false);
-					await stack.panel.waitFor(alwaysAllowed("complete_todo", false));
+					await workerAllowsSite(stack, SITE, false);
+					await stack.panel.waitFor(siteAllowedShown(false));
 				},
 			);
 			await step(

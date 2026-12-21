@@ -301,7 +301,7 @@ input:is([type="text"], [type="url"]) {
 }
 
 /*
- * A tool's "Always allow": a switch with a label that stays, not a badge that
+ * A tool's "Offer" (and the site's switch): a switch with a label that stays, not a badge that
  * changes its text (EQ 11); smaller, as one of a list.
  */
 .allow-switch {
@@ -1167,7 +1167,7 @@ button.copy[data-copied] .copy-shape {
 	border-bottom: 1px solid var(--rule);
 }
 
-/* At the row's end: the badge or the switch, then "Details". */
+/* At the row's end: the badge, the switch, then "Details". */
 .tool-side {
 	display: inline-flex;
 	align-items: center;

@@ -179,14 +179,15 @@ export interface PageTool {
 	inputSchema?: unknown;
 	/** The result's schema, where the browser gives one and it is at most 16 KB. */
 	outputSchema?: unknown;
+	/**
+	 * Its WebMCP hints, each `true` only where the page set it: the draft's
+	 * default is false (DEC-245, `../hints.ts`).
+	 */
 	annotations?: {
 		readOnlyHint?: boolean;
 		/** WebMCP's hint for tools meant for developers: not offered (WM 8). */
 		debugging?: boolean;
-		/**
-		 * The page's own; missing when the page gave no annotations (Chrome
-		 * then lists none) or no boolean: nothing is known (DEC-214).
-		 */
+		/** The extension asks before every call (DEC-245). */
 		consequentialHint?: boolean;
 	};
 }

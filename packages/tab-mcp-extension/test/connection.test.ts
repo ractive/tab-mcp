@@ -17,7 +17,7 @@ import { SIGN_IN_DECLINED } from "../src/browser.ts";
 import type { ExtensionState, PageTool, PageTools } from "../src/messages.ts";
 import type { PanelState } from "../src/protocol.ts";
 import { APP_ID } from "../src/protocol.ts";
-import type { AllowedTools } from "../src/worker/allowed.ts";
+import { type LeftOutTools, loadLeftOut } from "../src/worker/allowed.ts";
 import { Connection, clearNotifications } from "../src/worker/connection.ts";
 import { FillSetting } from "../src/worker/fill.ts";
 import { memoryKv } from "../src/worker/kv.ts";
@@ -283,12 +283,15 @@ function fakeChrome(fake: Fake) {
 	);
 }
 
+/** A read-only tool, or one that asks first (consequential, DEC-245). */
 const pageTool = (name: string, readOnly: boolean): PageTool =>
 	({
 		name,
 		description: name,
 		inputSchema: { type: "object" },
-		annotations: readOnly ? { readOnlyHint: true } : {},
+		annotations: readOnly
+			? { readOnlyHint: true }
+			: { consequentialHint: true },
 	}) as unknown as PageTool;
 
 /** A side panel's port: what the worker sends it, and its last state. */
@@ -473,7 +476,7 @@ afterAll(() => {
 async function connection(
 	options: {
 		tools?: PageTool[];
-		allowed?: AllowedTools;
+		leftOut?: LeftOutTools;
 		aiOn?: boolean;
 		fill?: boolean;
 		/** The AI apps' hosts filled in for without a question (DEC-213). */
@@ -508,7 +511,7 @@ async function connection(
 	const kv = memoryKv({
 		...options.stored,
 		relay: RELAY,
-		...(options.allowed ? { allowedTools: options.allowed } : {}),
+		...(options.leftOut ? { leftOutTools: options.leftOut } : {}),
 		...(options.fill ? { fillCodeFor: RELAY } : {}),
 		...(options.alwaysHosts
 			? {
@@ -525,7 +528,7 @@ async function connection(
 	const c = new make(
 		await CachedSecretStorage.load(kv),
 		[],
-		options.allowed ?? {},
+		options.leftOut ?? {},
 		options.seen?.problem === undefined && options.seen !== undefined
 			? options.seen.relay
 			: RELAY,
@@ -542,11 +545,11 @@ async function connection(
 	return { c, kv, fake };
 }
 
-const allowedOn = async (
+const leftOutOn = async (
 	kv: ReturnType<typeof memoryKv>,
 	origin: string,
 ): Promise<string[]> =>
-	((await kv.get("allowedTools")) as AllowedTools | undefined)?.[origin] ?? [];
+	((await kv.get("leftOutTools")) as LeftOutTools | undefined)?.[origin] ?? [];
 
 describe("the panel's check of its port (sync)", () => {
 	test("answered at once with the state now, to that panel only, also with a command waiting", async () => {
@@ -568,93 +571,75 @@ describe("the panel's check of its port (sync)", () => {
 	});
 });
 
-describe("Always allow all from the panel (set-allowed-all)", () => {
-	test("Allow all takes only tools the worker offers on that origin now, that ask first, and that the panel listed", async () => {
+describe("a tool's Offer switch, from the panel (set-offered, DEC-245)", () => {
+	test("off leaves the tool out on that site: no page_<name> tool, webmcp_call refuses it, the panel shows it off; on offers it again", async () => {
 		const { c, kv } = await connection({
-			tools: [
-				pageTool("place_order", false),
-				pageTool("pay", false),
-				pageTool("get_greeting", true),
-			],
+			tools: [pageTool("place_order", false), pageTool("get_greeting", true)],
 		});
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
 		receive({ type: "hello", windowId: 1 });
-		// The bridge has read the tab (for the panel).
 		await until(
-			() => panel.state()?.tab?.tools.length === 3,
+			() => panel.state()?.tab?.tools.length === 2,
 			"the tab's tools in the panel",
 		);
+		expect(
+			panel
+				.state()
+				?.tab?.tools.map((t) => [t.name, t.offered, t.consequential]),
+		).toEqual([
+			["place_order", true, true],
+			["get_greeting", true, false],
+		]);
 		receive({
-			type: "set-allowed-all",
+			type: "set-offered",
 			origin: SITE,
-			names: ["place_order", "not_offered", "get_greeting"],
-			on: true,
+			name: "place_order",
+			on: false,
 		});
 		receive({
-			type: "set-allowed-all",
+			type: "set-offered",
 			origin: OTHER,
-			names: ["place_order"],
-			on: true,
+			name: "get_greeting",
+			on: false,
 		});
-		await until(() => kv.data.has("allowedTools"), "a write");
-		await Bun.sleep(20);
-		// Not a name it does not offer, not a read-only one, not another site,
-		// and not pay: it asks first too, but the panel did not list it.
-		expect(await allowedOn(kv, SITE)).toEqual(["place_order"]);
-		expect(await allowedOn(kv, OTHER)).toEqual([]);
-		const paid = callTool("page_pay");
-		await until(() => panel.state()?.questions.length === 1, "pay asks");
-		receive({
-			type: "answer",
-			id: panel.state()?.questions[0]?.id ?? "",
-			answer: "deny",
-		});
-		await expect(paid).rejects.toThrow("did not allow");
-		// The panel's state shows it allowed (its switch on).
 		await until(
 			() =>
 				panel.state()?.tab?.tools.find((t) => t.name === "place_order")
-					?.allowed === true,
-			"allowed in the panel's state",
+					?.offered === false,
+			"left out in the panel's state",
 		);
+		expect(await leftOutOn(kv, SITE)).toEqual(["place_order"]);
+		expect(await leftOutOn(kv, OTHER)).toEqual(["get_greeting"]);
+		// Not a problem of the page's: the switch says it.
+		expect(
+			panel.state()?.tab?.tools.find((t) => t.name === "place_order")?.problem,
+		).toBeUndefined();
+		// Its page_<name> tool is withdrawn; offered again once it is on.
+		const offered = () =>
+			registered.mock.calls.some(
+				([t, o]) =>
+					(t as ModelContextTool).name === "page_place_order" &&
+					!(o as { signal: AbortSignal }).signal.aborted,
+			);
+		await until(() => !offered(), "page_place_order withdrawn");
 		receive({
-			type: "set-allowed-all",
+			type: "set-offered",
 			origin: SITE,
-			names: ["place_order"],
-			on: false,
+			name: "place_order",
+			on: true,
 		});
 		await until(
-			() => JSON.stringify(kv.data.get("allowedTools")) === "{}",
-			"off",
+			async () => (await leftOutOn(kv, SITE)).length === 0,
+			"offered again",
 		);
+		await until(offered, "page_place_order offered again");
 	});
 
-	test("Ask for all also takes away a tool the page dropped since, as the panel named it", async () => {
-		// Allowed while the page offered it; the page dropped it since.
-		const { c, kv } = await connection({
-			tools: [pageTool("place_order", false)],
-			allowed: { [SITE]: ["dropped_order", "place_order"] },
-		});
-		const panel = fakePanel();
-		const receive = c.addPanel(panel.port);
-		await until(
-			() => panel.state()?.tab?.tools.length === 1,
-			"the tab's tools in the panel",
-		);
-		// The panel's "Ask for all" still names it.
-		receive({
-			type: "set-allowed-all",
-			origin: SITE,
-			names: ["dropped_order", "place_order"],
-			on: false,
-		});
-		// The one it still offers goes in any case; the dropped one too.
-		await until(
-			async () => !(await allowedOn(kv, SITE)).includes("place_order"),
-			"place_order taken away",
-		);
-		expect(await allowedOn(kv, SITE)).toEqual([]);
+	test("the old Always allow list (allowedTools) is dropped, not taken over", async () => {
+		const kv = memoryKv({ allowedTools: { [SITE]: ["place_order"] } });
+		expect(await loadLeftOut(kv)).toEqual({});
+		expect(kv.data.has("allowedTools")).toBe(false);
 	});
 });
 
@@ -662,7 +647,6 @@ describe("Always allow all tools on a site, from the panel (set-allowed-site, DE
 	test("on: every tool of the site runs without asking, the panel is told; off: they ask as before", async () => {
 		const { c, kv } = await connection({
 			tools: [pageTool("place_order", false), pageTool("pay", false)],
-			allowed: { [SITE]: ["pay"] },
 		});
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
@@ -680,23 +664,17 @@ describe("Always allow all tools on a site, from the panel (set-allowed-site, DE
 			"the site allowed in the panel's state",
 		);
 		expect(kv.data.get("allowedSites")).toEqual([SITE]);
-		// A tool nobody allowed by name runs, and nothing asks.
+		// Consequential tools run, and nothing asks (DEC-245).
 		await callTool("page_place_order");
+		await callTool("page_pay");
 		expect(panel.state()?.questions.length).toBe(0);
-		// The tools' own switches are as they were.
-		expect(await allowedOn(kv, SITE)).toEqual(["pay"]);
-		expect(panel.state()?.tab?.tools.map((t) => [t.name, t.allowed])).toEqual([
-			["place_order", false],
-			["pay", true],
-		]);
-		// Off: the one allowed by name still runs, the other asks again.
+		// Off: they ask again.
 		receive({ type: "set-allowed-site", origin: SITE, on: false });
 		await until(
 			() => panel.state()?.tab?.siteAllowed === undefined,
 			"the site no longer allowed",
 		);
 		expect(kv.data.get("allowedSites")).toEqual([]);
-		await callTool("page_pay");
 		const ordered = callTool("page_place_order");
 		await until(() => panel.state()?.questions.length === 1, "it asks");
 		receive({
@@ -855,7 +833,7 @@ describe("Recent activity in the worker (DEC-226)", () => {
 });
 
 describe("the panel's commands", () => {
-	test("run one after another: a connect then a stop ends off, two allowed writes both hold", async () => {
+	test("run one after another: a connect then a stop ends off, two writes of left-out tools both hold", async () => {
 		const { c, kv } = await connection();
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
@@ -863,15 +841,15 @@ describe("the panel's commands", () => {
 		receive({ type: "connect" });
 		receive({ type: "stop" });
 		for (const name of ["a", "b"])
-			receive({ type: "set-allowed", origin: SITE, name, on: true });
+			receive({ type: "set-offered", origin: SITE, name, on: false });
 		await until(
-			() => (kv.data.get("allowedTools") as AllowedTools)?.[SITE]?.length === 2,
+			() => (kv.data.get("leftOutTools") as LeftOutTools)?.[SITE]?.length === 2,
 			"both writes",
 		);
 		await Bun.sleep(20);
 		expect(kv.data.get("aiOn")).toBe(false);
 		expect(panel.state()?.status).toBe("off");
-		expect(await allowedOn(kv, SITE)).toEqual(["a", "b"]);
+		expect(await leftOutOn(kv, SITE)).toEqual(["a", "b"]);
 		// The connect did set out for the relay (any socket a fake: no network).
 		expect(connected.mock.calls.length - connects).toBe(1);
 	});
@@ -2324,9 +2302,16 @@ describe("WebMCP given late to a page without it (DEC-223)", () => {
 });
 
 describe("a page tool's question", () => {
-	test("Always allow on <host>: kept for the site, shown in the panel; that tool runs unasked after, another still asks (EQ 10)", async () => {
+	test("a consequential tool asks every time, also after Allow once; an ordinary one never (DEC-245)", async () => {
 		const { c, kv, fake } = await connection({
-			tools: [pageTool("place_order", false), pageTool("pay", false)],
+			tools: [
+				pageTool("place_order", false),
+				{
+					name: "add_to_cart",
+					description: "add_to_cart",
+					inputSchema: { type: "object" },
+				} as unknown as PageTool,
+			],
 		});
 		fake.vouches = [];
 		const panel = fakePanel();
@@ -2336,43 +2321,39 @@ describe("a page tool's question", () => {
 			() => panel.state()?.tab?.tools.length === 2,
 			"the tab's tools in the panel",
 		);
-		const first = callTool("page_place_order");
-		await until(() => panel.state()?.questions.length === 1, "a question");
-		receive({
-			type: "answer",
-			id: panel.state()?.questions[0]?.id ?? "",
-			answer: "site",
-		});
-		expect(await first).toBe("done");
-		expect(await allowedOn(kv, SITE)).toEqual(["place_order"]);
-		// The panel's tab is read again: its switch is on.
-		await until(
-			() =>
-				panel.state()?.tab?.tools.find((t) => t.name === "place_order")
-					?.allowed === true,
-			"allowed in the panel's state",
-		);
-		// The same tool again: no question.
-		expect(await callTool("page_place_order")).toBe("done");
+		for (let i = 0; i < 2; i++) {
+			const call = callTool("page_place_order");
+			await until(() => panel.state()?.questions.length === 1, "a question");
+			// An http(s) site: the card names the site's switch.
+			expect(panel.state()?.questions[0]?.site).toBe(true);
+			receive({
+				type: "answer",
+				id: panel.state()?.questions[0]?.id ?? "",
+				// An answer the card no longer offers counts as once.
+				answer: i === 0 ? "allow" : "site",
+			});
+			expect(await call).toBe("done");
+		}
+		// Nothing was kept for the site.
+		expect(kv.data.has("allowedTools")).toBe(false);
+		expect(kv.data.has("allowedSites")).toBe(false);
+		// The ordinary tool runs without a question: the AI app decides.
+		expect(await callTool("page_add_to_cart")).toBe("done");
 		expect(panel.state()?.questions).toEqual([]);
-		expect(fake.pageCalls).toEqual(["place_order", "place_order"]);
-		// Each with its vouch and the state for a page not told on yet
-		// (DEC-221).
-		expect(fake.vouches).toHaveLength(2);
+		expect(fake.pageCalls).toEqual([
+			"place_order",
+			"place_order",
+			"add_to_cart",
+		]);
+		// The allowed calls with a vouch, the ordinary one with a claim, each
+		// with the state for a page not told on yet (DEC-221).
+		expect(
+			fake.vouches?.map((v) => (v.vouch as { allowed: boolean }).allowed),
+		).toEqual([true, true, false]);
 		for (const v of fake.vouches ?? []) {
 			expect(v.vouch).toMatchObject({ app: { host: expect.any(String) } });
 			expect(v.state).toEqual(c.handshakeState());
 		}
-		// Another tool of the site still asks.
-		const paid = callTool("page_pay");
-		await until(() => panel.state()?.questions.length === 1, "pay asks");
-		receive({
-			type: "answer",
-			id: panel.state()?.questions[0]?.id ?? "",
-			answer: "deny",
-		});
-		await expect(paid).rejects.toThrow("did not allow");
-		expect(fake.pageCalls).toEqual(["place_order", "place_order"]);
 	});
 
 	test("in the panel of the tab's focused window, no notification; with the window not focused, a notification too", async () => {
@@ -3003,7 +2984,29 @@ describe("with browser control off everywhere, the AI app sees 0.5.1 (iteration 
 			const { execute: _, ...definition } = tool as ModelContextTool;
 			return JSON.parse(JSON.stringify(definition)) as unknown;
 		});
-		expect(tools).toEqual(fixture.tools);
+		// Since 0.5.1 only the words of webmcp_call and webmcp_tools on who
+		// asks changed (DEC-245).
+		const since = fixture.tools.map((tool) => {
+			const t = tool as { name: string; description: string };
+			if (t.name === "webmcp_call")
+				return {
+					...t,
+					description: t.description.replace(
+						"a tool not marked read-only asks",
+						"a tool the page marks consequential asks",
+					),
+				};
+			if (t.name === "webmcp_tools")
+				return {
+					...t,
+					description: t.description.replace(
+						"whether it only reads (others ask the user each time), whether it may change things the user cares about (destructive: the page says so, or says nothing about it), and why a tool is not offered.",
+						"whether it only reads, whether the page marks it consequential (consequential: tab-mcp asks the user before each call; the others run when you call them, so ask the user yourself where it matters), and why a tool is not offered (leftOut: the user left it out in the tab-mcp panel).",
+					),
+				};
+			return t;
+		});
+		expect(tools).toEqual(since);
 		expect(INSTRUCTIONS).toBe(fixture.instructions);
 		expect(kv.data.has("browserControlSites")).toBe(false);
 	});

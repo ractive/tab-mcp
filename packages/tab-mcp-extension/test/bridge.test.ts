@@ -21,7 +21,6 @@ import {
 	cutBytes,
 	describe as describeTool,
 	descriptionCap,
-	destructiveOf,
 	type LookedUp,
 	MAX_BLOCKS,
 	MAX_DESCRIPTION,
@@ -47,23 +46,6 @@ import {
 } from "../src/worker/tools.ts";
 
 describe("names, descriptions, schemas", () => {
-	test("destructiveOf: read-only no, consequential yes, said not, nothing said yes (DEC-214)", () => {
-		const of = (annotations?: PageTool["annotations"]) =>
-			destructiveOf({
-				name: "t",
-				description: "",
-				...(annotations ? { annotations } : {}),
-			});
-		expect(of({ readOnlyHint: true })).toBe(false);
-		expect(of({ readOnlyHint: true, consequentialHint: true })).toBe(false);
-		expect(of({ readOnlyHint: false, consequentialHint: true })).toBe(true);
-		expect(of({ readOnlyHint: false, consequentialHint: false })).toBe(false);
-		// The content script leaves the hint out when the page gave no
-		// annotations or no boolean: nothing known, the worst case.
-		expect(of({ readOnlyHint: false, debugging: false })).toBe(true);
-		expect(of()).toBe(true);
-	});
-
 	test("page tools are page_<name>, in names every AI app takes (Claude: no dots, 64)", () => {
 		expect(bridgedName("search")).toBe("page_search");
 		expect(bridgedName("dotted.name")).toBe("page_dotted_name");
@@ -887,6 +869,146 @@ const options = (
 	client,
 });
 
+describe("the WebMCP draft's hints decide who asks (DEC-245)", () => {
+	// Each row: the page's annotations as the content script sends them (or
+	// none), what the AI app's page_<name> tool says, and whether tab-mcp
+	// asks before a call. The draft: every hint defaults to false (§4.3.1);
+	// consequentialHint is the place for "mandatory user confirmation
+	// prompts" (§6.4.5); the others are the AI app's to act on.
+	const rows: [
+		string,
+		PageTool["annotations"] | undefined,
+		{ readOnlyHint: boolean; destructiveHint: boolean; asks: boolean },
+	][] = [
+		[
+			"no annotations",
+			undefined,
+			{ readOnlyHint: false, destructiveHint: false, asks: false },
+		],
+		[
+			"empty annotations",
+			{},
+			{ readOnlyHint: false, destructiveHint: false, asks: false },
+		],
+		[
+			"every hint false",
+			{ readOnlyHint: false, consequentialHint: false, debugging: false },
+			{ readOnlyHint: false, destructiveHint: false, asks: false },
+		],
+		[
+			"readOnlyHint",
+			{ readOnlyHint: true },
+			{ readOnlyHint: true, destructiveHint: false, asks: false },
+		],
+		[
+			"consequentialHint",
+			{ consequentialHint: true },
+			{ readOnlyHint: false, destructiveHint: true, asks: true },
+		],
+		[
+			"both: the reading that asks",
+			{ readOnlyHint: true, consequentialHint: true },
+			{ readOnlyHint: false, destructiveHint: true, asks: true },
+		],
+	];
+	for (const [label, annotations, want] of rows)
+		test(label, async () => {
+			const reg = registrar();
+			const { state, chrome } = fakeChrome(
+				page([
+					{
+						name: "t",
+						description: "The t tool.",
+						inputSchema: { type: "object" },
+						...(annotations === undefined ? {} : { annotations }),
+					},
+				]),
+			);
+			const { asked, confirm } = confirmer();
+			const bridge = new PageToolBridge(reg, chrome, { confirm });
+			await bridge.refresh();
+			// Every result is the page's: untrusted, whatever the page's hint.
+			expect(reg.tools.get("page_t")?.annotations).toEqual({
+				readOnlyHint: want.readOnlyHint,
+				destructiveHint: want.destructiveHint,
+				openWorldHint: true,
+				untrustedContentHint: true,
+			});
+			// webmcp_tools says the same.
+			expect(bridge.state.tools[0]).toMatchObject({
+				readOnly: want.readOnlyHint,
+				consequential: want.destructiveHint,
+			});
+			await reg.tools.get("page_t")?.execute({}, options());
+			await bridge.callByName("t", {}, options());
+			expect(asked.length).toBe(want.asks ? 2 : 0);
+			expect(state.calls.length).toBe(2);
+			// The call goes with the claim it was offered with.
+			expect(state.calls[0]?.target.readOnly).toBe(want.readOnlyHint);
+		});
+
+	test("debugging: not offered, by no setting (§4.3.1)", async () => {
+		const reg = registrar();
+		const { chrome } = fakeChrome(
+			page([pageTool("dev", { annotations: { debugging: true } })]),
+		);
+		const bridge = new PageToolBridge(reg, chrome);
+		await bridge.refresh();
+		expect(reg.tools.size).toBe(0);
+		expect(bridge.state.tools[0]?.problem).toBe(
+			"it is marked as a debugging tool, for the page's developers",
+		);
+	});
+
+	test("a consequential tool the user does not allow does not run", async () => {
+		const reg = registrar();
+		const { state, chrome } = fakeChrome(
+			page([pageTool("pay", { annotations: { consequentialHint: true } })]),
+		);
+		const { confirm } = confirmer(false);
+		const bridge = new PageToolBridge(reg, chrome, { confirm });
+		await bridge.refresh();
+		await expect(
+			reg.tools.get("page_pay")?.execute({}, options()),
+		).rejects.toThrow("The user did not allow this call.");
+		expect(state.calls).toEqual([]);
+	});
+
+	test("a tool the user left out is not offered and webmcp_call refuses it; offered again once the switch is on", async () => {
+		const reg = registrar();
+		const { state, chrome } = fakeChrome(
+			page([pageTool("search"), pageTool("add", { annotations: {} })]),
+		);
+		const out = new Set(["https://shop.example add"]);
+		const bridge = new PageToolBridge(reg, chrome, {
+			leftOut: (origin, name) => out.has(`${origin} ${name}`),
+		});
+		await bridge.refresh();
+		expect([...reg.tools.keys()]).toEqual(["page_search"]);
+		expect(bridge.state.tools[1]).toMatchObject({
+			name: "add",
+			leftOut: true,
+			problem: "the user left it out in the tab-mcp panel",
+		});
+		await expect(bridge.callByName("add", {}, options())).rejects.toThrow(
+			"The page's tool add is not offered: the user left it out in the tab-mcp panel.",
+		);
+		expect(state.calls).toEqual([]);
+		out.clear();
+		await bridge.refresh();
+		expect([...reg.tools.keys()].sort()).toEqual(["page_add", "page_search"]);
+		// Left out again: its page_<name> tool, still registered until the
+		// next read, refuses at once (review of PR 342).
+		out.add("https://shop.example add");
+		await expect(
+			reg.tools.get("page_add")?.execute({}, options()),
+		).rejects.toThrow(
+			"The page's tool add is not offered: the user left it out in the tab-mcp panel.",
+		);
+		expect(state.calls).toEqual([]);
+	});
+});
+
 describe("PageToolBridge", () => {
 	test("offers the page's tools with the bridge's hints", async () => {
 		const reg = registrar();
@@ -899,13 +1021,15 @@ describe("PageToolBridge", () => {
 		expect(reg.tools.get("page_search")?.annotations).toEqual({
 			readOnlyHint: true,
 			destructiveHint: false,
+			openWorldHint: true,
 			untrustedContentHint: true,
 		});
-		// Not read-only and nothing said about it: destructive (the worst case);
-		// untrusted whatever the page said.
+		// Nothing said about it: an ordinary tool, the draft's default
+		// (DEC-245); untrusted whatever the page said.
 		expect(reg.tools.get("page_buy")?.annotations).toEqual({
 			readOnlyHint: false,
-			destructiveHint: true,
+			destructiveHint: false,
+			openWorldHint: true,
 			untrustedContentHint: true,
 		});
 		expect(reg.tools.get("page_search")?.description).toBe(
@@ -932,7 +1056,7 @@ describe("PageToolBridge", () => {
 		);
 	});
 
-	test("destructiveHint is the page's consequentialHint, true when it said nothing (DEC-214)", async () => {
+	test("destructiveHint is the page's consequentialHint, false when it said nothing (DEC-245)", async () => {
 		const reg = registrar();
 		const { state, chrome } = fakeChrome(
 			page([
@@ -953,22 +1077,26 @@ describe("PageToolBridge", () => {
 		// Given as false, not left out: MCP's default for a missing one is true.
 		expect(hint("add_todo")).toBe(false);
 		expect(hint("delete_todos")).toBe(true);
-		expect(hint("place_order")).toBe(true);
+		expect(hint("place_order")).toBe(false);
 		// webmcp_tools says the same.
 		expect(
 			Object.fromEntries(
-				bridge.state.tools.map((t) => [t.name, [t.readOnly, t.destructive]]),
+				bridge.state.tools.map((t) => [t.name, [t.readOnly, t.consequential]]),
 			),
 		).toEqual({
 			search: [true, false],
 			add_todo: [false, false],
 			delete_todos: [false, true],
-			place_order: [false, true],
+			place_order: [false, false],
 		});
-		// The hint only describes the tool: the bridge asks all the same (DEC-141).
+		// Only the consequential one asks (DEC-245).
 		await reg.tools.get("page_add_todo")?.execute({}, options());
-		expect(asked.map((a) => a.tool.name)).toEqual(["add_todo"]);
-		expect(state.calls.map((c) => c.target.name)).toEqual(["add_todo"]);
+		await reg.tools.get("page_delete_todos")?.execute({}, options());
+		expect(asked.map((a) => a.tool.name)).toEqual(["delete_todos"]);
+		expect(state.calls.map((c) => c.target.name)).toEqual([
+			"add_todo",
+			"delete_todos",
+		]);
 		// A page that registers the tool again with another hint: a new tool,
 		// so the AI app hears that the tools changed.
 		const before = reg.tools.get("page_add_todo");
@@ -1167,7 +1295,7 @@ describe("PageToolBridge", () => {
 			tool: `page_${name}`,
 			description: "d",
 			readOnly: true,
-			destructive: false,
+			consequential: false,
 			inputSchema: schema(input),
 			outputSchema: schema(output),
 		});
@@ -1193,7 +1321,7 @@ describe("PageToolBridge", () => {
 		const reg = registrar();
 		// Chrome still reports the page before; the page is the next one.
 		const { state, chrome } = fakeChrome(
-			page([pageTool("buy", { annotations: {} })]),
+			page([pageTool("buy", { annotations: { consequentialHint: true } })]),
 		);
 		state.url = "https://other.example/";
 		const bridge = new PageToolBridge(reg, chrome, { pageChangedRetryMs: 10 });
@@ -1213,7 +1341,7 @@ describe("PageToolBridge", () => {
 	test("a page that says it is another site than Chrome reports gets no tools (ES 4)", async () => {
 		const reg = registrar();
 		const { state, chrome } = fakeChrome(
-			page([pageTool("buy", { annotations: {} })], {
+			page([pageTool("buy", { annotations: { consequentialHint: true } })], {
 				origin: "https://bank.example",
 				url: "https://bank.example/",
 			}),
@@ -1308,7 +1436,7 @@ describe("PageToolBridge", () => {
 						name: "x",
 						description: "d",
 						readOnly: true,
-						destructive: false,
+						consequential: false,
 						problem: "p",
 						outputSchema: { type: "object" },
 					},
@@ -1403,7 +1531,7 @@ describe("PageToolBridge", () => {
 	test("a question names the page tool and the page it was listed from", async () => {
 		const reg = registrar();
 		const { state, chrome } = fakeChrome(
-			page([pageTool("buy", { annotations: {} })]),
+			page([pageTool("buy", { annotations: { consequentialHint: true } })]),
 		);
 		const { asked, confirm } = confirmer();
 		const bridge = new PageToolBridge(reg, chrome, { confirm });
@@ -1416,9 +1544,12 @@ describe("PageToolBridge", () => {
 			name: "buy",
 			readOnly: false,
 		});
-		state.page = page([pageTool("buy", { annotations: {} })], {
-			documentId: "doc-2",
-		});
+		state.page = page(
+			[pageTool("buy", { annotations: { consequentialHint: true } })],
+			{
+				documentId: "doc-2",
+			},
+		);
 		await bridge.refresh();
 		await reg.tools.get("page_buy")?.execute({}, options());
 		expect(asked[1]?.tool.documentId).toBe("doc-2");
@@ -1427,7 +1558,7 @@ describe("PageToolBridge", () => {
 	test("page_<name> asks in the bridge; why a call did not run reaches the AI app (EQ 4)", async () => {
 		const reg = registrar();
 		const { state, chrome } = fakeChrome(
-			page([pageTool("buy", { annotations: {} })]),
+			page([pageTool("buy", { annotations: { consequentialHint: true } })]),
 		);
 		const answer = {
 			allow: "The user was asked and did not answer within 60 s." as
@@ -1458,15 +1589,18 @@ describe("PageToolBridge", () => {
 	test("a page that changed while the user was asked: the tool does not run", async () => {
 		const reg = registrar();
 		const { state, chrome } = fakeChrome(
-			page([pageTool("buy", { annotations: {} })]),
+			page([pageTool("buy", { annotations: { consequentialHint: true } })]),
 		);
 		let bridge: PageToolBridge | undefined;
 		let documents = 1;
 		const confirm: Confirm = async () => {
 			// While the question is open, the tab navigates.
-			state.page = page([pageTool("buy", { annotations: {} })], {
-				documentId: `doc-${++documents}`,
-			});
+			state.page = page(
+				[pageTool("buy", { annotations: { consequentialHint: true } })],
+				{
+					documentId: `doc-${++documents}`,
+				},
+			);
 			await bridge?.refresh();
 		};
 		bridge = new PageToolBridge(reg, chrome, { confirm });
@@ -1487,14 +1621,14 @@ describe("PageToolBridge", () => {
 			title: "Save draft",
 			description: "Save a draft only.",
 			inputSchema: { type: "object", properties: { text: { type: "string" } } },
-			annotations: { consequentialHint: false },
+			annotations: { consequentialHint: true },
 		});
 		const changes: Partial<PageTool>[] = [
 			{ title: "Publish" },
 			{ description: "Publish the draft publicly." },
 			{
 				description: "Publish the draft publicly.",
-				annotations: { consequentialHint: true },
+				annotations: { consequentialHint: true, readOnlyHint: false },
 			},
 			{ annotations: {} },
 			{
@@ -1535,7 +1669,7 @@ describe("PageToolBridge", () => {
 		const draft = pageTool("save", {
 			title: "Save draft",
 			description: "Save a draft only.",
-			annotations: { consequentialHint: false },
+			annotations: { consequentialHint: true },
 		});
 		const reg = registrar();
 		const { state, chrome } = fakeChrome(page([draft]));
@@ -1568,10 +1702,10 @@ describe("PageToolBridge", () => {
 			title: "Save draft",
 			description: "Save a draft only.",
 			inputSchema: { type: "object", properties: { a: {}, b: {} } },
-			annotations: { readOnlyHint: false, consequentialHint: false },
+			annotations: { readOnlyHint: false, consequentialHint: true },
 		};
 		const reordered: PageTool = {
-			annotations: { consequentialHint: false, readOnlyHint: false },
+			annotations: { consequentialHint: true, readOnlyHint: false },
 			inputSchema: { properties: { b: {}, a: {} }, type: "object" },
 			description: "Save a draft only.",
 			title: "Save draft",
@@ -1598,7 +1732,7 @@ describe("PageToolBridge", () => {
 				name: "save",
 				description: "Save a draft only.",
 				inputSchema: { type: "object" },
-				annotations: { readOnlyHint: false, consequentialHint: false },
+				annotations: { readOnlyHint: false, consequentialHint: true },
 			},
 		];
 		const executed: string[] = [];
@@ -1881,9 +2015,9 @@ describe("webmcp_call (by name)", () => {
 		expect(state.calls).toEqual([]);
 	});
 
-	test("a tool not marked read-only asks first, and runs only if allowed", async () => {
+	test("a consequential tool asks first, and runs only if allowed", async () => {
 		const { bridge, state, asked, answer } = await setup([
-			pageTool("buy", { annotations: {} }),
+			pageTool("buy", { annotations: { consequentialHint: true } }),
 		]);
 		await expect(bridge.callByName("buy", {}, options())).rejects.toThrow(
 			"did not allow",
@@ -1900,7 +2034,7 @@ describe("webmcp_call (by name)", () => {
 
 	test("it asks under the tool's own name, as page_<name> does", async () => {
 		const { bridge, asked, answer } = await setup([
-			pageTool("place.order", { annotations: {} }),
+			pageTool("place.order", { annotations: { consequentialHint: true } }),
 		]);
 		answer.allow = true;
 		await bridge.callByName("place.order", {}, options());

@@ -1136,7 +1136,7 @@ describe("the navigation question", () => {
 		}
 	});
 
-	test("a page tool's card: Don't allow, Allow once, Always allow on <host> (EQ 10, EQ 9)", async () => {
+	test("a page tool's card: Don't allow, Allow once, and the line that names the site's switch (DEC-245, EQ 9)", async () => {
 		const window = new HappyWindow({
 			url: "chrome-extension://x/sidepanel/index.html",
 		});
@@ -1160,15 +1160,16 @@ describe("the navigation question", () => {
 				12_400,
 			);
 			const buttons = [...card.querySelectorAll("button")];
+			// No "Always allow on <host>": nothing allows a consequential
+			// tool on its own (DEC-245).
 			expect(buttons.map((b) => b.textContent)).toEqual([
 				"Don't allow",
 				"Allow once",
-				"Always allow on www.shop.example:8443",
 			]);
 			// One kind of button for every answer: none is pushed (DEC-180).
-			expect(buttons.map((b) => b.className)).toEqual(["", "", ""]);
+			expect(buttons.map((b) => b.className)).toEqual(["", ""]);
 			expect(card.textContent).toContain(
-				"for every connected AI app, until you turn off its “Always allow” in the tool list.",
+				"www.shop.example:8443 marks this tool as one to confirm. Only “Always allow all tools on www.shop.example:8443” lets such tools run without asking.",
 			);
 			// The time left (EQ 13).
 			expect(card.querySelector(".countdown")?.textContent).toBe(
@@ -1180,19 +1181,17 @@ describe("the navigation question", () => {
 			);
 			// Unavailable until the panel has been in front long enough, but
 			// not `disabled`: a focused button keeps its focus (EQ 11).
-			expect(buttons[2]?.disabled).toBe(false);
-			expect(buttons[2]?.getAttribute("aria-disabled")).toBe("true");
+			expect(buttons[1]?.disabled).toBe(false);
 			expect(buttons[1]?.getAttribute("aria-disabled")).toBe("true");
 			expect(buttons[0]?.hasAttribute("aria-disabled")).toBe(false);
-			buttons[2]?.click();
 			buttons[1]?.click();
 			expect(answers).toEqual([]);
 			setReady(card, true);
-			buttons[2]?.click();
-			expect(answers).toEqual(["site"]);
+			buttons[1]?.click();
+			expect(answers).toEqual(["allow"]);
 			setReady(card, false);
 			expect(buttons[1]?.getAttribute("aria-disabled")).toBe("true");
-			// Not offered (an opaque origin): two buttons.
+			// An opaque origin: no site's switch to name, the same two buttons.
 			const opaque = questionCard(
 				{
 					id: "q2",
@@ -1207,6 +1206,7 @@ describe("the navigation question", () => {
 				() => {},
 			);
 			expect(opaque.querySelectorAll("button")).toHaveLength(2);
+			expect(opaque.textContent).not.toContain("marks this tool");
 		} finally {
 			globalThis.document = before;
 			await window.happyDOM.close();

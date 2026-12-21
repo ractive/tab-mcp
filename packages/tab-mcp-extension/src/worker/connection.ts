@@ -70,15 +70,14 @@ import {
 } from "../tabs.ts";
 import {
 	type AllowedSites,
-	type AllowedTools,
 	allowable,
-	isAllowed,
+	isLeftOut,
 	isSiteAllowed,
-	loadAllowed,
+	type LeftOutTools,
 	loadAllowedSites,
-	setAllowed,
-	setAllowedMany,
+	loadLeftOut,
 	setAllowedSite,
+	setLeftOut,
 } from "./allowed.ts";
 import { type LookedUp, PageToolBridge } from "./bridge.ts";
 import { RunningCalls } from "./calls.ts";
@@ -425,7 +424,8 @@ export class Connection {
 	/** The last fill without a question (DEC-213), for the panel's line. */
 	#fillNotice: { text: string; at: number } | undefined;
 	readonly #panels = new Set<Panel>();
-	#allowed: AllowedTools;
+	/** The tools the user left out, by site (DEC-245). */
+	#leftOut: LeftOutTools;
 	/** The sites all of whose tools run without asking (DEC-237). */
 	#allowedSites: AllowedSites = [];
 	#relay: string;
@@ -515,7 +515,7 @@ export class Connection {
 	private constructor(
 		storage: CachedSecretStorage,
 		icons: Icon[],
-		allowed: AllowedTools,
+		leftOut: LeftOutTools,
 		relay: string,
 		replaced: Replaced | undefined,
 		kv: Kv,
@@ -534,7 +534,7 @@ export class Connection {
 		this.#grants = grants;
 		this.#storage = storage;
 		this.#icons = icons;
-		this.#allowed = allowed;
+		this.#leftOut = leftOut;
 		this.#relay = relay;
 		this.#replaced = replaced;
 		this.#questions = new Questions(this.#questionsHost());
@@ -603,7 +603,7 @@ export class Connection {
 		const [
 			storage,
 			icons,
-			allowed,
+			leftOut,
 			allowedSites,
 			userRelay,
 			on,
@@ -617,7 +617,7 @@ export class Connection {
 		] = await Promise.all([
 			CachedSecretStorage.load(kv),
 			iconsFor(),
-			loadAllowed(kv),
+			loadLeftOut(kv),
 			loadAllowedSites(kv),
 			loadRelay(kv),
 			loadAiOn(kv),
@@ -640,7 +640,7 @@ export class Connection {
 		const connection = new Connection(
 			storage,
 			icons,
-			allowed,
+			leftOut,
 			relay,
 			replaced,
 			kv,
@@ -763,6 +763,7 @@ export class Connection {
 			{
 				changed: () => void this.#readTab(),
 				confirm: (request, tool) => this.#decide(request, tool),
+				leftOut: (origin, name) => isLeftOut(this.#leftOut, origin, name),
 				note: (signal, fact) => recent.note(signal, fact),
 				callIn: (tabId) => targets.callIn(tabId),
 			},
@@ -819,7 +820,11 @@ export class Connection {
 			...where,
 			...(inTab !== undefined ? { inTab } : {}),
 		});
-		this.#recent.note(request.signal, { answer });
+		// Neither question offers "Always allow" (DEC-245): a `site` that
+		// comes anyway counts as once, in "Recent activity" too.
+		this.#recent.note(request.signal, {
+			answer: answer === "site" ? "allow" : answer,
+		});
 		return answer;
 	}
 
@@ -868,27 +873,18 @@ export class Connection {
 	}
 
 	/**
-	 * A page tool that is not read-only: one the user allowed for its site,
-	 * by name or with all of the site's tools (DEC-237), runs; anything else
-	 * asks. "Always allow on <host>" in the question
-	 * allows it for its site.
+	 * A consequential page tool (DEC-245): on a site whose tools are all
+	 * allowed (DEC-237) it runs; anywhere else it asks, every time.
 	 */
 	#decide(request: ConfirmRequest, tool: LookedUp): Promise<void> {
 		return decide(
 			{
-				allowed: (origin, name) => {
-					const yes =
-						isSiteAllowed(this.#allowedSites, origin) ||
-						isAllowed(this.#allowed, origin, name);
+				siteAllowed: (origin) => {
+					const yes = isSiteAllowed(this.#allowedSites, origin);
 					if (yes) this.#recent.note(request.signal, { allowedBefore: true });
 					return yes;
 				},
 				ask: (r, where) => this.#ask(r, where),
-				allow: (origin, name) =>
-					this.#queue(async () => {
-						this.#allowed = await setAllowed(this.#kv, origin, name, true);
-						void this.#readTab();
-					}),
 			},
 			request,
 			tool,
@@ -1521,13 +1517,16 @@ export class Connection {
 				await saveRelay(this.#kv, command.relay);
 				await this.#useRelay(command.relay);
 				return;
-			case "set-allowed":
-				this.#allowed = await setAllowed(
+			case "set-offered":
+				// Off leaves the tool out: the bridge reads the tab again and
+				// offers it no more (DEC-245).
+				this.#leftOut = await setLeftOut(
 					this.#kv,
 					command.origin,
 					command.name,
-					command.on,
+					!command.on,
 				);
+				void this.#bridge.refresh().catch(() => {});
 				void this.#readTab();
 				return;
 			case "set-allowed-site": {
@@ -1559,35 +1558,6 @@ export class Connection {
 						? {}
 						: { details: toolDetails(tool, state.origin) }),
 				});
-				return;
-			}
-			case "set-allowed-all": {
-				// "Ask for all" takes away: every name given, from that origin,
-				// whether offered now or not (one dropped, read-only or broken
-				// since the panel showed it must not stay allowed for when it
-				// comes back). "Allow all" gives: only tools the bridge offers
-				// on that origin now that ask first; names from the panel are
-				// not taken on trust.
-				let names = command.names;
-				if (command.on) {
-					// The tools the panels list: the bridge's, of the tab AI
-					// apps work in.
-					const state = this.#bridge.state;
-					if (state.origin !== command.origin) return;
-					const wanted = new Set(command.names);
-					names = state.tools
-						.filter(
-							(t) => t.tool !== undefined && !t.readOnly && wanted.has(t.name),
-						)
-						.map((t) => t.name);
-				}
-				this.#allowed = await setAllowedMany(
-					this.#kv,
-					command.origin,
-					names,
-					command.on,
-				);
-				void this.#readTab();
 				return;
 			}
 			case "answer":
@@ -2215,10 +2185,10 @@ export class Connection {
 							name: t.name,
 							...(t.title ? { title: t.title } : {}),
 							readOnly: t.readOnly,
-							...(t.problem ? { problem: t.problem } : {}),
-							allowed:
-								origin !== undefined &&
-								isAllowed(this.#allowed, origin, t.name),
+							consequential: t.consequential,
+							// Left out by the user: the switch says it, no problem.
+							...(t.problem && !t.leftOut ? { problem: t.problem } : {}),
+							offered: t.leftOut !== true,
 						}))
 					: [],
 			};

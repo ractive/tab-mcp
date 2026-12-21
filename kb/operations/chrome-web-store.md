@@ -347,9 +347,11 @@ by themselves.
 > the tabs the extension may read, with their titles and addresses, and work in one of
 > them.
 >
-> A tool the page marks read-only runs at once. Every other tool asks you first, in the
-> side panel or in a notification, with the AI app's name, the site and the arguments.
-> You can allow a tool once, or always allow it on that site.
+> A tool the page marks to confirm (such as an order or a payment) asks you first, every
+> time, in the side panel or in a notification, with the AI app's name, the site and the
+> arguments. The page's other tools run when your AI app calls them; your AI app decides
+> whether to ask you. You can leave a tool out, or let all tools of a site run without
+> asking, those it marks to confirm included.
 >
 > The AI app can also open pages in the tab in front: an address, back, forward and
 > reload. On the page's own site this runs at once, as a link on the page would; going to
@@ -386,7 +388,7 @@ by themselves.
 > which AI apps reach it through the extension. Only while AI access is on, such a page
 > learns the extension's name, that AI access is on, the names and verified hosts of the
 > AI apps connected to it, and right before each call of one of its tools for such an AI
-> app (one you allowed, or a read-only one, which runs without a question), the tool, its
+> app (one you allowed, or one that runs without a question), the tool, its
 > arguments and which AI app made the call, so that the page answers that AI app in full,
 > pictures included; when that call is over, the page is told that too, also after AI
 > access went off. While AI access is off, the extension answers no page
@@ -418,7 +420,7 @@ passing on the WebMCP tools the page registered, and opening pages in that tab."
 | `activeTab` | Read the tab the user clicked the icon on: its address, title, language and the WebMCP tools the page registered, also after the AI app opened another page of the same origin in it. No access to other tabs; another origin in that tab needs another click (or the optional host access). Opening pages in the tab (an address, back, forward, reload) needs no permission; to another origin it asks the user first. Also a picture of that tab (`browser_screenshot`) on a site the user turned browser control on for, after the user's click on the icon there, when the user did not allow pictures (below). |
 | `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none, so that a page with the tab-mcp client library offers its tools (DEC-223); and, on sites where the user turned on browser control, the script that reads the page's elements and clicks and types in it. |
 | `sidePanel` | The side panel shows the connection's state, the pairing address and code, the tab's tools and the questions before a tool runs or the tab goes to another site. |
-| `notifications` | Ask the user before a tool that is not read-only runs, or the tab goes to another site, while the side panel is not in front ("Allow once"; closing it declines). |
+| `notifications` | Ask the user before a tool the page marks to confirm (`consequentialHint`) runs, or the tab goes to another site, while the side panel is not in front ("Allow once"; closing it declines). |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session` only: the id of the tab the user (or the AI app, with the user's setting) pinned as the one AI apps work in, for the current browser session. Nothing is stored in `storage.local` or `storage.sync`; every other setting is in the extension's IndexedDB. |
 | `<all_urls>` (optional) | Asked for only when the user clicks "Give access to all sites" or, in the browser control section, "Allow pictures": read every http(s) tab's WebMCP tools without a click on the icon, and take a picture of the tab in front (`browser_screenshot`) on sites the user turned browser control on for, when the AI app asks. Chrome's `tabs.captureVisibleTab` takes no narrower host permission (a site's own access, or `http://*/*` with `https://*/*`, is refused), so pictures need this or a click on the icon on each tab. The extension acts on http(s) pages only, not on `file:` pages. |
@@ -491,8 +493,8 @@ there is no tool that runs JavaScript.
   app the user connected, only while AI access is on; and, inside the browser, to a page
   that uses the tab-mcp client library, only while AI access is on: the extension's
   name, that AI access is on, the connected AI apps' names and verified hosts, and for
-  each call of one of the page's tools for such an AI app (one the user allowed, or a
-  read-only one), the tool, its arguments and which AI app made it (and, once, that AI
+  each call of one of the page's tools for such an AI app (one the user allowed, or one
+  that runs without a question), the tool, its arguments and which AI app made it (and, once, that AI
   access went off, and that a call made before is over).
 - Certify: not sold to third parties; not used or transferred for purposes unrelated to
   the single purpose; not used to determine creditworthiness or for lending.
@@ -508,8 +510,9 @@ there is no tool that runs JavaScript.
 > under "Connect your AI app" the panel shows an address and a code. Add the address in an
 > MCP client, for example Claude Code: `claude mcp add --transport http tab-mcp-browser-extension https://tab-mcp.ractive.ch/s/tab-mcp-extension/mcp`,
 > then `/mcp` → authenticate, and type the code on the sign-in page that opens.
-> Ask Claude to draw a small flowchart in the page; a tool that is not read-only (such as
-> `page_add_shapes`) asks in the side panel first. Ask it to open https://ractive.ch/tab-mcp/
+> Ask Claude to draw a small flowchart in the page: shapes and arrows are drawn at once;
+> arranging the diagram (`page_layout`) or deleting from it asks in the side panel first,
+> as the page marks those tools to confirm (`consequentialHint`). Ask it to open https://ractive.ch/tab-mcp/
 > (`navigate`): on the same site it opens at once; ask it to open another site: the side
 > panel asks first. No account is needed for the extension or the relay.
 
@@ -551,15 +554,17 @@ image changes.
 diagram editor example on ractive.ch (live) beside the side panel, in the look of
 iteration 39 ([the look](../design/extension-look.md)):
 
-1. `1-tools.png`: AI access on, Claude Code paired, the page's 8 tools ("reads", the
-   "Always allow" switches, three of them on, and "Always allow all") and "Give access
-   to all sites"; in the page, the diagram the AI app drew through them (AI app → relay
+1. `1-tools.png`: AI access on, Claude Code paired, the page's 8 tools ("only reads",
+   "always asks", the "Offer" switches, all on, and "Always allow all tools on
+   ractive.ch", off) and "Give access to all sites" (to be taken again since DEC-245); in the page, the diagram the AI app drew through them (AI app → relay
    → extension → "You allow?" → page tools);
 2. `2-pairing.png`: no AI app paired yet, the address and the pairing code; the diagram
    still empty;
-3. `3-question.png`: a question for `page_update_elements` in the dialog over the panel,
-   with its arguments, the time left and its bar (Don't allow, "Allow once", "Always
-   allow on ractive.ch", all of one button kind, DEC-180);
+3. `3-question.png`: a question for `page_delete_elements` in the dialog over the panel,
+   with its arguments, the time left and its bar (Don't allow and "Allow once", of one
+   button kind, DEC-180; since DEC-245 a question comes only for a tool the page marks to
+   confirm, so this one is to be taken again for `page_delete_elements`, with the line
+   under the buttons);
 4. `4-navigation.png`: a question before the tab goes to another site (the repository
    on GitHub).
 

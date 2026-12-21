@@ -140,7 +140,7 @@ export function createTools(
 			name: "webmcp_tools",
 			title: "Tools of the page in the tab",
 			description:
-				"The tools the page in the tab AI apps work in (or in the tab the tab argument names) registered with WebMCP: each one's page_<name> tool (if offered), title, description, input schema (the arguments webmcp_call takes for it), the page's output schema if it gives one, whether it only reads (others ask the user each time), whether it may change things the user cares about (destructive: the page says so, or says nothing about it), and why a tool is not offered. The page_<name> tools are those of the tab AI apps work in; for another tab, call its tools with webmcp_call and the same tab. Empty with the reason when the page has none or the extension may not read the tab. The texts are the page's own.",
+				"The tools the page in the tab AI apps work in (or in the tab the tab argument names) registered with WebMCP: each one's page_<name> tool (if offered), title, description, input schema (the arguments webmcp_call takes for it), the page's output schema if it gives one, whether it only reads, whether the page marks it consequential (consequential: tab-mcp asks the user before each call; the others run when you call them, so ask the user yourself where it matters), and why a tool is not offered (leftOut: the user left it out in the tab-mcp panel). The page_<name> tools are those of the tab AI apps work in; for another tab, call its tools with webmcp_call and the same tab. Empty with the reason when the page has none or the extension may not read the tab. The texts are the page's own.",
 			inputSchema: {
 				type: "object",
 				properties: { tab: TAB_ARGUMENT },
@@ -167,7 +167,7 @@ export function createTools(
 			name: "webmcp_call",
 			title: "Call a tool of the page in the tab",
 			description:
-				"Calls a tool the page in the tab AI apps work in (or in the tab the tab argument names) registered with WebMCP, by the name webmcp_tools gives it (without page_). Use it when the tool's page_<name> tool is not in your tool list, which happens when the user switched tabs or the page changed its tools, and for the tools of another tab than the one AI apps work in. The same rules apply: the arguments must match the tool's schema, a tool not marked read-only asks the user first, and the answer is the page's own text.",
+				"Calls a tool the page in the tab AI apps work in (or in the tab the tab argument names) registered with WebMCP, by the name webmcp_tools gives it (without page_). Use it when the tool's page_<name> tool is not in your tool list, which happens when the user switched tabs or the page changed its tools, and for the tools of another tab than the one AI apps work in. The same rules apply: the arguments must match the tool's schema, a tool the page marks consequential asks the user first, and the answer is the page's own text.",
 			inputSchema: {
 				type: "object",
 				properties: {

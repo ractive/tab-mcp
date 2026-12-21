@@ -29,6 +29,7 @@ import {
 	callTool,
 	definitionOf,
 	FIREFOX_NO_WEBMCP_NOTE,
+	forAgent,
 	MAX_LANGUAGE,
 	MAX_PAGE_TITLE,
 	MAX_SEND_RESULT,
@@ -793,6 +794,16 @@ describe("calls in the content script", () => {
 						description: "d",
 						annotations: { consequentialHint: "yes" },
 					},
+					// Registered without naturalLanguageProperties: for other
+					// documents, not for an agent (the draft, §3, §5.2).
+					{
+						name: "hidden",
+						title: "",
+						description: "",
+						inputSchema: null,
+						outputSchema: null,
+						annotations: null,
+					},
 				],
 				executeTool: async () => "ran",
 			},
@@ -810,11 +821,15 @@ describe("calls in the content script", () => {
 				},
 			},
 			// An output schema over 16 KB is left out; the tool is not. No
-			// annotations: no consequentialHint, nothing is known (DEC-214).
+			// annotations: every hint false, the draft's default (DEC-245).
 			{
 				name: "huge",
 				description: "d",
-				annotations: { readOnlyHint: false, debugging: false },
+				annotations: {
+					readOnlyHint: false,
+					debugging: false,
+					consequentialHint: false,
+				},
 			},
 			{
 				name: "add",
@@ -829,7 +844,11 @@ describe("calls in the content script", () => {
 			{
 				name: "odd",
 				description: "d",
-				annotations: { readOnlyHint: false, debugging: false },
+				annotations: {
+					readOnlyHint: false,
+					debugging: false,
+					consequentialHint: false,
+				},
 			},
 		]);
 	});
@@ -1428,7 +1447,21 @@ describe("the polyfill's registry: taken over by the next content script (Firefo
 		test("checked as the draft checks it: required members and object schemas (TypeError), the name and an empty description (InvalidStateError)", () => {
 			const read = (raw: unknown) => kindOf(() => readTool(raw, true));
 			const { naturalLanguageProperties: _, ...bare } = nested("bare");
-			expect(read(bare)).toBe("TypeError");
+			// Without them: registered, listed as getTools() lists such a tool,
+			// which the content script leaves out (DEC-245).
+			expect(read(bare)).toBe("none");
+			expect(readTool(bare, true).info).toEqual({
+				name: "bare",
+				description: "",
+				inputSchema: null,
+				outputSchema: null,
+			});
+			expect(forAgent(readTool(bare, true).info)).toBe(false);
+			expect(forAgent(readTool(nested("t"), true).info)).toBe(true);
+			expect(read({ ...bare, name: "a b" })).toBe("InvalidStateError");
+			expect(read({ ...bare, naturalLanguageProperties: null })).toBe(
+				"TypeError",
+			);
 			expect(read({ ...bare, naturalLanguageProperties: "words" })).toBe(
 				"TypeError",
 			);

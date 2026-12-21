@@ -170,20 +170,21 @@ const PAGE_WIDTH = 720;
 const tool = (
 	name: string,
 	readOnly: boolean,
-	allowed = false,
 	title?: string,
+	{ consequential = false, offered = true } = {},
 ): ToolView => ({
 	name,
 	readOnly,
-	allowed,
+	consequential,
+	offered,
 	...(title ? { title } : {}),
 });
 
 const SHOP_TOOLS = [
-	tool("search_products", true, false, "Search products"),
-	tool("get_cart", true),
-	tool("add_to_cart", false, true, "Add to cart"),
-	tool("place_order", false, false, "Place the order"),
+	tool("search_products", true, "Search products"),
+	tool("get_cart", true, undefined, { offered: false }),
+	tool("add_to_cart", false, "Add to cart"),
+	tool("place_order", false, "Place the order", { consequential: true }),
 ];
 
 const shopTab = (tools = SHOP_TOOLS): TabView => ({

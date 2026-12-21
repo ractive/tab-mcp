@@ -299,6 +299,11 @@ function managerOver(native: PageObject): object {
 				const signal = options?.signal;
 				// The draft: an aborted signal rejects with its reason.
 				if (signal?.aborted === true) return Promise.reject(signal.reason);
+				// Without `naturalLanguageProperties`: registered by the draft,
+				// but for no agent (DEC-245). Chrome's older registration has no
+				// such tool; given to it, Chrome's own agent would get it.
+				if (info.inputSchema === null && info.description === "")
+					return Promise.resolve(undefined);
 				return Promise.resolve(
 					native.registerTool(
 						{ ...info, execute },

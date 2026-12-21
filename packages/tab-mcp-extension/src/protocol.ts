@@ -43,8 +43,9 @@ export const PANEL_PATH = "/sidepanel/index.html";
 export const QUESTION_TIMEOUT_MS = 60_000;
 
 /**
- * A question's answer: `site` is "Always allow on <host>", which allows
- * the tool on its site (the panel's "allowed"), for every AI app.
+ * A question's answer: `site` is the code fill-in's "Always allow" (DEC-213)
+ * and an action's "Stop asking on <host>"; a page tool's or a navigation's
+ * question does not offer it, and takes it as "allow" (DEC-245).
  */
 export type Answer = "allow" | "site" | "deny";
 
@@ -76,17 +77,13 @@ export type PanelCommand =
 	| { type: "revoke"; grantId: string }
 	| { type: "disconnect-all" }
 	| { type: "set-relay"; relay: string }
-	| { type: "set-allowed"; origin: string; name: string; on: boolean }
+	/** A tool's "Offer" switch: off leaves tool `name` out on `origin` (DEC-245). */
+	| { type: "set-offered"; origin: string; name: string; on: boolean }
 	/**
 	 * A tool's "Details" opened: the details of tool `name` of tab `tabId`,
 	 * the tab the panel shows (they come in a `tool-details` message).
 	 */
 	| { type: "tool-details"; tabId: number; name: string }
-	/**
-	 * "Allow all" (or "Ask for all") for the tools listed on `origin`: the
-	 * worker takes only the names it offers there itself.
-	 */
-	| { type: "set-allowed-all"; origin: string; names: string[]; on: boolean }
 	/** "Always allow all tools on <host>": also the site's later tools (DEC-237). */
 	| { type: "set-allowed-site"; origin: string; on: boolean }
 	| { type: "answer"; id: string; answer: Answer }
@@ -263,8 +260,9 @@ export interface QuestionView {
 	/** The arguments as JSON, invisible characters written as `\uXXXX`. */
 	args: string;
 	/**
-	 * "Always allow on <host>" is offered (a page tool of an http(s) site);
-	 * for a pairing question, "Always allow" for the AI app's host (DEC-213).
+	 * A page tool of an http(s) site: the card names "Always allow all tools
+	 * on <host>", the only thing that lets it run unasked (DEC-245); for a
+	 * pairing question, "Always allow" for the AI app's host (DEC-213).
 	 */
 	site: boolean;
 	/** When it ends unanswered as Don't allow (epoch ms, the worker's clock). */
@@ -276,10 +274,12 @@ export interface ToolView {
 	name: string;
 	title?: string;
 	readOnly: boolean;
-	/** Why it is not offered. */
+	/** Marked `consequentialHint`: tab-mcp asks before every call (DEC-245). */
+	consequential: boolean;
+	/** Why it is not offered, other than the user's switch. */
 	problem?: string;
-	/** Allowed to run without asking on this site. */
-	allowed: boolean;
+	/** Its "Offer" switch: off, the user left it out on this site (DEC-245). */
+	offered: boolean;
 }
 
 /** The tab in front, as the panel shows it. */
@@ -314,13 +314,13 @@ export interface TabView {
 	origin?: string;
 	tools: ToolView[];
 	/**
-	 * Its tools can be "allowed" (a page of an http(s) site; an opaque origin,
-	 * "null", would share one entry with every other).
+	 * Its tools can be left out or allowed (a page of an http(s) site; an
+	 * opaque origin, "null", would share one entry with every other).
 	 */
 	canAllow: boolean;
 	/**
-	 * Every tool of its site runs without asking, also later ones: "Always
-	 * allow all tools on <host>" is on (DEC-237).
+	 * Every tool of its site runs without asking, consequential ones and
+	 * later ones too: "Always allow all tools on <host>" is on (DEC-237).
 	 */
 	siteAllowed?: true;
 	/**
@@ -666,9 +666,6 @@ export function isHandshakeAsk(
 
 const isString = (value: unknown): value is string => typeof value === "string";
 
-/** At most this many names in "Allow all" (the bridge lists at most 64 tools). */
-const MAX_NAMES = 64;
-
 /** A panel command, checked; `undefined` for anything else. */
 export function parseCommand(message: unknown): PanelCommand | undefined {
 	if (typeof message !== "object" || message === null) return undefined;
@@ -703,12 +700,12 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 			return isString(m["relay"])
 				? { type: "set-relay", relay: m["relay"] }
 				: undefined;
-		case "set-allowed":
+		case "set-offered":
 			return isString(m["origin"]) &&
 				isString(m["name"]) &&
 				typeof m["on"] === "boolean"
 				? {
-						type: "set-allowed",
+						type: "set-offered",
 						origin: m["origin"],
 						name: m["name"],
 						on: m["on"],
@@ -724,19 +721,6 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 						type: "tool-details",
 						tabId: m["tabId"] as number,
 						name: m["name"],
-					}
-				: undefined;
-		case "set-allowed-all":
-			return isString(m["origin"]) &&
-				Array.isArray(m["names"]) &&
-				m["names"].length <= MAX_NAMES &&
-				m["names"].every(isString) &&
-				typeof m["on"] === "boolean"
-				? {
-						type: "set-allowed-all",
-						origin: m["origin"],
-						names: [...(m["names"] as string[])],
-						on: m["on"],
 					}
 				: undefined;
 		case "answer":

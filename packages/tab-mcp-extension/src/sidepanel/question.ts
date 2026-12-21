@@ -4,8 +4,8 @@
  * own (what Chrome reports, the part that is verified), the page's title for
  * the tool apart and labelled as the page's, the arguments in full, and the
  * time left to answer. The answers are buttons of one kind: nothing in their
- * look leans towards allowing (DEC-180). "Allow once" and "Always allow on
- * <host>" start unavailable (`aria-disabled`, so a focused button keeps
+ * look leans towards allowing (DEC-180). "Allow once" and the other answers
+ * that allow start unavailable (`aria-disabled`, so a focused button keeps
  * its focus): the panel makes them available once it has been in front long
  * enough (`setReady`).
  */
@@ -81,7 +81,7 @@ export function setAvailable(button: HTMLElement, ready: boolean): void {
 	else button.setAttribute("aria-disabled", "true");
 }
 
-/** "Allow once" and "Always allow on <host>" of the cards under `root`: ready or not. */
+/** The answers that allow, of the cards under `root`: ready or not. */
 export function setReady(root: ParentNode, ready: boolean): void {
 	for (const b of root.querySelectorAll<HTMLButtonElement>(
 		'button[data-answer]:not([data-answer="deny"])',
@@ -316,7 +316,7 @@ export function questionCard(
 		b.type = "button";
 		b.textContent = text;
 		b.dataset["answer"] = value;
-		// Allow and "Always allow on <host>" only once the page has been in front a
+		// The answers that allow only once the page has been in front a
 		// while: the click that brings it forward cannot approve.
 		if (value !== "deny") setAvailable(b, false);
 		b.addEventListener("click", () => {
@@ -351,15 +351,15 @@ export function questionCard(
 		card.append(note);
 		return card;
 	}
-	// Not for a page without a site of its own (an opaque origin).
-	// Nor for a navigation: each one to another site asks (DEC-121).
-	if (q.site && q.origin && !q.navigation) {
-		const host = hostOf(q.origin);
-		buttons.append(button(`Always allow on ${host}`, "site"));
-		const note = document.createElement("p");
-		note.className = "muted small";
-		note.textContent = `Always allow on ${host}: this tool runs without asking there, for every connected AI app, until you turn off its “Always allow” in the tool list.`;
-		card.append(note);
-	}
+	// A page tool asks only when the site marks it to confirm, and nothing
+	// allows it on its own (DEC-245): the line names the one switch that
+	// does. Not for a page without a site of its own (an opaque origin), nor
+	// for a navigation: each one to another site asks (DEC-121).
+	if (q.site && q.origin && !q.navigation)
+		card.append(paragraph(confirmNote(hostOf(q.origin)), "muted small"));
 	return card;
 }
+
+/** Under a page tool's question (DEC-245): why it asks, and what stops it. */
+export const confirmNote = (host: string): string =>
+	`${host} marks this tool as one to confirm. Only “Always allow all tools on ${host}” lets such tools run without asking.`;

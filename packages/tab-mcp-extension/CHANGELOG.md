@@ -16,6 +16,24 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Changed
 
+- **The page's tools follow the WebMCP draft's hints (DEC-245).** The extension asked
+  before every tool the page did not mark read-only. Now it asks only before a tool the
+  page marks `consequentialHint` (an order, a payment), every time, as the draft's
+  "mandatory user confirmation prompts before executing high-stakes tools"; the other
+  tools run when the AI app calls them, and the AI app decides whether to ask, from the
+  hints it gets (`readOnlyHint`, `destructiveHint` from `consequentialHint`,
+  `openWorldHint`, `untrustedContentHint` as before). The question has no "Always allow
+  on <host>" any more; a line under its buttons points to "Always allow all tools on
+  <host>", the only switch that lets such tools run without asking, which says so. A
+  tool's switch is now "Offer", on by default: off leaves the tool out on that site, for
+  every AI app (`webmcp_tools` lists it as left out, `webmcp_call` refuses it); the
+  "select all" over the list is gone. A row says "only reads", "always asks" or "runs
+  without asking: Allow all is on". The "Always allow" choices per tool made before are
+  dropped, not carried over. `webmcp_tools` gives `consequential` (and `leftOut`) where
+  it gave `destructive`. Tools marked `debugging` are still not offered. A tool
+  registered with `window.toolManager` without `naturalLanguageProperties` is now
+  registered, as the draft does, and not given to AI apps (the draft keeps it from the
+  browser's agent).
 - **Pictures without a click on the icon (iteration 60, DEC-244).** `browser_screenshot`
   worked only after a click on the extension's icon on the tab, in Firefox again on every
   new page. Chrome and Firefox take a picture of a tab only with access to all sites as

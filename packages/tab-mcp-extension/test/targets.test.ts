@@ -386,7 +386,7 @@ describe("the tab argument", () => {
 			name: "buy",
 			description: "Buys.",
 			inputSchema: { type: "object" },
-			annotations: { readOnlyHint: false },
+			annotations: { consequentialHint: true },
 		};
 		let w: ReturnType<typeof world>;
 		w = world(undefined, {

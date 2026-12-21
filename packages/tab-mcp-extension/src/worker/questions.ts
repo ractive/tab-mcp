@@ -62,9 +62,9 @@ export const ARGS_CUT_NOTE = "Input cut short: click to see all of it.";
 
 /**
  * The buttons of a notification. Don't allow is closing it. A click on its
- * body opens the panel, where "Always allow on <host>" is: a
- * notification may show the arguments cut, and allowing a tool for good
- * should not rest on a part of them (DEC-139).
+ * body opens the panel, which shows the arguments in full where a
+ * notification may cut them (DEC-139). Nothing allows a page tool for good
+ * (DEC-245).
  */
 export const NOTIFICATION_BUTTONS = ["Allow once"] as const;
 
@@ -338,7 +338,7 @@ export class Questions {
 	 * answered in time, `"deny"` when the AI app cancelled, `"busy"` (without
 	 * asking) when that AI app has MAX_QUESTIONS_PER_APP waiting already. A
 	 * navigation to another site (`navigation`, iteration 27) says where to,
-	 * and never offers "Always allow on <host>".
+	 * and never offers "Always allow on <host>"; nor does a page tool (DEC-245).
 	 */
 	ask(
 		request: AppRequest,

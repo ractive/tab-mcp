@@ -279,6 +279,10 @@ data on the server. A change the user sees in the page and can take back (add a 
 a shape in an editor with Undo) gets none: a question on every call teaches users to click
 Allow without reading. The live examples follow this rule: the todo list asks before
 deleting, the sign-in example before deleting notes; adding and completing do not ask.
+The tab-mcp browser extension follows the same hint, as the WebMCP draft says: it asks
+before every call of a `consequentialHint` tool and runs every other tool unasked (the
+AI app decides), so a high-stakes tool without the hint runs through it without a
+question.
 
 ```ts
 await mcp.registerTool<{ id: string }>({
@@ -355,7 +359,7 @@ Whether anyone asks before a tool that asks runs, and who, depends on the caller
   `exposedTo` origin the dialog was a real check, and it is gone too. Such a tool is
   registered with `consequentialHint: true`, so a caller that heeds it asks its user.
   The page's `onConfirm` still gets the call (`client.kind === "webmcp"`; no `via`, or
-  `via` with `allowed: false` for a read-only call the tab-mcp browser extension ran unasked):
+  `via` with `allowed: false` for a call the tab-mcp browser extension ran unasked):
   decide there in code (refuse, or a rule), never by showing something, which an agent
   can click too. Without `onConfirm` the call runs. A tool that must not run on such a
   caller's word leaves `"webmcp"` out of `callers`, and gets no `exposedTo` (the library
