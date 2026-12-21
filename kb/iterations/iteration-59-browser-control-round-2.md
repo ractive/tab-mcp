@@ -237,6 +237,26 @@ Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
   behaviour. The rule "reasons now are a subset of reasons shown" applies to both modes.
 - **Effort.** M. **Risk.** Medium: the security core. The owner reviews this PR.
 - **Saves.** No turns. Closes the bug class "the two Allow modes drift apart".
+- **Done in PR 5 (2026-12-21).** Three commits. (1) `test/control-consent.test.ts`, 50
+  rows run through the engine on happy-dom against the engine as it was: the setting for
+  the run, the Allow (none, one step's, one asked inside an allowed batch, the batch's, a
+  token the page does not know), the step's risk when asked and now (none, the same
+  reasons, more, other, refused), the form changed while asked, other steps, a used
+  Allow, the offset after the batch's own move and a wrong one. (2) `control/consent.ts`
+  (no DOM): `Level` 1 to 4 (owner decisions 2026-12-21; today 3 is "Ask before every
+  action", 4 the risk check alone, `levelOf`), `asksFirst`, `Asked` (one step's question
+  is a batch of one, `one: true`, in the engine's one map of questions), `coverOf` (what
+  the run's Allow says about a step) and `decide(level, yolo, acts, risk, cover)`. The
+  risk check no longer knows the setting: the level's own reason (`EVERY`) is added by
+  `decide` at level 3 for an action with no other reason. YOLO and levels 1 and 2 are
+  inputs and rows, not reachable (the engine passes `yolo: false`); a level 1 or 2 site
+  stays refused with YOLO too (owner to confirm). The engine table passed unchanged; a
+  table of `decide` itself, 84 rows (level 3 and 4 × 6 findings × 7 covers) with a check
+  that it holds each combination once. (3) The subset rule for one step's Allow too: a
+  step risky now for a reason its question did not show asks again (4 engine rows and 10
+  `decide` rows changed, from "run, then stop" to "ask"). Not changed: one step's Allow
+  is still checked at its step (state), a batch's before its first step; the batches'
+  own map of 4 questions is now the one map of 8.
 
 ### 9. Test architecture (arch 10)
 
@@ -529,8 +549,8 @@ referenced line whose marks change is a `~` line), as `[selected]` does for a ta
 
 ### PR 5: the Allow decision (finding 8)
 
-- [ ] Table test of every combination against today's behaviour first, merged green.
-- [ ] `decide()` and the batch-of-one representation; the subset rule in both modes.
+- [x] Table test of every combination against today's behaviour first, merged green.
+- [x] `decide()` and the batch-of-one representation; the subset rule in both modes.
 - [ ] Owner review.
 
 ### PR 6: tests (findings 9, 10, 15, 16)

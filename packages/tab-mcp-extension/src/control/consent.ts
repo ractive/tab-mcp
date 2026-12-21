@@ -178,10 +178,12 @@ export function decide(facts: Facts): Decision {
 	// A batch's step with no reason now but the level's own: the user saw it listed.
 	if (!cover.one && reasons.every((reason) => reason === EVERY))
 		return { do: "run" };
-	// Risky when asked, and for no reason the question did not show.
+	// Risky when asked, and for no reason the question did not show: one
+	// step's Allow as a batch's (a step risky for more or for other reasons
+	// now is asked about again).
 	const shown = reasons.every(
 		(reason) => reason === EVERY || cover.shown.includes(reason),
 	);
-	if (!cover.one && !(cover.risky && shown)) return { do: "ask", reasons };
+	if (!(cover.risky && shown)) return { do: "ask", reasons };
 	return { do: "run-then-stop", allowed: cover.one ? "one" : "batch" };
 }

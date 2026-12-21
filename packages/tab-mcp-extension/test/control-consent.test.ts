@@ -330,18 +330,19 @@ const ROWS: Row[] = [
 		expect: "did go, ended: allowed one",
 	},
 	{
+		// A reason the question did not show: asked again (the subset rule, as for a batch).
 		mode: "risky",
 		allow: "one",
 		asked: "delete",
 		now: "delete, place order",
-		expect: "did go, ended: allowed one",
+		expect: "did nothing, asks about step 1 (delete, place order)",
 	},
 	{
 		mode: "risky",
 		allow: "one",
 		asked: "delete",
 		now: "place order",
-		expect: "did go, ended: allowed one",
+		expect: "did nothing, asks about step 1 (place order)",
 	},
 	{
 		mode: "risky",
@@ -387,7 +388,7 @@ const ROWS: Row[] = [
 		allow: "one",
 		asked: "delete",
 		now: "delete, place order",
-		expect: "did go, ended: allowed one",
+		expect: "did nothing, asks about step 1 (delete, place order)",
 	},
 	{
 		// The site's own reason is a reason: the state is compared.
@@ -437,7 +438,7 @@ const ROWS: Row[] = [
 		allow: "one-every",
 		asked: "delete",
 		now: "delete, place order",
-		expect: "did go, ended: allowed one",
+		expect: "did nothing, asks about step 1 (delete, place order)",
 	},
 	{
 		mode: "risky",
@@ -713,21 +714,21 @@ const DECISIONS = `
 	4 wait   batch-plain  run
 	4 A      none         ask A
 	4 A      one          stop one
-	4 A      one-level    stop one
+	4 A      one-level    ask A
 	4 A      one-changed  changed
 	4 A      unknown      changed
 	4 A      batch        stop batch
 	4 A      batch-plain  ask A
 	4 AB     none         ask AB
-	4 AB     one          stop one
-	4 AB     one-level    stop one
+	4 AB     one          ask AB
+	4 AB     one-level    ask AB
 	4 AB     one-changed  changed
 	4 AB     unknown      changed
 	4 AB     batch        ask AB
 	4 AB     batch-plain  ask AB
 	4 B      none         ask B
-	4 B      one          stop one
-	4 B      one-level    stop one
+	4 B      one          ask B
+	4 B      one-level    ask B
 	4 B      one-changed  changed
 	4 B      unknown      changed
 	4 B      batch        ask B
@@ -755,21 +756,21 @@ const DECISIONS = `
 	3 wait   batch-plain  run
 	3 A      none         ask A
 	3 A      one          stop one
-	3 A      one-level    stop one
+	3 A      one-level    ask A
 	3 A      one-changed  changed
 	3 A      unknown      changed
 	3 A      batch        stop batch
 	3 A      batch-plain  ask A
 	3 AB     none         ask AB
-	3 AB     one          stop one
-	3 AB     one-level    stop one
+	3 AB     one          ask AB
+	3 AB     one-level    ask AB
 	3 AB     one-changed  changed
 	3 AB     unknown      changed
 	3 AB     batch        ask AB
 	3 AB     batch-plain  ask AB
 	3 B      none         ask B
-	3 B      one          stop one
-	3 B      one-level    stop one
+	3 B      one          ask B
+	3 B      one-level    ask B
 	3 B      one-changed  changed
 	3 B      unknown      changed
 	3 B      batch        ask B
