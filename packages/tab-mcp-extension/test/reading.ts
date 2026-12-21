@@ -10,11 +10,8 @@
 
 import { expect } from "bun:test";
 import { OTHER_MEMBER } from "../src/worker/control.ts";
-import {
-	MAX_RESULT_CHARS,
-	NOT_IN_FRONT,
-	noPictures,
-} from "../src/worker/control-tools.ts";
+import { MAX_RESULT_CHARS } from "../src/worker/control-text.ts";
+import { NOT_IN_FRONT, noPictures } from "../src/worker/control-tools.ts";
 import { MAX_PICTURE_BASE64 } from "../src/worker/picture.ts";
 
 export interface ReadingResult {

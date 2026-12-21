@@ -12,22 +12,24 @@ import { answeredText } from "../../tab-mcp/src/signin/route.ts";
 import { MAX_OUTLINE, type Snapshot } from "../src/control/protocol.ts";
 import { ControlError } from "../src/worker/control.ts";
 import {
-	type ControlToolsDeps,
 	capped,
-	controlTools,
 	HEADER_ROOM,
 	MAX_OWN_TOOLS_LINE,
 	MAX_RESULT_CHARS,
 	MAX_STALE_LINE,
-	NOT_IN_FRONT,
-	noPictures,
 	ownToolsLine,
-	PICTURE_CHANGED,
-	PictureNotes,
 	picturesLine,
 	RELAY_NOTE_ROOM,
 	resultLimit,
 	snapshotText,
+} from "../src/worker/control-text.ts";
+import {
+	type ControlToolsDeps,
+	controlTools,
+	NOT_IN_FRONT,
+	noPictures,
+	PICTURE_CHANGED,
+	PictureNotes,
 	TOO_LARGE,
 	wantsAccess,
 } from "../src/worker/control-tools.ts";

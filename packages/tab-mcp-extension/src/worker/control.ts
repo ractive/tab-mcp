@@ -17,6 +17,7 @@
 
 import type { RelayClient } from "@ractive-ch/tab-mcp-client";
 import { PANEL } from "../browser.ts";
+import { originOf } from "../control/address.ts";
 import {
 	ACT_BUDGET_MS,
 	type AskAnswer,
@@ -294,14 +295,6 @@ const hostOf = (url: string) => {
 		return new URL(url).host;
 	} catch {
 		return url;
-	}
-};
-
-const originOf = (url: string) => {
-	try {
-		return new URL(url).origin;
-	} catch {
-		return "null";
 	}
 };
 

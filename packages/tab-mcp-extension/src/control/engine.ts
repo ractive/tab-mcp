@@ -8,8 +8,10 @@
  * pages, React, Vue, Svelte, ProseMirror and Lexical take them.
  */
 
+import { withoutHash } from "./address.ts";
 import { type Changes, changes } from "./diff.ts";
 import { dateFormat, isTextField } from "./fields.ts";
+import { closestFlat, fieldsIn, formFields, inFlat } from "./flat.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
 import {
 	contextOf,
@@ -51,9 +53,7 @@ import {
 import {
 	activated,
 	clickRisk,
-	closestFlat,
 	EVERY,
-	flatParent,
 	implicitSubmission,
 	type Key,
 	keyRisk,
@@ -140,6 +140,8 @@ const describe = (role: string, name: string) =>
 /** A dialog, a native one or ARIA's, or a modal of the page's. */
 const DIALOGS =
 	'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+/** Where a question's values come from when the element is in no form. */
+const ASKED_AREA = `${DIALOGS}, main, [role="main"]`;
 /** A covering element's name or text in a refusal, at most this long. */
 const MAX_COVER_NAME = 80;
 
@@ -164,16 +166,6 @@ function deepElementFromPoint(
 	}
 	return element;
 }
-
-/** Whether `inner` is `outer` or inside it in the flat tree (shadow roots, slots). */
-function within(inner: Element, outer: Element): boolean {
-	for (let node: globalThis.Node | null = inner; node; node = flatParent(node))
-		if (node === outer) return true;
-	return false;
-}
-
-/** An address without its fragment: a fragment changes no check. */
-const withoutHash = (href: string) => href.split("#")[0];
 
 /**
  * What a click can change that no DOM mutation shows: a box's or radio's
@@ -222,11 +214,11 @@ function deepActive(document: Document): Element | null {
 function hasFocus(element: Element): boolean {
 	const active = deepActive(element.ownerDocument);
 	if (!active) return false;
-	if (within(active, element)) return true;
+	if (inFlat(active, element)) return true;
 	return (
 		(element as HTMLElement).isContentEditable === true &&
 		(active as HTMLElement).isContentEditable === true &&
-		within(element, active)
+		inFlat(element, active)
 	);
 }
 
@@ -1282,7 +1274,7 @@ export class Engine {
 				document.location.href !== at.href ||
 				(focused !== at.focused &&
 					focused !== null &&
-					(at.target === undefined || !within(focused, at.target))) ||
+					(at.target === undefined || !inFlat(focused, at.target))) ||
 				(at.target !== undefined &&
 					at.before !== undefined &&
 					quietState(at.target) !== at.before) ||
@@ -1564,22 +1556,29 @@ export class Engine {
 				(target as HTMLSelectElement).selectedIndex ?? null,
 				target.getAttribute("aria-activedescendant"),
 			);
+			// The values the user was asked about: the form's in the flat tree
+			// (fields in a component's shadow root too), without a form those
+			// of the dialog or the main part it is in.
 			const form =
 				(target as HTMLButtonElement).form ??
-				(target.closest("form") as HTMLFormElement | null);
-			if (form) {
+				(closestFlat(target, "form") as HTMLFormElement | null);
+			const area = form
+				? undefined
+				: (closestFlat(target, ASKED_AREA) ?? undefined);
+			if (form)
 				parts.push(
 					["action", "method", "target"].map((name) => form.getAttribute(name)),
 				);
+			const fields = form ? formFields(form) : area ? fieldsIn(area) : [];
+			if (form || area)
 				parts.push(
-					Array.from(form.elements).map((field) => [
+					fields.map((field) => [
 						field.getAttribute("name"),
 						(field as HTMLInputElement).type,
 						(field as HTMLInputElement).value,
 						(field as HTMLInputElement).checked,
 					]),
 				);
-			}
 		}
 		return JSON.stringify(parts);
 	}
@@ -1977,8 +1976,8 @@ export class Engine {
 		);
 		if (
 			hit &&
-			!within(hit, target) &&
-			!within(target, hit) &&
+			!inFlat(hit, target) &&
+			!inFlat(target, hit) &&
 			// A box under its own label (Fluent UI's): a click there toggles it.
 			(closestFlat(hit, "label") as HTMLLabelElement | null)?.control !== target
 		) {
@@ -2000,7 +1999,7 @@ export class Engine {
 			return `dialog${name ? ` ${JSON.stringify(cutText(name, MAX_COVER_NAME))}` : ""}`;
 		};
 		const over = (element: Element) =>
-			!isOwn(element) && !within(target, element);
+			!isOwn(element) && !inFlat(target, element);
 		const own = closestFlat(hit, DIALOGS);
 		if (own && over(own))
 			return `It is behind ${dialog(own)}, which is open over the page: act in the dialog, or close it first.`;

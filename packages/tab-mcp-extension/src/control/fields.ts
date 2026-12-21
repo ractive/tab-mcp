@@ -5,6 +5,7 @@
  * by the words of the field's name, id, placeholder and label.
  */
 
+import { byId, closestFlat } from "./flat.ts";
 import { normalize } from "./words.ts";
 
 /** Why a field's value is hidden. */
@@ -142,6 +143,25 @@ const asWords = (parts: (string | null | undefined)[]) =>
 			.replace(/[_-]+/g, " "),
 	);
 
+/**
+ * The labels of `field`: its own (`labels`, `for` in its tree), and in the
+ * flat tree the one it is in (a text field component inside the page's
+ * `label`, whose input the label does not reach).
+ */
+function labelsOf(field: Element): Element[] {
+	const labels = new Set<Element>(
+		Array.from((field as HTMLInputElement).labels ?? []),
+	);
+	const id = field.getAttribute("id");
+	const root = field.getRootNode() as Document | ShadowRoot;
+	if (id && root.nodeType === 11)
+		for (const label of root.querySelectorAll("label[for]"))
+			if (label.getAttribute("for") === id) labels.add(label);
+	const around = closestFlat(field, "label");
+	if (around) labels.add(around);
+	return [...labels];
+}
+
 /** The words a field is known by: its name, id, placeholder, labels, aria-label. */
 function fieldWords(field: Element): string {
 	const parts = [
@@ -151,12 +171,12 @@ function fieldWords(field: Element): string {
 		field.getAttribute("aria-label"),
 		field.getAttribute("title"),
 	];
-	const labels = (field as HTMLInputElement).labels;
-	if (labels) for (const label of labels) parts.push(label.textContent);
+	for (const label of labelsOf(field)) parts.push(label.textContent);
 	const labelledBy = field.getAttribute("aria-labelledby");
+	// In the field's own tree: a component labels its input in its shadow root.
 	if (labelledBy)
 		for (const id of labelledBy.split(/\s+/))
-			parts.push(field.ownerDocument.getElementById(id)?.textContent ?? null);
+			if (id) parts.push(byId(field, id)?.textContent ?? null);
 	return asWords(parts);
 }
 

@@ -24,13 +24,7 @@ import {
 	questionCard,
 	setReady,
 } from "../src/sidepanel/question.ts";
-import {
-	actText,
-	MAX_ELEMENT,
-	parseSteps,
-	stepName,
-	toolsChangedLine,
-} from "../src/worker/act.ts";
+import { MAX_ELEMENT, parseSteps, stepName } from "../src/worker/act.ts";
 import { actionAnswerFact, pageToolNames } from "../src/worker/connection.ts";
 import {
 	type ActOptions,
@@ -38,10 +32,14 @@ import {
 	ControlError,
 } from "../src/worker/control.ts";
 import {
+	actText,
+	MAX_RESULT_CHARS,
+	toolsChangedLine,
+} from "../src/worker/control-text.ts";
+import {
 	type ControlToolsDeps,
 	controlTools,
 	frameName,
-	MAX_RESULT_CHARS,
 } from "../src/worker/control-tools.ts";
 import {
 	type NotificationText,

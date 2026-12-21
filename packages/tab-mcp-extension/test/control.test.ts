@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { Window } from "happy-dom";
+import { checkoutPage } from "../src/control/address.ts";
 import { changes } from "../src/control/diff.ts";
 import {
 	ALLOWED_BATCH,
@@ -36,7 +37,6 @@ import {
 	TIME_UP,
 } from "../src/control/protocol.ts";
 import {
-	checkoutPage,
 	clickRisk,
 	keyRisk,
 	parseKey,

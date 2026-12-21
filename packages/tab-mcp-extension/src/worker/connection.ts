@@ -85,13 +85,12 @@ import { RunningCalls } from "./calls.ts";
 import type { ControlQuestion } from "./control.ts";
 import { ControlHost } from "./control-host.ts";
 import { type ControlSites, loadControlSites } from "./control-sites.ts";
+import { type OwnTools, resultLimit } from "./control-text.ts";
 import {
 	type ControlToolsDeps,
 	controlTools,
-	type OwnTools,
 	PictureNotes,
 	readPage,
-	resultLimit,
 } from "./control-tools.ts";
 import { decide } from "./decide.ts";
 import {

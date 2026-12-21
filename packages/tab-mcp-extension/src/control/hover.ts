@@ -18,6 +18,8 @@
  * `aria-hidden`, an inline style.
  */
 
+import { flatParentElement } from "./flat.ts";
+
 /** A property that hides an element and a rule can show it by. */
 export type Reveal = "display" | "visibility" | "opacity";
 
@@ -218,12 +220,6 @@ function collectRules(
 	}
 }
 
-/** The parent in the flat tree: a shadow root's host in place of the root. */
-const parentOf = (element: Element): Element | null =>
-	element.parentElement ??
-	((element.getRootNode() as ShadowRoot).host as Element | undefined) ??
-	null;
-
 /** Whether a computed `visibility` hides. */
 export const hidesVisibility = (value: string) =>
 	value === "hidden" || value === "collapse";
@@ -239,7 +235,7 @@ export function hiddenBy(
 	const out: Reveal[] = [];
 	if (style.display === "none") out.push("display");
 	if (hidesVisibility(style.visibility)) {
-		const parent = parentOf(element);
+		const parent = flatParentElement(element);
 		const view = element.ownerDocument.defaultView;
 		if (
 			!parent ||
@@ -349,7 +345,7 @@ function guessed(element: Element): boolean {
 	const classes = Array.from(element.classList);
 	if (classes.length === 0 || classes.some((name) => HIDER.test(name)))
 		return false;
-	const item = parentOf(element)?.closest(ITEM);
+	const item = flatParentElement(element)?.closest(ITEM);
 	const view = element.ownerDocument.defaultView;
 	if (!item || !view) return false;
 	const signature = classes.sort().join(" ");
@@ -386,7 +382,7 @@ export function hoverRow(
 	for (
 		let node: Element | null = element;
 		node && node !== document.documentElement;
-		node = parentOf(node)
+		node = flatParentElement(node)
 	) {
 		const reasons = hiddenBy(node, view.getComputedStyle(node));
 		if (reasons.length > 0) {
