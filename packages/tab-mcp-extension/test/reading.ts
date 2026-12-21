@@ -221,7 +221,9 @@ async function takesAPicture(h: Reading): Promise<void> {
 	expect(text?.text).toStartWith(
 		`A picture of the page as ${h.site} shows it (the page's own content). Tab `,
 	);
-	expect(text?.text).toMatch(/· \d+×\d+ pixels\.$/);
+	expect(text?.text).toMatch(
+		/· \d+×\d+ pixels; the page's viewport is \d+×\d+ CSS pixels\.$/,
+	);
 }
 
 /** Refused for want of access, with what the user does: Allow pictures. */

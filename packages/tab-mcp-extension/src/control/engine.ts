@@ -29,6 +29,7 @@ import {
 	roleOf,
 } from "./outline.ts";
 import { isOwn } from "./own.ts";
+import { type Point, Pointer, reach } from "./pointer.ts";
 import {
 	type AskAnswer,
 	type AskMode,
@@ -52,21 +53,23 @@ import {
 } from "./protocol.ts";
 import {
 	activated,
-	clickRisk,
 	EVERY,
 	implicitSubmission,
 	type Key,
-	keyRisk,
 	LEAKS_SECRET,
 	LIST_STEPS,
 	leaksSecret,
 	listIndex,
 	parseKey,
 	type Risk,
-	scrollRisk,
-	selectRisk,
-	typeRisk,
 } from "./risk.ts";
+import {
+	kindOf,
+	opensElsewhere,
+	type Resolved,
+	StepError,
+	type StepPage,
+} from "./steps.ts";
 import { Mutations, type Tick, timerTick, WAITS, type Waits } from "./wait.ts";
 
 /** How long typing into an editor waits for its `selectionchange`. */
@@ -97,9 +100,6 @@ const CHANGED_WHILE_ASKED =
 
 /** Events of the user's own in the page (the engine's own events are not trusted). */
 const USER_EVENTS = ["pointerdown", "mousedown", "touchstart", "keydown"];
-
-/** An error the AI app reads; the run stops at its step. */
-export class StepError extends Error {}
 
 const PAGE_CHANGED =
 	"The page changed since the snapshot. Call browser_snapshot again.";
@@ -151,21 +151,6 @@ const MAX_COVER_NAME = 80;
  */
 const asked = (role: string, name: string, context: string | undefined) =>
 	`${name ? `${role} “${name}”` : role}${context === undefined ? "" : ` in “${context}”`}`;
-
-/** The element at the deepest point through open shadow roots; the extension's frame is not one. */
-function deepElementFromPoint(
-	document: Document,
-	x: number,
-	y: number,
-): Element | null {
-	let element = document.elementsFromPoint(x, y).find((e) => !isOwn(e)) ?? null;
-	while (element?.shadowRoot) {
-		const inner = element.shadowRoot.elementFromPoint(x, y);
-		if (!inner || inner === element) break;
-		element = inner;
-	}
-	return element;
-}
 
 /**
  * What a click can change that no DOM mutation shows: a box's or radio's
@@ -262,19 +247,6 @@ async function guardSubmit<T>(
 	return result;
 }
 
-const pointerInit = (element: Element) => {
-	const rect = element.getBoundingClientRect();
-	return {
-		bubbles: true,
-		composed: true,
-		cancelable: true,
-		clientX: rect.left + rect.width / 2,
-		clientY: rect.top + rect.height / 2,
-		button: 0,
-		view: element.ownerDocument.defaultView,
-	};
-};
-
 /** `document.execCommand`, false where there is none (happy-dom). */
 function exec(
 	document: Document,
@@ -304,42 +276,6 @@ export interface EngineOptions extends Partial<OutlineOptions> {
 	tick?: Tick;
 	/** A request whose origin is checked is about to run (`control.ts` shows the frame). */
 	onRun?: (request: RunRequest) => void;
-}
-
-/** How a step's wait goes: none, a frame, or a reaction and then quiet. */
-function waitKind(
-	step: Step,
-	clicked: Element | undefined,
-): "none" | "frame" | "reaction" {
-	switch (step.op) {
-		case "type":
-			return step.submit ? "reaction" : "none";
-		case "select":
-			return "none";
-		case "scroll":
-			return "frame";
-		case "wait_for":
-			return "none";
-		case "key":
-			// Enter submits or sends; other keys move or edit, which the next step's wait covers.
-			return step.key === "Enter" ? "reaction" : "none";
-		case "click": {
-			const target = clicked ? activated(clicked) : undefined;
-			if (!target) return "reaction";
-			const type = (target as HTMLInputElement).type;
-			// Its effect is its own state or the focus: a box, a field, a list.
-			if (
-				(target.localName === "input" &&
-					(type === "checkbox" || type === "radio")) ||
-				target.localName === "select" ||
-				isTextField(target)
-			)
-				return "none";
-			// A link to another tab or window: its effect is the new tab (the worker sees it).
-			if (opensElsewhere(target)) return "none";
-			return "reaction";
-		}
-	}
 }
 
 /**
@@ -380,32 +316,6 @@ function pageState(
 function addressOf(target: Element): string | undefined {
 	if (target.localName !== "a" && target.localName !== "area") return undefined;
 	return (target as HTMLAnchorElement).href || undefined;
-}
-
-/** A link's address, where it opens in a new tab (`target="_blank"`), http(s) only. */
-function opensElsewhere(target: Element): string | undefined {
-	if (target.localName !== "a" && target.localName !== "area") return undefined;
-	// A named target may be a frame of the page; a download opens no tab.
-	const opens = (target.getAttribute("target") ?? "").trim().toLowerCase();
-	if (opens !== "_blank" || target.hasAttribute("download")) return undefined;
-	const href = (target as HTMLAnchorElement).href;
-	if (!href) return undefined;
-	try {
-		const url = new URL(href);
-		return url.protocol === "https:" || url.protocol === "http:"
-			? url.href
-			: undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-/** What the page did not react to, where that ends the batch. */
-function unanswered(step: Step): string | undefined {
-	if (step.op === "click") return "the click";
-	if (step.op === "type" && step.submit) return "the submit";
-	if (step.op === "key" && step.key === "Enter") return "the key";
-	return undefined;
 }
 
 /** What shows the page is busy: a spinner or a bar with no value, a region marked busy. */
@@ -583,6 +493,8 @@ export class Engine {
 	#leaving = false;
 	readonly #waits: Waits;
 	readonly #tick: Tick;
+	/** The pointer's presses, moves and releases (`pointer.ts`). */
+	readonly #pointer: Pointer;
 	/** The page went away or may be going: no more waiting on it. */
 	#going(): boolean {
 		return this.#left || this.#leaving;
@@ -608,6 +520,24 @@ export class Engine {
 	#executing: string | undefined;
 	/** Runs the worker cancelled (`cancel`), the last few. */
 	readonly #cancelled = new Set<string>();
+	/** What the step kinds' rows (`steps.ts`) do in the page: the engine's own lookups and actions. */
+	readonly #page: StepPage = {
+		resolve: (ref) => this.#resolve(ref),
+		target: (step, focus) => this.#target(step, focus),
+		focused: () => deepActive(this.#document),
+		describe: (element) => this.#describe(element),
+		key: (text) => this.#key(text),
+		chosen: (select, values) => this.#chosen(select, values),
+		nextFocus: (from, back) => this.#nextFocus(from, back),
+		click: (element, double) => this.#click(element, double),
+		type: (resolved, text, clear, submit) =>
+			this.#type(resolved, text, clear, submit),
+		select: (select, chosen) => this.#select(select, chosen),
+		press: (key, element, href) => this.#press(key, element, href),
+		scroll: (step) => this.#scroll(step),
+		waitFor: (text, gone, started, until, timeout) =>
+			this.#waitFor(text, gone, started, until, timeout),
+	};
 
 	constructor(
 		document: Document,
@@ -618,6 +548,7 @@ export class Engine {
 		this.#options = options;
 		this.#waits = { ...WAITS, ...options.waits };
 		this.#tick = options.tick ?? timerTick;
+		this.#pointer = new Pointer(this.#tick);
 		this.refs = refs;
 		this.#hear(document.defaultView);
 		document.defaultView?.addEventListener("pagehide", () => {
@@ -1008,16 +939,15 @@ export class Engine {
 					"ref" in step && step.ref !== undefined
 						? this.#resolve(step.ref).element
 						: (deepActive(document) ?? undefined);
-				const clicked = step.op === "click" ? target : undefined;
-				const own = step.op === "type" ? target : undefined;
+				const kind = kindOf(step);
+				const own = kind.fills ? target : undefined;
 				const roots = this.#scope();
 				/** The same step as the one the page did not react to a moment ago, nothing changed since. */
 				const again = this.#isDead(step);
 				const at = {
-					clicked,
 					target,
 					own,
-					before: target && step.op !== "type" ? quietState(target) : undefined,
+					before: target && !kind.fills ? quietState(target) : undefined,
 					focused: deepActive(document),
 					href: location.href,
 					state: pageState(document, own, roots),
@@ -1065,7 +995,7 @@ export class Engine {
 					done.leaving = true;
 					break;
 				}
-				const what = unanswered(step);
+				const what = kind.unanswered(step);
 				if (reacted === false && what !== undefined) {
 					done.notes.push(
 						`The page did not react to ${what} (no change seen).${again ? ` ${DID_NOTHING_AGAIN}` : ""}`,
@@ -1232,7 +1162,6 @@ export class Engine {
 		next: Step | undefined,
 		mutations: Mutations,
 		at: {
-			clicked: Element | undefined;
 			target: Element | undefined;
 			own: Element | undefined;
 			before: string | undefined;
@@ -1253,7 +1182,7 @@ export class Engine {
 		const start = Date.now();
 		const elapsed = () => Date.now() - start;
 		const user = () => this.#userInput >= at.started || this.#over();
-		const kind = waitKind(step, at.clicked);
+		const kind = kindOf(step).wait(step, at.target);
 		let stillChanging = false;
 		let reacted: boolean | undefined;
 		/** The step's time on the document timeline (animations started since count). */
@@ -1349,7 +1278,7 @@ export class Engine {
 		if (!("ref" in step) || step.ref === undefined) return;
 		const start = Date.now();
 		const layout = this.#options.layout !== false;
-		const there = step.op === "key" || step.op === "scroll";
+		const there = kindOf(step).ready === "there";
 		// The style sheets read once per wait, not on every poll.
 		let hover: HoverRules | undefined;
 		const rules = () => {
@@ -1410,10 +1339,7 @@ export class Engine {
 		return { tree, stopped };
 	}
 
-	#resolve(
-		ref: string,
-		use: RefKind = "act",
-	): { element: Element; role: string; name: string } {
+	#resolve(ref: string, use: RefKind = "act"): Resolved {
 		const resolved = this.refs.resolve(ref);
 		if ("problem" in resolved) {
 			if (resolved.problem === "unknown")
@@ -1443,44 +1369,7 @@ export class Engine {
 
 	#risk(step: Step, ask: AskMode, focus?: Element): Risk {
 		const context = { href: this.#document.location.href, ask };
-		switch (step.op) {
-			case "wait_for":
-				return { reasons: [] };
-			case "click": {
-				const { element, name } = this.#resolve(step.ref);
-				return clickRisk(element, context, name);
-			}
-			case "type": {
-				const { element } = this.#resolve(step.ref);
-				return typeRisk(element, context, step.submit === true);
-			}
-			case "select": {
-				const { element } = this.#resolve(step.ref);
-				if (element.localName !== "select")
-					throw new StepError(
-						"A select step works on a list (select) only; click a custom list's options instead.",
-					);
-				const select = element as HTMLSelectElement;
-				return selectRisk(
-					select,
-					this.#chosen(select, step.values).map((o) =>
-						(o.label || o.text).trim(),
-					),
-					context,
-				);
-			}
-			case "key": {
-				const key = this.#key(step.key);
-				const focused = step.ref
-					? this.#resolve(step.ref).element
-					: (focus ?? deepActive(this.#document));
-				const name = focused ? this.#describe(focused).name : "";
-				return keyRisk(key, focused, context, name);
-			}
-			case "scroll":
-				if (step.ref) this.#resolve(step.ref);
-				return scrollRisk(context);
-		}
+		return kindOf(step).risk(step, this.#page, context, focus);
 	}
 
 	/**
@@ -1494,7 +1383,7 @@ export class Engine {
 			const resolved = this.refs.resolve(ref);
 			return "problem" in resolved ? undefined : resolved.element;
 		}
-		if (step.op !== "key") return undefined;
+		if (!kindOf(step).atFocus) return undefined;
 		const focused = focus ?? deepActive(this.#document);
 		return focused && focused !== this.#document.body ? focused : undefined;
 	}
@@ -1589,27 +1478,7 @@ export class Engine {
 	 * focusable element clicked, a key's element, the next one after Tab.
 	 */
 	#focusAfter(step: Step, focus: Element | undefined): Element | undefined {
-		switch (step.op) {
-			case "type":
-			case "select":
-				return this.#target(step) ?? focus;
-			case "click": {
-				const element = this.#target(step);
-				const target = element ? activated(element) : undefined;
-				return target && (target as HTMLElement).tabIndex >= 0 ? target : focus;
-			}
-			case "key": {
-				const at = step.ref
-					? this.#target(step)
-					: (focus ?? deepActive(this.#document) ?? undefined);
-				const key = parseKey(step.key);
-				if (at && key?.key === "Tab" && !key.control && !key.alt && !key.meta)
-					return this.#nextFocus(at, key.shift) ?? at;
-				return at ?? focus;
-			}
-			default:
-				return focus;
-		}
+		return kindOf(step).focusAfter(step, this.#page, focus);
 	}
 
 	/** Whether the page is as it was when `batch` was asked about: its address, and every risky step's state. */
@@ -1647,35 +1516,19 @@ export class Engine {
 
 	/** A step as a question names it: verb, target, reasons, the text typed. */
 	#asking(step: Step, risk: Risk, focus?: Element): AskStep {
-		if (step.op === "wait_for")
-			return {
-				verb: step.gone ? "wait until this is gone:" : "wait for",
-				target: `“${step.text}”`,
-				reasons: [],
-			};
-		let target = "the page";
-		const element = this.#target(step, focus);
+		const kind = kindOf(step);
+		let target = kind.named?.(step) ?? "the page";
+		const element = kind.named ? undefined : this.#target(step, focus);
 		if (element) {
 			const { role, name } = this.#describe(element);
 			target = asked(role, name, contextOf(element));
 		}
-		const verb =
-			step.op === "click"
-				? "click"
-				: step.op === "type"
-					? step.clear === false
-						? "add text to"
-						: "type into"
-					: step.op === "select"
-						? "choose in"
-						: step.op === "key"
-							? `press ${step.key} in`
-							: "scroll";
+		const text = kind.text?.(step);
 		return {
-			verb,
+			verb: kind.verb(step),
 			target,
 			reasons: risk.reasons,
-			...(step.op === "type" ? { text: step.text } : {}),
+			...(text === undefined ? {} : { text }),
 		};
 	}
 
@@ -1724,7 +1577,7 @@ export class Engine {
 			batch.risky.push(risky);
 			batch.reasons.push(risk.reasons);
 			batch.states.push(risky ? this.#state(step, focus) : undefined);
-			if (step.op !== "wait_for") actions++;
+			if (kindOf(step).acts) actions++;
 			if (risky && stopsAfter === undefined) stopsAfter = index;
 			focus = this.#focusAfter(step, focus);
 		}
@@ -1801,46 +1654,13 @@ export class Engine {
 		return guardSubmit(near, () => this.#step(step, href, started, until));
 	}
 
-	async #step(
+	#step(
 		step: Step,
 		href: string,
 		started: number,
 		until: number,
-	): Promise<StepResult> {
-		switch (step.op) {
-			case "wait_for":
-				return this.#waitFor(
-					step.text,
-					step.gone === true,
-					started,
-					until,
-					step.timeout,
-				);
-			case "click":
-				return this.#click(
-					this.#resolve(step.ref).element,
-					step.double === true,
-				);
-			case "type":
-				return this.#type(
-					this.#resolve(step.ref),
-					step.text,
-					step.clear !== false,
-					step.submit === true,
-				);
-			case "select": {
-				const select = this.#resolve(step.ref).element as HTMLSelectElement;
-				return this.#select(select, this.#chosen(select, step.values));
-			}
-			case "key":
-				return this.#press(
-					this.#key(step.key),
-					step.ref ? this.#resolve(step.ref).element : undefined,
-					href,
-				);
-			case "scroll":
-				return this.#scroll(step);
-		}
+	): StepResult | Promise<StepResult> {
+		return kindOf(step).run(step, this.#page, { href, started, until });
 	}
 
 	/**
@@ -1941,49 +1761,18 @@ export class Engine {
 	 * pointer is over: `element`, or for one the page shows only on hover
 	 * (`hover.ts`) its row, which must show and not be covered.
 	 */
-	#clickable(element: Element): Element {
+	#clickable(element: Element): { over: Element; point: Point } {
 		const { role, name } = this.#describe(element);
 		// A box the page draws: its hidden input's state too, as the outline shows it.
 		const box = drawnBox(element, role);
 		if (isDisabled(element) || (box !== undefined && isDisabled(box)))
 			throw new StepError(`It is disabled: ${describe(role, name)}.`);
-		let target = element;
-		let rect = element.getBoundingClientRect();
-		if (
-			this.#options.layout !== false &&
-			rect.width === 0 &&
-			rect.height === 0
-		) {
-			const row = hoverRow(element);
-			if (!row)
-				throw new StepError(`It is not visible: ${describe(role, name)}.`);
-			target = row;
-		}
-		target.scrollIntoView({
-			block: "center",
-			inline: "center",
-			behavior: "instant",
-		});
-		if (this.#options.layout === false) return target;
-		rect = target.getBoundingClientRect();
-		if (rect.width === 0 && rect.height === 0)
+		const reached = reach(element, this.#options.layout !== false);
+		if ("hidden" in reached)
 			throw new StepError(`It is not visible: ${describe(role, name)}.`);
-		const document = element.ownerDocument;
-		const hit = deepElementFromPoint(
-			document,
-			rect.left + rect.width / 2,
-			rect.top + rect.height / 2,
-		);
-		if (
-			hit &&
-			!inFlat(hit, target) &&
-			!inFlat(target, hit) &&
-			// A box under its own label (Fluent UI's): a click there toggles it.
-			(closestFlat(hit, "label") as HTMLLabelElement | null)?.control !== target
-		) {
-			throw new StepError(this.#covered(hit, target));
-		}
-		return target;
+		if ("covered" in reached)
+			throw new StepError(this.#covered(reached.covered, reached.over));
+		return reached;
 	}
 
 	/**
@@ -2042,38 +1831,13 @@ export class Engine {
 
 	#click(element: Element, double: boolean): StepResult {
 		// The events go to the element; their point is where the pointer is (its row's, while hidden).
-		const over = this.#clickable(element);
+		const { point } = this.#clickable(element);
 		const view = element.ownerDocument.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
-		const init = pointerInit(over);
 		// The address the risk check saw: a handler may rewrite it during the click.
 		const checked = addressOf(activated(element));
-		const pointer = (type: string) =>
-			element.dispatchEvent(
-				new view.PointerEvent(type, {
-					...init,
-					pointerId: 1,
-					pointerType: "mouse",
-					isPrimary: true,
-				}),
-			);
-		const mouse = (type: string, detail: number) =>
-			element.dispatchEvent(new view.MouseEvent(type, { ...init, detail }));
 		/** The page let the click's default happen. */
-		let followed = false;
-		const once = (detail: number) => {
-			pointer("pointerdown");
-			mouse("mousedown", detail);
-			(element as HTMLElement).focus?.({ preventScroll: true });
-			pointer("pointerup");
-			mouse("mouseup", detail);
-			followed = mouse("click", detail);
-		};
-		once(1);
-		if (double) {
-			once(2);
-			mouse("dblclick", 2);
-		}
+		const followed = this.#pointer.click(element, point, double);
 		const opens = followed ? opensElsewhere(activated(element)) : undefined;
 		if (opens === undefined) return { notes: [] };
 		return opens === checked
@@ -2082,7 +1846,7 @@ export class Engine {
 	}
 
 	async #type(
-		resolved: { element: Element; role: string; name: string },
+		resolved: Resolved,
 		text: string,
 		clear: boolean,
 		submit: boolean,

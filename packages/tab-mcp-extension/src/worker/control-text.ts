@@ -128,6 +128,31 @@ export const HEADER_ROOM =
 	MAX_STALE_LINE +
 	5;
 
+/** The page's viewport in CSS pixels. */
+export interface Viewport {
+	width: number;
+	height: number;
+}
+
+/**
+ * browser_screenshot's text block: whose content the picture is, the tab,
+ * the address, the picture's size, and the page's viewport where it is
+ * known (finding 7 of iteration 59): the picture is scaled to fit, so a
+ * point in it is that much of a point in the page.
+ */
+export function pictureText(
+	tab: { id: number; url: string },
+	picture: { width: number; height: number },
+	viewport?: Viewport,
+): string {
+	const size = `${picture.width}×${picture.height} pixels`;
+	const page =
+		viewport === undefined
+			? ""
+			: `; the page's viewport is ${viewport.width}×${viewport.height} CSS pixels`;
+	return `A picture of the page as ${shownOrigin(tab.url)} shows it (the page's own content). Tab ${tabArgument(tab.id)} · Address: ${cutText(hideSecretParameters(tab.url), MAX_HEADER_URL)} · ${size}${page}.`;
+}
+
 /** Cut a result that is still over `limit` at a line, with a note. */
 export function capped(text: string, limit = MAX_RESULT_CHARS): string {
 	if (text.length <= limit) return text;

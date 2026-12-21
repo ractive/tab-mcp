@@ -2401,9 +2401,16 @@ export class Connection {
 			ownTools: async (tab) => ownToolsOf(bridge, tab),
 			tabWindow: async (tabId) => {
 				const tab = await chrome.tabs.get(tabId).catch(() => undefined);
-				return tab?.windowId === undefined
-					? undefined
-					: { windowId: tab.windowId, active: tab.active, url: tab.url ?? "" };
+				if (tab?.windowId === undefined) return undefined;
+				const zoom = await chrome.tabs.getZoom(tabId).catch(() => undefined);
+				return {
+					windowId: tab.windowId,
+					active: tab.active,
+					url: tab.url ?? "",
+					...(tab.width === undefined ? {} : { width: tab.width }),
+					...(tab.height === undefined ? {} : { height: tab.height }),
+					...(zoom === undefined ? {} : { zoom }),
+				};
 			},
 			capture: (windowId, ready) => camera.take(windowId, ready),
 			firefox: FIREFOX,

@@ -16,13 +16,7 @@ import type {
 } from "@ractive-ch/tab-mcp-client";
 import { PANEL } from "../browser.ts";
 import { shownOrigin } from "../control/address.ts";
-import { hideSecretParameters } from "../control/fields.ts";
-import {
-	cutText,
-	MAX_FRAME_APP,
-	MAX_STEPS,
-	MIN_OUTLINE,
-} from "../control/protocol.ts";
+import { MAX_FRAME_APP, MAX_STEPS, MIN_OUTLINE } from "../control/protocol.ts";
 import type { TargetTab } from "../tabs.ts";
 import {
 	parseSteps,
@@ -34,15 +28,16 @@ import { type BrowserControl, ControlError, TAB_CLOSED } from "./control.ts";
 import {
 	actText,
 	HEADER_ROOM,
-	MAX_HEADER_URL,
 	MAX_RESULT_CHARS,
 	type OwnTools,
 	picturesLine,
+	pictureText,
 	resultLimit,
 	snapshotText,
+	type Viewport,
 } from "./control-text.ts";
 import { decoded, fitPicture, toBase64 } from "./picture.ts";
-import { type SessionArea, tabArgument } from "./targets.ts";
+import type { SessionArea } from "./targets.ts";
 import { TAB_ARGUMENT } from "./tools.ts";
 
 /** `_meta` of the tools Claude Code loads without a tool search (decision 8). */
@@ -53,6 +48,11 @@ export interface TabWindow {
 	windowId: number;
 	active: boolean;
 	url: string;
+	/** The tab's content area, in pixels at 100 % zoom (the browser's `tab.width`), if known. */
+	width?: number;
+	height?: number;
+	/** The page's zoom factor (1 at 100 %), if known. */
+	zoom?: number;
 }
 
 export interface ControlToolsDeps {
@@ -227,6 +227,25 @@ export const noPictures = (firefox: boolean) =>
  */
 export const wantsAccess = (message: string) =>
 	/activeTab|all_urls|permission/i.test(message);
+
+/**
+ * The page's viewport in CSS pixels, from the tab's size and zoom: what a
+ * point in the picture is in the page (the picture is scaled to fit).
+ */
+export function viewportOf(tab: TabWindow): Viewport | undefined {
+	const zoom = tab.zoom !== undefined && tab.zoom > 0 ? tab.zoom : 1;
+	if (
+		tab.width === undefined ||
+		tab.height === undefined ||
+		tab.width <= 0 ||
+		tab.height <= 0
+	)
+		return undefined;
+	return {
+		width: Math.round(tab.width / zoom),
+		height: Math.round(tab.height / zoom),
+	};
+}
 
 /** What a ControlError or any other failure tells the AI app. */
 function rethrow(error: unknown): never {
@@ -490,7 +509,7 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 								},
 								{
 									type: "text",
-									text: `A picture of the page as ${shownOrigin(tab.url)} shows it (the page's own content). Tab ${tabArgument(tab.id)} · Address: ${cutText(hideSecretParameters(tab.url), MAX_HEADER_URL)} · ${fitted.width}×${fitted.height} pixels.`,
+									text: pictureText(tab, fitted, viewportOf(before)),
 								},
 							],
 						};

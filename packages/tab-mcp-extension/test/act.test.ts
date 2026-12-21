@@ -17,6 +17,7 @@ import {
 	stopsAfterLine,
 } from "../src/action-text.ts";
 import { MAX_FRAME_APP, type Step } from "../src/control/protocol.ts";
+import { PAGE_KINDS } from "../src/control/steps.ts";
 import type { ActionView, Answer, QuestionView } from "../src/protocol.ts";
 import {
 	expiredText,
@@ -24,7 +25,16 @@ import {
 	questionCard,
 	setReady,
 } from "../src/sidepanel/question.ts";
-import { MAX_ELEMENT, parseSteps, stepName } from "../src/worker/act.ts";
+import {
+	KINDS,
+	MAX_ELEMENT,
+	parseSteps,
+	STEP_EXAMPLES,
+	STEPS_DESCRIPTION,
+	stepName,
+	stepSchema,
+	WORKER_KINDS,
+} from "../src/worker/act.ts";
 import { actionAnswerFact, pageToolNames } from "../src/worker/connection.ts";
 import {
 	type ActOptions,
@@ -1135,5 +1145,44 @@ describe("browser control in the connection", () => {
 		expect(actionAnswerFact("deny", false)).toEqual({ answer: "deny" });
 		expect(actionAnswerFact("timeout", false)).toEqual({ answer: "timeout" });
 		expect(actionAnswerFact("deny", true)).toBeUndefined();
+	});
+});
+
+describe("one row per step kind (finding 7 of iteration 59)", () => {
+	test("every kind has its row in the worker's table and the page's, and the schema is made from the worker's rows", () => {
+		expect(Object.keys(PAGE_KINDS)).toEqual(KINDS);
+		expect(Object.keys(WORKER_KINDS)).toEqual(KINDS);
+		const properties = stepSchema()["properties"] as Record<string, unknown>;
+		const names = KINDS.flatMap((kind) => [
+			kind,
+			...Object.keys(WORKER_KINDS[kind].options),
+		]);
+		expect(Object.keys(properties)).toEqual([...names, "element"]);
+		for (const kind of KINDS) {
+			expect(properties[kind]).toBe(WORKER_KINDS[kind].schema);
+			expect(STEP_EXAMPLES).toContain(WORKER_KINDS[kind].example);
+		}
+		expect(STEPS_DESCRIPTION).toBe(
+			"The steps, in order; each names its kind by one key: click, type, select, key, scroll or wait_for.",
+		);
+	});
+
+	test("a step read by its row is named by its row", () => {
+		const { steps } = parseSteps([
+			{ click: "e1", double: true },
+			{ type: "e2", text: "x" },
+			{ select: "e3", values: ["A"] },
+			{ key: "Enter", in: "e4" },
+			{ scroll: "down", ref: "e5" },
+			{ wait_for: "Done" },
+		]);
+		expect(steps.map(stepName)).toEqual([
+			"double-click e1",
+			"type into e2",
+			"select in e3",
+			"key Enter in e4",
+			"scroll down in e5",
+			'wait_for "Done"',
+		]);
 	});
 });

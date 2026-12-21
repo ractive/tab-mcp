@@ -1223,6 +1223,11 @@ function marks(element: Element, role: string): string[] {
 	if (expanded === "true" || expanded === "false")
 		out.push(`expanded=${expanded}`);
 	if (element.getAttribute("aria-selected") === "true") out.push("selected");
+	// The entry a menu, a navigation or a wizard shows as the current one
+	// (`page`, `step`, `location`, `date`, `time`, `true`; ARIA reads an
+	// unknown token as `true`), so the change list says where a click went.
+	const current = (element.getAttribute("aria-current") ?? "").trim();
+	if (current !== "" && current !== "false") out.push("current");
 	const pressed = element.getAttribute("aria-pressed");
 	if (pressed === "true" || pressed === "mixed")
 		out.push(pressed === "true" ? "pressed" : "pressed=mixed");

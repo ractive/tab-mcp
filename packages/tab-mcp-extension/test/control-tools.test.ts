@@ -31,6 +31,7 @@ import {
 	PICTURE_CHANGED,
 	PictureNotes,
 	TOO_LARGE,
+	viewportOf,
 	wantsAccess,
 } from "../src/worker/control-tools.ts";
 import {
@@ -404,6 +405,37 @@ describe("browser_screenshot", () => {
 			type: "text",
 			text: "A picture of the page as https://shop.example shows it (the page's own content). Tab 1234 · Address: https://shop.example/cart · 1568×1045 pixels.",
 		});
+	});
+
+	test("the text block states the page's viewport in CSS pixels, from the tab's size and zoom (finding 7 of iteration 59)", async () => {
+		const { shot } = deps({
+			tabWindow: async () => ({
+				windowId: 7,
+				active: true,
+				url: TAB.url,
+				width: 1800,
+				height: 1200,
+				zoom: 1.25,
+			}),
+		});
+		const result = (await shot.execute({}, options)) as {
+			content: { type: string; text?: string }[];
+		};
+		expect(result.content[1]?.text).toBe(
+			"A picture of the page as https://shop.example shows it (the page's own content). Tab 1234 · Address: https://shop.example/cart · 1568×1045 pixels; the page's viewport is 1440×960 CSS pixels.",
+		);
+		expect(
+			viewportOf({ windowId: 7, active: true, url: "", width: 0, height: 10 }),
+		).toBeUndefined();
+		expect(
+			viewportOf({
+				windowId: 7,
+				active: true,
+				url: "",
+				width: 801,
+				height: 601,
+			}),
+		).toEqual({ width: 801, height: 601 });
 	});
 
 	test("only of the tab in front of its window", async () => {
