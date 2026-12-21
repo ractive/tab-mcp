@@ -331,6 +331,20 @@ page's tools in one place (`ownToolsOf`, `pageToolNames`), so the change lands i
 WebMCP side and browser control needs nothing while `bridge.state.tools` keeps its
 shape. One decision below (D). Not a task here.
 
+### 18. Check boxes drawn by the page (found on Partner Center, fixed)
+
+Found 2026-12-21 on Microsoft Partner Center (Fluent UI): its check boxes came out as
+nested `clickable` lines with no role and no `[checked]`, though a screenshot showed some
+ticked, so an AI app could not tell which were on. The outline knew a native box only
+where the box itself showed: a page that hides it (`opacity: 0`, `display: none`,
+`sr-only`) under a label or wrapper that draws it lost the role and the state, and the
+wrappers' text ran label and description together ("informationFor example"). Fixed in
+`fix/snapshot-checkbox-state`: such a label or wrapper is one `checkbox` or `radio` line
+(`boxOf` in `outline.ts`), state from the hidden input, else `aria-checked`, its click
+toggling the box; a box under its own label is not "covered"; block parts of a name are
+spaced. Fixture `test/pages/checkboxes.html` (Fluent UI 8 and 9, MUI, sr-only, a
+`display: none` row), unit tests and a browser test in Chrome and Firefox.
+
 ## Decisions to take (owner)
 
 - **A. Hover step, click at a point, drag: add them at all?** The benchmark says what

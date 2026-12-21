@@ -13,6 +13,7 @@ import { dateFormat, isTextField } from "./fields.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
 import {
 	contextOf,
+	drawnBox,
 	nameOf,
 	type Outline,
 	type OutlineOptions,
@@ -1625,9 +1626,14 @@ export class Engine {
 	 */
 	#clickable(element: Element): Element {
 		const { role, name } = this.#describe(element);
+		// A box the page draws: its hidden input's state too, as the outline shows it.
+		const box = drawnBox(element, role);
 		if (
-			(element as HTMLButtonElement).disabled === true ||
-			element.getAttribute("aria-disabled") === "true"
+			[element, ...(box ? [box] : [])].some(
+				(one) =>
+					(one as HTMLButtonElement).disabled === true ||
+					one.getAttribute("aria-disabled") === "true",
+			)
 		)
 			throw new StepError(`It is disabled: ${describe(role, name)}.`);
 		let target = element;
@@ -1657,7 +1663,13 @@ export class Engine {
 			rect.left + rect.width / 2,
 			rect.top + rect.height / 2,
 		);
-		if (hit && !within(hit, target) && !within(target, hit)) {
+		if (
+			hit &&
+			!within(hit, target) &&
+			!within(target, hit) &&
+			// A box under its own label (Fluent UI's): a click there toggles it.
+			(closestFlat(hit, "label") as HTMLLabelElement | null)?.control !== target
+		) {
 			const cover = this.#describe(hit);
 			throw new StepError(
 				`Another element covers it: ${describe(cover.role, cover.name)}.`,

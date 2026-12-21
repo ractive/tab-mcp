@@ -6,6 +6,7 @@
  */
 
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { join } from "node:path";
 import { Window } from "happy-dom";
 import { changes } from "../src/control/diff.ts";
 import {
@@ -199,13 +200,13 @@ describe("the outline", () => {
 			[
 				'- textbox "Birth date" [YYYY-MM-DD] [e1]',
 				'- textbox "Country" [e2]: "CH"',
-				"- text: Accept the terms",
-				'- textbox (label) "Delivery notes" [e3]',
+				'- checkbox "Accept the terms" [e3]',
+				'- textbox (label) "Delivery notes" [e4]',
 				"- text: Favourite colour",
-				'- listbox "Favourite colour" [e4]:',
-				'  - option "Red" [e5]',
-				'  - option "Blue" [selected] [e6]',
-				'- listbox (label) "Secret label" [e7]',
+				'- listbox "Favourite colour" [e5]:',
+				'  - option "Red" [e6]',
+				'  - option "Blue" [selected] [e7]',
+				'- listbox (label) "Secret label" [e8]',
 			].join("\n"),
 		);
 	});
@@ -2699,5 +2700,183 @@ describe("the actions' batch (PR 4a)", () => {
 		);
 		expect(result.steps).toHaveLength(1);
 		expect(result.ended).toEqual({ index: 1, message: TIME_UP });
+	});
+});
+
+describe("check boxes a page draws over a hidden native one", () => {
+	/** `pages/<name>` as a page, its scripts not run. */
+	const fixture = async (name: string) => {
+		const window = new Window({
+			url: PAGE,
+			settings: {
+				disableJavaScriptEvaluation: true,
+				disableIframePageLoading: true,
+			},
+		});
+		windows.push(window);
+		window.document.write(
+			await Bun.file(join(import.meta.dir, "pages", name)).text(),
+		);
+		return window.document as unknown as Document;
+	};
+	const fast = {
+		layout: false,
+		waits: {
+			reaction: 5,
+			late: 20,
+			quiet: 5,
+			cap: 100,
+			scroll: 1,
+			ready: 100,
+			poll: 2,
+		},
+	} as const;
+	const refOf = (text: string, name: string) => {
+		const found = text.split("\n").find((l) => l.includes(`"${name}"`));
+		const ref = /\[(e\d+)\]/.exec(found ?? "")?.[1];
+		if (!ref) throw new Error(`no ref for ${name} in\n${text}`);
+		return ref;
+	};
+	const lines = (document: Document) =>
+		outline(document.body, new Refs("k3f9x2"), { layout: false }).outline;
+
+	test("Fluent UI 8 (Partner Center's, in a row that takes the focus) and 9, MUI, sr-only inputs, a row with a display:none one: a line each with its state, no wrappers, a name's blocks spaced", async () => {
+		const document = await fixture("checkboxes.html");
+		expect(lines(document)).toBe(
+			[
+				'- heading "Check boxes test" [level=1]',
+				'- heading "Data" [level=2]',
+				'- checkbox "Personally identifiable information For example: name, address" [checked] [e1]',
+				'- checkbox "Location" [e2]',
+				'- checkbox "Usage data" [checked] [e3]',
+				'- checkbox "Email me updates" [checked] [e4]',
+				'- radiogroup (label) "Plan":',
+				'  - radio "Free" [checked] [e5]',
+				'  - radio "Pro" [e6]',
+				'- checkbox "Newsletter" [e7]',
+				'- legend "Delivery"',
+				'- radio "Standard" [checked] [e8]',
+				'- radio "Express" [e9]',
+				'- checkbox "Show in search" [checked] [e10]',
+				'- checkbox "Plan A" [e11]',
+			].join("\n"),
+		);
+	});
+
+	test("a click on the line toggles the box, the change list says so, and the reference stays", async () => {
+		const document = await fixture("checkboxes.html");
+		const engine = new Engine(document, fast);
+		const { outline: text } = engine.snapshot();
+		const [pii, location, usage, standard, express] = [
+			"Personally identifiable information For example: name, address",
+			"Location",
+			"Usage data",
+			"Standard",
+			"Express",
+		].map((name) => refOf(text, name));
+		const result = await engine.run({
+			key: engine.key,
+			origin: new URL(PAGE).origin,
+			href: PAGE,
+			ask: "risky",
+			steps: [
+				{ op: "click", ref: pii as string },
+				{ op: "click", ref: location as string },
+				{ op: "click", ref: usage as string },
+				{ op: "click", ref: express as string },
+			],
+			changes: { batch: "b1", first: true },
+		});
+		expect(result.error).toBeUndefined();
+		expect(result.changes?.split("\n")).toEqual([
+			`~ checkbox "Personally identifiable information For example: name, address" [${pii}]`,
+			`~ checkbox "Location" [checked] [${location}]`,
+			`~ checkbox "Usage data" [${usage}]`,
+			`~ radio "Standard" [${standard}]`,
+			`~ radio "Express" [checked] [${express}]`,
+		]);
+		const checked = (id: string) =>
+			($(document, `#${id}`) as HTMLInputElement).checked;
+		expect(
+			["checkbox-pii", "checkbox-location", "checkbox-r1"].map(checked),
+		).toEqual([false, true, false]);
+	});
+
+	test("the state: a hidden input's own (a class only follows it); a box with a role, its own aria-checked or else a wrapper's; mixed; a switch and a toggle button as before", () => {
+		const document = page(
+			`<div class="opt" tabindex="0" aria-checked="true"><span role="checkbox" hidden></span><span>Beta features</span></div>
+			<label class="opt is-checked"><input type="checkbox" style="display:none"> Dark mode</label>
+			<label class="opt"><input type="checkbox" style="display:none" checked> Sounds</label>
+			<label><input type="checkbox" style="opacity:0" id="mixed"> All files</label>
+			<div role="switch" aria-checked="true" tabindex="0">Wi-Fi</div>
+			<button aria-pressed="true">Bold</button>`,
+		);
+		($(document, "#mixed") as HTMLInputElement).indeterminate = true;
+		expect(lines(document)).toBe(
+			[
+				'- checkbox "Beta features" [checked] [e1]',
+				'- checkbox "Dark mode" [e2]',
+				'- checkbox "Sounds" [checked] [e3]',
+				'- checkbox "All files" [checked=mixed] [e4]',
+				'- switch "Wi-Fi" [checked] [e5]',
+				'- button "Bold" [pressed] [e6]',
+			].join("\n"),
+		);
+	});
+
+	test("a drawn box whose hidden input is disabled: marked so, and a click on it is refused", async () => {
+		const document = page(
+			`<div style="cursor:pointer" id="row"><input type="checkbox" disabled style="display:none"><span>Show in search</span></div>`,
+		);
+		let clicks = 0;
+		$(document, "#row").addEventListener("click", () => clicks++);
+		const engine = new Engine(document, fast);
+		const { outline: text } = engine.snapshot();
+		expect(text).toBe('- checkbox "Show in search" [disabled] [e1]');
+		const result = await engine.run({
+			key: engine.key,
+			origin: new URL(PAGE).origin,
+			href: PAGE,
+			ask: "risky",
+			steps: [{ op: "click", ref: "e1" }],
+		});
+		expect(result.error?.message).toBe(
+			'It is disabled: checkbox "Show in search".',
+		);
+		expect(clicks).toBe(0);
+	});
+
+	test("once per box: a shown box's clickable label, and a hidden box's second label, add no line", () => {
+		const document = page(
+			`<input type="checkbox" id="gift" checked><label for="gift" style="cursor:pointer">Gift</label>
+			<input type="checkbox" id="dark" style="display:none"><label for="dark" class="track" style="cursor:pointer"></label><label for="dark">Dark mode</label>`,
+		);
+		expect(lines(document)).toBe(
+			['- checkbox "Gift" [checked] [e1]', '- checkbox "Dark mode" [e2]'].join(
+				"\n",
+			),
+		);
+	});
+
+	test("not only a box's parts: a label with a link in it, a card with more than its box's name, two boxes in one wrapper; a clickable's blocks spaced", () => {
+		const document = page(
+			`<label><input type="checkbox"> I accept the <a href="/terms">terms</a></label>
+			<div tabindex="0"><input type="checkbox" aria-label="Compare"> Lamp 7, CHF 40</div>
+			<div tabindex="0"><input type="checkbox" aria-label="A"><input type="checkbox" aria-label="B"></div>
+			<div tabindex="0"><div>Order 7</div><div>Shipped</div></div>`,
+		);
+		expect(lines(document)).toBe(
+			[
+				'- checkbox "I accept the terms" [e1]',
+				'- link "terms" [e2]',
+				'- clickable "Lamp 7, CHF 40" [e3]:',
+				'  - checkbox (label) "Compare" [e4]',
+				"  - text: Lamp 7, CHF 40",
+				"- clickable [e5]:",
+				'  - checkbox (label) "A" [e6]',
+				'  - checkbox (label) "B" [e7]',
+				'- clickable "Order 7 Shipped" [e8]',
+			].join("\n"),
+		);
 	});
 });

@@ -29,6 +29,19 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   Allow pictures instead of the icon. A click on the icon still works for that tab. No
   permission is added at install, so the update asks for nothing.
 
+### Fixed
+
+- **Browser control: check boxes and radio buttons a page draws itself.** Where a page
+  hides the native box (`opacity: 0`, `display: none`, an `sr-only` class) under a label
+  or a wrapper that draws it, as Fluent UI, MUI and most component libraries do,
+  `browser_snapshot` showed nested `clickable` lines with neither the role nor whether
+  the box was ticked (found on Microsoft Partner Center). Such a box is now one line,
+  `checkbox "<name>" [checked]` (or `radio`), whose reference a click toggles, its state
+  from the hidden input, else from `aria-checked`; `browser_act`'s change list shows the
+  new state. A click on a box under its own label is no longer refused as covered. A
+  clickable element's name now has a space between its block parts ("Title Details", no
+  longer "TitleDetails").
+
 ## [0.7.0][extension-0.7.0] - 2026-12-20
 
 ### Added
