@@ -187,7 +187,7 @@ describe("browser control in the panel", () => {
 		expect(p.el.picture.hidden).toBe(false);
 		expect(p.el.pictureText.textContent).toBe(PICTURE_HINT);
 		expect(PICTURE_HINT).toBe(
-			"To take pictures of pages, tab-mcp needs access to all sites. Chrome asks you first.",
+			"To take pictures of pages, tab-mcp needs access to all sites. Your browser asks you first.",
 		);
 		expect(p.el.pictureButton.textContent).toBe(PICTURE_BUTTON);
 		expect(PICTURE_BUTTON).toBe("Allow pictures");

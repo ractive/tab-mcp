@@ -57,6 +57,11 @@ export type PanelCommand =
 	 * (Claude in Chrome's) can cover it while it stays open.
 	 */
 	| { type: "visible"; visible: boolean }
+	/**
+	 * The state again, to this panel only: the panel checks that its port
+	 * still carries it (`Liveness`, sidepanel/liveness.ts).
+	 */
+	| { type: "sync" }
 	/** AI access on (the panel's button: the user's click). */
 	| { type: "connect" }
 	/** AI access off. */
@@ -677,6 +682,7 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 			return typeof m["visible"] === "boolean"
 				? { type: "visible", visible: m["visible"] }
 				: undefined;
+		case "sync":
 		case "connect":
 		case "stop":
 		case "disconnect-all":

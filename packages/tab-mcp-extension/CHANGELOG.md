@@ -31,6 +31,29 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Fixed
 
+- **Edge is called Edge, not Chrome.** Edge and the other Chromium browsers get the Chrome
+  build, so the panel, the tools' answers and the access texts said "Chrome" there too,
+  for example "Chrome asks you first" and "click its icon in Chrome's toolbar". The
+  extension now reads the browser's name when it runs. It takes the brands of
+  `navigator.userAgentData`, or "Edg/" in the user agent where there are none. Edge is
+  "Edge" and Chrome is "Chrome". Every other Chromium browser (Brave, Opera, Vivaldi,
+  Chromium) is "your browser", because no name is better than a wrong one. The panel's
+  page itself names no browser now; the panel sets the name when it opens.
+- **The page's frame and the questions name the AI app, not only its host.** A call from an
+  AI app connected to every browser of the account (DEC-233), such as Claude Code signed in
+  through the relay, showed "tab-mcp: claude.ai is using this page". The library names a
+  call's AI app only from the browser's own connected apps, and the account's apps are kept
+  apart from those. Every tool of the extension now gets the name from the account's list
+  when the library gave none, so the frame reads "Claude Code (claude.ai)", and so do its
+  questions. The relay already sent that name, so no relay change is needed.
+- **The panel no longer stays at "Connection lost · reconnecting…" while calls work.** The
+  panel shows the last state it got from the worker. In Firefox, a port can stop carrying
+  states without the panel hearing of it, for example after the computer slept and Firefox
+  ended the event page, which the alarm then starts again and connects. While on screen,
+  the panel now asks the worker for the state (`sync`) after 15 seconds without a message,
+  and at once when it comes back on screen. If no answer comes within 5 seconds, it gives up
+  the port and connects again, which starts the worker if it is gone. The worker answers at
+  once, not behind a command that is still waiting.
 - **Browser control: check boxes and radio buttons a page draws itself.** Where a page
   hides the native box (`opacity: 0`, `display: none`, an `sr-only` class) under a label
   or a wrapper that draws it, as Fluent UI, MUI and most component libraries do,

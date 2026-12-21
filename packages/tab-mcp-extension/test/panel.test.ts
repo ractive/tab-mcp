@@ -414,7 +414,7 @@ describe("the tab card's texts", () => {
 
 	test("an unreadable tab in the user's words: the toolbar icon, no AI app wording (EQ 6)", () => {
 		const click =
-			"Click the tab-mcp icon in Chrome's toolbar or puzzle-piece menu to let it read this tab.";
+			"Click the tab-mcp icon in your browser's toolbar or puzzle-piece menu to let it read this tab.";
 		expect(noAccessText("no-grant", false)).toBe(click);
 		// The panel puts the extension's icon right after these words.
 		expect(click).toContain(`${ICON_AFTER} in`);
@@ -422,7 +422,7 @@ describe("the tab card's texts", () => {
 		// (not worth a sentence); with host access on all sites it can only be one.
 		expect(noAccessText("hidden", false)).toBe(click);
 		expect(noAccessText("hidden", true)).toBe(
-			"Chrome does not let extensions read browser pages.",
+			"Your browser does not let extensions read browser pages.",
 		);
 		for (const reason of [
 			"hidden",
@@ -483,9 +483,9 @@ describe("the tab card's texts", () => {
 			expect(text("allow-all")).toBe("");
 			expect(allSitesButton).toBe("Give access to all sites");
 			expect(text("disallow-all")).toBe("Remove access to all sites");
-			// What changes, and that Chrome asks first.
+			// What changes, and that the browser asks first (named as the panel starts).
 			expect(text("host-access-note")).toBe(
-				"This lets tab-mcp read every tab without a click. Chrome asks you first.",
+				"This lets tab-mcp read every tab without a click. Your browser asks you first.",
 			);
 			// A switch for all the tools' switches, named as they are.
 			const allowTools = doc.getElementById("allow-tools");

@@ -6,7 +6,7 @@
  * tab card's texts, in the user's words.
  */
 
-import { BROWSER, FIREFOX, STORE_TEXT } from "../browser.ts";
+import { BROWSER, BROWSER_WITHIN, FIREFOX, STORE_TEXT } from "../browser.ts";
 import type { PanelState, TabView } from "../protocol.ts";
 import type { NoAccessReason } from "../tabs.ts";
 import { TEST_BUILD } from "../test-build.ts";
@@ -140,12 +140,12 @@ export const ICON_AFTER = "Click the tab-mcp icon";
 // piece, Firefox 109 and later) opens.
 const CLICK_ICON = FIREFOX
 	? `${ICON_AFTER} in Firefox's toolbar or extensions panel to let it read this page. Firefox asks again on every new page.`
-	: `${ICON_AFTER} in ${BROWSER}'s toolbar or puzzle-piece menu to let it read this tab.`;
+	: `${ICON_AFTER} in ${BROWSER_WITHIN}'s toolbar or puzzle-piece menu to let it read this tab.`;
 // A pinned tab that is not in front: the click is there, not here (the
 // card's title goes to it).
 const CLICK_ICON_PINNED = FIREFOX
 	? "Go to the pinned tab and click the tab-mcp icon there, in Firefox's toolbar or extensions panel, to let it read that page. Firefox asks again on every new page."
-	: `Go to the pinned tab and click the tab-mcp icon there, in ${BROWSER}'s toolbar or puzzle-piece menu, to let it read that tab.`;
+	: `Go to the pinned tab and click the tab-mcp icon there, in ${BROWSER_WITHIN}'s toolbar or puzzle-piece menu, to let it read that tab.`;
 const BROWSER_PAGE = `${BROWSER} does not let extensions read browser pages.`;
 
 /**

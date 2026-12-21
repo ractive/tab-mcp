@@ -13,8 +13,54 @@ declare const TAB_MCP_FIREFOX: boolean | undefined;
 export const FIREFOX: boolean =
 	typeof TAB_MCP_FIREFOX !== "undefined" && TAB_MCP_FIREFOX;
 
-/** The browser's name, in the panel's and the notifications' words. */
-export const BROWSER: string = FIREFOX ? "Firefox" : "Chrome";
+/** What the browser says of itself: `navigator`, the parts read here. */
+export interface BrowserSigns {
+	userAgent?: string;
+	/** Chromium's User-Agent Client Hints (not in Firefox). */
+	userAgentData?: { brands?: readonly { brand: string }[] };
+}
+
+/**
+ * The browser's name, for the texts that name it: Firefox (the build), or
+ * of the Chromium browsers that get the Chrome build Edge and Chrome by
+ * their brands (`navigator.userAgentData`), Edge also by "Edg/" in the user
+ * agent where there are none. `undefined` for the rest (Brave, Opera,
+ * Vivaldi, Chromium and Chrome for Testing say only "Chromium"): no name is
+ * better than a wrong one.
+ */
+export function browserNamed(
+	firefox: boolean,
+	signs: BrowserSigns | undefined,
+): "Firefox" | "Edge" | "Chrome" | undefined {
+	if (firefox) return "Firefox";
+	const brands = signs?.userAgentData?.brands?.map((b) => b.brand) ?? [];
+	if (brands.includes("Microsoft Edge")) return "Edge";
+	if (brands.includes("Google Chrome")) return "Chrome";
+	if (brands.length === 0 && /\bEdg\//.test(signs?.userAgent ?? ""))
+		return "Edge";
+	return undefined;
+}
+
+/** The browser's name at the start of a sentence: "Edge asks you first", "Your browser asks you first". */
+export function browserAtStart(name: string | undefined): string {
+	return name ?? "Your browser";
+}
+
+/** The browser's name within a sentence: "in Edge's toolbar", "in your browser's toolbar". */
+export function browserWithin(name: string | undefined): string {
+	return name ?? "your browser";
+}
+
+const NAMED = browserNamed(
+	FIREFOX,
+	(globalThis as { navigator?: BrowserSigns }).navigator,
+);
+
+/** The browser's name at the start of a sentence, in the panel's, the notifications' and the tools' words. */
+export const BROWSER: string = browserAtStart(NAMED);
+
+/** The browser's name within a sentence ("your browser" where it has none). */
+export const BROWSER_WITHIN: string = browserWithin(NAMED);
 
 /** What the panel is called: Chrome's side panel, Firefox's sidebar. */
 export const PANEL: string = FIREFOX ? "sidebar" : "side panel";
@@ -23,12 +69,11 @@ export const PANEL: string = FIREFOX ? "sidebar" : "side panel";
 export const PRODUCT = "tab-mcp browser extension";
 
 /**
- * The panel's static texts that name the browser, for Firefox: by element
- * id, the text (or HTML of the extension's own) that replaces Chrome's.
+ * The panel's static texts that name the browser: by element id, the text
+ * that replaces index.html's (which names no browser) as the panel starts.
  */
-export const FIREFOX_PANEL_TEXTS: Readonly<Record<string, string>> = {
-	"host-access-note":
-		"This lets tab-mcp read every page without a click. Firefox asks you first.",
+export const PANEL_TEXTS: Readonly<Record<string, string>> = {
+	"host-access-note": `This lets tab-mcp read every ${FIREFOX ? "page" : "tab"} without a click. ${BROWSER} asks you first.`,
 };
 
 /**
@@ -52,7 +97,7 @@ export const allSitesButton: string = [
 /** The pages the browser keeps extensions out of, in the user's words. */
 export const STORE_TEXT: string = FIREFOX
 	? "Firefox does not let extensions read addons.mozilla.org and Mozilla's account and support sites."
-	: "Chrome does not let extensions read the Chrome Web Store.";
+	: `${BROWSER} does not let extensions read the Chrome Web Store.`;
 
 /**
  * What a sign-in at the relay sends besides what the extension always does:

@@ -258,7 +258,8 @@ describe("the panel", () => {
 		const relay = "https://tab-mcp.ractive.ch";
 		const does =
 			"When on: if an AI app opens the sign-in page of tab-mcp.ractive.ch in this browser, tab-mcp asks you, then fills in the code.";
-		const asks = "Chrome asks you for access to that site when you turn it on.";
+		const asks =
+			"Your browser asks you for access to that site when you turn it on.";
 		const gone =
 			"tab-mcp no longer has access to tab-mcp.ractive.ch, so this was turned off.";
 		// Off, the site not granted: Chrome asks when it is turned on.
@@ -522,7 +523,7 @@ describe("the panel's switch against the worker's own permission changes", () =>
 		await settle();
 		expect(p.shown()).toMatchObject({ checked: false, aria: "false" });
 		expect(p.shown().text).not.toContain(why);
-		expect(p.shown().text).toContain("Chrome asks you for access");
+		expect(p.shown().text).toContain("Your browser asks you for access");
 	});
 
 	test("the site taken away in the browser's settings: off, and why", async () => {

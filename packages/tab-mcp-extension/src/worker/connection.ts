@@ -1368,6 +1368,12 @@ export class Connection {
 			// on the relay). The panel shows the click at once, so a call
 			// that comes after it must find the site on, and the gate waits
 			// for the sites' changes already begun (`ControlHost`).
+			// The panel's check of its port: answered at once, not behind a
+			// command still waiting (a connect waiting on the relay).
+			if (command.type === "sync") {
+				this.#send(panel);
+				return;
+			}
 			if (
 				command.type === "set-control" ||
 				command.type === "set-control-ask"

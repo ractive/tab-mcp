@@ -11,8 +11,8 @@ import {
 	allSitesButton,
 	askBeforeSignIn,
 	FIREFOX,
-	FIREFOX_PANEL_TEXTS,
 	PANEL,
+	PANEL_TEXTS,
 	PRODUCT,
 	type RequestDataCollection,
 } from "../browser.ts";
@@ -56,6 +56,7 @@ import {
 import { controlPanel } from "./control.ts";
 import { fillPanel } from "./fill.ts";
 import { Glow } from "./glow.ts";
+import { Liveness } from "./liveness.ts";
 import {
 	expiredText,
 	isUnavailable,
@@ -112,13 +113,12 @@ $("focus-hint").textContent = `Click into the ${PANEL} to answer.`;
 // The button's label in one place (`allSitesButton`).
 $("allow-all").textContent = allSitesButton;
 
-// Firefox's words where the panel's page names Chrome (iteration 44).
-if (FIREFOX) {
-	document.title = PRODUCT;
-	for (const [id, text] of Object.entries(FIREFOX_PANEL_TEXTS)) {
-		const element = document.getElementById(id);
-		if (element) element.textContent = text;
-	}
+// The browser's name where the panel's page names it (the page itself
+// names none): Firefox, Edge, Chrome or "Your browser".
+if (FIREFOX) document.title = PRODUCT;
+for (const [id, text] of Object.entries(PANEL_TEXTS)) {
+	const element = document.getElementById(id);
+	if (element) element.textContent = text;
 }
 
 /**
@@ -182,7 +182,10 @@ function connect(): void {
 		return;
 	}
 	port = opened;
+	liveness.heard(Date.now());
 	opened.onMessage.addListener((message: WorkerMessage) => {
+		if (abandoned.has(opened)) return; // given up on (`checkPort`)
+		liveness.heard(Date.now());
 		if (message?.type === "question-args") args.set(message.id, message.args);
 		else if (message?.type === "state") show(message.state);
 		else if (message?.type === "calls") calls.set(message.calls);
@@ -191,6 +194,8 @@ function connect(): void {
 		else if (message?.type === "call") calls.put(message.call);
 	});
 	opened.onDisconnect.addListener(() => {
+		// A port given up on (`checkPort`) has its successor already.
+		if (abandoned.has(opened)) return;
 		if (port === opened) port = undefined;
 		// No state comes any more, or not before the restarted worker's first:
 		// the glow ends now (DEC-225), and that state puts it back if a call
@@ -206,6 +211,35 @@ function connect(): void {
 	// Details asked of the worker before: asked again.
 	for (const name of openDetails) if (!details.has(name)) askDetails(name);
 }
+
+/** The port still carries the worker's state (`Liveness`). */
+const liveness = new Liveness(Date.now());
+/** Ports given up on: what they still bring is not the worker's now. */
+const abandoned = new WeakSet<chrome.runtime.Port>();
+
+/**
+ * While on screen: ask for the state when nothing came for a while, at once
+ * (`soon`) when the panel comes back on screen, and connect again when no
+ * answer comes: a port can die without `onDisconnect` (Firefox).
+ */
+function checkPort(soon = false): void {
+	if (port === undefined || document.visibilityState !== "visible") return;
+	const step = liveness.check(Date.now(), soon);
+	if (step === "ask") send({ type: "sync" });
+	else if (step === "reconnect") {
+		const dead = port;
+		abandoned.add(dead);
+		port = undefined;
+		try {
+			dead.disconnect();
+		} catch {
+			// Gone already.
+		}
+		connect();
+	}
+}
+setInterval(() => checkPort(), 1_000);
+document.addEventListener("visibilitychange", () => checkPort(true));
 
 // --- Recent activity (DEC-226) ---
 

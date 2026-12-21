@@ -3,7 +3,14 @@
  * and asking it.
  */
 
-import { BROWSER, FIREFOX, PANEL, PRODUCT, STORE_TEXT } from "./browser.ts";
+import {
+	BROWSER,
+	BROWSER_WITHIN,
+	FIREFOX,
+	PANEL,
+	PRODUCT,
+	STORE_TEXT,
+} from "./browser.ts";
 import {
 	type CallResult,
 	CONTENT_SCRIPT,
@@ -301,7 +308,7 @@ export class NoAccessError extends Error {
 	}
 }
 
-const NO_GRANT = `The ${PRODUCT} may not read this tab yet. The user can click its icon in ${BROWSER}'s toolbar while on this tab, or click "Give access to all sites" in its ${PANEL}.${FIREFOX ? " In Firefox a click counts for that one page: each new page, of the same site too, needs another." : ""}`;
+const NO_GRANT = `The ${PRODUCT} may not read this tab yet. The user can click its icon in ${BROWSER_WITHIN}'s toolbar while on this tab, or click "Give access to all sites" in its ${PANEL}.${FIREFOX ? " In Firefox a click counts for that one page: each new page, of the same site too, needs another." : ""}`;
 
 /**
  * The hosts Firefox keeps extensions out of (its default
