@@ -56,9 +56,25 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   nothing at its top level stayed, or when the changes are spread over a page that fits
   in 7,000 characters. The benchmark's dialog of about 6,000 characters
   costs 5,828 characters instead of 11,574.
+- **Browser control: the current entry, and the picture's viewport (iteration 59,
+  PR 3).** The outline marks the entry a menu, navigation or wizard shows as current
+  (`aria-current`) with `[current]`, and the change list after a click says which entry
+  is current now, as it does for the selected tab (`[selected]`). `browser_screenshot`'s
+  text states the page's viewport in CSS pixels next to the picture's size, so a point
+  in the scaled picture can be read as a point in the page.
 
 ### Fixed
 
+- **Browser control: forms built from components (iteration 59, PR 3).** On sites whose
+  form fields and buttons are components with their own shadow roots (design systems),
+  the risk check missed parts of the form: a submit button inside a component asked
+  nothing about the form it sends, a password or card field labelled inside its
+  component (or inside the page's `label` around it) was not refused, a cookie
+  banner's button inside a component was not named as one, and a question did not bind
+  the values of fields in other components, so they could change while the user was
+  asked. Now the form, its fields and labels are read as the page shows them, through
+  open shadow roots, and a question binds the values of the form's fields, or without a
+  form those of the dialog or main part the element is in. Such sites ask more often.
 - **Browser control: a chip's ×.** A clickable part inside a control that does
   something of its own (an `onclick` other than the control's, a label such as
   "Remove" or "Close", or only a cross) keeps its own line and reference, so an AI app

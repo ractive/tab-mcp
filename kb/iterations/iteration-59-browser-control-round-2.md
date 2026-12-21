@@ -199,6 +199,27 @@ Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
 - **Effort.** M. **Risk.** Low.
 - **Saves.** No turns by itself. It is the base for hover, click at a point and drag
   (decision A below) and closes the "forgot one of ten sites" bug class.
+- **Done in PR 3 (2026-12-21).** (a) The worker's rows in `worker/act.ts`
+  (`WORKER_KINDS`: the key's schema, the options' schemas, the description's example,
+  `parse`, `name`); `stepSchema()`, the `steps` description and the examples are made
+  from them, `tools/list` byte for byte as before. The page's rows in
+  `control/steps.ts` (`PAGE_KINDS`: `risk`, `run`, `wait`, `unanswered`, `ready`,
+  `verb`, `named`, `text`, `focusAfter`, `fills`, `acts`, `atFocus`), run by the engine
+  through `StepPage`, its own lookups and actions; `StepKind` and `StepOf` in
+  `protocol.ts`. A test checks both tables hold the same kinds. The per-kind risk
+  functions stay in `risk.ts` (the rows call them). (b) `control/pointer.ts`: `Pointer`
+  (`press`, `move` on `tick`, `release`, `click`), `reach` (the hit test that was in
+  `#clickable`), `elementAt`, `centre`; `#click` is a press and a release, the events
+  in the same order, `buttons` now 1 while pressed as a mouse sends it. (c)
+  `worker/control-text.ts` holds the header helpers, `snapshotText`, `actText` and
+  `pictureText`; `act.ts` and `control-tools.ts` no longer import each other. (d) The
+  picture's text block: "…; the page's viewport is W×H CSS pixels", from the tab's
+  `width`, `height` and `tabs.getZoom` (no page access); left out where the browser does
+  not say. `MAX_STEPS` stays checked twice (the parser, and the gate for callers that
+  are not the tool); `MAX_WAIT_TEXT` in the parser and the engine's run of `wait_for`.
+  The existing tests changed only in their import lines where a name moved, and in the
+  browser tests' check of the picture's text (`test/reading.ts`), which now has the
+  viewport.
 
 ### 8. The Allow logic as one pure function (arch 8)
 
@@ -296,6 +317,23 @@ agents. Here are the ones for what this iteration touches and the lows not taken
   form split over two roots in the risk table.
 - **Effort.** S to M. **Risk.** Low; more questions on such sites.
 - **Saves.** Closes "the question did not bind the values" in design systems.
+- **Done in PR 3 (2026-12-21).** `control/flat.ts` (`flatParent`,
+  `flatParentElement`, `closestFlat`, `inFlat`, `queryFlat`, `byId`, `formFields`,
+  `fieldsIn`), slot-aware everywhere: used by `risk.ts`, `engine.ts`, `outline.ts`
+  (the box parts, `contextOf`) and `hover.ts`. `shows()` in the outline still walks
+  hosts but not slots (a slot has no box of its own, so it would hide every slotted
+  element). The digest takes `formFields` (the form's own and those in shadow roots
+  inside it that no form owns) of the form in the flat tree, else the fields of the
+  nearest dialog or `main`. A submit button inside a shadow root counts the form it is
+  in in the flat tree; a form's weight (password, card, file, text fields) counts its
+  fields in shadow roots; `inCookieBanner` walks the flat tree; `fieldWords` finds a
+  label by `for` in the field's own root, the page's `label` around a component, and
+  `aria-labelledby` in the field's own root. Not changed: `leaksSecret` and
+  `implicitSubmission` (the browser's own submission sends `form.elements` only), and
+  `pageState`, which covers the roots the last walk went into (walking every shadow
+  root every 25 ms would cost more than it finds). Fixtures: a form split over five
+  components and a dialog in `control-risk.test.ts`; six of its eight cases fail on
+  main.
 
 ### 13. The user's typing does not hold back a call's first step (arch 15)
 
@@ -316,6 +354,13 @@ agents. Here are the ones for what this iteration touches and the lows not taken
   `originOf`, which means two things (`control.ts:228`, `control-tools.ts:97`), gets
   one meaning.
 - **Effort.** S. **Risk.** None.
+- **Done in PR 3 (2026-12-21).** `control/address.ts`: `parseAddress`, `originOf` (the
+  URL standard's origin, "null" where there is none: what the gate compares),
+  `shownOrigin` (the address itself where it does not parse: what an answer names),
+  `withoutHash`, `linkAddress` (`linkTarget`'s address part), `checkoutPage`,
+  `downloadPath`. `addressMatches` stays in `words.ts`, beside the lists it reads (no
+  DOM there either). The worker's `control-host.ts` imports `address.ts`, no longer
+  `risk.ts`.
 
 ### 15. Chrome and Firefox told apart by error text (arch 17)
 
@@ -455,12 +500,16 @@ and tests, PR 6 only after decision A. Each PR: `bun run verify`, and
 
 ### PR 3: refactor base (findings 7, 11 first part, 12, 14)
 
-- [ ] `address.ts`, `control-text.ts`, `flat.ts`; the import cycle ends.
-- [ ] One table per step kind, the JSON schema generated from it; the existing tests
+- [x] `address.ts`, `control-text.ts`, `flat.ts`; the import cycle ends.
+- [x] One table per step kind, the JSON schema generated from it; the existing tests
       stay green and unchanged.
-- [ ] `pointer.ts` with `#click` as its first user; the picture's text block states
+- [x] `pointer.ts` with `#click` as its first user; the picture's text block states
       the viewport size.
-- [ ] Fixtures with a form split over two shadow roots in the risk table.
+- [x] Fixtures with a form split over two shadow roots in the risk table.
+
+Also in PR 3 (from PR 2's report): `aria-current` (any token but `false`) is the mark
+`[current]`, so after a menu click the change list says which entry is current now (a
+referenced line whose marks change is a `~` line), as `[selected]` does for a tab.
 
 ### PR 4: targets by role and name (finding 1, phase 1; decision B)
 
