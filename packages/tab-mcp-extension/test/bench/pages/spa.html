@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bench: a single-page app's menu</title>
+<style>body { font: 14px sans-serif; margin: 0; display: flex; } header { position: fixed; top: 0; left: 0; right: 0; height: 32px; background: #eee; } nav { width: 220px; padding: 44px 12px 12px; } main { padding: 44px 12px 12px; } label { display: block; margin: 4px 0; }</style>
+</head>
+<body>
+<!-- A left menu whose entries show another view in the main region at
+     another address, without a load, as Microsoft Partner Center does
+     (iteration 59, PR 2: the diff cliff). -->
+<header>
+	<a href="?view=overview">Partner dashboard</a>
+	<input type="search" aria-label="Search the dashboard">
+	<button type="button" aria-label="Notifications">3</button> <button type="button" aria-label="Settings">⚙</button>
+	<button type="button">Account: Lamp Studio GmbH</button>
+</header>
+<nav aria-label="Product">
+	<ul id="menu"></ul>
+	<h2>Monetize</h2>
+	<ul>
+		<li><a href="#ads">In-app ads</a></li><li><a href="#promo">Promotional codes</a></li><li><a href="#payouts">Payouts</a></li>
+	</ul>
+	<h2>Analyze</h2>
+	<ul>
+		<li><a href="#acquisitions">Acquisitions</a></li><li><a href="#usage">Usage</a></li><li><a href="#health">Health</a></li><li><a href="#insights">Insights</a></li>
+	</ul>
+	<h2>Engage</h2>
+	<ul>
+		<li><a href="#notifications">Push notifications</a></li><li><a href="#feedback">Feedback</a></li><li><a href="#campaigns">Ad campaigns</a></li>
+	</ul>
+</nav>
+<main id="view"></main>
+<script>
+	"use strict";
+	const views = {
+		overview: ["Product overview", ["Status", "Submission", "Certification report", "Package flight", "Store listing preview", "Release date"]],
+		properties: ["Properties", ["Category", "Subcategory", "Privacy policy URL", "Website", "Support contact", "Product declarations", "System requirements", "Display mode"]],
+		pricing: ["Pricing and availability", ["Base price", "Free trial", "Sale pricing", "Markets", "Discoverability", "Schedule", "Organizational licensing", "Visibility", "Price tiers", "Preorder"]],
+		ratings: ["Age ratings", ["Questionnaire", "Rating authority", "Content descriptors", "Interactive elements", "Rating certificate"]],
+		packages: ["Packages", ["Package upload", "Device family availability", "Minimum OS version", "Architecture", "Capabilities"]],
+		listings: ["Store listings", ["Description", "What's new in this version", "Product features", "Screenshots", "Store logos", "Trailers", "Search terms", "Copyright and trademark info"]],
+		addons: ["Add-ons", ["Add-on name", "Product type", "Product lifetime", "Content type", "Keywords"]],
+		reviews: ["Reviews and ratings", ["Average rating", "Reviews this month", "Responses", "Reported reviews"]],
+	};
+	const order = Object.keys(views);
+	const menu = document.getElementById("menu");
+	for (const id of order) {
+		const li = document.createElement("li");
+		li.innerHTML = `<a href="?view=${id}" data-view="${id}">${views[id][0]}</a>`;
+		menu.append(li);
+	}
+	const show = (id) => {
+		const [title, parts] = views[id];
+		let html = `<h1>${title}</h1><p>Changes to ${title.toLowerCase()} go live with the next submission. Save each part before you leave this page.</p>`;
+		for (const part of parts) {
+			const field = part.toLowerCase().replace(/[^a-z]+/g, "-");
+			html += `<section aria-label="${part}"><h2>${part}</h2><p>Set the ${part.toLowerCase()} for this product. Customers see it in the Store once the submission is certified.</p><label>${part} <input name="${field}"></label><label>Who may change it <select name="${field}-who"><option>Owner</option><option>Developer</option><option>Marketer</option></select></label><p>Last changed by the owner on 2026-12-0${parts.indexOf(part) + 1}; the change is in the next submission.</p><button type="button">Save ${part.toLowerCase()}</button> <a href="#learn-${field}">Learn more about ${part.toLowerCase()}</a></section>`;
+		}
+		document.getElementById("view").innerHTML = html;
+		for (const a of menu.querySelectorAll("a"))
+			if (a.dataset.view === id) a.setAttribute("aria-current", "page");
+			else a.removeAttribute("aria-current");
+	};
+	menu.addEventListener("click", (event) => {
+		const a = event.target.closest("a");
+		if (!a) return;
+		event.preventDefault();
+		history.pushState({}, "", a.getAttribute("href"));
+		show(a.dataset.view);
+	});
+	show(new URLSearchParams(location.search).get("view") ?? "overview");
+</script>
+</body>
+</html>

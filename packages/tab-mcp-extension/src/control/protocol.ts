@@ -77,8 +77,15 @@ export const MAX_OUTLINE = 50_000;
 /** A smaller max is raised to this: the notes alone need room. */
 export const MIN_OUTLINE = 1_000;
 
-/** The changes after an action: at most this many characters, else the outline. */
+/**
+ * The changes after an action: at most this many characters; past it the
+ * part of the page they are all in (at most `MAX_PART`), else the first
+ * of them and where the rest are (iteration 59, PR 2: no more the whole
+ * page after a dialog or another view of a single-page app).
+ */
 export const MAX_CHANGES = 4_000;
+/** The part of the page that holds the changes, at most this many characters. */
+export const MAX_PART = 7_000;
 
 /** An AI app's name at most this long in the page's frame (code points). */
 export const MAX_FRAME_APP = 40;
@@ -178,8 +185,10 @@ export interface RunRequest {
 	 * Answer with what changed in the page since the first run of this
 	 * batch (an id the worker makes per call; a question or an address move
 	 * splits a batch into runs, and `first` says which is the first) instead
-	 * of the outline: `changes`. Over `MAX_CHANGES`, the page too long to
-	 * compare, or a later run whose batch the page no longer has: the outline.
+	 * of the outline: `changes`. Over `MAX_CHANGES`, the part they are in
+	 * or the first of them (`changesAs`); nothing kept at the top level, the
+	 * page too long to compare, or a later run whose batch the page no
+	 * longer has: the outline.
 	 */
 	changes?: { batch: string; first: boolean };
 	/**
@@ -311,6 +320,12 @@ export interface RunResult {
 	lastRef?: number;
 	/** With `changes` in the request: what changed ("Nothing changed." when nothing did). */
 	changes?: string;
+	/**
+	 * Too many changes to list: `changes` is the part of the page they are
+	 * all in, as it is now (`part`), or the first of them with where the
+	 * rest are (`cut`).
+	 */
+	changesAs?: "part" | "cut";
 	/** With `changes` in the request: too many to list (or not known), so `snapshot` instead. */
 	tooManyChanges?: boolean;
 }

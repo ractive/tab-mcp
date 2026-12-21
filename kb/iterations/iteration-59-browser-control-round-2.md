@@ -128,6 +128,25 @@ Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
 - **Effort.** S to M. **Risk.** Low.
 - **Saves.** Up to 10,000 tokens a turn after a larger change; about 0.2 s a turn per
   turn at 100,000 context. Closes the cliff.
+- **Done in PR 2 (2026-12-21).** Measured on the agent benchmark's recorded control
+  runs of 2026-12-20 (14 tasks, 3 runs each, TodoMVC with the hover controls): the
+  fallback fired in 6 of 227 `browser_act` answers (2.6 %), all on angular.dev (every
+  act there, two a run: another view of the single-page app), and those 6 were 62,805 of
+  the 285,322 characters of every act answer (22 %, 9,000 to 11,700 each). The todo
+  pages' cost is not this fallback: none fired there. Now, past 4,000 characters, the
+  answer is the smallest part of the page after that holds every change (an added or
+  changed line, or the parent of a removed one), as it is now, up to `MAX_PART` = 7,000
+  characters, its first line with a reference (a `view` one, as a folded list's, when
+  it has none); past that, the change list cut at 4,000 with "(cut: N more changed
+  lines; call browser_snapshot with ref=eN for the part they are in)", the reference of
+  the smallest part that holds the rest, or "for the rest of the page". The whole
+  outline only when no line at the top level stayed, or the walk ran out of time (left
+  as it was). Scripted benchmark (Chrome): a dialog of about 5,600 characters 11,574 →
+  5,828 characters (budget 8,000), another view of a single-page app's menu (as on
+  Partner Center) 7,217 → 5,952 (budget 6,500); no text result over 50,000. With it,
+  a follow-up of PR 339's folding: a clickable part with an action of its own (an
+  `onclick` other than the control's, a "Remove"/"Close" label, a cross) keeps its line
+  in a control, so a chip's × can be clicked.
 
 ### 5. A refused `browser_screenshot` costs a turn (arch 13)
 
@@ -428,9 +447,9 @@ and tests, PR 6 only after decision A. Each PR: `bun run verify`, and
 
 ### PR 2: the diff cliff (finding 4)
 
-- [ ] Measure how often the fallback fires in the agent benchmark's runs.
-- [ ] The smallest changed element's outline, or the capped diff with a pointer.
-- [ ] A scripted-benchmark task with a dialog of about 6,000 characters and a budget.
+- [x] Measure how often the fallback fires in the agent benchmark's runs.
+- [x] The smallest changed element's outline, or the capped diff with a pointer.
+- [x] A scripted-benchmark task with a dialog of about 6,000 characters and a budget.
 
 ### PR 3: refactor base (findings 7, 11 first part, 12, 14)
 

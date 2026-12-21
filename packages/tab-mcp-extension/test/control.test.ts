@@ -29,6 +29,8 @@ import {
 	type Rendered,
 } from "../src/control/outline.ts";
 import {
+	MAX_CHANGES,
+	MAX_PART,
 	type RunRequest,
 	type Step,
 	TIME_UP,
@@ -1422,7 +1424,7 @@ describe("the snapshot's size (PR 2a)", () => {
 			steps: [{ op: "click", ref }],
 		});
 		expect(result.error?.message).toBe(
-			`${ref} is a folded list, for browser_snapshot's ref; act on an element in it.`,
+			`${ref} is a folded list or a part of the page, for browser_snapshot's ref; act on an element in it.`,
 		);
 	});
 });
@@ -1433,6 +1435,11 @@ describe("what changed (PR 2b)", () => {
 		more: Partial<Rendered> = {},
 		children: Rendered[] = [],
 	): Rendered => ({ line: text, words: "", children, ...more });
+	/** The list of every change, if it is one within `max`. */
+	const listed = (before: Rendered[], after: Rendered[], max = 4_000) => {
+		const found = changes(before, after, { max, part: max });
+		return found?.kind === "list" ? found.text : undefined;
+	};
 	const fast = {
 		layout: false,
 		waits: {
@@ -1482,13 +1489,13 @@ describe("what changed (PR 2b)", () => {
 				}),
 			]),
 		];
-		expect(changes(before, after, 4_000)?.split("\n")).toEqual([
+		expect(listed(before, after)?.split("\n")).toEqual([
 			"  main:",
 			"+   alert: Please enter a valid e-mail address",
 			'~   textbox "E-mail" [e2]: joe@ [invalid]',
 			'-   button "Continue" [e3]',
 		]);
-		expect(changes(before, before, 4_000)).toBe("Nothing changed.");
+		expect(listed(before, before)).toBe("Nothing changed.");
 	});
 
 	test("lines without a reference: an inserted one is added, not every one after it changed; new text is a change", () => {
@@ -1499,13 +1506,12 @@ describe("what changed (PR 2b)", () => {
 				texts.map((t) => line(`listitem: ${t}`, { role: "listitem" })),
 			);
 		expect(
-			changes([items(["A", "B", "C"])], [items(["New", "A", "B", "C"])], 4_000),
+			listed([items(["A", "B", "C"])], [items(["New", "A", "B", "C"])]),
 		).toBe("  list:\n+   listitem: New");
 		expect(
-			changes(
+			listed(
 				[line("paragraph: 3 items in the cart", { role: "paragraph" })],
 				[line("paragraph: 4 items in the cart", { role: "paragraph" })],
-				4_000,
 			),
 		).toBe("~ paragraph: 4 items in the cart");
 	});
@@ -1515,22 +1521,106 @@ describe("what changed (PR 2b)", () => {
 			line('textbox "Name" [e4]', { ref: "e4", role: "textbox" }),
 			line('button "Go" [e5]', { ref: "e5", role: "button" }),
 		]);
-		expect(changes([], [dialog], 4_000)?.split("\n")).toEqual([
+		expect(listed([], [dialog])?.split("\n")).toEqual([
 			'+ dialog "Sign in":',
 			'+   textbox "Name" [e4]',
 			'+   button "Go" [e5]',
 		]);
-		expect(changes([dialog], [], 4_000)).toBe('- dialog "Sign in"');
+		expect(listed([dialog], [])).toBe('- dialog "Sign in"');
 	});
 
 	test("over the limit: none (the caller gives the outline)", () => {
 		const many = Array.from({ length: 300 }, (_, i) =>
 			line(`paragraph: A new paragraph number ${i}`, { role: "paragraph" }),
 		);
-		expect(changes([], many, 4_000)).toBeUndefined();
-		const some = changes([], many.slice(0, 10), 4_000) as string;
-		expect(changes([], many.slice(0, 10), some.length)).toBe(some);
-		expect(changes([], many.slice(0, 10), some.length - 1)).toBeUndefined();
+		expect(listed([], many)).toBeUndefined();
+		const some = listed([], many.slice(0, 10)) as string;
+		expect(listed([], many.slice(0, 10), some.length)).toBe(some);
+		expect(listed([], many.slice(0, 10), some.length - 1)).toBeUndefined();
+	});
+
+	test("over the limit: the smallest part that holds every change, else the first changes with the part the rest are in", () => {
+		const fields = (n: number, from = 0) =>
+			Array.from({ length: n }, (_, i) =>
+				line(`textbox "Field number ${from + i}" [e${100 + from + i}]`, {
+					ref: `e${100 + from + i}`,
+					role: "textbox",
+				}),
+			);
+		const banner = line("banner", { role: "banner" }, [
+			line('link "Home" [e1]', { ref: "e1", role: "link" }),
+		]);
+		const asked: string[] = [];
+		const refOf = (l: Rendered) => {
+			asked.push(l.line);
+			return "e90";
+		};
+		const options = { max: 1_000, part: 2_000, refOf };
+		const form = (n: number) =>
+			line('dialog "Profile"', { role: "dialog" }, fields(n));
+		// A dialog that opens: it is the part, its first line with a reference.
+		const opened = changes([banner], [banner, form(40)], options);
+		expect(opened?.kind).toBe("part");
+		const text = opened?.text ?? "";
+		expect(text.split("\n").slice(0, 2)).toEqual([
+			'- dialog "Profile" [e90]:',
+			'  - textbox "Field number 0" [e100]',
+		]);
+		expect(text.length).toBeLessThanOrEqual(2_000);
+		expect(asked).toEqual(['dialog "Profile"']);
+		// Changes inside a part that stays: the part, whose lines did not all change.
+		const main = (rows: Rendered[]) => line("main", { role: "main" }, rows);
+		const inMain = changes(
+			[banner, main(fields(5))],
+			[banner, main([...fields(5), ...fields(35, 5)])],
+			options,
+		);
+		expect(inMain?.kind).toBe("part");
+		expect(inMain?.text).toStartWith(
+			'- main [e90]:\n  - textbox "Field number 0" [e100]',
+		);
+		// Too long for a part: the first changes, the rest in the dialog.
+		asked.length = 0;
+		const long = changes([banner], [banner, form(200)], options);
+		expect(long?.kind).toBe("cut");
+		const cut = long?.text.split("\n") ?? [];
+		expect(cut[0]).toBe('+ dialog "Profile":');
+		expect(cut.at(-1)).toMatch(
+			/^\(cut: \d+ more changed lines; call browser_snapshot with ref=e90 for the part they are in\)$/,
+		);
+		expect(long?.text.length).toBeLessThanOrEqual(1_000);
+		expect(asked).toEqual(['dialog "Profile"']);
+		// Changes in two places at the top level: the first ones, the rest at the top.
+		const two = changes(
+			[banner, main([])],
+			[
+				line("banner", { role: "banner" }, [
+					line('link "Start" [e2]', { ref: "e2", role: "link" }),
+				]),
+				main(fields(200)),
+			],
+			options,
+		);
+		expect(two?.kind).toBe("cut");
+		expect(two?.text.split("\n").slice(0, 3)).toEqual([
+			"  banner:",
+			'~   link "Start" [e2]',
+			"  main:",
+		]);
+		// The rest are all in main: its reference.
+		expect(two?.text).toEndWith(
+			"call browser_snapshot with ref=e90 for the part they are in)",
+		);
+		const spread = changes(
+			[line("main", { role: "main" }, fields(200))],
+			[line("main", { role: "main" }, fields(200, 1_000)), banner],
+			{ max: 1_000, part: 1_000 },
+		);
+		expect(spread?.text).toEndWith(
+			"call browser_snapshot for the rest of the page)",
+		);
+		// Nothing at the top level stayed: none (the caller gives the outline).
+		expect(changes([banner], [form(200)], options)).toBeUndefined();
 	});
 
 	test("the outline's tree has the plain outline's lines", () => {
@@ -1590,7 +1680,7 @@ describe("what changed (PR 2b)", () => {
 		expect(none.changes).toBe("Nothing changed.");
 	});
 
-	test("too many changes: the outline instead, said as such", async () => {
+	test("too many changes at the top level: the first of them and the rest's pointer; nothing kept there: the outline instead, said as such", async () => {
 		const document = page(`<button id="more">More</button>`);
 		$(document, "#more").addEventListener("click", () => {
 			for (let i = 0; i < 300; i++) {
@@ -1602,9 +1692,60 @@ describe("what changed (PR 2b)", () => {
 		const engine = new Engine(document, fast);
 		const ref = refOf(engine.snapshot().outline, "More");
 		const result = await run(engine, [{ op: "click", ref }]);
-		expect(result.tooManyChanges).toBe(true);
-		expect(result.changes).toBeUndefined();
-		expect(result.snapshot?.outline).toContain("Paragraph number 299");
+		expect(result.tooManyChanges).toBeUndefined();
+		expect(result.changesAs).toBe("cut");
+		expect(result.snapshot).toBeUndefined();
+		const text = result.changes as string;
+		expect(text).toStartWith(
+			"+ paragraph: Paragraph number 0 of the long answer\n",
+		);
+		expect(text.length).toBeLessThanOrEqual(MAX_CHANGES);
+		expect(text).toMatch(
+			/\n\(cut: \d+ more changed lines; call browser_snapshot for the rest of the page\)$/,
+		);
+		// The page replaced: nothing at the top level stayed.
+		const other = page(`<button id="all">Replace</button>`);
+		$(other, "#all").addEventListener("click", () => {
+			other.body.innerHTML = Array.from(
+				{ length: 300 },
+				(_, i) => `<p>Paragraph number ${i} of the long answer</p>`,
+			).join("");
+		});
+		const replaced = new Engine(other, fast);
+		const all = refOf(replaced.snapshot().outline, "Replace");
+		const whole = await run(replaced, [{ op: "click", ref: all }]);
+		expect(whole.tooManyChanges).toBe(true);
+		expect(whole.changes).toBeUndefined();
+		expect(whole.snapshot?.outline).toContain("Paragraph number 299");
+	});
+
+	test("too many changes, all in one part of the page: that part as it is now, with a reference to read it again", async () => {
+		const document = page(
+			`<nav aria-label="Menu"><a href="/a">Overview</a> <a href="/b">Pricing</a></nav><main><h1>Overview</h1><p>Old view</p></main><button id="go">Go</button>`,
+		);
+		$(document, "#go").addEventListener("click", () => {
+			let html = "<h1>Pricing</h1>";
+			for (let i = 0; i < 170; i++)
+				html += `<label>Price ${i} <input name="p${i}"></label>`;
+			$(document, "main").innerHTML = html;
+		});
+		const engine = new Engine(document, fast);
+		const ref = refOf(engine.snapshot().outline, "Go");
+		const result = await run(engine, [{ op: "click", ref }]);
+		expect(result.changesAs).toBe("part");
+		const text = result.changes as string;
+		expect(text.length).toBeGreaterThan(MAX_CHANGES);
+		expect(text.length).toBeLessThanOrEqual(MAX_PART);
+		const [first, second] = text.split("\n");
+		expect(first).toMatch(/^- main \[(e\d+)\]:$/);
+		expect(second).toBe('  - heading "Pricing" [level=1]');
+		expect(text).toContain('textbox "Price 169"');
+		expect(text).not.toContain("Overview");
+		// Its reference reads it again; a step on it is refused.
+		const part = /\[(e\d+)\]/.exec(first ?? "")?.[1] as string;
+		expect(engine.snapshot({ ref: part }).outline).toContain('"Price 169"');
+		const acted = await run(engine, [{ op: "click", ref: part }]);
+		expect(acted.error?.message).toContain("browser_snapshot's ref");
 	});
 
 	test("a question splits the batch: the changes after Allow count from its first step", async () => {
@@ -1698,10 +1839,9 @@ describe("what changed (PR 2b)", () => {
 	test("a changed line whose lines below are the same ends without a colon", () => {
 		const button = line('button "A" [e1]', { ref: "e1", role: "button" });
 		expect(
-			changes(
+			listed(
 				[line('region "Cart (1)"', { role: "region" }, [button])],
 				[line('region "Cart (2)"', { role: "region" }, [button])],
-				4_000,
 			),
 		).toBe('~ region "Cart (2)"');
 	});
@@ -1717,7 +1857,7 @@ describe("what changed (PR 2b)", () => {
 			);
 		const order = Array.from({ length: 1_100 }, (_, k) => k);
 		const moved = [...order.slice(1), 0];
-		expect(changes([list(order)], [list(moved)], 4_000)?.split("\n")).toEqual([
+		expect(listed([list(order)], [list(moved)])?.split("\n")).toEqual([
 			"  list:",
 			"-   listitem: Item 0",
 			"+   listitem: Item 0",
@@ -1763,7 +1903,7 @@ describe("what changed (PR 2b)", () => {
 		expect(lost.snapshot?.outline).toContain('"Ada"');
 	});
 
-	test("a failed step with too many changes before it: the error and the outline", async () => {
+	test("a failed step with too many changes before it: the error and the first changes", async () => {
 		const document = page(`<button id="more">More</button>`);
 		$(document, "#more").addEventListener("click", () => {
 			for (let k = 0; k < 300; k++) {
@@ -1779,8 +1919,9 @@ describe("what changed (PR 2b)", () => {
 			{ op: "click", ref: "e999" },
 		]);
 		expect(result.error?.index).toBe(1);
-		expect(result.tooManyChanges).toBe(true);
-		expect(result.snapshot?.outline).toContain("Paragraph number 299");
+		expect(result.changesAs).toBe("cut");
+		expect(result.changes).toContain("Paragraph number 0");
+		expect(result.snapshot).toBeUndefined();
 	});
 
 	test("an address move within the batch: the next run, at the checked address, has the changes from the first step", async () => {
@@ -2977,11 +3118,11 @@ describe("check boxes a page draws over a hidden native one", () => {
 			[
 				'- navigation (label) "Setup steps":',
 				'  - button "Packages" [e2]: Packages Step Completed',
-				'  - button "Properties" [e6]: Properties Step Completed',
-				'  - button "Age ratings" [e10]: Age ratings Step Completed',
-				'  - button "Pricing" [e14]: Pricing Step Completed',
-				'  - button "Store listings" [e18]: Store listings Step Completed',
-				'  - button "Submission options" [e22]',
+				'  - button "Properties" [e5]: Properties Step Completed',
+				'  - button "Age ratings" [e8]: Age ratings Step Completed',
+				'  - button "Pricing" [e11]: Pricing Step Completed',
+				'  - button "Store listings" [e14]: Store listings Step Completed',
+				'  - button "Submission options" [e17]',
 			].join("\n"),
 		);
 		expect(interactive).toBe(6);
@@ -3009,6 +3150,36 @@ describe("check boxes a page draws over a hidden native one", () => {
 				"- tab [e10]:",
 				"  - text: Doc 1",
 				'  - clickable "Close" [e11]',
+			].join("\n"),
+		);
+		// A part with an action of its own keeps its line and reference: a
+		// handler other than the control's, a label that names an action, a
+		// cross. A pure wrapper, or the control's own handler, folds.
+		const chips = page(
+			`<div role="button" onclick="open('a')">Tag A <span onclick="remove('a')">×</span></div>
+			<div role="button" onclick="open('b')">Tag B <i onclick="open('b')"></i></div>
+			<button>Filter: red <span aria-label="Remove filter" style="cursor: pointer">x</span></button>
+			<button style="cursor: default">Doc 2 <i title="Close" style="cursor: pointer"></i></button>
+			<button style="cursor: default">Doc 3 <i style="cursor: pointer">✕</i></button>
+			<button style="cursor: default">Open <i style="cursor: pointer" title="More"></i></button>`,
+		);
+		expect(lines(chips)).toBe(
+			[
+				"- button [e1]:",
+				"  - text: Tag A",
+				'  - clickable "×" [e2]',
+				'- button "Tag B" [e3]',
+				'- button (label) "Filter: red Remove filter" [e5]:',
+				"  - text: Filter: red",
+				'  - clickable (label) "Remove filter" [e6]: x',
+				'- button "Doc 2" [e7]:',
+				"  - text: Doc 2",
+				'  - clickable (label) "Close" [e8]',
+				"- button [e9]:",
+				"  - text: Doc 3",
+				'  - clickable "✕" [e10]',
+				// A part with a name of no action: the button's.
+				'- button "Open" [e11]: Open More',
 			].join("\n"),
 		);
 	});

@@ -547,6 +547,33 @@ describe("browser_act's answer", () => {
 		);
 	});
 
+	test("too many changes, the part they are in or the first of them: said so, no outline", () => {
+		const answer = (changesAs: "part" | "cut", changes: string) =>
+			actText(
+				outcome({ steps: [{ notes: [] }], changes, changesAs }),
+				three.slice(1, 2),
+				undefined,
+				MAX_RESULT_CHARS,
+			).split("\n");
+		const part = answer(
+			"part",
+			'- dialog "Profile" [e9]:\n  - button "Save" [e10]',
+		);
+		expect(part.slice(3)).toEqual([
+			"Too many changes to list; they are all in this part of the page, now:",
+			'- dialog "Profile" [e9]:',
+			'  - button "Save" [e10]',
+		]);
+		const cut = answer(
+			"cut",
+			'+ dialog "Profile":\n(cut: 80 more changed lines; call browser_snapshot with ref=e9 for the part they are in)',
+		);
+		expect(cut[3]).toBe("Changes (too many to list them all):");
+		expect(cut.at(-1)).toBe(
+			"(cut: 80 more changed lines; call browser_snapshot with ref=e9 for the part they are in)",
+		);
+	});
+
 	const snap = (outline: string) => ({
 		key: "k4g0y3",
 		url: TAB.url,
