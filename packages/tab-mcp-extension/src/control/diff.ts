@@ -241,6 +241,16 @@ function holding(entries: Entry[]): Rendered | undefined {
 	return common?.at(-1);
 }
 
+/** Whether `lines`, written as the outline writes them, fit in `max` characters. */
+function fits(lines: Rendered[], max: number): boolean {
+	let left = max + 1;
+	const walk = (line: Rendered, depth: number): boolean => {
+		left -= 2 * depth + 3 + line.line.length + 1;
+		return left >= 0 && line.children.every((child) => walk(child, depth + 1));
+	};
+	return lines.every((line) => walk(line, 0));
+}
+
 /** What `changes` answers. */
 export type Changes =
 	/** Every change ("Nothing changed." when there are none). */
@@ -269,7 +279,9 @@ export interface ChangesOptions {
  * it is now, in at most `part`; else the first changes in at most `max`,
  * with how many more there are and the reference of the part they are in.
  * Undefined when nothing at the top level stayed (another page, as good as
- * new: its outline says more) or the lines are too different to compare.
+ * new: its outline says more), when the rest are all over a page that
+ * fits in `part` (the page in one answer), or when the lines are too
+ * different to compare.
  */
 export function changes(
 	before: Rendered[],
@@ -343,13 +355,17 @@ export function changes(
 	const inside = holding(out);
 	if (inside !== undefined) {
 		const lines: string[] = [];
-		const write = (line: Rendered, pad: string) => {
-			lines.push(`${pad}- ${line.line}${line.children.length > 0 ? ":" : ""}`);
-			for (const child of line.children) write(child, `${pad}  `);
-		};
-		write(inside, "");
 		// Its first line with a reference to read it again, if it has none.
-		if (lines.join("\n").length + " [e9999999]".length <= part) {
+		let room = part - " [e9999999]".length + 1;
+		/** Its lines while they fit; false once they do not. */
+		const write = (line: Rendered, pad: string): boolean => {
+			const text = `${pad}- ${line.line}${line.children.length > 0 ? ":" : ""}`;
+			room -= text.length + 1;
+			if (room < 0) return false;
+			lines.push(text);
+			return line.children.every((child) => write(child, `${pad}  `));
+		};
+		if (write(inside, "")) {
 			const ref = inside.ref === undefined ? refOf?.(inside) : undefined;
 			if (ref !== undefined)
 				lines[0] = `- ${inside.line} [${ref}]${inside.children.length > 0 ? ":" : ""}`;
@@ -358,11 +374,17 @@ export function changes(
 	}
 	// The first changes, and the reference of the part the rest are in.
 	const note = (left: number, ref: string | undefined) =>
-		`(cut: ${left} more changed ${left === 1 ? "line" : "lines"}; call browser_snapshot ${ref === undefined ? "for the rest of the page" : `with ref=${ref} for the part they are in`})`;
+		`(cut: ${left} more changed ${left === 1 ? "line" : "lines"}; call browser_snapshot ${ref === undefined ? "for the rest of the page (with find for a part of it)" : `with ref=${ref} for the part they are in`})`;
 	const changed = (entries: Entry[]) =>
 		entries.filter((entry) => entry.at !== undefined).length;
 	// Room for the note as it will read (the count has at most as many digits).
-	const room = max - note(changed(out), "e9999999").length - 1;
+	const room =
+		max -
+		Math.max(
+			note(changed(out), "e9999999").length,
+			note(changed(out), undefined).length,
+		) -
+		1;
 	let taken = 0;
 	let used = 0;
 	for (const entry of out) {
@@ -374,6 +396,9 @@ export function changes(
 	while (taken > 0 && (out[taken - 1] as Entry).at === undefined) taken--;
 	const rest = out.slice(taken);
 	const where = holding(rest);
+	// The rest all over a small page: the page itself, in one answer, rather
+	// than the first changes and a second call for all of it.
+	if (where === undefined && fits(after, part)) return undefined;
 	return {
 		kind: "cut",
 		text: [

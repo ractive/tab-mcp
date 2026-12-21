@@ -139,14 +139,16 @@ Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
   characters, its first line with a reference (a `view` one, as a folded list's, when
   it has none); past that, the change list cut at 4,000 with "(cut: N more changed
   lines; call browser_snapshot with ref=eN for the part they are in)", the reference of
-  the smallest part that holds the rest, or "for the rest of the page". The whole
-  outline only when no line at the top level stayed, or the walk ran out of time (left
-  as it was). Scripted benchmark (Chrome): a dialog of about 5,600 characters 11,574 →
+  the smallest part that holds the rest, or "for the rest of the page (with find for a
+  part of it)". The whole outline only when no line at the top level stayed, when the
+  rest are spread over a page that fits in `MAX_PART` (one answer, not two calls;
+  review of PR 340), or when the walk ran out of time (left as it was). Scripted benchmark (Chrome): a dialog of about 5,600 characters 11,574 →
   5,828 characters (budget 8,000), another view of a single-page app's menu (as on
   Partner Center) 7,217 → 5,952 (budget 6,500); no text result over 50,000. With it,
   a follow-up of PR 339's folding: a clickable part with an action of its own (an
   `onclick` other than the control's, a "Remove"/"Close" label, a cross) keeps its line
-  in a control, so a chip's × can be clicked.
+  in a control, so a chip's × can be clicked; not when it is all the control shows (an
+  icon-only button's glyph).
 
 ### 5. A refused `browser_screenshot` costs a turn (arch 13)
 

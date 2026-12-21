@@ -1564,24 +1564,34 @@ class Walker {
 	 * where the control's name and its content do not have it); in a link
 	 * or an item, a part with no name or one in `name`. A part with an
 	 * action of its own (`ownAction`: a tab's close button, a chip's "×")
-	 * is a control of its own and keeps its line.
+	 * is a control of its own and keeps its line, unless it is all the
+	 * control shows (`shown`, the control's words: an icon-only button).
 	 */
 	#lifted(
 		nodes: OutlineNode[],
 		role: string,
 		name: string,
 		control: Element,
+		shown?: string,
 	): OutlineNode[] {
 		const whole = normalize(name);
 		const every = PRESENTATIONAL.has(role);
+		// What the control shows: a part that is all of it (an icon-only
+		// button's glyph) is the control's, whatever its own action.
+		const all = shown ?? squash(shownText(nodes));
 		return nodes.flatMap((node) => {
 			if (!("line" in node) || node.role !== "clickable") return [node];
-			if (node.element && ownAction(node.element, control)) return [node];
+			if (
+				node.element &&
+				squash(shownText([node])) !== all &&
+				ownAction(node.element, control)
+			)
+				return [node];
 			const own = node.name ?? "";
 			const named = own === "" || whole.includes(normalize(own));
 			if (!named && !every) return [node];
 			this.interactive--;
-			const inner = this.#lifted(node.children, role, name, control);
+			const inner = this.#lifted(node.children, role, name, control, all);
 			return named || normalize(shownText(inner)).includes(normalize(own))
 				? inner
 				: [{ text: ` ${own} ` }, ...inner];

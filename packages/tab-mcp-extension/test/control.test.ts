@@ -1617,8 +1617,16 @@ describe("what changed (PR 2b)", () => {
 			{ max: 1_000, part: 1_000 },
 		);
 		expect(spread?.text).toEndWith(
-			"call browser_snapshot for the rest of the page)",
+			"call browser_snapshot for the rest of the page (with find for a part of it))",
 		);
+		// The same on a page that fits in a part: none (the page in one answer).
+		expect(
+			changes(
+				[line("main", { role: "main" }, fields(30))],
+				[line("main", { role: "main" }, fields(30, 1_000)), banner],
+				{ max: 1_000, part: 3_000 },
+			),
+		).toBeUndefined();
 		// Nothing at the top level stayed: none (the caller gives the outline).
 		expect(changes([banner], [form(200)], options)).toBeUndefined();
 	});
@@ -1701,7 +1709,7 @@ describe("what changed (PR 2b)", () => {
 		);
 		expect(text.length).toBeLessThanOrEqual(MAX_CHANGES);
 		expect(text).toMatch(
-			/\n\(cut: \d+ more changed lines; call browser_snapshot for the rest of the page\)$/,
+			/\n\(cut: \d+ more changed lines; call browser_snapshot for the rest of the page \(with find for a part of it\)\)$/,
 		);
 		// The page replaced: nothing at the top level stayed.
 		const other = page(`<button id="all">Replace</button>`);
@@ -3161,7 +3169,9 @@ describe("check boxes a page draws over a hidden native one", () => {
 			<button>Filter: red <span aria-label="Remove filter" style="cursor: pointer">x</span></button>
 			<button style="cursor: default">Doc 2 <i title="Close" style="cursor: pointer"></i></button>
 			<button style="cursor: default">Doc 3 <i style="cursor: pointer">✕</i></button>
-			<button style="cursor: default">Open <i style="cursor: pointer" title="More"></i></button>`,
+			<button style="cursor: default">Open <i style="cursor: pointer" title="More"></i></button>
+			<button aria-label="Close" style="cursor: default"><span style="cursor: pointer">×</span></button>
+			<a href="/x" style="cursor: default"><span style="cursor: pointer">X</span></a>`,
 		);
 		expect(lines(chips)).toBe(
 			[
@@ -3180,6 +3190,9 @@ describe("check boxes a page draws over a hidden native one", () => {
 				'  - clickable "✕" [e10]',
 				// A part with a name of no action: the button's.
 				'- button "Open" [e11]: Open More',
+				// A part that is all the control shows: the control's.
+				'- button (label) "Close" [e13]',
+				'- link "X" [e15]',
 			].join("\n"),
 		);
 	});

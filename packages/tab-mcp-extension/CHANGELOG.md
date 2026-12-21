@@ -53,7 +53,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   that holds every change, as it is now, up to 7,000 characters, with a reference that
   reads it again with `browser_snapshot`; past that, the first changes and how many more
   there are, with the reference of the part they are in. The whole page only comes when
-  nothing at its top level stayed. The benchmark's dialog of about 6,000 characters
+  nothing at its top level stayed, or when the changes are spread over a page that fits
+  in 7,000 characters. The benchmark's dialog of about 6,000 characters
   costs 5,828 characters instead of 11,574.
 
 ### Fixed
@@ -62,7 +63,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   something of its own (an `onclick` other than the control's, a label such as
   "Remove" or "Close", or only a cross) keeps its own line and reference, so an AI app
   can remove a chip whose × has only a click handler; the control's pure wrappers and
-  badges still fold into it.
+  badges still fold into it, and so does a part that is all the control shows (an
+  icon-only button's glyph).
 - **Browser control on single-page apps (found on Microsoft Partner Center).** A click
   that shows another view at another address without loading a page now says the new
   address in `browser_act`'s answer. The answer waits for a busy indicator the click
