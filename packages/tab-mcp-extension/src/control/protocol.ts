@@ -87,6 +87,8 @@ export const MAX_FRAME_APP = 40;
 export const MAX_STEPS = 16;
 /** A `wait_for` text at most. */
 export const MAX_WAIT_TEXT = 200;
+/** A `wait_for` step's `timeout` at most, in seconds: the call's whole budget. */
+export const MAX_WAIT_SECONDS = 30;
 /** A call's steps may take this long in all, questions not counted. */
 export const ACT_BUDGET_MS = 30_000;
 /** The batch ended because its time ran out. */
@@ -131,6 +133,8 @@ export type Step =
 			text: string;
 			/** Wait until it no longer shows. */
 			gone?: boolean;
+			/** At most this many milliseconds (default `WAIT_FOR_MS`), within the call's budget. */
+			timeout?: number;
 	  };
 
 /** How a site asks: before risky actions, or before every one. */
@@ -159,6 +163,12 @@ export interface RunRequest {
 	snapshot?: SnapshotOptions;
 	/** Wait for the page to settle after each step (default true). */
 	settle?: boolean;
+	/**
+	 * Before a read after a navigation: until the page has had no mutation
+	 * for `QUIET_MS` (at most `READABLE_MS`), as a page just loaded may still
+	 * be drawing its content.
+	 */
+	quiet?: true;
 	/**
 	 * The first number of new refs in a new document (the worker counts per
 	 * tab): a ref from an earlier page of the tab never names an element here.
@@ -197,8 +207,14 @@ export interface StepResult {
 	notes: string[];
 	/** For scroll: where the page or container is now. */
 	scroll?: { x: number; y: number; atEnd: boolean };
-	/** The page started to leave (a navigation); nothing after this ran. */
+	/** The page went away (`pagehide`: a navigation); nothing after this ran. */
 	left?: boolean;
+	/**
+	 * The page may be leaving (`beforeunload`, no `pagehide` yet); nothing
+	 * after this ran. The worker sees whether another page came: then it
+	 * counts as `left`; else (a download, a cancelled navigation) the page stayed.
+	 */
+	leaving?: true;
 	/** Whether the settle wait ended at its cap. */
 	stillChanging?: boolean;
 	/**
@@ -274,8 +290,14 @@ export interface RunResult {
 	steps: StepResult[];
 	/** The run stopped before step `index`: a question to ask. */
 	ask?: AskAnswer;
-	/** The run stopped at step `index` with an error for the AI app. */
-	error?: { index: number; message: string };
+	/**
+	 * The run stopped at step `index` with an error for the AI app.
+	 * `stale`: the page key or a step's reference no longer names what the
+	 * snapshot showed; `snapshot` then has the page as it is now (`page`),
+	 * or the element as it is now (`element`: its name changed, nothing
+	 * else), so the AI app can go on without another call.
+	 */
+	error?: { index: number; message: string; stale?: "page" | "element" };
 	/**
 	 * The batch ended before step `index` (it and those after it not done)
 	 * though nothing failed: the page did not react, the user allowed one

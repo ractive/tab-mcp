@@ -345,6 +345,42 @@ toggling the box; a box under its own label is not "covered"; block parts of a n
 spaced. Fixture `test/pages/checkboxes.html` (Fluent UI 8 and 9, MUI, sr-only, a
 `display: none` row), unit tests and a browser test in Chrome and Firefox.
 
+### 19. Dogfooding on a single-page app (found on Partner Center, fixed in PR 1)
+
+Found 2026-12-21 by the owner with the Firefox extension on Microsoft Partner Center
+(an SPA) and the Chrome Web Store dashboard. Fixed with PR 1; fixture
+`test/pages/dogfood.html`, scenario `test/dogfood.ts` in Chrome and Firefox.
+
+- [x] a. Stale page after an SPA move: the address changed without a load
+      (`pushState`), the act answer said only `+ progressbar`, and the next act failed
+      three times with "The page changed since the snapshot". Now the answer says
+      "The address changed to … (the page showed another view; no new page loaded)",
+      it waits while a busy indicator the click brought shows, and a stale key or
+      reference answers with the page as it is now (finding 2).
+- [x] b. A dialog a click opened was not reported ("Nothing changed"), and the next
+      click failed with "Another element covers it: div". The last step's answer now
+      waits for a busy indicator the step brought, for a transition it started (a
+      fade-in), and for a page change up to 700 ms after the step (a portal mounted
+      after a request). A covered click names the dialog it is behind or the one open
+      over the page, else the covering element's role, name or text, else "an
+      invisible layer over the page". `find "ancel"` missed "Cancel" because find
+      matches whole words; with no whole-word match it now matches inside words and
+      says so.
+- [x] c. A doubtful `[disabled]` on the Chrome Web Store's "Submit for review": the
+      mark came from the element's own `disabled` property or `aria-disabled="true"`
+      (or a drawn box's input). A disabled `fieldset` around a native control was
+      missed: one `isDisabled` (outline.ts) now decides it for the mark, the click,
+      typing and the ready wait. A change from disabled to enabled is in the change
+      list as `~` (tested). The Web Store's own case was not reproduced: most likely
+      the button was enabled after the answer was read; the owner may check it again.
+- [x] d. Nested wrapper noise: each menu entry was four lines and four references. A
+      clickable wrapper around one control, with no text or state of its own, is now
+      the control's line; clickable parts inside a control whose children are
+      presentational (button, tab, option, check box…) are the control's, their name
+      kept as text where the control's name lacks it; in a link or a menu or tree
+      item only parts whose name is in the control's. The fixture's menu: 28 lines and
+      797 characters before, 7 lines and about 360 after (happy-dom and both browsers).
+
 ## Decisions to take (owner)
 
 - **A. Hover step, click at a point, drag: add them at all?** The benchmark says what
@@ -380,15 +416,15 @@ and tests, PR 6 only after decision A. Each PR: `bun run verify`, and
 
 ### PR 1: fewer turns, small (findings 2, 3, 5, 6)
 
-- [ ] Stale key or reference: the answer carries the page's outline (finding 2).
-- [ ] One event-based `waitForLoad` with a readable mode; `left` only on `pagehide`;
+- [x] Stale key or reference: the answer carries the page's outline (finding 2).
+- [x] One event-based `waitForLoad` with a readable mode; `left` only on `pagehide`;
       the test gate's copy goes (finding 3).
-- [ ] PR 5 of iteration 57: `navigate`, `go_back`, `go_forward`, `reload` answer with
+- [x] PR 5 of iteration 57: `navigate`, `go_back`, `go_forward`, `reload` answer with
       the outline on a switched-on site; a site that is off answers as today, byte for
       byte (finding 3).
-- [ ] The snapshot header says when pictures cannot work (finding 5).
-- [ ] `wait_for` takes `timeout`; its text search reads the rendered tree (finding 6).
-- [ ] Scripted benchmark: calls per task for these cases.
+- [x] The snapshot header says when pictures cannot work (finding 5).
+- [x] `wait_for` takes `timeout`; its text search reads the rendered tree (finding 6).
+- [x] Scripted benchmark: calls per task for these cases.
 
 ### PR 2: the diff cliff (finding 4)
 

@@ -22,6 +22,7 @@ import { browserTests } from "../../../test/browser-gate.ts";
 import { type Snapshot, STOPPED, type Step } from "../src/control/protocol.ts";
 import type { ActOutcome } from "../src/worker/control.ts";
 import { checkBoxes } from "./checkboxes.ts";
+import { dogfood } from "./dogfood.ts";
 import { findFirefox } from "./firefox.ts";
 import { SharedFirefox, type Stack, start, useFirefox } from "./firefox-e2e.ts";
 
@@ -257,6 +258,25 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 					archived: number;
 				}>("window.hoverState"),
 			).toMatchObject({ toggled: ["milk"], removed: ["eggs"], archived: 1 });
+		} finally {
+			await stack.tab.navigate(`${stack.site}/control.html`);
+		}
+	});
+
+	test("dogfood a to d (iteration 59): a step menu's wrappers fold; disabled as the browser takes it; a late, faded dialog is in the answer and named when it covers; an invisible layer; a spinner waited for; an address change said", async () => {
+		await stack.tab.navigate(`${stack.site}/dogfood.html`);
+		try {
+			await dogfood({
+				snapshot: async (options = {}) => {
+					const result = await inControl<{ snapshot: Snapshot }>(
+						`t.control.snapshot(${JSON.stringify(options)})`,
+					);
+					pageKey = result.snapshot.key;
+					return result.snapshot;
+				},
+				act: (steps) => act(steps, false, true),
+				page: (expression) => stack.tab.eval(expression),
+			});
 		} finally {
 			await stack.tab.navigate(`${stack.site}/control.html`);
 		}

@@ -11,6 +11,7 @@ import { hideSecretParameters } from "../control/fields.ts";
 import {
 	cutText,
 	MAX_STEPS,
+	MAX_WAIT_SECONDS,
 	MAX_WAIT_TEXT,
 	type Step,
 	type StepResult,
@@ -56,7 +57,7 @@ const OPTIONS: Record<Kind, readonly string[]> = {
 	select: ["values"],
 	key: ["in"],
 	scroll: ["ref", "pages"],
-	wait_for: ["gone"],
+	wait_for: ["gone", "timeout"],
 };
 
 const DIRECTIONS = ["up", "down", "left", "right"] as const;
@@ -215,7 +216,25 @@ function oneStep(raw: unknown): { step: Step; element?: string } {
 						`wait_for takes a text the page shows, at most ${MAX_WAIT_TEXT} characters.`,
 					);
 				const gone = flag(fields["gone"], "gone");
-				return { op: "wait_for", text, ...(gone ? { gone } : {}) };
+				const timeout = fields["timeout"];
+				if (
+					timeout !== undefined &&
+					(typeof timeout !== "number" ||
+						!Number.isFinite(timeout) ||
+						timeout < 0.1 ||
+						timeout > MAX_WAIT_SECONDS)
+				)
+					throw new StepError(
+						`timeout is a number of seconds from 0.1 to ${MAX_WAIT_SECONDS}.`,
+					);
+				return {
+					op: "wait_for",
+					text,
+					...(gone ? { gone } : {}),
+					...(timeout === undefined
+						? {}
+						: { timeout: Math.round((timeout as number) * 1000) }),
+				};
 			}
 		}
 	})();
@@ -382,6 +401,11 @@ export function actText(
 		if (notes.length > 0 && step)
 			lines.push(`${index + 1} ${stepName(step)}: ${notes.join(" ")}`);
 	}
+	// A single-page site's new view (pushState, a fragment): the same page, at another address.
+	if (outcome.wentTo !== undefined && !left)
+		lines.push(
+			`The address changed to ${cutText(hideSecretParameters(outcome.wentTo), MAX_HEADER_URL)} (the page showed another view; no new page loaded).`,
+		);
 	for (const opened of outcome.opened ?? [])
 		lines.push(
 			`It opened a new tab: ${opened.url === undefined ? "(address not known)" : cutText(hideSecretParameters(opened.url), MAX_HEADER_URL)} (tab ${tabArgument(opened.tab)}).${opened.unchecked === undefined ? "" : ` ${opened.unchecked}`}`,
@@ -403,15 +427,18 @@ export function actText(
 	/** The line before the page's lines: its content line again only where it is another site's. */
 	const pageLines = (now: string, said: string) =>
 		originOf(now) === originOf(start) ? said : `${contentLine(now)} ${said}`;
-	if (outcome.changes !== undefined && !outcome.tooManyChanges)
-		lines.push(pageLines(url, "Changes:"), outcome.changes);
-	else if (outcome.snapshot) {
+	const listed = outcome.changes !== undefined && !outcome.tooManyChanges;
+	if (listed) lines.push(pageLines(url, "Changes:"), outcome.changes ?? "");
+	// A stale reference's element as it is now comes after the changes.
+	if (outcome.snapshot && (!listed || outcome.stale !== undefined)) {
 		lines.push(
 			pageLines(
 				outcome.snapshot.url,
-				outcome.tooManyChanges && !left
-					? "Too many changes to list; the page now:"
-					: "The page now:",
+				outcome.stale === "element"
+					? "The element now:"
+					: outcome.tooManyChanges && !left && outcome.stale === undefined
+						? "Too many changes to list; the page now:"
+						: "The page now:",
 			),
 		);
 		// A new page's own tools, as browser_snapshot names them.

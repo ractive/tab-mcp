@@ -18,10 +18,13 @@ import {
 	HEADER_ROOM,
 	MAX_OWN_TOOLS_LINE,
 	MAX_RESULT_CHARS,
+	MAX_STALE_LINE,
 	NOT_IN_FRONT,
 	noPictures,
 	ownToolsLine,
 	PICTURE_CHANGED,
+	PictureNotes,
+	picturesLine,
 	RELAY_NOTE_ROOM,
 	resultLimit,
 	snapshotText,
@@ -37,6 +40,7 @@ import {
 	QUALITIES,
 	scaledSize,
 } from "../src/worker/picture.ts";
+import { memorySession } from "../src/worker/targets.ts";
 
 const TAB = { id: 1234, url: "https://shop.example/cart", title: "Your cart" };
 
@@ -280,6 +284,101 @@ describe("browser_snapshot's text", () => {
 		const text = (await snap.execute({}, options)) as string;
 		expect(seen).toEqual([1234]);
 		expect(text.split("\n")).toHaveLength(4);
+	});
+
+	test("finding 5: without access to all sites, the header says pictures cannot work; not after a click on the icon there, nor where all sites are allowed", async () => {
+		const notes = new PictureNotes(false);
+		let all: boolean | undefined = false;
+		const { snap } = deps({
+			pictureNotes: notes,
+			allSites: async () => all,
+		});
+		const line = picturesLine(false);
+		expect(line).toBe(
+			"Pictures (browser_screenshot): not allowed yet; the user allows them in the tab-mcp side panel.",
+		);
+		expect(picturesLine(true)).toContain("in the tab-mcp sidebar.");
+		const off = ((await snap.execute({}, options)) as string).split("\n");
+		expect(off[2]).toBe(line);
+		expect(off).toHaveLength(5);
+		// A click on the icon on this origin: Chrome's activeTab holds for it.
+		notes.clicked(TAB.id, "https://shop.example/other");
+		expect(await snap.execute({}, options)).not.toContain(line);
+		// A capture refused there after all: said again.
+		notes.captured(TAB.id, TAB.url, false);
+		expect(await snap.execute({}, options)).toContain(line);
+		// Access to all sites: never; not known: never.
+		all = true;
+		expect(await snap.execute({}, options)).not.toContain(line);
+		all = undefined;
+		expect(await snap.execute({}, options)).not.toContain(line);
+	});
+
+	test("PictureNotes: Firefox's click holds for its page (no fragment), Chrome's for the origin; per tab", () => {
+		const firefox = new PictureNotes(true);
+		firefox.clicked(1, "https://a.example/one#top");
+		expect(firefox.mayWork(1, "https://a.example/one#end")).toBe(true);
+		expect(firefox.mayWork(1, "https://a.example/two")).toBe(false);
+		expect(firefox.mayWork(2, "https://a.example/one")).toBe(false);
+		const chrome = new PictureNotes(false);
+		chrome.clicked(1, "https://a.example/one");
+		expect(chrome.mayWork(1, "https://a.example/two")).toBe(true);
+		expect(chrome.mayWork(1, "https://b.example/one")).toBe(false);
+		chrome.captured(1, "https://a.example/two", false);
+		expect(chrome.mayWork(1, "https://a.example/one")).toBe(false);
+		for (let id = 2; id <= 501; id++) chrome.clicked(id, "https://a.example/");
+		expect(chrome.mayWork(1, "https://a.example/")).toBe(false);
+		expect(chrome.mayWork(501, "https://a.example/")).toBe(true);
+	});
+
+	test("PictureNotes outlive the worker: kept in the session store, read back by the next one (review of PR 339)", async () => {
+		const session = memorySession();
+		const first = new PictureNotes(false, session);
+		await first.ready;
+		first.clicked(7, "https://a.example/one");
+		first.captured(8, "https://b.example/", false);
+		await Bun.sleep(0);
+		const next = new PictureNotes(false, session);
+		await next.ready;
+		expect(next.mayWork(7, "https://a.example/two")).toBe(true);
+		expect(next.mayWork(8, "https://b.example/")).toBe(false);
+		// Something else under the key: nothing read, no error.
+		await session.set({ pictureNotes: [["x", 1], 3, null] });
+		const odd = new PictureNotes(false, session);
+		await odd.ready;
+		expect(odd.mayWork(7, "https://a.example/")).toBe(false);
+	});
+
+	test("finding 2: a stale page key or reference: why, after the header, then the page as it is now", async () => {
+		const why =
+			"The page changed since the snapshot; the page as it is now is below.";
+		const { snap } = deps({
+			control: {
+				snapshot: async () => ({
+					tab: TAB,
+					snapshot: snapshot({ key: "k4g0y3" }),
+					stale: why,
+				}),
+				act: async () => {
+					throw new Error("unused");
+				},
+				inTab: async () => {
+					throw new Error("unused");
+				},
+			},
+		});
+		const lines = (
+			(await snap.execute({ page: "k3f9x2", ref: "e10" }, options)) as string
+		).split("\n");
+		expect(lines[1]).toStartWith("Page k4g0y3 · ");
+		expect(lines[2]).toBe(why);
+		expect(lines[3]).toBe("- main:");
+		// A long one is cut to its room: the header still fits.
+		const long = snapshotText(TAB, snapshot(), undefined, 1_000, {
+			stale: "x".repeat(5_000),
+		});
+		expect(long.split("\n")[2]?.length).toBeLessThanOrEqual(MAX_STALE_LINE);
+		expect(long.length).toBeLessThanOrEqual(1_000);
 	});
 });
 

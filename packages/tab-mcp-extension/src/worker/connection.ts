@@ -85,7 +85,14 @@ import { RunningCalls } from "./calls.ts";
 import type { ControlQuestion } from "./control.ts";
 import { ControlHost } from "./control-host.ts";
 import { type ControlSites, loadControlSites } from "./control-sites.ts";
-import { controlTools, type OwnTools } from "./control-tools.ts";
+import {
+	type ControlToolsDeps,
+	controlTools,
+	type OwnTools,
+	PictureNotes,
+	readPage,
+	resultLimit,
+} from "./control-tools.ts";
 import { decide } from "./decide.ts";
 import {
 	codeWithPairingOn,
@@ -111,7 +118,12 @@ import {
 	sameManaged,
 	UNREADABLE,
 } from "./managed.ts";
-import { goInTab, navigationTools, settledPage } from "./navigation.ts";
+import {
+	goInTab,
+	type NavigationOutline,
+	navigationTools,
+	settledPage,
+} from "./navigation.ts";
 import { notificationApi } from "./notifications.ts";
 import { PanelWindows } from "./panel-window.ts";
 import { camera } from "./picture.ts";
@@ -150,6 +162,7 @@ import {
 	sessionTargetStore,
 	type TargetStore,
 	Targets,
+	tabArgument,
 } from "./targets.ts";
 import { toolDetails } from "./tool-details.ts";
 import { createTools, INSTRUCTIONS, tabOf } from "./tools.ts";
@@ -464,6 +477,8 @@ export class Connection {
 	#commands: Promise<void> = Promise.resolve();
 	#allSites = false;
 	#pictures = false;
+	/** The icon's clicks and the captures per tab, for the snapshot's pictures line. */
+	readonly #pictureNotes = new PictureNotes(FIREFOX, chromeSession());
 	#tab: TabView | undefined;
 	#target: TargetView | undefined;
 	/** The pinned tab's title as last shown, for the panels once it is closed. */
@@ -778,6 +793,7 @@ export class Connection {
 			},
 			(request, where) => this.#ask(request, where),
 			() => bridge.refresh(),
+			this.#navigationOutline(bridge),
 		))
 			void mcp.registerTool(recent.wrap(withSite(tool, recent, targets)));
 		// Browser control's tools, while a site is on (iteration 57).
@@ -1181,6 +1197,11 @@ export class Connection {
 	}
 
 	// --- Chrome's events ---
+
+	/** The user clicked the icon on the page in `tabId` (its `activeTab`: pictures of that page). */
+	iconClicked(tabId: number, url: string): void {
+		this.#pictureNotes.clicked(tabId, url);
+	}
 
 	/** The tab in front changed, or what may be read of it. */
 	tabChanged(): void {
@@ -2373,11 +2394,10 @@ export class Connection {
 		}
 	}
 
-	#registerControlTools(mcp: TabMcp, bridge: PageToolBridge): void {
-		const abort = new AbortController();
-		this.#controlTools = { mcp, abort };
+	/** What browser control's tools need, also for a navigation's outline. */
+	#controlToolsDeps(bridge: PageToolBridge): ControlToolsDeps {
 		const recent = this.#recent;
-		for (const tool of controlTools({
+		return {
 			control: this.#control.control,
 			ownTools: async (tab) => ownToolsOf(bridge, tab),
 			tabWindow: async (tabId) => {
@@ -2392,7 +2412,39 @@ export class Connection {
 			noteSite: (signal, origin) => {
 				if (origin !== "null") recent.note(signal, { site: origin });
 			},
-		}))
+			allSites: () => chrome.permissions.contains(EVERYWHERE),
+			pictureNotes: this.#pictureNotes,
+		};
+	}
+
+	/**
+	 * A navigation's outline on a site browser control is on (iteration 57,
+	 * PR 5): with every site off nothing is read, and the navigation tools
+	 * answer as in 0.5.1.
+	 */
+	#navigationOutline(bridge: PageToolBridge): NavigationOutline {
+		return {
+			on: async (origin) =>
+				this.#control.announced && this.#control.sites.includes(origin),
+			read: async (tabId, signal) => {
+				if (!this.#control.announced) return undefined;
+				const deps = this.#controlToolsDeps(bridge);
+				const limit = resultLimit(undefined, deps.inGroup?.() ?? false);
+				return readPage(
+					deps,
+					{ tab: tabArgument(tabId), quiet: true },
+					limit,
+					signal,
+				).catch(() => undefined);
+			},
+		};
+	}
+
+	#registerControlTools(mcp: TabMcp, bridge: PageToolBridge): void {
+		const abort = new AbortController();
+		this.#controlTools = { mcp, abort };
+		const recent = this.#recent;
+		for (const tool of controlTools(this.#controlToolsDeps(bridge)))
 			void mcp
 				.registerTool(recent.wrap(tool), {
 					signal: abort.signal,

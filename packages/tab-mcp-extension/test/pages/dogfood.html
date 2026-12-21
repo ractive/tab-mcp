@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dogfood test</title>
+<style>
+	/* What the owner met on a single-page app (iteration 59, dogfood a to
+	   d): a wizard's menu whose entries are wrappers in wrappers, a dialog
+	   mounted into a portal some time after the click and faded in, an
+	   invisible layer over the whole page, a button a fieldset disables and
+	   one a check box enables, a save with a spinner, an address change
+	   without a load. */
+	body { font: 14px sans-serif; margin: 0; padding: 20px; }
+	section { margin-bottom: 16px; }
+	.entry { cursor: pointer; padding: 2px 0; }
+	.entry button { cursor: default; }
+	.badge { cursor: pointer; margin-left: 4px; }
+	.icon { cursor: pointer; display: inline-block; width: 10px; height: 10px; background: green; }
+	.backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.3); }
+	.dialog {
+		position: fixed; top: 80px; left: 50%; transform: translateX(-50%);
+		background: white; padding: 16px; border: 1px solid #333;
+		opacity: 0; transition: opacity 250ms ease-in;
+	}
+	.dialog.in { opacity: 1; }
+	.layer { position: fixed; inset: 0; }
+	.spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid #999; border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+	@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<main>
+	<h1 id="title">Product setup</h1>
+	<nav aria-label="Setup steps">
+		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
+		<div class="entry" onclick="step('Packages')"><button type="button">Packages<span class="badge" title="Step Completed" onclick="void 0"><i class="icon" onclick="void 0"></i></span></button></div>
+		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
+		<div class="entry" onclick="step('Properties')"><button type="button">Properties<span class="badge" title="Step Completed" onclick="void 0"><i class="icon" onclick="void 0"></i></span></button></div>
+		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
+		<div class="entry" onclick="step('Age ratings')"><button type="button">Age ratings<span class="badge" title="Step Completed" onclick="void 0"><i class="icon" onclick="void 0"></i></span></button></div>
+		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
+		<div class="entry" onclick="step('Pricing')"><button type="button">Pricing<span class="badge" title="Step Completed" onclick="void 0"><i class="icon" onclick="void 0"></i></span></button></div>
+		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
+		<div class="entry" onclick="step('Store listings')"><button type="button">Store listings<span class="badge" title="Step Completed" onclick="void 0"><i class="icon" onclick="void 0"></i></span></button></div>
+		<!-- biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the wrappers this page tests, as a step menu on Partner Center has them -->
+		<div class="entry" onclick="step('Submission options')"><button type="button">Submission options</button></div>
+	</nav>
+	<p id="step">Step: none</p>
+	<section>
+		<button id="details" type="button">Show details</button>
+		<button id="overlay" type="button">Open overlay</button>
+		<button id="save" type="button">Save draft</button>
+		<span id="saved" role="status"></span>
+		<button id="next" type="button">Next step</button>
+	</section>
+	<section>
+		<fieldset disabled>
+			<legend>Billing <button type="button" id="help">Billing help</button></legend>
+			<button type="button" id="billing">Save billing</button>
+		</fieldset>
+		<label><input type="checkbox" id="agree"> Listing complete</label>
+		<button type="button" id="submit" disabled>Ready for review</button>
+	</section>
+</main>
+<div id="portal"></div>
+<script>
+	window.dogfood = { steps: [], done: 0, cancelled: 0, saved: 0 };
+	// For the menu's onclick attributes.
+	window.step = (name) => {
+		window.dogfood.steps.push(name);
+		document.getElementById("step").textContent = `Step: ${name}`;
+	};
+	// The dialog: mounted into the portal 450 ms after the click (a request
+	// first), then faded in.
+	document.getElementById("details").addEventListener("click", () => {
+		setTimeout(() => {
+			const portal = document.getElementById("portal");
+			portal.innerHTML =
+				'<div class="backdrop"></div>' +
+				'<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">' +
+				'<h2 id="dialog-title">Package details</h2>' +
+				'<p>Microsoft is reviewing this package for the store.</p>' +
+				'<button type="button" id="done">Done</button> ' +
+				'<button type="button" id="cancel">Cancel</button>' +
+				'<div style="position: relative"><button type="button" id="under">Under the bar</button>' +
+				'<div style="position: absolute; inset: 0; background: white">Sticky bar<span hidden> hidden words</span></div></div>' +
+				'</div>';
+			const dialog = portal.querySelector(".dialog");
+			const close = () => { portal.innerHTML = ""; };
+			portal.querySelector("#done").addEventListener("click", () => { window.dogfood.done++; close(); });
+			portal.querySelector("#cancel").addEventListener("click", () => { window.dogfood.cancelled++; close(); });
+			requestAnimationFrame(() => requestAnimationFrame(() => dialog.classList.add("in")));
+		}, 450);
+	});
+	// A layer over the whole page that shows nothing (as a library leaves
+	// one behind); Escape takes it away.
+	document.getElementById("overlay").addEventListener("click", () => {
+		const layer = document.createElement("div");
+		layer.className = "layer";
+		layer.id = "layer";
+		document.body.append(layer);
+		document.addEventListener("keydown", function away(event) {
+			if (event.key !== "Escape") return;
+			layer.remove();
+			document.removeEventListener("keydown", away);
+		});
+	});
+	// A save with a spinner: done after 800 ms.
+	document.getElementById("save").addEventListener("click", () => {
+		const saved = document.getElementById("saved");
+		saved.innerHTML = '<span class="spinner" role="progressbar" aria-label="Saving"></span>';
+		window.dogfood.saved++;
+		setTimeout(() => { saved.textContent = "Draft saved"; }, 800);
+	});
+	// Another view at another address, no load.
+	document.getElementById("next").addEventListener("click", () => {
+		history.pushState({}, "", "?step=2");
+		document.getElementById("title").textContent = "Pricing and availability";
+	});
+	document.getElementById("agree").addEventListener("change", (event) => {
+		document.getElementById("submit").disabled = !event.target.checked;
+	});
+</script>
+</body>
+</html>

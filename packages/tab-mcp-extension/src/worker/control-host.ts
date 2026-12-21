@@ -43,6 +43,7 @@ import {
 	watchOpened,
 } from "./control-tab.ts";
 import type { Kv } from "./kv.ts";
+import { readableAfter, tabEvents, waitForLoad } from "./navigation.ts";
 
 /** The browser's permissions, as browser control uses them (the tests give their own). */
 export type ControlPermissions = Pick<
@@ -160,13 +161,28 @@ export function looksLikeMoney(url: string): boolean {
 	}
 }
 
-/** Waits until the tab's page has loaded, after a step went to another page. */
-async function loaded(tabId: number, signal: AbortSignal): Promise<void> {
-	for (let i = 0; i < 300 && !signal.aborted; i++) {
-		const tab = await chrome.tabs.get(tabId).catch(() => undefined);
-		if (tab === undefined || tab.status === "complete") return;
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
+/**
+ * Waits until the tab's page can be read after a step went to another page
+ * (or may have: `beforeunload`), on the tab's events as the navigation
+ * tools wait (`waitForLoad`), in its readable mode: `from` is the page key
+ * of the document the step ran in, and another document past `loading`
+ * ends the wait, its images and trackers not awaited (finding 3 of
+ * iteration 59). A load not done in `LOAD_TIMEOUT_MS` ends it too, as
+ * does the call's end; a page that stayed (a download) ends it once the
+ * tab is quiet and complete.
+ */
+export async function controlLoad(
+	tabId: number,
+	signal: AbortSignal,
+	from?: string,
+): Promise<void> {
+	await waitForLoad(tabEvents, tabId, async () => {}, {
+		signal,
+		...(from === undefined ? {} : { ready: readableAfter(tabId, from) }),
+	}).catch((error: unknown) => {
+		// The call's end: the gate hears it from its own signal.
+		if (!signal.aborted) throw error;
+	});
 }
 
 export class ControlHost {
@@ -211,7 +227,7 @@ export class ControlHost {
 			policyOff: () => this.#policyOff,
 			run: browser.run ?? runInTab,
 			ask: (question, signal) => this.#ask(question, signal),
-			waitForLoad: browser.waitForLoad ?? loaded,
+			waitForLoad: browser.waitForLoad ?? controlLoad,
 			watchOpened: browser.watchOpened ?? watchOpened,
 			openTab: browser.openTab ?? openTab,
 			hideFrame: browser.hideFrame ?? hideFrame,

@@ -39,6 +39,7 @@ import {
 	type Worker,
 } from "./browser.ts";
 import { checkBoxes } from "./checkboxes.ts";
+import { dogfood } from "./dogfood.ts";
 
 setDefaultTimeout(30_000);
 
@@ -62,6 +63,7 @@ async function serve(url: string): Promise<Served> {
 		![
 			"checkboxes.html",
 			"control.html",
+			"dogfood.html",
 			"frame.html",
 			"hover.html",
 			"hover.css",
@@ -656,6 +658,21 @@ describe.skipIf(chrome === undefined)(
 			}
 		});
 
+		test("dogfood a to d (iteration 59): a step menu's wrappers fold; disabled as the browser takes it; a late, faded dialog is in the answer and named when it covers; an invisible layer; a spinner waited for; an address change said", async () => {
+			const tab = await browser.newPage(`${SITE}/dogfood.html`);
+			await tab.activate();
+			try {
+				await dogfood({
+					snapshot: async (options = {}) => (await snapshot(options)).snapshot,
+					act: (steps) => act(steps, false, true),
+					page: (expression) => tab.eval(expression),
+				});
+			} finally {
+				await tab.close();
+				await page.activate();
+			}
+		});
+
 		test("risk in a real page: a role inside a link asks; Enter clicks the default button; a GET form's password stays out of the address; nothing is typed behind a modal dialog", async () => {
 			const risky = await browser.newPage(`${SITE}/risk.html`);
 			await risky.activate();
@@ -713,7 +730,7 @@ describe.skipIf(chrome === undefined)(
 			}
 		});
 
-		test("after a reload the old references are refused: the page changed", async () => {
+		test("after a reload the old references are refused: the page changed, and the answer is the new page (finding 2)", async () => {
 			const before = (await snapshot()).snapshot;
 			const ref = refOf(before.outline, "Add one");
 			await page
@@ -730,12 +747,17 @@ describe.skipIf(chrome === undefined)(
 				if (i > 100) throw new Error("the page did not reload");
 				await Bun.sleep(50);
 			}
-			await expect(act([{ op: "click", ref }])).rejects.toThrow(
-				"The page changed since the snapshot. Call browser_snapshot again.",
-			);
+			const stale = await act([{ op: "click", ref }]);
+			expect(stale.stale).toBe("page");
+			expect(stale.failed).toBe(0);
+			expect(stale.steps).toEqual([]);
 			// The new document has its own page key; its refs start again.
+			expect(stale.key).not.toBe(before.key);
+			expect(stale.snapshot?.key).toBe(stale.key);
+			expect(stale.snapshot?.outline).toContain('button "Add one"');
+			expect(await state()).toMatchObject({ count: 0 });
 			const fresh = (await snapshot()).snapshot;
-			expect(fresh.key).not.toBe(before.key);
+			expect(fresh.key).toBe(stale.key as string);
 		});
 	},
 );

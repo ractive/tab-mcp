@@ -79,6 +79,7 @@ describe("browser_act's steps", () => {
 			{ scroll: "to", ref: "e20" },
 			{ wait_for: "Order received" },
 			{ wait_for: "Loading", gone: true },
+			{ wait_for: "Shipped", timeout: 12.5 },
 		]);
 		expect(steps).toEqual([
 			{ op: "click", ref: "e10" },
@@ -93,6 +94,7 @@ describe("browser_act's steps", () => {
 			{ op: "scroll", ref: "e20" },
 			{ op: "wait_for", text: "Order received" },
 			{ op: "wait_for", text: "Loading", gone: true },
+			{ op: "wait_for", text: "Shipped", timeout: 12_500 },
 		]);
 		// The AI app's words never go to the page: only to the question.
 		expect(steps[0]).not.toHaveProperty("element");
@@ -124,6 +126,19 @@ describe("browser_act's steps", () => {
 			[[{ scroll: "down", pages: 20 }], "pages is a number from 0.1 to 10"],
 			[[{ wait_for: "  " }], "wait_for takes a text"],
 			[[{ wait_for: "x".repeat(201) }], "at most 200 characters"],
+			[
+				[{ wait_for: "x", timeout: 0 }],
+				"timeout is a number of seconds from 0.1 to 30",
+			],
+			[
+				[{ wait_for: "x", timeout: 31 }],
+				"timeout is a number of seconds from 0.1 to 30",
+			],
+			[
+				[{ wait_for: "x", timeout: "9" }],
+				"timeout is a number of seconds from 0.1 to 30",
+			],
+			[[{ click: "e1", timeout: 5 }], 'click does not take "timeout"'],
 			[
 				[{ click: "e1", element: "x".repeat(MAX_ELEMENT + 1) }],
 				"element is a text of at most 200 characters",
@@ -530,6 +545,81 @@ describe("browser_act's answer", () => {
 		expect(text).toEndWith(
 			"(cut: the rest did not fit; call browser_snapshot with ref or find for a part)",
 		);
+	});
+
+	const snap = (outline: string) => ({
+		key: "k4g0y3",
+		url: TAB.url,
+		title: "Checkout",
+		outline,
+		cut: 0,
+		folded: 0,
+		stopped: false,
+	});
+
+	test("finding 2: a stale page key: no step done, the page as it is now with its new key; a renamed element: it as it is now, after the changes", () => {
+		const page = actText(
+			outcome({
+				key: "k4g0y3",
+				error: "The page changed since the snapshot, so nothing more was done.",
+				failed: 0,
+				stale: "page",
+				snapshot: snap('- button "Pay" [e40]'),
+			}),
+			three,
+			undefined,
+			MAX_RESULT_CHARS,
+		);
+		const lines = page.split("\n");
+		expect(lines[1]).toStartWith("Page k4g0y3 · ");
+		expect(lines).toContain("The page now:");
+		expect(lines.at(-1)).toBe('- button "Pay" [e40]');
+		expect(page).toContain("Not done: steps 1 to 3.");
+		const element = actText(
+			outcome({
+				steps: [{ notes: [] }],
+				error: "e19 changed since the snapshot.",
+				failed: 1,
+				stale: "element",
+				changes: "~ text: 2 items",
+				snapshot: snap('- button "Continue to payment" [e41]'),
+			}),
+			three,
+			undefined,
+			MAX_RESULT_CHARS,
+		).split("\n");
+		const at = element.indexOf("The element now:");
+		expect(at).toBeGreaterThan(element.indexOf("~ text: 2 items"));
+		expect(element[at + 1]).toBe('- button "Continue to payment" [e41]');
+	});
+
+	test("dogfood a: an address change without a new page is said, with the new address; a password in it hidden", () => {
+		const text = actText(
+			outcome({
+				steps: [{ notes: [] }],
+				wentTo: "https://shop.example/checkout/payment?password=abc",
+				changes: '+ heading "Payment"',
+			}),
+			three.slice(1, 2),
+			undefined,
+			MAX_RESULT_CHARS,
+		).split("\n");
+		expect(text[3]).toBe(
+			"The address changed to https://shop.example/checkout/payment?password=hidden (the page showed another view; no new page loaded).",
+		);
+		expect(text.at(-1)).toBe('+ heading "Payment"');
+		// A new page that loaded says so its own way, not this.
+		const left = actText(
+			outcome({
+				steps: [{ notes: [], left: true }],
+				wentTo: "https://shop.example/done",
+				snapshot: snap('- heading "Thank you"'),
+			}),
+			three.slice(1, 2),
+			undefined,
+			MAX_RESULT_CHARS,
+		);
+		expect(left).not.toContain("The address changed to");
 	});
 });
 

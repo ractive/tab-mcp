@@ -27,8 +27,10 @@ import {
 	MAX_TITLE_HOST,
 	MAX_URL,
 	type NavigationChrome,
+	type NavigationOutline,
 	type NavigationWhere,
 	navigationTools,
+	readableAfter,
 	type Step,
 	type TabEvents,
 	waitForLoad,
@@ -114,6 +116,61 @@ function fakeEvents(status: string | undefined = "complete") {
 
 describe("waiting for the load", () => {
 	const signal = () => new AbortController().signal;
+
+	test("finding 3, the readable mode: done once a new document can be read, before its complete; one that cannot tell leaves it to the status", async () => {
+		const events = fakeEvents("loading");
+		const answers = [false, false, true];
+		let asked = 0;
+		const done = waitForLoad(events, 1, async () => {}, {
+			signal: signal(),
+			quietMs: 10_000,
+			ready: async () => {
+				asked++;
+				return answers.shift() ?? true;
+			},
+		});
+		expect(await done).toBe("complete");
+		expect(asked).toBe(3);
+		expect(events.watching()).toBe(0);
+		// No access: one question, then the status only.
+		const blind = fakeEvents("loading");
+		let blindAsked = 0;
+		const waiting = waitForLoad(blind, 1, async () => {}, {
+			signal: signal(),
+			quietMs: 10_000,
+			ready: async () => {
+				blindAsked++;
+				return undefined;
+			},
+		});
+		await Bun.sleep(350);
+		expect(blindAsked).toBe(1);
+		blind.emit("complete");
+		expect(await waiting).toBe("complete");
+	});
+
+	test("readableAfter: another document past loading; the same one, one still loading or one being replaced: not yet; no access: cannot tell", async () => {
+		const answer =
+			(found: { id: string; state: string } | Error | undefined) =>
+			async () => {
+				if (found instanceof Error) throw found;
+				return found;
+			};
+		const ask = (found: Parameters<typeof answer>[0]) =>
+			readableAfter(1, "old", answer(found))();
+		expect(await ask({ id: "new", state: "interactive" })).toBe(true);
+		expect(await ask({ id: "new", state: "complete" })).toBe(true);
+		expect(await ask({ id: "new", state: "loading" })).toBe(false);
+		expect(await ask({ id: "old", state: "complete" })).toBe(false);
+		expect(await ask(undefined)).toBe(false);
+		expect(await ask(new Error("Frame with ID 0 was removed."))).toBe(false);
+		expect(
+			await ask(new Error("Cannot access contents of the page.")),
+		).toBeUndefined();
+		expect(
+			await ask(new Error("Missing host permission for the tab")),
+		).toBeUndefined();
+	});
 
 	test("complete after loading; listening before the navigation starts", async () => {
 		const events = fakeEvents();
@@ -494,6 +551,7 @@ function execOptions(): ToolExecuteCallbackOptions {
 function tools(
 	chrome: NavigationChrome,
 	answer: Answer | "timeout" | "busy" = "allow",
+	outline?: NavigationOutline,
 ) {
 	const asked: { request: AppRequest; where: NavigationWhere }[] = [];
 	let refreshed = 0;
@@ -506,6 +564,7 @@ function tools(
 		async () => {
 			refreshed++;
 		},
+		outline,
 	);
 	const byName = (name: string) =>
 		list.find((t) => t.name === name) as ModelContextTool;
@@ -557,6 +616,92 @@ describe("the navigation tools", () => {
 		expect(t.asked).toEqual([]);
 		// The page's tools are read before the answer.
 		expect(t.refreshed()).toBe(1);
+	});
+
+	test("finding 3: on a site browser control is on, the readable wait and the outline as a second block; off, or no outline: the answer as before, byte for byte", async () => {
+		const readable: boolean[] = [];
+		const make = () => {
+			const chrome = fakeChrome({
+				url: `${SHOP}/products`,
+				readable: true,
+				history: history(),
+			});
+			const go = chrome.go;
+			chrome.go = (id, step, signal, wait) => {
+				readable.push(wait === true);
+				return go(id, step, signal);
+			};
+			return chrome;
+		};
+		const sites: string[] = [];
+		const reads: number[] = [];
+		const outline: NavigationOutline = {
+			on: async (origin) => sites.includes(origin),
+			read: async (tabId) => {
+				reads.push(tabId);
+				return 'Page content of https://shop.example …\n- button "Buy" [e3]';
+			},
+		};
+		const page = {
+			url: `${SHOP}/sale`,
+			title: "A page",
+			webmcp: { available: false, tools: 0 },
+		};
+		// No outline (control not offered): as before.
+		expect(await tools(make()).call("navigate", { url: "/sale" })).toEqual(
+			page,
+		);
+		// Off on the site: as before, no read.
+		const off = await tools(make(), "allow", outline).call("navigate", {
+			url: "/sale",
+		});
+		expect(JSON.stringify(off)).toBe(JSON.stringify(page));
+		expect(reads).toEqual([]);
+		expect(readable).toEqual([false, false]);
+		// On: until readable, and the outline; the page's tools and
+		// page_info read again after it (its module scripts may register
+		// tools after the readable wait; review of PR 339).
+		sites.push(SHOP);
+		const late = make();
+		let infoReads = 0;
+		const pageOf = late.page;
+		late.page = async (t) => {
+			infoReads++;
+			const info = await pageOf(t);
+			return infoReads > 2
+				? { ...info, webmcp: { available: true, tools: 2 } }
+				: info;
+		};
+		const t = tools(late, "allow", outline);
+		const onLate = (await t.call("navigate", { url: "/sale" })) as {
+			content: { type: string; text: string }[];
+			structuredContent: unknown;
+		};
+		// The page before it, then after the readable wait and after the outline.
+		expect(infoReads).toBe(3);
+		expect(t.refreshed()).toBe(2);
+		expect(JSON.parse(onLate.content[0]?.text ?? "").webmcp).toEqual({
+			available: true,
+			tools: 2,
+		});
+		readable.length = 2;
+		const on = (await tools(make(), "allow", outline).call("navigate", {
+			url: "/sale",
+		})) as {
+			content: { type: string; text: string }[];
+			structuredContent: unknown;
+		};
+		expect(readable).toEqual([false, false, true]);
+		expect(reads).toEqual([9, 9]);
+		expect(on.content).toHaveLength(2);
+		expect(JSON.parse(on.content[0]?.text ?? "")).toEqual(page);
+		expect(on.content[1]?.text).toContain('button "Buy" [e3]');
+		expect(on.structuredContent).toEqual(page);
+		// A read that fails (switched off meanwhile): the answer as before.
+		outline.read = async () => undefined;
+		expect(
+			await tools(make(), "allow", outline).call("navigate", { url: "/sale" }),
+		).toEqual(page);
 	});
 
 	test("to another origin it asks first: From, To, no Always allow on <host>; the answer counts", async () => {

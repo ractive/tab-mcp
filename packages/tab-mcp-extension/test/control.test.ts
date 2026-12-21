@@ -15,6 +15,8 @@ import {
 	DID_NOTHING_AGAIN,
 	Engine,
 	NO_REACTION,
+	STALE_PAGE,
+	staleElement,
 	USER_ACTED,
 } from "../src/control/engine.ts";
 import { secretKind } from "../src/control/fields.ts";
@@ -899,13 +901,18 @@ describe("runs of steps", () => {
 		const engine = new Engine(document, fast);
 		const text = engine.snapshot().outline;
 		const save = refOf(text, "Save");
-		expect(
-			(
-				await engine.run(
-					request(engine, [{ op: "click", ref: save }], { key: "zzzzzz" }),
-				)
-			).error?.message,
-		).toBe("The page changed since the snapshot. Call browser_snapshot again.");
+		// Another document's key: nothing runs, and the page as it is now comes along (finding 2).
+		const otherKey = await engine.run(
+			request(engine, [{ op: "click", ref: save }], { key: "zzzzzz" }),
+		);
+		expect(otherKey.error).toEqual({
+			index: 0,
+			message: STALE_PAGE,
+			stale: "page",
+		});
+		expect(otherKey.steps).toEqual([]);
+		expect(otherKey.snapshot?.key).toBe(engine.key);
+		expect(otherKey.snapshot?.outline).toContain(`button "Save" [${save}]`);
 		expect(
 			(
 				await engine.run(
@@ -927,10 +934,16 @@ describe("runs of steps", () => {
 			).error?.message,
 		).toBe("The user must type into this field themselves.");
 		$(document, "#b").textContent = "Delete";
-		expect(
-			(await engine.run(request(engine, [{ op: "click", ref: save }]))).error
-				?.message,
-		).toBe("The page changed since the snapshot. Call browser_snapshot again.");
+		// Only its name changed: the element as it is now, with its new reference.
+		const renamed = await engine.run(
+			request(engine, [{ op: "click", ref: save }]),
+		);
+		expect(renamed.error).toEqual({
+			index: 0,
+			message: staleElement(save),
+			stale: "element",
+		});
+		expect(renamed.snapshot?.outline).toMatch(/^- button "Delete" \[e\d+\]$/);
 	});
 
 	test("a step that fails stops the run: the steps before it ran, the ones after did not", async () => {
@@ -1175,10 +1188,10 @@ describe("the snapshot's size (PR 2a)", () => {
 		expect(text).toContain("text: Shoe 12 CHF");
 	});
 
-	test("find: the matching lines with the lines they are in, whole words; none, and over 50", () => {
+	test("find: the matching lines with the lines they are in, whole words, else inside a word (dogfood b); none, and over 50", () => {
 		const document = page(`
 			<main><h2>Delivery</h2><ul><li>Fast delivery tomorrow</li><li>Pick-up</li></ul></main>
-			<footer><a href="/d">Delivery terms</a></footer>`);
+			<footer><a href="/d">Delivery terms</a><button>Cancel</button></footer>`);
 		const found = walk(document, { find: "delivery" });
 		expect(found.matches).toBe(3);
 		expect(found.outline.split("\n")).toEqual([
@@ -1189,9 +1202,15 @@ describe("the snapshot's size (PR 2a)", () => {
 			"- contentinfo:",
 			'  - link "Delivery terms" [e1]',
 		]);
-		expect(walk(document, { find: "deliv" }).outline).toBe(
-			"No line has “deliv”.",
-		);
+		// A whole word first: "terms" is not also found inside a word.
+		expect(walk(document, { find: "terms" }).outline).not.toContain("inside");
+		expect(walk(document, { find: "ancel" }).outline.split("\n")).toEqual([
+			"- contentinfo:",
+			'  - button "Cancel" [e2]',
+			"(no line has “ancel” as a word: these have it inside one)",
+		]);
+		expect(walk(document, { find: "deliv" }).matches).toBe(3);
+		expect(walk(document, { find: "xyz" }).outline).toBe("No line has “xyz”.");
 		const many = page(
 			Array.from({ length: 60 }, (_, i) => `<p>match ${i}</p>`).join(""),
 		);
@@ -1784,23 +1803,35 @@ describe("what changed (PR 2b)", () => {
 		expect(second.changes).toBe("~ paragraph: Page 2");
 	});
 
-	test("asking for changes does not change a step's error: a renamed button is a changed page", async () => {
-		const document = page(`<button id="b">Save</button>`);
-		const engine = new Engine(document, fast);
-		const ref = refOf(engine.snapshot().outline, "Save");
-		$(document, "#b").textContent = "Save draft";
-		const plain = await engine.run({
-			key: engine.key,
+	test("asking for changes does not change a step's error: a renamed button is a changed element, shown with its new reference", async () => {
+		const renamed = () => {
+			const document = page(`<button id="b">Save</button>`);
+			const engine = new Engine(document, fast);
+			const ref = refOf(engine.snapshot().outline, "Save");
+			$(document, "#b").textContent = "Save draft";
+			return { engine, ref };
+		};
+		const one = renamed();
+		const plain = await one.engine.run({
+			key: one.engine.key,
 			origin: new URL(PAGE).origin,
 			href: PAGE,
 			ask: "risky",
-			steps: [{ op: "click", ref }],
+			steps: [{ op: "click", ref: one.ref }],
 		});
-		const withChanges = await run(engine, [{ op: "click", ref }]);
-		expect(plain.error?.message).toBe(
-			"The page changed since the snapshot. Call browser_snapshot again.",
-		);
+		const two = renamed();
+		const withChanges = await run(two.engine, [{ op: "click", ref: two.ref }]);
+		expect(plain.error?.message).toBe(staleElement(one.ref));
 		expect(withChanges.error?.message).toBe(plain.error?.message as string);
+		expect(withChanges.changes).toBe("Nothing changed.");
+		expect(withChanges.snapshot?.outline).toBe(
+			plain.snapshot?.outline as string,
+		);
+		expect(plain.snapshot?.outline).toMatch(/^- button "Save draft" \[e\d+\]$/);
+		// The new reference works.
+		const now = refOf(plain.snapshot?.outline as string, "Save draft");
+		const again = await run(one.engine, [{ op: "click", ref: now }]);
+		expect(again.error).toBeUndefined();
 	});
 
 	test("a click whose handler changes the page at once is no click without a reaction", async () => {
@@ -2232,6 +2263,61 @@ describe("the actions' batch (PR 4a)", () => {
 		expect(stays.error?.message).toBe("“received” still showed after 0.1 s.");
 		const empty = await run(engine, [{ op: "wait_for", text: "  " }]);
 		expect(empty.error?.message).toBe("wait_for needs a text.");
+	});
+
+	test("finding 6: wait_for's timeout waits longer than the default; the call's budget ends it first, and says so", async () => {
+		const document = page(`<p id="p">Sending</p>`);
+		setTimeout(() => {
+			$(document, "#p").textContent = "Shipped";
+		}, 200);
+		const engine = make(document);
+		const short = await run(engine, [{ op: "wait_for", text: "Shipped" }]);
+		expect(short.error?.message).toBe("“Shipped” did not show within 0.1 s.");
+		const long = await run(engine, [
+			{ op: "wait_for", text: "Shipped", timeout: 1_000 },
+		]);
+		expect(long.error).toBeUndefined();
+		const budget = await run(
+			engine,
+			[{ op: "wait_for", text: "Delivered", timeout: 1_000 }],
+			{ budget: 150 },
+		);
+		expect(budget.error?.message).toMatch(
+			/^“Delivered” did not show within 0\.[12] s \(the rest of the call's 30 s; call again to wait longer\)\.$/,
+		);
+	});
+
+	test("finding 3: beforeunload is a page that may leave (the step ends the run, leaving); pagehide is one that left", async () => {
+		const document = page(
+			`<button id="go">Go</button><button id="b">B</button>`,
+		);
+		const window = document.defaultView as unknown as Window;
+		$(document, "#go").addEventListener("click", () => {
+			window.dispatchEvent(new window.Event("beforeunload"));
+		});
+		const engine = make(document);
+		const outline = engine.snapshot().outline;
+		const go = refOf(outline, "Go");
+		const b = refOf(outline, "B");
+		const leaving = await run(engine, [
+			{ op: "click", ref: go },
+			{ op: "click", ref: b },
+		]);
+		expect(leaving.steps).toEqual([{ notes: [], leaving: true }]);
+		expect(leaving.error).toBeUndefined();
+		// It stayed (a download): the next run starts afresh.
+		const stayed = await run(engine, [{ op: "click", ref: b }]);
+		expect(stayed.steps[0]?.leaving).toBeUndefined();
+		expect(stayed.steps[0]?.left).toBeUndefined();
+		$(document, "#go").addEventListener("click", () => {
+			window.dispatchEvent(new window.Event("pagehide"));
+		});
+		const left = await run(engine, [
+			{ op: "click", ref: go },
+			{ op: "click", ref: b },
+		]);
+		expect(left.steps).toHaveLength(1);
+		expect(left.steps[0]?.left).toBe(true);
 	});
 
 	test("Ask before every action: one question for the batch, the risky steps marked; Allow runs them and stops after the first risky one", async () => {
@@ -2877,6 +2963,100 @@ describe("check boxes a page draws over a hidden native one", () => {
 				'  - checkbox (label) "B" [e7]',
 				'- clickable "Order 7 Shipped" [e8]',
 			].join("\n"),
+		);
+	});
+
+	test("dogfood d: a wrapper that takes clicks around one control is the control's line; a button's clickable parts are the button's (Partner Center's step menu)", async () => {
+		const document = await fixture("dogfood.html");
+		const nav = document.querySelector("nav") as Element;
+		const { outline: text, interactive } = outline(nav, new Refs("k3f9x2"), {
+			layout: false,
+		});
+		// Before: 28 lines, 797 characters (four lines and refs an entry).
+		expect(text).toBe(
+			[
+				'- navigation (label) "Setup steps":',
+				'  - button "Packages" [e2]: Packages Step Completed',
+				'  - button "Properties" [e6]: Properties Step Completed',
+				'  - button "Age ratings" [e10]: Age ratings Step Completed',
+				'  - button "Pricing" [e14]: Pricing Step Completed',
+				'  - button "Store listings" [e18]: Store listings Step Completed',
+				'  - button "Submission options" [e22]',
+			].join("\n"),
+		);
+		expect(interactive).toBe(6);
+		// Not folded: a wrapper with text or a state of its own, or two controls.
+		const other = page(
+			`<div onclick="" id="a">Open <button>Go</button></div>
+			<div onclick="" aria-expanded="false"><button>Menu</button></div>
+			<div onclick=""><button>One</button><button>Two</button></div>
+			<a href="/x">Help <span onclick="">Remove</span></a>
+			<div role="tab">Doc 1 <span tabindex="0" onclick="">Close</span></div>`,
+		);
+		expect(lines(other)).toBe(
+			[
+				"- clickable [e1]:",
+				"  - text: Open",
+				'  - button "Go" [e2]',
+				"- clickable [expanded=false] [e3]:",
+				'  - button "Menu" [e4]',
+				"- clickable [e5]:",
+				'  - button "One" [e6]',
+				'  - button "Two" [e7]',
+				// A part whose name is in the link's: the link's.
+				'- link "Help Remove" [e8]',
+				// One the keyboard reaches is a control of its own (review of PR 339).
+				"- tab [e10]:",
+				"  - text: Doc 1",
+				'  - clickable "Close" [e11]',
+			].join("\n"),
+		);
+	});
+
+	test("dogfood c: disabled as the browser takes it: its own disabled or aria-disabled, a disabled fieldset (not its first legend); the click refused; enabled, the change list says so", async () => {
+		const document = await fixture("dogfood.html");
+		const text = lines(document);
+		expect(text).toContain('button "Save billing" [disabled] [e');
+		expect(text).toMatch(/button "Billing help" \[e\d+\]/);
+		expect(text).toContain('button "Ready for review" [disabled] [e');
+		const live = page(
+			`<label><input type="checkbox" id="agree"> Gift wrap</label><button id="submit" disabled>Next step</button>
+			<div role="button" aria-disabled="true">Preview</div>
+			<fieldset disabled><legend>Billing</legend><fieldset><input aria-label="Card name"></fieldset></fieldset>`,
+		);
+		$(live, "#agree").addEventListener("change", (event) => {
+			($(live, "#submit") as HTMLButtonElement).disabled = !(
+				event.target as HTMLInputElement
+			).checked;
+		});
+		const engine = new Engine(live, fast);
+		const { outline: before } = engine.snapshot();
+		expect(before).toContain('button "Preview" [disabled]');
+		expect(before).toContain('textbox (label) "Card name" [disabled]');
+		const run = (steps: Step[]) =>
+			engine.run({
+				key: engine.key,
+				origin: new URL(PAGE).origin,
+				href: PAGE,
+				ask: "risky",
+				steps,
+				changes: { batch: crypto.randomUUID(), first: true },
+			});
+		const submit = refOf(before, "Next step");
+		expect((await run([{ op: "click", ref: submit }])).error?.message).toBe(
+			'It is disabled: button "Next step".',
+		);
+		expect(
+			(await run([{ op: "type", ref: refOf(before, "Card name"), text: "J" }]))
+				.error?.message,
+		).toBe(
+			'It does not take text now (read-only or disabled): textbox "Card name".',
+		);
+		const agreed = await run([
+			{ op: "click", ref: refOf(before, "Gift wrap") },
+		]);
+		expect(agreed.changes?.split("\n")).toContain(
+			`~ button "Next step" [${submit}]`,
 		);
 	});
 });

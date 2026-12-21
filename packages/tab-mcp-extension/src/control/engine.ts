@@ -14,6 +14,7 @@ import { HoverRules, hoverRow } from "./hover.ts";
 import {
 	contextOf,
 	drawnBox,
+	isDisabled,
 	nameOf,
 	type Outline,
 	type OutlineOptions,
@@ -103,12 +104,43 @@ const PAGE_CHANGED =
 	"The page changed since the snapshot. Call browser_snapshot again.";
 
 /**
+ * Why a run with a stale page key or reference failed, where the answer
+ * carries the page (or the element) as it is now (finding 2 of iteration
+ * 59): the AI app goes on with its new references, no snapshot in between.
+ */
+export const STALE_PAGE =
+	"The page changed since the snapshot, so nothing more was done; the page as it is now is below, with its new page key and references.";
+export const staleElement = (ref: string) =>
+	`${ref} changed since the snapshot (its name is another now), so nothing more was done; it is below as it is now, with its reference.`;
+
+/**
+ * A reference that no longer names what the snapshot showed. `element`:
+ * it is still there, in the same row and with the same role, and only its
+ * name changed ("Follow" now "Unfollow"): its own outline is enough.
+ */
+class StaleRef extends StepError {
+	readonly ref: string;
+	readonly element: Element | undefined;
+	constructor(ref: string, element?: Element) {
+		super(PAGE_CHANGED);
+		this.ref = ref;
+		this.element = element;
+	}
+}
+
+/**
  * An element as the AI app reads it in an answer: its role, and the page's
  * name for it quoted as the outline quotes it (`link "Open"`), so that a
  * name cannot end its quote and go on in the extension's voice.
  */
 const describe = (role: string, name: string) =>
 	name ? `${role} ${JSON.stringify(name)}` : role;
+
+/** A dialog, a native one or ARIA's, or a modal of the page's. */
+const DIALOGS =
+	'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+/** A covering element's name or text in a refusal, at most this long. */
+const MAX_COVER_NAME = 80;
 
 /**
  * An element as a question names it to the user: `button “Delete”`, and
@@ -383,6 +415,87 @@ function unanswered(step: Step): string | undefined {
 	return undefined;
 }
 
+/** What shows the page is busy: a spinner or a bar with no value, a region marked busy. */
+const BUSY =
+	'[role="progressbar"]:not([aria-valuenow]), progress:not([value]), [aria-busy="true"]';
+
+/**
+ * The busy indicators shown in the page and its open shadow roots: one
+ * more after a step than before it is work the step started (a dialog's
+ * content loading, a route's data), and the answer waits for it.
+ */
+function busyCount(
+	document: Document,
+	roots: readonly (Document | ShadowRoot)[] = [],
+): number {
+	let count = 0;
+	for (const root of [document, ...roots]) {
+		try {
+			for (const element of root.querySelectorAll(BUSY)) {
+				if (isOwn(element)) continue;
+				const shown =
+					typeof element.checkVisibility === "function"
+						? element.checkVisibility({ visibilityProperty: true })
+						: element.getClientRects().length > 0;
+				if (shown) count++;
+			}
+		} catch {
+			// A frame gone meanwhile.
+		}
+	}
+	return count;
+}
+
+/** The document timeline's time now; undefined where there is none. */
+function timelineNow(document: Document): number | undefined {
+	const now = document.timeline?.currentTime;
+	return typeof now === "number" ? now : undefined;
+}
+
+/**
+ * The text `element` shows, spaced and cut to `MAX_COVER_NAME`: the
+ * rendered text where there is layout (no script, style or hidden text),
+ * else its text nodes outside script and style.
+ */
+function visibleText(element: Element): string {
+	const rendered = (element as HTMLElement).innerText;
+	const text =
+		typeof rendered === "string"
+			? rendered
+			: [...element.querySelectorAll("*")].some((one) =>
+						["script", "style"].includes(one.localName),
+					)
+				? ""
+				: (element.textContent ?? "");
+	return text.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Whether a CSS transition or animation that started since `since` (the
+ * document timeline's time) still runs and ends within `within` ms: a
+ * dialog fading in, a panel sliding open. Endless ones (a spinner) do not
+ * count.
+ */
+function animating(document: Document, since: number, within: number): boolean {
+	const now = document.timeline?.currentTime;
+	if (typeof now !== "number" || typeof document.getAnimations !== "function")
+		return false;
+	try {
+		for (const animation of document.getAnimations()) {
+			if (animation.playState !== "running") continue;
+			const start = animation.startTime;
+			if (typeof start === "number" && start < since) continue;
+			const end = animation.effect?.getComputedTiming().endTime;
+			if (typeof end !== "number" || !Number.isFinite(end)) continue;
+			if (typeof start === "number" && start + end - now > within) continue;
+			return true;
+		}
+	} catch {
+		// An animation's effect gone meanwhile.
+	}
+	return false;
+}
+
 /** Whether the element can be acted on now: there, enabled, and (with layout) visible. */
 function actionable(
 	element: Element,
@@ -390,11 +503,7 @@ function actionable(
 	rules: () => HoverRules,
 ): boolean {
 	if (!element.isConnected) return false;
-	if (
-		(element as HTMLButtonElement).disabled === true ||
-		element.getAttribute("aria-disabled") === "true"
-	)
-		return false;
+	if (isDisabled(element)) return false;
 	if (!layout) return true;
 	const rect = element.getBoundingClientRect();
 	// One the page shows only on hover is there while its row is.
@@ -470,9 +579,22 @@ export class Engine {
 	/** Element numbers for questions' states (`#idOf`). */
 	readonly #ids = new WeakMap<Element, number>();
 	#lastId = 0;
+	/** The page went away (`pagehide`): nothing more runs in it. */
 	#left = false;
+	/**
+	 * `beforeunload` came: the page may be leaving, or not (a download, a
+	 * navigation the page or the browser cancelled). The batch ends at
+	 * the step, and the worker sees whether another page came (finding 3
+	 * of iteration 59): no "It went to another page" for a page that stayed.
+	 */
+	#leaving = false;
 	readonly #waits: Waits;
 	readonly #tick: Tick;
+	/** The page went away or may be going: no more waiting on it. */
+	#going(): boolean {
+		return this.#left || this.#leaving;
+	}
+
 	/** When the user last clicked or pressed a key in the page. */
 	#userInput = 0;
 	/** When the user last pressed Stop in the frame. */
@@ -509,7 +631,7 @@ export class Engine {
 			this.#left = true;
 		});
 		document.defaultView?.addEventListener("beforeunload", () => {
-			this.#left = true;
+			this.#leaving = true;
 		});
 	}
 
@@ -605,10 +727,44 @@ export class Engine {
 	snapshot(
 		options: SnapshotOptions = {},
 	): Snapshot & Pick<Outline, "interactive" | "elements"> {
+		return this.#snapshotOf(
+			options.ref === undefined
+				? undefined
+				: this.#resolve(options.ref, "view").element,
+			options,
+		);
+	}
+
+	/**
+	 * The page as it is now after a stale page key or reference (`stale`):
+	 * the element, where only its name changed, else the whole page with
+	 * `options` but no `ref`.
+	 */
+	#staleSnapshot(
+		stale: StaleRef | undefined,
+		options: SnapshotOptions = {},
+	): Snapshot {
+		const { ref: _, find, ...rest } = options;
+		const {
+			interactive: __,
+			elements: ___,
+			...snapshot
+		} = stale?.element?.isConnected
+			? this.#snapshotOf(stale.element, rest)
+			: this.#snapshotOf(undefined, {
+					...rest,
+					...(find === undefined ? {} : { find }),
+				});
+		return snapshot;
+	}
+
+	/** The outline of `element`, else of the whole page. */
+	#snapshotOf(
+		element: Element | undefined,
+		options: SnapshotOptions,
+	): Snapshot & Pick<Outline, "interactive" | "elements"> {
 		const document = this.#document;
-		let root: Element = document.body ?? document.documentElement;
-		if (options.ref !== undefined)
-			root = this.#resolve(options.ref, "view").element;
+		const root: Element = element ?? document.body ?? document.documentElement;
 		// A max that is not a positive number is no max: the default.
 		const asked = options.max;
 		const max =
@@ -622,7 +778,7 @@ export class Engine {
 			...(options.only === undefined ? {} : { only: options.only }),
 		});
 		// A snapshot of one element went into its part only.
-		if (options.ref === undefined) this.#walked(result.roots);
+		if (element === undefined) this.#walked(result.roots);
 		return {
 			key: this.key,
 			url: document.location.href,
@@ -674,8 +830,8 @@ export class Engine {
 		const document = this.#document;
 		const location = document.location;
 		const result: RunResult = { key: this.key, url: location.href, steps: [] };
-		if (request.key !== undefined && request.key !== this.key)
-			return { ...result, error: { index: 0, message: PAGE_CHANGED } };
+		/** The worker's page key is another document's: this page is read instead, once checked. */
+		const staleKey = request.key !== undefined && request.key !== this.key;
 		// A reference is valid only with its page key: without one, none is looked up.
 		const usesRefs =
 			request.snapshot?.ref !== undefined ||
@@ -704,9 +860,27 @@ export class Engine {
 			!(request.since !== undefined && request.since > this.#stoppedAt)
 		)
 			return { ...result, error: { index: 0, message: STOPPED } };
+		if (staleKey) {
+			// Read only at the address the worker checked; another one it checks first.
+			if (withoutHash(location.href) !== withoutHash(request.href))
+				return { ...result, moved: location.href };
+			this.#options.onRun?.(request);
+			try {
+				return {
+					...result,
+					error: { index: 0, message: STALE_PAGE, stale: "page" },
+					snapshot: this.#staleSnapshot(undefined, request.snapshot),
+				};
+			} catch {
+				return { ...result, error: { index: 0, message: PAGE_CHANGED } };
+			}
+		}
 		this.#options.onRun?.(request);
 		// A download or a cancelled navigation fires `beforeunload` and stays.
 		this.#left = false;
+		this.#leaving = false;
+		// A page just loaded may still be drawing: its read waits until it is quiet.
+		if (request.quiet && request.steps.length === 0) await this.#quietPage();
 		const context = { href: location.href, ask: request.ask };
 		/**
 		 * The address moved from the one the worker checked (a script's
@@ -748,6 +922,8 @@ export class Engine {
 			}
 		};
 		const started = Date.now();
+		/** The reference a step found stale: the answer carries the page (or the element) as it is now. */
+		let stale: StaleRef | undefined;
 		/** A question about the whole batch that the user allowed, and where this run is in it. */
 		const allowedBatch =
 			request.allowed === undefined
@@ -764,7 +940,10 @@ export class Engine {
 				result.ask = asked.ask;
 				return result;
 			}
-			if (asked) result.error = asked.error;
+			if (asked) {
+				result.error = asked.error;
+				stale = asked.stale;
+			}
 		}
 		// The page as it was when the batch was asked about, before any of its steps.
 		if (allowedBatch && !allowedBatch.verified && !moved()) {
@@ -851,6 +1030,8 @@ export class Engine {
 					state: pageState(document, own, roots),
 					roots,
 					started,
+					busy: busyCount(document, roots),
+					timeline: timelineNow(document),
 				};
 				// Watched from before the step: a handler may change the page at once.
 				const mutations = new Mutations(document, target, roots);
@@ -866,7 +1047,7 @@ export class Engine {
 							: started + request.budget,
 					);
 					result.steps.push(done);
-					if (!done.left && !this.#left && request.settle !== false) {
+					if (!done.left && !this.#going() && request.settle !== false) {
 						const waited = await this.#wait(
 							step,
 							request.steps[index + 1],
@@ -885,6 +1066,10 @@ export class Engine {
 				}
 				if (done.left || this.#left) {
 					done.left = true;
+					break;
+				}
+				if (done.leaving || this.#leaving) {
+					done.leaving = true;
 					break;
 				}
 				const what = unanswered(step);
@@ -919,6 +1104,7 @@ export class Engine {
 					index,
 					message: error instanceof Error ? error.message : String(error),
 				};
+				if (error instanceof StaleRef) stale = error;
 				break;
 			}
 		}
@@ -932,7 +1118,8 @@ export class Engine {
 			result.ended = { index: result.steps.length, message: STOPPED };
 		// The batch goes on in another run (a question, an address move) or
 		// in another document: its changes come at its end, or not at all.
-		if (result.moved !== undefined || result.ask || result.steps.at(-1)?.left)
+		const last = result.steps.at(-1);
+		if (result.moved !== undefined || result.ask || last?.left || last?.leaving)
 			return result;
 		// The batch is over here: its Allow is used up.
 		if (allowedBatch && request.allowed)
@@ -943,20 +1130,47 @@ export class Engine {
 			return result;
 		}
 		result.url = location.href;
+		/**
+		 * A stale reference's answer: the page as it is now (or the element,
+		 * where only its name changed), so the AI app needs no snapshot first.
+		 */
+		const staleAnswer = (found: StaleRef, index: number) => {
+			try {
+				result.snapshot = this.#staleSnapshot(found, request.snapshot);
+			} catch {
+				return;
+			}
+			const element = found.element?.isConnected === true;
+			result.error = {
+				index,
+				message: element ? staleElement(found.ref) : STALE_PAGE,
+				stale: element ? "element" : "page",
+			};
+		};
+		/** The whole page goes in the answer: no list of changes beside it. */
+		const wholePage =
+			stale !== undefined && stale.element?.isConnected !== true;
 		if (wanted !== undefined) {
 			baseline();
 			this.#batches.delete(wanted.batch);
 			let text: string | undefined;
 			try {
-				const now = batch && !batch.stopped ? this.#tree() : undefined;
+				const now =
+					batch && !batch.stopped && !wholePage ? this.#tree() : undefined;
 				if (batch && now && !now.stopped)
 					text = changes(batch.tree, now.tree, MAX_CHANGES);
 			} catch {
 				// The steps ran: their results stay, with the outline.
 				text = undefined;
 			}
-			if (text === undefined) result.tooManyChanges = true;
+			if (wholePage) {
+				// The page's outline follows: it says what changed too.
+			} else if (text === undefined) result.tooManyChanges = true;
 			else result.changes = text;
+		}
+		if (stale !== undefined && result.error !== undefined) {
+			staleAnswer(stale, result.error.index);
+			return result;
 		}
 		const outline =
 			result.tooManyChanges ||
@@ -972,6 +1186,15 @@ export class Engine {
 				} = this.snapshot(request.snapshot ?? {});
 				result.snapshot = snapshot;
 			} catch (error) {
+				// A snapshot of a reference that is stale: the page (or the element) now.
+				if (error instanceof StaleRef && result.error === undefined) {
+					result.error = {
+						index: request.steps.length,
+						message: PAGE_CHANGED,
+					};
+					staleAnswer(error, request.steps.length);
+					return result;
+				}
 				result.error ??= {
 					index: request.steps.length,
 					message: error instanceof Error ? error.message : String(error),
@@ -1008,6 +1231,10 @@ export class Engine {
 			state: string;
 			roots: (Document | ShadowRoot)[];
 			started: number;
+			/** The busy indicators shown before the step (`busyCount`). */
+			busy: number;
+			/** The document timeline's time before the step (`timelineNow`). */
+			timeline: number | undefined;
 		},
 		read: boolean,
 	): Promise<{ stillChanging: boolean; reacted: boolean | undefined }> {
@@ -1019,12 +1246,21 @@ export class Engine {
 		const kind = waitKind(step, at.clicked);
 		let stillChanging = false;
 		let reacted: boolean | undefined;
+		/** The step's time on the document timeline (animations started since count). */
+		const since = at.timeline ?? 0;
+		/**
+		 * Still on its way (dogfood b): a busy indicator the step brought
+		 * (more than before it), or a transition it started (a fade-in).
+		 */
+		const underway = () =>
+			busyCount(document, at.roots) > at.busy ||
+			animating(document, since, waits.cap);
 		const reaction = () => {
 			mutations.flush();
 			const focused = deepActive(document);
 			return (
 				mutations.count > 0 ||
-				this.#left ||
+				this.#going() ||
 				document.location.href !== at.href ||
 				(focused !== at.focused &&
 					focused !== null &&
@@ -1037,15 +1273,17 @@ export class Engine {
 		};
 		const quiet = async () => {
 			for (;;) {
-				if (this.#left || user()) return;
+				if (this.#going() || user()) return;
 				mutations.flush();
 				const still = Date.now() - Math.max(mutations.last, start);
-				if (still >= waits.quiet) return;
+				if (still >= waits.quiet && !underway()) return;
 				if (elapsed() >= waits.cap) {
 					stillChanging = true;
 					return;
 				}
-				await this.#tick(Math.min(waits.poll, waits.quiet - still));
+				await this.#tick(
+					Math.max(1, Math.min(waits.poll, waits.quiet - still)),
+				);
 			}
 		};
 		if (kind === "frame") await this.#tick(waits.scroll);
@@ -1057,7 +1295,26 @@ export class Engine {
 			}
 			// The user's input came first: no verdict on the page.
 			if (!reacted && user()) reacted = undefined;
-			if (reacted && next === undefined) await quiet();
+			if (reacted && next === undefined) {
+				await quiet();
+				// The answer reads the last step's result: a dialog a click
+				// mounts late (a portal after a request) still counts, if it
+				// comes within the reaction's time (dogfood b).
+				const seen = mutations.count;
+				while (
+					!stillChanging &&
+					!this.#going() &&
+					!user() &&
+					elapsed() < waits.reaction + waits.late
+				) {
+					await this.#tick(waits.poll);
+					mutations.flush();
+					if (mutations.count !== seen) {
+						await quiet();
+						break;
+					}
+				}
+			}
 		} else if (next === undefined && read) {
 			// The last step's result is read: a short look, as a search field's list may follow.
 			let seen = mutations.count > 0;
@@ -1097,12 +1354,37 @@ export class Engine {
 				return;
 			if (
 				Date.now() - start >= this.#waits.ready ||
-				this.#left ||
+				this.#going() ||
 				this.#userInput >= started ||
 				this.#over()
 			)
 				return;
 			await this.#tick(this.#waits.poll);
+		}
+	}
+
+	/**
+	 * Until the page has had no mutation for `quiet`, at most `readable`:
+	 * the read after a navigation, whose page may still draw its content.
+	 */
+	async #quietPage(): Promise<void> {
+		const start = Date.now();
+		const watch = new Mutations(this.#document, undefined, this.#scope());
+		try {
+			for (;;) {
+				watch.flush();
+				const still = Date.now() - Math.max(watch.last, start);
+				if (
+					still >= this.#waits.quiet ||
+					Date.now() - start >= this.#waits.readable ||
+					this.#going() ||
+					this.#over()
+				)
+					return;
+				await this.#tick(Math.min(this.#waits.poll, this.#waits.quiet - still));
+			}
+		} finally {
+			watch.stop();
 		}
 	}
 
@@ -1128,7 +1410,7 @@ export class Engine {
 				throw new StepError(
 					`No element ${ref} in this page. Use a ref from the last browser_snapshot.`,
 				);
-			throw new StepError(PAGE_CHANGED);
+			throw new StaleRef(ref, resolved.renamed);
 		}
 		// A folded list's ref is for reading the rest, not for acting on.
 		if (use === "act" && resolved.kind === "view")
@@ -1141,13 +1423,11 @@ export class Engine {
 			resolved.element,
 			view ? view.getComputedStyle(resolved.element) : undefined,
 		);
-		if (
-			role !== resolved.role ||
-			nameOf(resolved.element, role) !== resolved.name ||
-			// The row it is in too: a list drawn again on the same nodes moves a "Delete" to another row.
-			contextOf(resolved.element) !== resolved.context
-		)
-			throw new StepError(PAGE_CHANGED);
+		// The row it is in too: a list drawn again on the same nodes moves a "Delete" to another row.
+		const sameRow = contextOf(resolved.element) === resolved.context;
+		if (role !== resolved.role || !sameRow) throw new StaleRef(ref);
+		if (nameOf(resolved.element, role) !== resolved.name)
+			throw new StaleRef(ref, resolved.element);
 		return resolved;
 	}
 
@@ -1393,7 +1673,7 @@ export class Engine {
 		steps: Step[],
 	):
 		| { ask: AskAnswer }
-		| { error: { index: number; message: string } }
+		| { error: { index: number; message: string }; stale?: StaleRef }
 		| undefined {
 		const items: AskStep[] = [];
 		const batch: AskedBatch = {
@@ -1417,6 +1697,7 @@ export class Engine {
 						index,
 						message: error instanceof Error ? error.message : String(error),
 					},
+					...(error instanceof StaleRef ? { stale: error } : {}),
 				};
 			}
 			if (risk.refuse) return { error: { index, message: risk.refuse } };
@@ -1511,7 +1792,13 @@ export class Engine {
 	): Promise<StepResult> {
 		switch (step.op) {
 			case "wait_for":
-				return this.#waitFor(step.text, step.gone === true, started, until);
+				return this.#waitFor(
+					step.text,
+					step.gone === true,
+					started,
+					until,
+					step.timeout,
+				);
 			case "click":
 				return this.#click(
 					this.#resolve(step.ref).element,
@@ -1541,7 +1828,8 @@ export class Engine {
 
 	/**
 	 * Until `text` shows in the page (`gone`: no longer does), at most
-	 * `waitFor`; the page's text as the outline shows it (visible text,
+	 * `timeout` (the step's) or `waitFor`, and never past the call's budget
+	 * (`until`); the page's text as the outline shows it (visible text,
 	 * open shadow roots and same-origin frames included, a field's typed
 	 * value not: what the AI app typed is no sign of the page), spaces
 	 * collapsed and case ignored. The user's own input ends the wait (the
@@ -1552,6 +1840,7 @@ export class Engine {
 		gone: boolean,
 		started: number,
 		until: number,
+		timeout?: number,
 	): Promise<StepResult> {
 		const wanted = plainText(text);
 		if (wanted === "") throw new StepError("wait_for needs a text.");
@@ -1581,9 +1870,16 @@ export class Engine {
 		};
 		const limit = Math.max(
 			0,
-			Math.min(this.#waits.waitFor, until - Date.now()),
+			Math.min(
+				timeout !== undefined && Number.isFinite(timeout) && timeout > 0
+					? timeout
+					: this.#waits.waitFor,
+				until - Date.now(),
+			),
 		);
 		const seconds = Math.round(limit / 100) / 10;
+		/** The call's budget, not the step's own limit, ended the wait. */
+		const budgetLeft = limit < (timeout ?? this.#waits.waitFor);
 		// The text is read again only when the page changed: the walk lays the page out.
 		try {
 			let seen = -1;
@@ -1595,6 +1891,7 @@ export class Engine {
 					if (shows() !== gone) return { notes: [] };
 				}
 				if (this.#left) return { notes: [], left: true };
+				if (this.#leaving) return { notes: [], leaving: true };
 				if (this.#over()) return { notes: [] };
 				if (this.#userInput >= started)
 					return {
@@ -1606,10 +1903,13 @@ export class Engine {
 					};
 				if (Date.now() - start >= limit) {
 					if (shows() !== gone) return { notes: [] };
+					const why = budgetLeft
+						? " (the rest of the call's 30 s; call again to wait longer)"
+						: "";
 					throw new StepError(
 						gone
-							? `“${text}” still showed after ${seconds} s.`
-							: `“${text}” did not show within ${seconds} s.`,
+							? `“${text}” still showed after ${seconds} s${why}.`
+							: `“${text}” did not show within ${seconds} s${why}.`,
 					);
 				}
 				await this.#tick(this.#waits.poll);
@@ -1628,13 +1928,7 @@ export class Engine {
 		const { role, name } = this.#describe(element);
 		// A box the page draws: its hidden input's state too, as the outline shows it.
 		const box = drawnBox(element, role);
-		if (
-			[element, ...(box ? [box] : [])].some(
-				(one) =>
-					(one as HTMLButtonElement).disabled === true ||
-					one.getAttribute("aria-disabled") === "true",
-			)
-		)
+		if (isDisabled(element) || (box !== undefined && isDisabled(box)))
 			throw new StepError(`It is disabled: ${describe(role, name)}.`);
 		let target = element;
 		let rect = element.getBoundingClientRect();
@@ -1670,12 +1964,55 @@ export class Engine {
 			// A box under its own label (Fluent UI's): a click there toggles it.
 			(closestFlat(hit, "label") as HTMLLabelElement | null)?.control !== target
 		) {
-			const cover = this.#describe(hit);
-			throw new StepError(
-				`Another element covers it: ${describe(cover.role, cover.name)}.`,
-			);
+			throw new StepError(this.#covered(hit, target));
 		}
 		return target;
+	}
+
+	/**
+	 * Why a click cannot reach `target`, `hit` being over it (dogfood b):
+	 * the dialog `hit` is in or that is open (one `target` is not in: in
+	 * its own dialog a sticky header is no dialog over the page), a modal
+	 * one first; else its role and name or visible text, else that an
+	 * invisible layer lies over the page.
+	 */
+	#covered(hit: Element, target: Element): string {
+		const dialog = (element: Element) => {
+			const { name } = this.#describe(element);
+			return `dialog${name ? ` ${JSON.stringify(cutText(name, MAX_COVER_NAME))}` : ""}`;
+		};
+		const over = (element: Element) =>
+			!isOwn(element) && !within(target, element);
+		const own = closestFlat(hit, DIALOGS);
+		if (own && over(own))
+			return `It is behind ${dialog(own)}, which is open over the page: act in the dialog, or close it first.`;
+		const shown = [...hit.ownerDocument.querySelectorAll(DIALOGS)].filter(
+			(element) =>
+				over(element) &&
+				(typeof element.checkVisibility === "function"
+					? element.checkVisibility({ visibilityProperty: true })
+					: element.getClientRects().length > 0),
+		);
+		const modal = (element: Element) =>
+			element.getAttribute("aria-modal") === "true" ||
+			(() => {
+				try {
+					return element.matches("dialog:modal");
+				} catch {
+					return false;
+				}
+			})();
+		const open = shown.find(modal) ?? shown[0];
+		if (open)
+			return `Another element covers it while ${dialog(open)} is open over the page: act in the dialog, or close it first.`;
+		const { role, name } = this.#describe(hit);
+		if (name)
+			return `Another element covers it: ${describe(role, cutText(name, MAX_COVER_NAME))}.`;
+		// The text it shows (no script, style or hidden text), as the outline would.
+		const text = visibleText(hit);
+		if (text)
+			return `Another element covers it: ${role} with the text ${JSON.stringify(cutText(text, MAX_COVER_NAME))}.`;
+		return `Another element covers it: an invisible layer over the page (${hit.localName}); it may go once the page is done (wait_for, or a snapshot), or a key such as Escape closes it.`;
 	}
 
 	#describe(element: Element): { role: string; name: string } {
@@ -1745,10 +2082,7 @@ export class Engine {
 					`It does not take text: ${describe(resolved.role, resolved.name)}. Use a textbox's ref.`,
 				);
 		}
-		if (
-			(field as HTMLInputElement).readOnly === true ||
-			(field as HTMLInputElement).disabled === true
-		)
+		if ((field as HTMLInputElement).readOnly === true || isDisabled(field))
 			throw new StepError(
 				`It does not take text now (read-only or disabled): ${describe(resolved.role, resolved.name)}.`,
 			);
