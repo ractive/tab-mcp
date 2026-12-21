@@ -192,6 +192,90 @@ describe("browser_act's steps", () => {
 			'wait_for "Done"',
 		]);
 	});
+
+	test("finding 1: an element by its role and name, in every step that takes one, and in wait_for; read, named, refused", () => {
+		const delete_ = { role: "menuitem", name: "Delete" };
+		const { steps } = parseSteps([
+			{ click: delete_ },
+			{ click: { role: " Button ", name: "Save" }, double: true },
+			{ type: { role: "textbox", name: "Name" }, text: "Ada" },
+			{ select: { role: "combobox", name: "Size" }, values: ["M"] },
+			{ key: "Enter", in: { role: "textbox", name: "Name" } },
+			{ scroll: "to", ref: { role: "row", name: "Beta" } },
+			{ wait_for: { role: "dialog", name: "Confirm" }, gone: true },
+		]);
+		expect(steps).toEqual([
+			{ op: "click", ref: delete_ },
+			// The role as the outline writes it: lower case, no spaces around.
+			{ op: "click", ref: { role: "button", name: "Save" }, double: true },
+			{ op: "type", ref: { role: "textbox", name: "Name" }, text: "Ada" },
+			{ op: "select", ref: { role: "combobox", name: "Size" }, values: ["M"] },
+			{ op: "key", key: "Enter", ref: { role: "textbox", name: "Name" } },
+			{ op: "scroll", ref: { role: "row", name: "Beta" } },
+			{
+				op: "wait_for",
+				named: { role: "dialog", name: "Confirm" },
+				gone: true,
+			},
+		]);
+		expect(steps.map(stepName)).toEqual([
+			'click menuitem "Delete"',
+			'double-click button "Save"',
+			'type into textbox "Name"',
+			'select in combobox "Size"',
+			'key Enter in textbox "Name"',
+			'scroll to row "Beta"',
+			'wait_for dialog "Confirm"',
+		]);
+		const bad: [unknown, string][] = [
+			[{ click: { role: "button" } }, "click takes a role and a name"],
+			[{ click: { role: "", name: "Save" } }, "click takes a role and a name"],
+			[{ click: { role: "button", name: " " } }, "takes a role and a name"],
+			[{ click: { role: "button", name: 3 } }, "takes a role and a name"],
+			[
+				{ click: { role: "button", name: "Save", ref: "e1" } },
+				"takes a role and a name",
+			],
+			[
+				{ click: { role: "button", name: "x".repeat(201) } },
+				"a name of at most 200 characters",
+			],
+			[{ click: ["button", "Save"] }, "click takes a reference"],
+			[{ key: "Enter", in: { name: "x" } }, "in takes a role and a name"],
+			[{ wait_for: { role: "dialog" } }, "wait_for takes a role and a name"],
+		];
+		for (const [step, message] of bad) {
+			expect(() => parseSteps([step])).toThrow(message);
+			expect(() => parseSteps([step])).toThrow("Nothing was done.");
+		}
+	});
+
+	test("finding 1: the schema takes a reference or a role and name where a step names an element", () => {
+		const properties = (
+			stepSchema() as { properties: Record<string, Record<string, unknown>> }
+		).properties;
+		const named = {
+			type: "object",
+			properties: {
+				role: { type: "string", maxLength: 40 },
+				name: { type: "string", maxLength: 200 },
+			},
+			required: ["role", "name"],
+			additionalProperties: false,
+		};
+		for (const key of ["click", "type", "select", "in", "ref"])
+			expect(properties[key]?.["anyOf"]).toEqual([
+				{ type: "string", maxLength: 16 },
+				named,
+			]);
+		expect(properties["wait_for"]?.["anyOf"]).toEqual([
+			{ type: "string", maxLength: 200 },
+			named,
+		]);
+		expect(STEP_EXAMPLES).toContain(
+			'{"wait_for": {"role": "dialog", "name": "Confirm"}}',
+		);
+	});
 });
 
 const outcome = (over: Partial<ActOutcome> = {}): ActOutcome => ({

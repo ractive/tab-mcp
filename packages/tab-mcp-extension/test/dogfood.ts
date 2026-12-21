@@ -18,6 +18,9 @@
  * - Iteration 59, PR 2: a chip's × with only an onclick keeps its line and
  *   removes the chip; changes over the list's limit answer with the part
  *   of the page they are in.
+ * - Iteration 59, PR 4: the late dialog's button by its role and name in
+ *   the call that opens it, and a wait until the dialog is gone; one not
+ *   shown is none.
  */
 
 import { expect } from "bun:test";
@@ -138,6 +141,28 @@ export async function dogfood(h: Dogfood): Promise<void> {
 	const closed = await h.act([{ op: "click", ref: refOf(now, "Cancel") }]);
 	expect(closed.error).toBeUndefined();
 	expect(await h.page("window.dogfood.cancelled")).toBe(1);
+
+	// Iteration 59, PR 4: what a step brings up, by its role and name in the
+	// same call; the dialog mounts 450 ms after the click and fades in. Not
+	// shown, it is none: the step fails and says what shows.
+	const absent = await h.act([
+		{ op: "click", ref: { role: "button", name: "Done" } },
+	]);
+	expect(absent.error).toStartWith(
+		'No button "Done" shows in the page now. The button elements that show: button "Packages" [e',
+	);
+	const named = await h.act([
+		{ op: "click", ref: refOf(text, "Show details") },
+		{ op: "click", ref: { role: "button", name: "done" } },
+		{
+			op: "wait_for",
+			named: { role: "dialog", name: "Package details" },
+			gone: true,
+		},
+	]);
+	expect(named.error).toBeUndefined();
+	expect(named.steps).toHaveLength(3);
+	expect(await h.page("window.dogfood.done")).toBe(1);
 
 	// b: an invisible layer over the page is named as one.
 	const layer = await h.act([

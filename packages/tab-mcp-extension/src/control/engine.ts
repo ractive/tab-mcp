@@ -28,6 +28,8 @@ import {
 	Refs,
 	type Rendered,
 	roleOf,
+	sameName,
+	WALK_BUDGET_MS,
 } from "./outline.ts";
 import { isOwn } from "./own.ts";
 import { type Point, Pointer, reach } from "./pointer.ts";
@@ -37,11 +39,13 @@ import {
 	CANCELLED,
 	cutText,
 	DEFAULT_OUTLINE,
+	isNamed,
 	MAX_CHANGES,
 	MAX_OUTLINE,
 	MAX_PART,
 	MAX_WAIT_TEXT,
 	MIN_OUTLINE,
+	type Named,
 	type RunRequest,
 	type RunResult,
 	type Snapshot,
@@ -49,6 +53,7 @@ import {
 	STOPPED,
 	type Step,
 	type StepResult,
+	type Target,
 	TIME_UP,
 } from "./protocol.ts";
 import {
@@ -135,6 +140,34 @@ class StaleRef extends StepError {
  */
 const describe = (role: string, name: string) =>
 	name ? `${role} ${JSON.stringify(name)}` : role;
+
+/** Candidates an error about a role and name lists at most (each kind). */
+const MAX_CANDIDATES = 10;
+/** A candidate's name in such an error at most this long. */
+const MAX_CANDIDATE_NAME = 60;
+
+/**
+ * A role and name that more than one element shows as (finding 1 of
+ * iteration 59): the step fails, the first is never taken. A batch's
+ * question fails on it at once, where one that shows as none may still
+ * come up through an earlier step.
+ */
+class Several extends StepError {}
+
+/** Lines of the outline as an error lists them: `menuitem "Delete" [e14] in "Beta"`, the first few. */
+function candidates(lines: readonly Rendered[]): string {
+	const one = (line: Rendered) => {
+		const context = line.element ? contextOf(line.element) : undefined;
+		return `${describe(line.role ?? "", cutText(line.name ?? "", MAX_CANDIDATE_NAME))}${line.ref ? ` [${line.ref}]` : ""}${context === undefined ? "" : ` in ${JSON.stringify(cutText(context, MAX_CANDIDATE_NAME))}`}`;
+	};
+	const shown = lines.slice(0, MAX_CANDIDATES).map(one).join(", ");
+	return lines.length > MAX_CANDIDATES
+		? `${shown} and ${lines.length - MAX_CANDIDATES} more`
+		: shown;
+}
+
+/** A role and name as a question names them to the user: `menuitem “Delete”`. */
+const askedNamed = (named: Named) => `${named.role} “${named.name}”`;
 
 /** A dialog, a native one or ARIA's, or a modal of the page's. */
 const DIALOGS =
@@ -888,13 +921,20 @@ export class Engine {
 			/** The user allowed the step, and the steps after it are not done (`consent.ts`). */
 			let stop: "one" | "batch" | undefined;
 			try {
-				const risk = this.#risk(step);
+				/** The step with its role and name found, now: the reference of its element (finding 1). */
+				const real = this.#concrete(step);
+				const risk = this.#risk(real);
 				const cover = coverOf(
 					allowed,
 					request.allowed,
 					index,
-					JSON.stringify(step),
-					() => this.#state(step),
+					this.#coverJson(
+						step,
+						real,
+						allowed,
+						(request.allowed?.offset ?? 0) + index,
+					),
+					() => this.#state(real),
 				);
 				// One step's Allow is used once it covered its step.
 				if (cover?.one && request.allowed)
@@ -918,22 +958,23 @@ export class Engine {
 					result.ask = this.#question(
 						index,
 						step,
+						real,
 						decision.reasons,
-						this.#state(step),
+						this.#state(real),
 					);
 					break;
 				}
 				if (decision.do === "run-then-stop") stop = decision.allowed;
 				// The element the step acts on: focus moving to it is the engine's doing.
 				const target =
-					"ref" in step && step.ref !== undefined
-						? this.#resolve(step.ref).element
+					"ref" in real && real.ref !== undefined
+						? this.#resolve(real.ref).element
 						: (deepActive(document) ?? undefined);
-				const kind = kindOf(step);
+				const kind = kindOf(real);
 				const own = kind.fills ? target : undefined;
 				const roots = this.#scope();
 				/** The same step as the one the page did not react to a moment ago, nothing changed since. */
-				const again = this.#isDead(step);
+				const again = this.#isDead(real);
 				const at = {
 					target,
 					own,
@@ -952,7 +993,7 @@ export class Engine {
 				let reacted: boolean | undefined;
 				try {
 					done = await this.#do(
-						step,
+						real,
 						context.href,
 						started,
 						request.budget === undefined
@@ -962,7 +1003,7 @@ export class Engine {
 					result.steps.push(done);
 					if (!done.left && !this.#going() && request.settle !== false) {
 						const waited = await this.#wait(
-							step,
+							real,
 							request.steps[index + 1],
 							mutations,
 							at,
@@ -985,7 +1026,7 @@ export class Engine {
 					done.leaving = true;
 					break;
 				}
-				const what = kind.unanswered(step);
+				const what = kind.unanswered(real);
 				if (reacted === false && what !== undefined) {
 					done.notes.push(
 						`The page did not react to ${what} (no change seen).${again ? ` ${DID_NOTHING_AGAIN}` : ""}`,
@@ -993,7 +1034,7 @@ export class Engine {
 					this.#dead?.watch.stop();
 					const scope = this.#scope();
 					this.#dead = {
-						step: this.#stepKey(step),
+						step: this.#stepKey(real),
 						at: Date.now(),
 						state: pageState(document, undefined, scope),
 						roots: scope,
@@ -1262,11 +1303,17 @@ export class Engine {
 	/**
 	 * Until `step`'s element can be acted on, at most `ready`: for a click,
 	 * typing or a choice there, enabled and visible; for a key or a scroll,
-	 * there. At once if it is gone, or the user is using the page.
+	 * there. At once if its reference is gone, or the user is using the
+	 * page. An element by role and name: until exactly one shows (finding
+	 * 1), as what the step before brought up may still be coming; the walk
+	 * is made again only after a pause three times as long as it took.
 	 */
 	async #ready(step: Step, started: number): Promise<void> {
 		if (!("ref" in step) || step.ref === undefined) return;
+		const target = step.ref;
 		const start = Date.now();
+		/** When the page may be walked again for a role and name. */
+		let next = 0;
 		const layout = this.#options.layout !== false;
 		const there = kindOf(step).ready === "there";
 		// The style sheets read once per wait, not on every poll.
@@ -1276,10 +1323,25 @@ export class Engine {
 			return hover;
 		};
 		for (;;) {
-			const resolved = this.refs.resolve(step.ref);
-			if ("problem" in resolved) return;
-			const element = resolved.element;
-			if (there ? element.isConnected : actionable(element, layout, rules))
+			let element: Element | undefined;
+			if (isNamed(target)) {
+				if (Date.now() >= next) {
+					const began = performance.now();
+					const { found, stopped } = this.#lookup(target, true);
+					next =
+						Date.now() +
+						Math.max(this.#waits.poll, 3 * (performance.now() - began));
+					if (found.length === 1 && !stopped) element = found[0]?.element;
+				}
+			} else {
+				const resolved = this.refs.resolve(target);
+				if ("problem" in resolved) return;
+				element = resolved.element;
+			}
+			if (
+				element !== undefined &&
+				(there ? element.isConnected : actionable(element, layout, rules))
+			)
 				return;
 			if (
 				Date.now() - start >= this.#waits.ready ||
@@ -1329,7 +1391,139 @@ export class Engine {
 		return { tree, stopped };
 	}
 
-	#resolve(ref: string, use: RefKind = "act"): Resolved {
+	/**
+	 * The elements that show as `named` (finding 1 of iteration 59), on the
+	 * walk the outline makes (what shows, in open shadow roots and
+	 * same-origin frames too, long lists not folded): the lines of its role
+	 * whose name is the one asked for (`sameName`), with a reference when
+	 * `act` (an element a step can act on), and every line of the walk, for
+	 * the candidates an error lists. A walk may take four times as long as
+	 * a snapshot's, as a search may: a page cut short proves no match unique.
+	 */
+	#lookup(
+		named: Named,
+		act: boolean,
+	): { found: Rendered[]; lines: Rendered[]; stopped: boolean } {
+		const document = this.#document;
+		const { tree, stopped, roots } = outlineTree(
+			document.body ?? document.documentElement,
+			this.refs,
+			{
+				...this.#options,
+				budgetMs: (this.#options.budgetMs ?? WALK_BUDGET_MS) * 4,
+			},
+		);
+		this.#walked(roots);
+		const lines: Rendered[] = [];
+		const walk = (nodes: Rendered[]) => {
+			for (const line of nodes) {
+				lines.push(line);
+				walk(line.children);
+			}
+		};
+		walk(tree);
+		const found = lines.filter(
+			(line) =>
+				line.role === named.role &&
+				(!act || line.ref !== undefined) &&
+				sameName(line.name ?? "", named.name),
+		);
+		return { found, lines, stopped };
+	}
+
+	/**
+	 * The reference of the one element that shows as `named` now. None, or
+	 * several (`Several`): a step error that lists them, or what shows of
+	 * the role and what shows with the name, with their references, so the
+	 * retry is one call. A walk cut short: only a reference will do.
+	 */
+	#refOfNamed(named: Named): string {
+		const { found, lines, stopped } = this.#lookup(named, true);
+		const [one] = found;
+		const what = describe(named.role, named.name);
+		if (found.length === 1 && one?.ref !== undefined && !stopped)
+			return one.ref;
+		if (found.length > 1)
+			throw new Several(
+				`${found.length} elements show as ${what}, so none was chosen: ${candidates(found)}. Give the reference of the one you mean.`,
+			);
+		if (stopped)
+			throw new StepError(
+				`The page took too long to read to find ${what} only once${one ? ` (it has ${candidates([one])})` : ""}; give its reference from browser_snapshot (with find for a part).`,
+			);
+		const sameRole = lines.filter(
+			(line) => line.role === named.role && line.ref !== undefined,
+		);
+		const sameNamed = lines.filter(
+			(line) =>
+				line.role !== named.role &&
+				line.ref !== undefined &&
+				sameName(line.name ?? "", named.name),
+		);
+		const parts = [`No ${what} shows in the page now.`];
+		if (sameNamed.length > 0)
+			parts.push(`With that name: ${candidates(sameNamed)}.`);
+		parts.push(
+			sameRole.length > 0
+				? `The ${named.role} elements that show: ${candidates(sameRole)}.`
+				: `No ${named.role} element shows.`,
+		);
+		throw new StepError(parts.join(" "));
+	}
+
+	/** `step` with its element by role and name as the reference of the one element that shows so now. */
+	#concrete(step: Step): Step {
+		if (!("ref" in step) || !isNamed(step.ref)) return step;
+		return { ...step, ref: this.#refOfNamed(step.ref) } as Step;
+	}
+
+	/**
+	 * `step` as a batch's question keeps it (`Asked.steps`) and as the run
+	 * compares it (`coverOf`): its JSON, and for an element by role and name
+	 * the element it named then (` @<id>`), or ` @?` where none showed so
+	 * yet (an earlier step of the batch brings it up). A step that names
+	 * another element now is not the one the user was asked about, so it is
+	 * not covered (it asks again where it weighs anything). One asked about
+	 * as ` @?` is covered as listed: the user saw its role and name, and it
+	 * was risky for no reason then, so any reason now asks again.
+	 */
+	#coverJson(
+		step: Step,
+		real: Step,
+		asked: Asked | undefined,
+		place: number,
+	): string {
+		const json = JSON.stringify(step);
+		if (!("ref" in step) || !isNamed(step.ref)) return json;
+		const unseen = `${json} @?`;
+		if (asked !== undefined && !asked.one && asked.steps[place] === unseen)
+			return unseen;
+		const element = this.#target(real);
+		return `${json} @${element ? this.#idOf(element) : "?"}`;
+	}
+
+	/**
+	 * `step` as a batch's question sees it: with its element by role and
+	 * name found (`real`; undefined where none shows yet), and its JSON as
+	 * `#coverJson` makes it. Several that show so fail the question.
+	 */
+	#asAsked(step: Step): { real: Step | undefined; json: string } {
+		const json = JSON.stringify(step);
+		if (!("ref" in step) || !isNamed(step.ref)) return { real: step, json };
+		try {
+			const real = this.#concrete(step);
+			const element = this.#target(real);
+			return { real, json: `${json} @${element ? this.#idOf(element) : "?"}` };
+		} catch (error) {
+			if (error instanceof Several || !(error instanceof StepError))
+				throw error;
+			return { real: undefined, json: `${json} @?` };
+		}
+	}
+
+	#resolve(target: Target, use: RefKind = "act"): Resolved {
+		if (isNamed(target)) return this.#resolve(this.#refOfNamed(target), use);
+		const ref = target;
 		const resolved = this.refs.resolve(ref);
 		if ("problem" in resolved) {
 			if (resolved.problem === "unknown")
@@ -1370,6 +1564,10 @@ export class Engine {
 	 */
 	#target(step: Step, focus?: Element): Element | undefined {
 		const ref = "ref" in step ? step.ref : undefined;
+		if (isNamed(ref)) {
+			const { found, stopped } = this.#lookup(ref, true);
+			return found.length === 1 && !stopped ? found[0]?.element : undefined;
+		}
 		if (ref) {
 			const resolved = this.refs.resolve(ref);
 			return "problem" in resolved ? undefined : resolved.element;
@@ -1479,13 +1677,15 @@ export class Engine {
 		let focus: Element | undefined;
 		try {
 			for (const [index, step] of steps.entries()) {
-				if (batch.steps[index] !== JSON.stringify(step)) return false;
+				const { real, json } = this.#asAsked(step);
+				if (batch.steps[index] !== json) return false;
+				if (real === undefined) continue;
 				if (
 					batch.risky[index] &&
-					batch.states[index] !== this.#state(step, focus)
+					batch.states[index] !== this.#state(real, focus)
 				)
 					return false;
-				focus = this.#focusAfter(step, focus);
+				focus = this.#focusAfter(real, focus);
 			}
 		} catch {
 			return false;
@@ -1493,10 +1693,14 @@ export class Engine {
 		return true;
 	}
 
-	/** One step's question: a batch of one, for `reasons`, the page's state `state`. */
+	/**
+	 * One step's question: a batch of one, for `reasons`, the page's state
+	 * `state`; `real`: the step with its element by role and name found.
+	 */
 	#question(
 		index: number,
 		step: Step,
+		real: Step,
 		reasons: string[],
 		state: string,
 	): AskAnswer {
@@ -1509,7 +1713,7 @@ export class Engine {
 			states: [state],
 			verified: true,
 		});
-		return { index, ...this.#asking(step, reasons), token };
+		return { index, ...this.#asking(real, reasons), token };
 	}
 
 	/** Keeps what the user is asked about under a new token. */
@@ -1529,7 +1733,11 @@ export class Engine {
 	#asking(step: Step, reasons: string[], focus?: Element): AskStep {
 		const kind = kindOf(step);
 		let target = kind.named?.(step) ?? "the page";
-		const element = kind.named ? undefined : this.#target(step, focus);
+		const ref = "ref" in step ? step.ref : undefined;
+		// By role and name, none showing yet: what the step names.
+		if (isNamed(ref)) target = askedNamed(ref);
+		const element =
+			kind.named || isNamed(ref) ? undefined : this.#target(step, focus);
 		if (element) {
 			const { role, name } = this.#describe(element);
 			target = asked(role, name, contextOf(element));
@@ -1571,8 +1779,11 @@ export class Engine {
 		let focus: Element | undefined;
 		for (const [index, step] of steps.entries()) {
 			let risk: Risk;
+			let found: { real: Step | undefined; json: string };
 			try {
-				risk = this.#risk(step, focus);
+				found = this.#asAsked(step);
+				// None shows so yet: listed by its role and name, weighed when it runs.
+				risk = found.real ? this.#risk(found.real, focus) : { reasons: [] };
 			} catch (error) {
 				return {
 					error: {
@@ -1583,15 +1794,16 @@ export class Engine {
 				};
 			}
 			if (risk.refuse) return { error: { index, message: risk.refuse } };
+			const { real, json } = found;
 			const risky = risk.reasons.length > 0;
-			items.push(this.#asking(step, risk.reasons, focus));
-			batch.steps.push(JSON.stringify(step));
+			items.push(this.#asking(real ?? step, risk.reasons, focus));
+			batch.steps.push(json);
 			batch.risky.push(risky);
 			batch.reasons.push(risk.reasons);
-			batch.states.push(risky ? this.#state(step, focus) : undefined);
+			batch.states.push(risky && real ? this.#state(real, focus) : undefined);
 			if (kindOf(step).acts) actions++;
 			if (risky && stopsAfter === undefined) stopsAfter = index;
-			focus = this.#focusAfter(step, focus);
+			if (real) focus = this.#focusAfter(real, focus);
 		}
 		if (actions === 0) return undefined;
 		const token = this.#keep(batch);
@@ -1675,22 +1887,31 @@ export class Engine {
 	 * (`until`); the page's text as the outline shows it (visible text,
 	 * open shadow roots and same-origin frames included, a field's typed
 	 * value not: what the AI app typed is no sign of the page), spaces
-	 * collapsed and case ignored. The user's own input ends the wait (the
-	 * batch ends before its next step).
+	 * collapsed and case ignored. An element by role and name (`Named`,
+	 * finding 1): until one shows as it (`gone`: none does), any number of
+	 * them, on the same walk. The user's own input ends the wait (the batch
+	 * ends before its next step).
 	 */
 	async #waitFor(
-		text: string,
+		what: string | Named,
 		gone: boolean,
 		started: number,
 		until: number,
 		timeout?: number,
 	): Promise<StepResult> {
+		const named = isNamed(what) ? what : undefined;
+		const text = named === undefined ? (what as string) : named.name;
 		const wanted = plainText(text);
+		if (named !== undefined && (named.role.trim() === "" || wanted === ""))
+			throw new StepError("wait_for needs a role and a name.");
 		if (wanted === "") throw new StepError("wait_for needs a text.");
 		if (text.length > MAX_WAIT_TEXT)
 			throw new StepError(
 				`A wait_for text is at most ${MAX_WAIT_TEXT} characters.`,
 			);
+		/** What the answer calls it: “Order received”, or dialog "Confirm". */
+		const shown =
+			named === undefined ? `“${text}”` : describe(named.role, named.name);
 		const document = this.#document;
 		const watch = new Mutations(document, undefined, this.#scope());
 		/** When the page may be read again: a slow walk is not redone on every change. */
@@ -1702,6 +1923,15 @@ export class Engine {
 		 */
 		const shows = () => {
 			const began = performance.now();
+			if (named !== undefined) {
+				// A walk cut short is no proof it is gone: it counts as still there.
+				const { found, stopped } = this.#lookup(named, false);
+				for (const root of this.#scope()) watch.observe(root);
+				next =
+					Date.now() +
+					Math.max(this.#waits.poll, 3 * (performance.now() - began));
+				return found.length > 0 || (stopped && gone);
+			}
 			const { tree, stopped } = this.#tree();
 			for (const root of this.#scope()) watch.observe(root);
 			const found =
@@ -1751,8 +1981,8 @@ export class Engine {
 						: "";
 					throw new StepError(
 						gone
-							? `“${text}” still showed after ${seconds} s${why}.`
-							: `“${text}” did not show within ${seconds} s${why}.`,
+							? `${shown} still showed after ${seconds} s${why}.`
+							: `${shown} did not show within ${seconds} s${why}.`,
 					);
 				}
 				await this.#tick(this.#waits.poll);

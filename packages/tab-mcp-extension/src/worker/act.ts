@@ -11,11 +11,16 @@
 
 import {
 	MAX_STEPS,
+	MAX_TARGET_NAME,
+	MAX_TARGET_ROLE,
 	MAX_WAIT_SECONDS,
 	MAX_WAIT_TEXT,
+	type Named,
 	type Step,
 	type StepKind,
 	type StepOf,
+	type Target,
+	targetName,
 } from "../control/protocol.ts";
 
 /** A `type` step's text at most. */
@@ -57,10 +62,34 @@ const chars = (text: string) => Array.from(text).length;
 
 const quote = (value: unknown) => JSON.stringify(value)?.slice(0, 60) ?? "";
 
-function refOf(value: unknown, what: string): string {
+/** A role and name (finding 1 of iteration 59), or undefined where `value` is none. */
+function namedOf(value: unknown, what: string): Named | undefined {
+	if (value === null || typeof value !== "object" || Array.isArray(value))
+		return undefined;
+	const fields = value as Fields;
+	const { role, name } = fields;
+	if (
+		Object.keys(fields).some((key) => key !== "role" && key !== "name") ||
+		typeof role !== "string" ||
+		role.trim() === "" ||
+		chars(role) > MAX_TARGET_ROLE ||
+		typeof name !== "string" ||
+		name.trim() === "" ||
+		chars(name) > MAX_TARGET_NAME
+	)
+		throw new StepError(
+			`${what} takes a role and a name as the outline shows them, such as {"role": "menuitem", "name": "Delete"} (a name of at most ${MAX_TARGET_NAME} characters).`,
+		);
+	return { role: role.trim().toLowerCase(), name };
+}
+
+/** A step's element: a reference from browser_snapshot, or a role and name. */
+function targetOf(value: unknown, what: string): Target {
+	const named = namedOf(value, what);
+	if (named !== undefined) return named;
 	if (typeof value !== "string" || value === "" || value.length > MAX_REF)
 		throw new StepError(
-			`${what} takes a reference from browser_snapshot, such as "e10".`,
+			`${what} takes a reference from browser_snapshot, such as "e10", or a role and name, such as {"role": "menuitem", "name": "Delete"}.`,
 		);
 	return value;
 }
@@ -72,10 +101,20 @@ function flag(value: unknown, what: string): boolean | undefined {
 	return value;
 }
 
-/** A key whose value is a reference, in the schema. */
+/** A role and name, in the schema. */
+const NAMED: Schema = {
+	type: "object",
+	properties: {
+		role: { type: "string", maxLength: MAX_TARGET_ROLE },
+		name: { type: "string", maxLength: MAX_TARGET_NAME },
+	},
+	required: ["role", "name"],
+	additionalProperties: false,
+};
+
+/** A key whose value is an element: a reference, or a role and name. */
 const reference = (description: string): Schema => ({
-	type: "string",
-	maxLength: MAX_REF,
+	anyOf: [{ type: "string", maxLength: MAX_REF }, NAMED],
 	description,
 });
 
@@ -87,22 +126,27 @@ const boolean = (description: string): Schema => ({
 const DIRECTIONS = ["up", "down", "left", "right"] as const;
 
 const click: WorkerKind<"click"> = {
-	schema: reference("Click this element (a reference: e10)."),
+	schema: reference(
+		'Click this element: a reference (e10), or its role and name ({"role": "menuitem", "name": "Delete"}).',
+	),
 	options: { double: boolean("With click: a double click.") },
 	example: `{"click": "e10"}`,
 	parse(fields) {
 		const double = flag(fields["double"], "double");
 		return {
 			op: "click",
-			ref: refOf(fields["click"], "click"),
+			ref: targetOf(fields["click"], "click"),
 			...(double ? { double } : {}),
 		};
 	},
-	name: (step) => `${step.double ? "double-click" : "click"} ${step.ref}`,
+	name: (step) =>
+		`${step.double ? "double-click" : "click"} ${targetName(step.ref)}`,
 };
 
 const type: WorkerKind<"type"> = {
-	schema: reference("Type text into this field (a reference)."),
+	schema: reference(
+		"Type text into this field (a reference, or a role and name).",
+	),
 	options: {
 		text: {
 			type: "string",
@@ -125,17 +169,19 @@ const type: WorkerKind<"type"> = {
 		const submit = flag(fields["submit"], "submit");
 		return {
 			op: "type",
-			ref: refOf(fields["type"], "type"),
+			ref: targetOf(fields["type"], "type"),
 			text,
 			...(clear === undefined ? {} : { clear }),
 			...(submit ? { submit } : {}),
 		};
 	},
-	name: (step) => `type into ${step.ref}`,
+	name: (step) => `type into ${targetName(step.ref)}`,
 };
 
 const select: WorkerKind<"select"> = {
-	schema: reference("Choose in this native list (a reference)."),
+	schema: reference(
+		"Choose in this native list (a reference, or a role and name).",
+	),
 	options: {
 		values: {
 			type: "array",
@@ -159,11 +205,11 @@ const select: WorkerKind<"select"> = {
 			);
 		return {
 			op: "select",
-			ref: refOf(fields["select"], "select"),
+			ref: targetOf(fields["select"], "select"),
 			values: values as string[],
 		};
 	},
-	name: (step) => `select in ${step.ref}`,
+	name: (step) => `select in ${targetName(step.ref)}`,
 };
 
 const key: WorkerKind<"key"> = {
@@ -175,7 +221,7 @@ const key: WorkerKind<"key"> = {
 	},
 	options: {
 		in: reference(
-			"With key: the element (a reference); without it, where the focus is.",
+			"With key: the element (a reference, or a role and name); without it, where the focus is.",
 		),
 	},
 	example: `{"key": "Enter", "in": "e8"}`,
@@ -189,13 +235,13 @@ const key: WorkerKind<"key"> = {
 		return {
 			op: "key",
 			key,
-			...(into === undefined ? {} : { ref: refOf(into, "in") }),
+			...(into === undefined ? {} : { ref: targetOf(into, "in") }),
 		};
 	},
 	name: (step) =>
 		step.ref === undefined
 			? `key ${step.key}`
-			: `key ${step.key} in ${step.ref}`,
+			: `key ${step.key} in ${targetName(step.ref)}`,
 };
 
 const scroll: WorkerKind<"scroll"> = {
@@ -206,7 +252,9 @@ const scroll: WorkerKind<"scroll"> = {
 			"Scroll the page (or ref's container) by pages screens, or to: bring ref into view.",
 	},
 	options: {
-		ref: reference("With scroll: the element (a reference)."),
+		ref: reference(
+			"With scroll: the element (a reference, or a role and name).",
+		),
 		pages: {
 			type: "number",
 			minimum: 0.1,
@@ -218,7 +266,7 @@ const scroll: WorkerKind<"scroll"> = {
 	parse(fields) {
 		const where = fields["scroll"];
 		const ref =
-			fields["ref"] === undefined ? undefined : refOf(fields["ref"], "ref");
+			fields["ref"] === undefined ? undefined : targetOf(fields["ref"], "ref");
 		const pages = fields["pages"];
 		if (
 			pages !== undefined &&
@@ -248,16 +296,15 @@ const scroll: WorkerKind<"scroll"> = {
 	},
 	name: (step) =>
 		step.direction === undefined
-			? `scroll to ${step.ref}`
-			: `scroll ${step.direction}${step.ref === undefined ? "" : ` in ${step.ref}`}`,
+			? `scroll to ${step.ref === undefined ? "" : targetName(step.ref)}`
+			: `scroll ${step.direction}${step.ref === undefined ? "" : ` in ${targetName(step.ref)}`}`,
 };
 
 const waitFor: WorkerKind<"wait_for"> = {
 	schema: {
-		type: "string",
-		maxLength: MAX_WAIT_TEXT,
+		anyOf: [{ type: "string", maxLength: MAX_WAIT_TEXT }, NAMED],
 		description:
-			"Wait until this text shows in the page, at most 5 s or timeout.",
+			"Wait until this text, or an element by its role and name, shows in the page, at most 5 s or timeout.",
 	},
 	options: {
 		gone: boolean("With wait_for: wait until the text no longer shows."),
@@ -268,16 +315,18 @@ const waitFor: WorkerKind<"wait_for"> = {
 			description: `With wait_for: at most this many seconds (default 5), within the call's ${MAX_WAIT_SECONDS} s.`,
 		},
 	},
-	example: `{"wait_for": "Order received"} (gone: true waits until it goes; timeout: 15 waits up to 15 s)`,
+	example: `{"wait_for": "Order received"} (or a role and name: {"wait_for": {"role": "dialog", "name": "Confirm"}}; gone: true waits until it goes; timeout: 15 waits up to 15 s)`,
 	parse(fields) {
 		const text = fields["wait_for"];
+		const named = namedOf(text, "wait_for");
 		if (
-			typeof text !== "string" ||
-			text.trim() === "" ||
-			chars(text) > MAX_WAIT_TEXT
+			named === undefined &&
+			(typeof text !== "string" ||
+				text.trim() === "" ||
+				chars(text) > MAX_WAIT_TEXT)
 		)
 			throw new StepError(
-				`wait_for takes a text the page shows, at most ${MAX_WAIT_TEXT} characters.`,
+				`wait_for takes a text the page shows, at most ${MAX_WAIT_TEXT} characters, or a role and name such as {"role": "dialog", "name": "Confirm"}.`,
 			);
 		const gone = flag(fields["gone"], "gone");
 		const timeout = fields["timeout"];
@@ -293,14 +342,15 @@ const waitFor: WorkerKind<"wait_for"> = {
 			);
 		return {
 			op: "wait_for",
-			text,
+			...(named === undefined ? { text: text as string } : { named }),
 			...(gone ? { gone } : {}),
 			...(timeout === undefined
 				? {}
 				: { timeout: Math.round((timeout as number) * 1000) }),
 		};
 	},
-	name: (step) => `wait_for ${JSON.stringify(step.text.slice(0, 60))}`,
+	name: (step) =>
+		`wait_for ${"named" in step ? targetName(step.named) : JSON.stringify(step.text.slice(0, 60))}`,
 };
 
 /** Every kind of step, in the order the schema and the description name them. */

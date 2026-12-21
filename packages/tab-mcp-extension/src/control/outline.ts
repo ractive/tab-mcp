@@ -104,6 +104,21 @@ const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
  */
 const squash = (text: string) => normalize(text).replace(/\s+/g, "");
 const cut = cutText;
+
+/**
+ * Whether an element's `name` is the one a step gives (`Named`, finding 1
+ * of iteration 59), compared as the outline compares names: equal words,
+ * case, accents, spaces and punctuation aside (a cut name's "…" too). A
+ * name of signs only ("×", "+") is compared as it is, spaces collapsed and
+ * case aside: without words it would equal every element with no name.
+ */
+export function sameName(name: string, wanted: string): boolean {
+	const words = squash(wanted);
+	if (words !== "") return squash(name) === words;
+	return (
+		collapse(name).toLocaleLowerCase() === collapse(wanted).toLocaleLowerCase()
+	);
+}
 const quote = (text: string) => JSON.stringify(text);
 
 /**
