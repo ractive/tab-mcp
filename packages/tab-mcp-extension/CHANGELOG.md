@@ -12,6 +12,23 @@ Edge Add-ons and addons.mozilla.org. Each release attaches its store package,
 from 0.3.3 also the Firefox package `tab-mcp-browser-extension-firefox-<version>-store.zip`
 and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
+## Unreleased
+
+### Changed
+
+- **Pictures without a click on the icon (iteration 60, DEC-244).** `browser_screenshot`
+  worked only after a click on the extension's icon on the tab, in Firefox again on every
+  new page. Chrome and Firefox take a picture of a tab only with access to all sites as
+  `<all_urls>` (or that click): a site's own access is not enough, nor `http://*/*` with
+  `https://*/*`, which is what "Give access to all sites" asked for until now. Browser
+  control's section in the panel now shows "Allow pictures" while pictures do not work;
+  it asks the browser for access to all sites (`<all_urls>`, in the optional permissions),
+  and from then on AI apps get pictures on every site browser control is on for, on new
+  pages too. "Give access to all sites" asks for `<all_urls>` as well, and "Remove access
+  to all sites" takes away both grants. The refusal tells the AI app to point the user to
+  Allow pictures instead of the icon. A click on the icon still works for that tab. No
+  permission is added at install, so the update asks for nothing.
+
 ## [0.7.0][extension-0.7.0] - 2026-12-20
 
 ### Added

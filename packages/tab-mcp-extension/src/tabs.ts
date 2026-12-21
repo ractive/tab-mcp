@@ -23,10 +23,46 @@ import {
  */
 export const SITE_MATCHES = ["http://*/*", "https://*/*"];
 
-/** Host access on every site: what "Give access to all sites" asks for. */
+/**
+ * Host access on every site: what `permissions.contains` is asked about.
+ * Held also with `<all_urls>` (`EVERYWHERE`), which includes both.
+ */
 export const ALL_SITES: chrome.permissions.Permissions = {
 	origins: SITE_MATCHES,
 };
+
+/**
+ * The one host permission `tabs.captureVisibleTab` takes besides a click's
+ * `activeTab` (iteration 60, tried in Chrome 156 and Firefox 160): neither
+ * a site's own access nor `http://*\/*` with `https://*\/*` (nor `*://*\/*`)
+ * will do.
+ */
+export const ALL_URLS = "<all_urls>";
+
+/**
+ * Host access everywhere: what "Give access to all sites" and "Allow
+ * pictures" ask for (DEC-244). Includes `ALL_SITES`; the extension still
+ * acts on http(s) pages only (`isSitePage`).
+ */
+export const EVERYWHERE: chrome.permissions.Permissions = {
+	origins: [ALL_URLS],
+};
+
+/** Every origin permission that gives access to all sites: the manifest's optional ones. */
+export const ALL_SITES_ORIGINS = [...SITE_MATCHES, ALL_URLS];
+
+/**
+ * What "Remove access" takes away of the `held` origins: every one that
+ * gives access to all sites. `<all_urls>` alone would keep `ALL_SITES`
+ * held, and the old grant (`http://*\/*` with `https://*\/*`, before
+ * iteration 60) alone keeps it too. Only those held: removing one that is
+ * not is no error in Firefox, but is not relied on.
+ */
+export const allSitesToRemove = (
+	held: readonly string[],
+): chrome.permissions.Permissions => ({
+	origins: ALL_SITES_ORIGINS.filter((origin) => held.includes(origin)),
+});
 
 /**
  * A content script that does not answer in this time is given up: a page

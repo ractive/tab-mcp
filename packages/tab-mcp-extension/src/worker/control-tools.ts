@@ -248,14 +248,21 @@ export const PICTURE_CHANGED =
 export const TOO_LARGE =
 	"The picture of this tab is too large to send, even at the lowest quality. Use browser_snapshot.";
 
-/** Without the click on the icon (`activeTab`): what to do. */
-export const noClick = (firefox: boolean) =>
-	firefox
-		? "To let AI apps take pictures of this tab, the user clicks the tab-mcp icon on this page; Firefox asks again after every new page. Use browser_snapshot to read the page meanwhile."
-		: "To let AI apps take pictures of this tab, the user clicks the tab-mcp icon on it. Use browser_snapshot to read the page meanwhile.";
+/**
+ * Without access to all sites (`<all_urls>`, DEC-244) and without a click
+ * on the icon on the page (`activeTab`, which still works): what the user
+ * does. The browser control section's button, not the icon, which users
+ * did not understand (iteration 60).
+ */
+export const noPictures = (firefox: boolean) =>
+	`Pictures are not allowed yet. The user can allow them under Browser control in the tab-mcp ${firefox ? "sidebar" : "side panel"}: Allow pictures, which gives tab-mcp access to all sites. Use browser_snapshot to read the page meanwhile.`;
 
-/** Whether a capture failed for want of `activeTab` (or `<all_urls>`). */
-const wantsClick = (message: string) =>
+/**
+ * Whether a capture failed for want of `<all_urls>` or `activeTab`
+ * (Chrome: "Either the '<all_urls>' or 'activeTab' permission is
+ * required."; Firefox: "Missing activeTab permission").
+ */
+export const wantsAccess = (message: string) =>
 	/activeTab|all_urls|permission/i.test(message);
 
 /** What a ControlError or any other failure tells the AI app. */
@@ -499,7 +506,7 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 		{
 			name: "browser_screenshot",
 			title: "Picture of the tab",
-			description: `A picture (JPEG) of the part of the page the tab shows now, for what the outline cannot say: layout, images, a canvas. Only of the tab in front of its window, and only once the user clicked the tab-mcp icon on that tab (in Firefox, on that page). To read the page, use browser_snapshot. Works only on sites the user turned browser control on for in the tab-mcp ${PANEL}. The picture is the page's own content, frames of other sites included.`,
+			description: `A picture (JPEG) of the part of the page the tab shows now, for what the outline cannot say: layout, images, a canvas. Only of the tab in front of its window, and only once the user allowed pictures in the tab-mcp ${PANEL}. To read the page, use browser_snapshot. Works only on sites the user turned browser control on for in the tab-mcp ${PANEL}. The picture is the page's own content, frames of other sites included.`,
 			inputSchema: {
 				type: "object",
 				properties: { tab: TAB_ARGUMENT },
@@ -520,8 +527,8 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 							const text =
 								error instanceof Error ? error.message : String(error);
 							throw new ControlError(
-								wantsClick(text)
-									? noClick(deps.firefox)
+								wantsAccess(text)
+									? noPictures(deps.firefox)
 									: `The browser could not take a picture of the tab (${text}). Use browser_snapshot.`,
 							);
 						}

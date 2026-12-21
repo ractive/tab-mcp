@@ -3,21 +3,27 @@
  * work in" card, for an http(s) tab, a switch per site, off by default.
  * Switching on asks the browser for the site's access first (the click is
  * the gesture `permissions.request` needs), unless the extension has it
- * already; then "Ask before every action" and how pictures are allowed.
+ * already; then "Ask before every action" and, until pictures work, "Allow
+ * pictures", which asks for access to all sites (`<all_urls>`, DEC-244).
  * In Settings, "Sites AI apps can control", each with Remove.
  */
 
-import { BROWSER, FIREFOX } from "../browser.ts";
+import { BROWSER } from "../browser.ts";
 import type { ControlView, PanelState } from "../protocol.ts";
+import { EVERYWHERE } from "../tabs.ts";
 
 /** What the section says under its heading. */
 export const CONTROL_TEXT =
 	"Let AI apps read this site's pages, take pictures of them, click, type and scroll. What they read goes through the relay to your AI app. tab-mcp asks you before actions that look risky. It cannot recognise all of them.";
 
-/** How pictures are allowed, shown while the site is on. */
-export const PICTURE_HINT = FIREFOX
-	? "Click the tab-mcp icon on a page to let AI apps take pictures of it, again after it changes."
-	: "Click the tab-mcp icon on a tab to let AI apps take pictures of it.";
+/**
+ * Shown while the site is on and pictures do not work yet (DEC-244): the
+ * browser lets an extension take pictures only with access to all sites.
+ */
+export const PICTURE_HINT = `To take pictures of pages, tab-mcp needs access to all sites. ${BROWSER} asks you first.`;
+
+/** The button under `PICTURE_HINT`. */
+export const PICTURE_BUTTON = "Allow pictures";
 
 /** After the first site was switched on. */
 export const NEW_TOOLS =
@@ -57,6 +63,10 @@ export const lostLine = (host: string) =>
 export const NOT_ASKED =
 	"tab-mcp could not ask for access to this site. Try again.";
 
+/** What the browser would not do when asked for access to all sites for pictures. */
+export const NOT_ASKED_PICTURES =
+	"tab-mcp could not ask for access to all sites. Try again.";
+
 /** The heading of the list in Settings. */
 export const SITES_HEADING = "Sites AI apps can control";
 /** In Settings, under the organization's policy. */
@@ -72,7 +82,10 @@ export interface ControlElements {
 	money: HTMLElement;
 	on: HTMLElement;
 	every: HTMLInputElement;
+	/** `PICTURE_HINT` and `PICTURE_BUTTON`, together. */
 	picture: HTMLElement;
+	pictureText: HTMLElement;
+	pictureButton: HTMLButtonElement;
 	note: HTMLElement;
 	lost: HTMLElement;
 	sites: HTMLElement;
@@ -137,6 +150,8 @@ export function controlPanel(
 	permissions: ControlPermissions = chrome.permissions,
 ): { show(state: PanelState): void } {
 	let view: ControlView | undefined;
+	/** `<all_urls>` is granted: no "Allow pictures". */
+	let pictures = false;
 	let sites: string[] = [];
 	/** The user's click, until the state shows it: the origin and on or off. */
 	let wanted: { origin: string; on: boolean } | undefined;
@@ -165,6 +180,7 @@ export function controlPanel(
 		elements.prompt.hidden = on || blocked || v.granted;
 		elements.money.hidden = v.money !== true || blocked;
 		elements.on.hidden = !on;
+		elements.picture.hidden = pictures;
 		elements.every.checked = v.ask === "every";
 		elements.every.setAttribute("aria-checked", String(v.ask === "every"));
 		elements.note.hidden = !(first && on);
@@ -215,6 +231,14 @@ export function controlPanel(
 			},
 		);
 	});
+	elements.pictureButton.addEventListener("click", () => {
+		// From the click, before any await: the browser asks the user. The
+		// worker hears of the change, and the state hides the button.
+		permissions.request(EVERYWHERE).then(
+			() => {},
+			() => problem(NOT_ASKED_PICTURES),
+		);
+	});
 	elements.every.addEventListener("change", () => {
 		if (view === undefined) return;
 		send({
@@ -224,7 +248,8 @@ export function controlPanel(
 		});
 	});
 	setText(elements.text, CONTROL_TEXT);
-	setText(elements.picture, PICTURE_HINT);
+	setText(elements.pictureText, PICTURE_HINT);
+	setText(elements.pictureButton, PICTURE_BUTTON);
 	setText(elements.note, NEW_TOOLS);
 	setText(elements.money, MONEY_LINE);
 	setText(elements.policy, POLICY_OFF);
@@ -232,6 +257,7 @@ export function controlPanel(
 	return {
 		show(state) {
 			view = state.tab?.control;
+			pictures = state.pictures === true;
 			sites = state.controlSites ?? [];
 			if (
 				wanted !== undefined &&

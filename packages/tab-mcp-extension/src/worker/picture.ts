@@ -1,7 +1,8 @@
 /**
  * `browser_screenshot`'s picture (iteration 57): the visible part of the tab
- * in front of its window (`tabs.captureVisibleTab`, which needs `activeTab`:
- * the user clicked the tab-mcp icon on the tab; decision 3), scaled so its
+ * in front of its window (`tabs.captureVisibleTab`, which needs
+ * `<all_urls>`, "Allow pictures" in the panel, DEC-244; or a click on the
+ * icon on the page, `activeTab`, decision 3), scaled so its
  * long side is at most 1568 pixels, then JPEG with the quality lowered step
  * by step until the base64 fits 640 KiB, the cap A13 sets for a page
  * result's pictures. Both browsers: `OffscreenCanvas` and `convertToBlob`,

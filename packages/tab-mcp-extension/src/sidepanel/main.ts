@@ -27,7 +27,7 @@ import {
 	type WorkerMessage,
 } from "../protocol.ts";
 import { relayProblem } from "../relay.ts";
-import { ALL_SITES } from "../tabs.ts";
+import { allSitesToRemove, EVERYWHERE } from "../tabs.ts";
 import { servedWindow } from "../worker/panel-window.ts";
 import { accountPanel } from "./account.ts";
 import { autoConnectPanel } from "./auto-connect.ts";
@@ -1239,6 +1239,8 @@ const browserControl = controlPanel(
 		on: $("control-on"),
 		every: $("control-every") as HTMLInputElement,
 		picture: $("control-picture"),
+		pictureText: $("control-picture-text"),
+		pictureButton: $("control-picture-allow") as HTMLButtonElement,
 		note: $("control-new"),
 		lost: $("control-lost"),
 		sites: $("control-sites"),
@@ -1562,16 +1564,22 @@ $("pin-instead").addEventListener("click", () => {
 
 $("allow-all").addEventListener("click", () => {
 	$("local-problem").hidden = true;
-	// From the click: Chrome asks the user. The worker hears of the change.
+	// From the click: the browser asks the user. The worker hears of the
+	// change. `<all_urls>`, which pictures need too (DEC-244).
 	chrome.permissions
-		.request(ALL_SITES)
+		.request(EVERYWHERE)
 		.catch((error: unknown) => problem(String(error)));
 });
 
 $("disallow-all").addEventListener("click", () => {
 	$("local-problem").hidden = true;
+	// Every grant of all sites held: `<all_urls>`, and the one of the
+	// versions before it.
 	chrome.permissions
-		.remove(ALL_SITES)
+		.getAll()
+		.then(({ origins }) =>
+			chrome.permissions.remove(allSitesToRemove(origins ?? [])),
+		)
 		.catch((error: unknown) => problem(String(error)));
 });
 

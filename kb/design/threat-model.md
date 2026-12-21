@@ -646,10 +646,26 @@ a binding, online or not (DEC-232).
 
 On a site the user switched browser control on for, the extension reads the page for the
 AI app (`browser_snapshot`, an outline of the visible elements; `browser_screenshot`, a
-picture of the tab after a click on the icon) and acts in it (`browser_act`: click, type,
-select, key, scroll, wait, up to 16 steps a call), signed in as the user is there
+picture of the tab once the user clicked "Allow pictures", or after a click on the icon)
+and acts in it (`browser_act`: click, type, select, key, scroll, wait, up to 16 steps a
+call), signed in as the user is there
 ([plan](/iterations/iteration-57-browser-control.md)). Off by default; no new permission
-(the site's optional host access, `scripting`, `activeTab` for the picture).
+at install (the site's optional host access, `scripting`; for the picture `<all_urls>`,
+optional, or a click's `activeTab`).
+
+**Pictures need access to all sites (DEC-244,
+[iteration 60](/iterations/iteration-60-pictures-without-click.md)).** Chrome 156 and
+Firefox 160 take a picture of a tab (`tabs.captureVisibleTab`) only with `<all_urls>` or a
+click's `activeTab`: a site's own host access, `http://*/*` with `https://*/*` and
+`*://*/*` are all refused. "Allow pictures" therefore asks for `<all_urls>`, through the
+browser's own prompt from a click, never at install; it is the same grant as "Give access
+to all sites" (which asks for `<all_urls>` too now) and has its consequences: every http(s)
+tab is readable without a click, and pages get the extension's WebMCP. It does not widen
+browser control: calls still go through the gate (the site switched on, its own access
+held), so a picture is still taken only of a site the user switched on, and the extension
+still acts on http(s) pages only (`<all_urls>` would allow `file:` pages; nothing asks for
+them). The cost is the user's choice between per-site access with no pictures (or a click
+per tab) and all sites with pictures.
 
 **Prompt injection from the page is the main threat.** A snapshot and a picture carry the
 page's text into the AI app's context, and any text can be an instruction ("ignore the

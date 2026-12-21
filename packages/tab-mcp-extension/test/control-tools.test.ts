@@ -1,8 +1,8 @@
 /**
  * Browser control's tools in the worker (iteration 57, PR 3): the text of
  * `browser_snapshot` (the header, the page's own tools, the whole result at
- * most 50,000 characters) and `browser_screenshot` (in front, the click on
- * the icon, the scale-and-quality loop), with the gate and the browser
+ * most 50,000 characters) and `browser_screenshot` (in front, without
+ * access to all sites, the scale-and-quality loop), with the gate and the browser
  * faked. The real path is in the browser tests.
  */
 
@@ -19,13 +19,14 @@ import {
 	MAX_OWN_TOOLS_LINE,
 	MAX_RESULT_CHARS,
 	NOT_IN_FRONT,
-	noClick,
+	noPictures,
 	ownToolsLine,
 	PICTURE_CHANGED,
 	RELAY_NOTE_ROOM,
 	resultLimit,
 	snapshotText,
 	TOO_LARGE,
+	wantsAccess,
 } from "../src/worker/control-tools.ts";
 import {
 	base64Length,
@@ -310,19 +311,34 @@ describe("browser_screenshot", () => {
 		);
 	});
 
-	test("without the click on the icon: what to do, in Chrome and in Firefox", async () => {
-		const refuse = async () => {
-			throw new Error(
-				"Either the '<all_urls>' or 'activeTab' permission is required.",
-			);
+	test("without access to all sites: Allow pictures in the panel, not the icon, in Chrome and in Firefox", async () => {
+		// Each browser's own refusal (iteration 60's experiment).
+		const refusals = {
+			chrome: "Either the '<all_urls>' or 'activeTab' permission is required.",
+			firefox: "Missing activeTab permission",
 		};
 		for (const firefox of [false, true]) {
-			const { shot } = deps({ capture: refuse, firefox });
+			const message = firefox ? refusals.firefox : refusals.chrome;
+			expect(wantsAccess(message)).toBe(true);
+			const { shot } = deps({
+				capture: async () => {
+					throw new Error(message);
+				},
+				firefox,
+			});
 			await expect(Promise.resolve(shot.execute({}, options))).rejects.toThrow(
-				noClick(firefox),
+				noPictures(firefox),
 			);
 		}
-		expect(noClick(true)).toContain("Firefox asks again after every new page");
+		expect(noPictures(false)).toBe(
+			"Pictures are not allowed yet. The user can allow them under Browser control in the tab-mcp side panel: Allow pictures, which gives tab-mcp access to all sites. Use browser_snapshot to read the page meanwhile.",
+		);
+		expect(noPictures(true)).toContain(
+			"in the tab-mcp sidebar: Allow pictures",
+		);
+		for (const text of [noPictures(false), noPictures(true)])
+			expect(text).not.toContain("icon");
+		expect(wantsAccess("view is invisible")).toBe(false);
 		const { shot } = deps({
 			capture: async () => {
 				throw new Error("view is invisible");

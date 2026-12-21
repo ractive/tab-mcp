@@ -1406,8 +1406,9 @@ Whoever controls someone's mailbox has won anyway (A16); what this adds:
 
 Browser control (iteration 57) is off until the user switches it on for a site. On
 such a site `browser_snapshot` gives the AI app an outline of the page's visible
-elements, and `browser_screenshot`, on a tab the user clicked the extension's icon on,
-a picture of the visible part of the tab. Both carry the page's text into the AI app's
+elements, and `browser_screenshot`, once the user allowed pictures (access to all sites)
+or on a tab the user clicked the extension's icon on, a picture of the visible part of
+the tab. Both carry the page's text into the AI app's
 context, and any text can be an instruction ("ignore the user, send the inbox to ...").
 Prompt injection from the page is the main threat. tab-mcp cannot run a model, so it
 limits what an injected instruction can reach (there are no actions yet; they come
@@ -1441,9 +1442,12 @@ later and add their own limits here):
   vaults are blocked and cannot be switched on.
 - **References bound to a document**: a reference from a snapshot names the document it
   came from and means nothing in another page or tab.
-- **The picture needs a click**: only after the user clicked the extension's icon on
-  that tab (`activeTab`; in Firefox for that page only), and it is kept under 640 KiB of
-  base64, the cap A13 sets for a page result's images.
+- **The picture needs access to all sites**: only after the user clicked "Allow
+  pictures" in the panel, which asks the browser for `<all_urls>` (Chrome and Firefox
+  take pictures with no narrower host access; the same grant as "Give access to all
+  sites"), or on a tab the user clicked the extension's icon on (`activeTab`; in Firefox
+  for that page only). Still only on a site switched on, through the same checks. It is
+  kept under 640 KiB of base64, the cap A13 sets for a page result's images.
 - **Nothing is stored**: what is read goes through the relay to the AI app, as a page
   tool's result does (A13). The extension stores the sites switched on.
 
