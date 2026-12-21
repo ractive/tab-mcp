@@ -119,7 +119,7 @@ export interface PageKind<K extends StepKind> {
 	): Element | undefined;
 	/** It fills its element: the element's new value is its doing, no reaction of the page. */
 	fills: boolean;
-	/** It does something in the page (a question counts it as an action). */
+	/** It does something in the page (a question counts it as an action; level 3 asks before it). */
 	acts: boolean;
 	/** Without a ref it acts where the focus is. */
 	atFocus: boolean;
@@ -269,9 +269,9 @@ const key: PageKind<"key"> = {
 };
 
 const scroll: PageKind<"scroll"> = {
-	risk(step, page, context) {
+	risk(step, page) {
 		if (step.ref) page.resolve(step.ref);
-		return scrollRisk(context);
+		return scrollRisk();
 	},
 	run: (step, page) => page.scroll(step),
 	wait: () => "frame",

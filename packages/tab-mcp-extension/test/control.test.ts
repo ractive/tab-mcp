@@ -426,8 +426,7 @@ describe("the outline", () => {
 describe("the risk check (fixtures with their reasons)", () => {
 	const reasons = (html: string, selector: string, url = PAGE) => {
 		const document = page(html, url);
-		return clickRisk($(document, selector), { href: url, ask: "risky" })
-			.reasons;
+		return clickRisk($(document, selector), { href: url }).reasons;
 	};
 
 	test("forms: a search asks nothing; any other submission asks, with what weighs", () => {
@@ -589,9 +588,9 @@ describe("the risk check (fixtures with their reasons)", () => {
 			"it downloads a file",
 		]);
 		const document = page(`<input type="file">`);
-		expect(
-			clickRisk($(document, "input"), { href: PAGE, ask: "risky" }).refuse,
-		).toBe("Choosing a file is for the user to do.");
+		expect(clickRisk($(document, "input"), { href: PAGE }).refuse).toBe(
+			"Choosing a file is for the user to do.",
+		);
 	});
 
 	test("typing: password and card fields refused; a one-time code asks; with submit, the form's rule", () => {
@@ -603,7 +602,7 @@ describe("the risk check (fixtures with their reasons)", () => {
 			<input id="otp" name="one-time-password">
 			<form method="post"><input id="t" name="comment"></form>`);
 		const risk = (id: string, submit = false) =>
-			typeRisk($(document, `#${id}`), { href: PAGE, ask: "risky" }, submit);
+			typeRisk($(document, `#${id}`), { href: PAGE }, submit);
 		expect(risk("p").refuse).toBe(
 			"The user must type into this field themselves.",
 		);
@@ -631,12 +630,9 @@ describe("the risk check (fixtures with their reasons)", () => {
 		);
 		const select = $(document, "select") as HTMLSelectElement;
 		expect(
-			selectRisk(select, ["Delete selected"], { href: PAGE, ask: "risky" })
-				.reasons,
+			selectRisk(select, ["Delete selected"], { href: PAGE }).reasons,
 		).toEqual(["its words say “delete”"]);
-		expect(
-			selectRisk(select, ["Keep"], { href: PAGE, ask: "risky" }).reasons,
-		).toEqual([]);
+		expect(selectRisk(select, ["Keep"], { href: PAGE }).reasons).toEqual([]);
 	});
 
 	test("choosing: a card's expiry select refused, and outlined without its choice", () => {
@@ -645,9 +641,9 @@ describe("the risk check (fixtures with their reasons)", () => {
 				<select autocomplete="cc-exp-month"><option>01</option><option selected>07</option></select>
 			</label>`);
 		const select = $(document, "select") as HTMLSelectElement;
-		expect(
-			selectRisk(select, ["01"], { href: PAGE, ask: "risky" }).refuse,
-		).toBe("The user must choose in this field themselves.");
+		expect(selectRisk(select, ["01"], { href: PAGE }).refuse).toBe(
+			"The user must choose in this field themselves.",
+		);
 		const { outline: text } = outline(document.body, new Refs("k3f9x2"), {
 			layout: false,
 		});
@@ -670,7 +666,6 @@ describe("the risk check (fixtures with their reasons)", () => {
 			if (!key) throw new Error(`not a key: ${text}`);
 			return keyRisk(key, selector ? $(document, selector) : document.body, {
 				href: PAGE,
-				ask: "risky",
 			});
 		};
 		expect(risk("Tab", "#comment").reasons).toEqual([]);
@@ -713,15 +708,12 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(parseKey("Hyper+a")).toBeUndefined();
 	});
 
-	test("“Ask before every action” asks for what would not", () => {
+	test("the risk check finds nothing in a plain click or a scroll, whatever the site's setting (level 3 asks in consent.ts)", () => {
 		const document = page(`<button>Next</button>`);
-		expect(
-			clickRisk($(document, "button"), { href: PAGE, ask: "every" }).reasons,
-		).toEqual(["the site is set to ask before every action"]);
-		expect(scrollRisk({ href: PAGE, ask: "every" }).reasons).toEqual([
-			"the site is set to ask before every action",
-		]);
-		expect(scrollRisk({ href: PAGE, ask: "risky" }).reasons).toEqual([]);
+		expect(clickRisk($(document, "button"), { href: PAGE }).reasons).toEqual(
+			[],
+		);
+		expect(scrollRisk().reasons).toEqual([]);
 	});
 });
 
@@ -888,7 +880,7 @@ describe("runs of steps", () => {
 		const base = document.createElement("base");
 		base.setAttribute("href", "https://other.example/");
 		document.head.append(base);
-		const context = { href: PAGE, ask: "risky" as const };
+		const context = { href: PAGE };
 		expect(clickRisk($(document, "#a"), context).reasons).toEqual([
 			"it goes to another site: https://other.example",
 		]);

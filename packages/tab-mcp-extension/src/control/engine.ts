@@ -9,6 +9,7 @@
  */
 
 import { withoutHash } from "./address.ts";
+import { type Asked, asksFirst, coverOf, decide, levelOf } from "./consent.ts";
 import { type Changes, changes } from "./diff.ts";
 import { dateFormat, isTextField } from "./fields.ts";
 import { closestFlat, fieldsIn, formFields, inFlat } from "./flat.ts";
@@ -32,7 +33,6 @@ import { isOwn } from "./own.ts";
 import { type Point, Pointer, reach } from "./pointer.ts";
 import {
 	type AskAnswer,
-	type AskMode,
 	type AskStep,
 	CANCELLED,
 	cutText,
@@ -53,7 +53,6 @@ import {
 } from "./protocol.ts";
 import {
 	activated,
-	EVERY,
 	implicitSubmission,
 	type Key,
 	LEAKS_SECRET,
@@ -417,22 +416,6 @@ function actionable(
 	);
 }
 
-/**
- * What a question about a whole batch allows: the address, and per step
- * its JSON, for a risky one its reasons and the page's state. The first
- * run after the Allow compares them all before its first step; after that
- * the batch's own effects (an address move, filled fields) are its doing.
- */
-interface AskedBatch {
-	href: string;
-	steps: string[];
-	risky: boolean[];
-	reasons: string[][];
-	states: (string | undefined)[];
-	/** The page was found as it was when asked (the first run after the Allow). */
-	verified: boolean;
-}
-
 const newToken = () =>
 	Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
 		b.toString(16).padStart(2, "0"),
@@ -453,10 +436,11 @@ export class Engine {
 	readonly refs: Refs;
 	readonly #document: Document;
 	readonly #options: EngineOptions;
-	/** Questions asked: token → what the page was when asked. */
-	readonly #asked = new Map<string, string>();
-	/** Questions about a whole batch ("Ask before every action"): token → what each step was. */
-	readonly #askedBatches = new Map<string, AskedBatch>();
+	/**
+	 * Questions asked: token → what the user was asked about (`consent.ts`;
+	 * one step's question is a batch of one).
+	 */
+	readonly #asked = new Map<string, Asked>();
 	/**
 	 * The last step the page did not react to, when, its controls' state
 	 * then, and a watch on its mutations since: the same step again, with
@@ -805,7 +789,7 @@ export class Engine {
 		this.#leaving = false;
 		// A page just loaded may still be drawing: its read waits until it is quiet.
 		if (request.quiet && request.steps.length === 0) await this.#quietPage();
-		const context = { href: location.href, ask: request.ask };
+		const context = { href: location.href };
 		/**
 		 * The address moved from the one the worker checked (a script's
 		 * `pushState` on a single-page site): stop, so the worker checks the
@@ -848,16 +832,16 @@ export class Engine {
 		const started = Date.now();
 		/** The reference a step found stale: the answer carries the page (or the element) as it is now. */
 		let stale: StaleRef | undefined;
-		/** A question about the whole batch that the user allowed, and where this run is in it. */
-		const allowedBatch =
+		const level = levelOf(request.ask);
+		// "Never ask (YOLO)" is not built yet (owner, 2026-12-21).
+		const yolo = false;
+		/** What the user allowed (undefined: a token this page does not know). */
+		const allowed =
 			request.allowed === undefined
 				? undefined
-				: this.#askedBatches.get(request.allowed.token);
-		const offset = request.allowed?.offset ?? 0;
-		/** An Allow for one step (not a whole batch's). */
-		const single = allowedBatch === undefined ? request.allowed : undefined;
-		// "Ask before every action": one question for the call (decision 5).
-		if (request.ask === "every" && request.allowed === undefined && !moved()) {
+				: this.#asked.get(request.allowed.token);
+		// Level 3: one question for the call (decision 5).
+		if (asksFirst(level, yolo) && request.allowed === undefined && !moved()) {
 			baseline();
 			const asked = this.#batchQuestion(request.steps);
 			if (asked && "ask" in asked) {
@@ -870,9 +854,12 @@ export class Engine {
 			}
 		}
 		// The page as it was when the batch was asked about, before any of its steps.
-		if (allowedBatch && !allowedBatch.verified && !moved()) {
-			if (offset === 0 && this.#sameAsAsked(allowedBatch, request.steps))
-				allowedBatch.verified = true;
+		if (allowed && !allowed.one && !allowed.verified && !moved()) {
+			if (
+				(request.allowed?.offset ?? 0) === 0 &&
+				this.#sameAsAsked(allowed, request.steps)
+			)
+				allowed.verified = true;
 			else result.error = { index: 0, message: CHANGED_WHILE_ASKED };
 		}
 		for (const [index, step] of request.steps.entries()) {
@@ -898,42 +885,45 @@ export class Engine {
 				result.ended = { index, message: TIME_UP };
 				break;
 			}
-			/** A step the user allowed as part of the batch that looked risky: the batch ends after it. */
-			let riskyInBatch = false;
+			/** The user allowed the step, and the steps after it are not done (`consent.ts`). */
+			let stop: "one" | "batch" | undefined;
 			try {
-				const risk = this.#risk(step, request.ask);
-				if (risk.refuse) {
-					result.error = { index, message: risk.refuse };
+				const risk = this.#risk(step);
+				const cover = coverOf(
+					allowed,
+					request.allowed,
+					index,
+					JSON.stringify(step),
+					() => this.#state(step),
+				);
+				// One step's Allow is used once it covered its step.
+				if (cover?.one && request.allowed)
+					this.#asked.delete(request.allowed.token);
+				const decision = decide({
+					level,
+					yolo,
+					acts: kindOf(step).acts,
+					risk,
+					cover,
+				});
+				if (decision.do === "refuse") {
+					result.error = { index, message: decision.message };
 					break;
 				}
-				const only = risk.reasons.length === 1 && risk.reasons[0] === EVERY;
-				const inBatch = offset + index;
-				const listed =
-					allowedBatch?.verified === true &&
-					allowedBatch.steps[inBatch] === JSON.stringify(step);
-				if (risk.reasons.length > 0 && !(listed && only)) {
-					const state = this.#state(step);
-					// Risky when asked, and for no reason the question did not show.
-					const shown = allowedBatch?.reasons[inBatch] ?? [];
-					if (
-						listed &&
-						allowedBatch?.risky[inBatch] &&
-						risk.reasons.every((r) => r === EVERY || shown.includes(r))
-					) {
-						riskyInBatch = true;
-					} else if (single?.index === index) {
-						const asked = this.#asked.get(single.token);
-						this.#asked.delete(single.token);
-						if (asked !== state) {
-							result.error = { index, message: CHANGED_WHILE_ASKED };
-							break;
-						}
-					} else {
-						// Not risky when the batch was asked about, but now: a question of its own.
-						result.ask = this.#question(index, step, risk, state);
-						break;
-					}
+				if (decision.do === "changed") {
+					result.error = { index, message: CHANGED_WHILE_ASKED };
+					break;
 				}
+				if (decision.do === "ask") {
+					result.ask = this.#question(
+						index,
+						step,
+						decision.reasons,
+						this.#state(step),
+					);
+					break;
+				}
+				if (decision.do === "run-then-stop") stop = decision.allowed;
 				// The element the step acts on: focus moving to it is the engine's doing.
 				const target =
 					"ref" in step && step.ref !== undefined
@@ -1013,13 +1003,13 @@ export class Engine {
 						result.ended = { index: index + 1, message: NO_REACTION };
 					break;
 				}
-				// One Allow, one step: the steps after it were planned before its effect.
-				if (single?.index === index && index + 1 < request.steps.length) {
-					result.ended = { index: index + 1, message: ALLOWED_ONE };
-					break;
-				}
-				if (riskyInBatch && index + 1 < request.steps.length) {
-					result.ended = { index: index + 1, message: ALLOWED_BATCH };
+				// One Allow, one step: the steps after it were planned before its
+				// effect. A batch's Allow: up to its first risky step.
+				if (stop !== undefined && index + 1 < request.steps.length) {
+					result.ended = {
+						index: index + 1,
+						message: stop === "one" ? ALLOWED_ONE : ALLOWED_BATCH,
+					};
 					break;
 				}
 			} catch (error) {
@@ -1045,8 +1035,8 @@ export class Engine {
 		if (result.moved !== undefined || result.ask || last?.left || last?.leaving)
 			return result;
 		// The batch is over here: its Allow is used up.
-		if (allowedBatch && request.allowed)
-			this.#askedBatches.delete(request.allowed.token);
+		if (allowed && !allowed.one && request.allowed)
+			this.#asked.delete(request.allowed.token);
 		// Nothing is read at an address the worker has not checked.
 		if (withoutHash(location.href) !== withoutHash(request.href)) {
 			if (!result.error) moved();
@@ -1367,8 +1357,9 @@ export class Engine {
 		return resolved;
 	}
 
-	#risk(step: Step, ask: AskMode, focus?: Element): Risk {
-		const context = { href: this.#document.location.href, ask };
+	/** The risk check's finding for `step`, whatever the site's level (`consent.ts` decides what asks). */
+	#risk(step: Step, focus?: Element): Risk {
+		const context = { href: this.#document.location.href };
 		return kindOf(step).risk(step, this.#page, context, focus);
 	}
 
@@ -1482,7 +1473,7 @@ export class Engine {
 	}
 
 	/** Whether the page is as it was when `batch` was asked about: its address, and every risky step's state. */
-	#sameAsAsked(batch: AskedBatch, steps: Step[]): boolean {
+	#sameAsAsked(batch: Asked, steps: Step[]): boolean {
 		if (withoutHash(this.#document.location.href) !== withoutHash(batch.href))
 			return false;
 		let focus: Element | undefined;
@@ -1502,20 +1493,40 @@ export class Engine {
 		return true;
 	}
 
-	#question(index: number, step: Step, risk: Risk, state: string): AskAnswer {
+	/** One step's question: a batch of one, for `reasons`, the page's state `state`. */
+	#question(
+		index: number,
+		step: Step,
+		reasons: string[],
+		state: string,
+	): AskAnswer {
+		const token = this.#keep({
+			one: true,
+			href: this.#document.location.href,
+			steps: [JSON.stringify(step)],
+			risky: [true],
+			reasons: [reasons],
+			states: [state],
+			verified: true,
+		});
+		return { index, ...this.#asking(step, reasons), token };
+	}
+
+	/** Keeps what the user is asked about under a new token. */
+	#keep(asked: Asked): string {
 		const token = newToken();
-		this.#asked.set(token, state);
+		this.#asked.set(token, asked);
 		// A page could make questions forever: keep the last few.
 		while (this.#asked.size > 8) {
 			const oldest = this.#asked.keys().next().value;
 			if (oldest === undefined) break;
 			this.#asked.delete(oldest);
 		}
-		return { index, ...this.#asking(step, risk), token };
+		return token;
 	}
 
 	/** A step as a question names it: verb, target, reasons, the text typed. */
-	#asking(step: Step, risk: Risk, focus?: Element): AskStep {
+	#asking(step: Step, reasons: string[], focus?: Element): AskStep {
 		const kind = kindOf(step);
 		let target = kind.named?.(step) ?? "the page";
 		const element = kind.named ? undefined : this.#target(step, focus);
@@ -1527,7 +1538,7 @@ export class Engine {
 		return {
 			verb: kind.verb(step),
 			target,
-			reasons: risk.reasons,
+			reasons,
 			...(text === undefined ? {} : { text }),
 		};
 	}
@@ -1546,7 +1557,8 @@ export class Engine {
 		| { error: { index: number; message: string }; stale?: StaleRef }
 		| undefined {
 		const items: AskStep[] = [];
-		const batch: AskedBatch = {
+		const batch: Asked = {
+			one: false,
 			href: this.#document.location.href,
 			steps: [],
 			risky: [],
@@ -1560,7 +1572,7 @@ export class Engine {
 		for (const [index, step] of steps.entries()) {
 			let risk: Risk;
 			try {
-				risk = this.#risk(step, "risky", focus);
+				risk = this.#risk(step, focus);
 			} catch (error) {
 				return {
 					error: {
@@ -1572,7 +1584,7 @@ export class Engine {
 			}
 			if (risk.refuse) return { error: { index, message: risk.refuse } };
 			const risky = risk.reasons.length > 0;
-			items.push(this.#asking(step, risk, focus));
+			items.push(this.#asking(step, risk.reasons, focus));
 			batch.steps.push(JSON.stringify(step));
 			batch.risky.push(risky);
 			batch.reasons.push(risk.reasons);
@@ -1582,13 +1594,7 @@ export class Engine {
 			focus = this.#focusAfter(step, focus);
 		}
 		if (actions === 0) return undefined;
-		const token = newToken();
-		this.#askedBatches.set(token, batch);
-		while (this.#askedBatches.size > 4) {
-			const oldest = this.#askedBatches.keys().next().value;
-			if (oldest === undefined) break;
-			this.#askedBatches.delete(oldest);
-		}
+		const token = this.#keep(batch);
 		return {
 			ask: {
 				index: 0,

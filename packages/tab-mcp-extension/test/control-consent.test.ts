@@ -12,10 +12,25 @@
  * The run's steps are "click Go, click More" (with "click Next", which
  * moves the address, first for the rows after a move). Go's risk is set by
  * its title; Go is in a form whose field "To" the question's state covers.
+ *
+ * Below it, `decide()` (`src/control/consent.ts`) on its own: every
+ * combination of the level, the step's finding and the Allow's cover, one
+ * line each, and `coverOf()`, which says what an Allow covers.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import {
+	type Asked,
+	asksFirst,
+	type Cover,
+	coverOf,
+	type Decision,
+	decide,
+	type Level,
+	levelOf,
+	READ_ONLY,
+} from "../src/control/consent.ts";
 import { ALLOWED_BATCH, ALLOWED_ONE, Engine } from "../src/control/engine.ts";
 import type {
 	AskMode,
@@ -23,7 +38,7 @@ import type {
 	RunResult,
 	Step,
 } from "../src/control/protocol.ts";
-import { LEAKS_SECRET } from "../src/control/risk.ts";
+import { LEAKS_SECRET, type Risk } from "../src/control/risk.ts";
 
 const PAGE = "https://shop.example/products/1";
 const MOVED = "https://shop.example/products/1/step2";
@@ -662,5 +677,301 @@ describe("the Allow decision, through the engine (finding 8)", () => {
 	test("the rows are distinct", () => {
 		const labels = ROWS.map(label);
 		expect(new Set(labels).size).toBe(labels.length);
+	});
+});
+
+/*
+ * `decide()` itself: every combination of the level (3 "Ask before every
+ * action", 4 the risk check), the step's finding now and the Allow's cover,
+ * one line each. The steps: "act" an action the risk check finds nothing
+ * in, "wait" a `wait_for` (no action), "A" risky for reason A, "AB" for A
+ * and another reason B, "B" for B only, "refuse" refused. The covers:
+ * "none" no Allow for the step; "one" one step's question, the page as
+ * asked, A shown; "one-level" the same with only the level's own reason
+ * shown; "one-changed" one step's, the page changed since; "unknown" a
+ * token the page does not know; "batch" the batch's, the step listed and
+ * risky when asked for A; "batch-plain" listed, not risky when asked.
+ * The decisions: "run"; "stop one" and "stop batch" run it and end the
+ * run after it (one step's Allow; the batch's first risky step); "ask X"
+ * a question for reasons X ("every": the level's own); "changed";
+ * "refuse".
+ */
+const DECISIONS = `
+	4 act    none         run
+	4 act    one          stop one
+	4 act    one-level    stop one
+	4 act    one-changed  stop one
+	4 act    unknown      stop one
+	4 act    batch        run
+	4 act    batch-plain  run
+	4 wait   none         run
+	4 wait   one          stop one
+	4 wait   one-level    stop one
+	4 wait   one-changed  stop one
+	4 wait   unknown      stop one
+	4 wait   batch        run
+	4 wait   batch-plain  run
+	4 A      none         ask A
+	4 A      one          stop one
+	4 A      one-level    stop one
+	4 A      one-changed  changed
+	4 A      unknown      changed
+	4 A      batch        stop batch
+	4 A      batch-plain  ask A
+	4 AB     none         ask AB
+	4 AB     one          stop one
+	4 AB     one-level    stop one
+	4 AB     one-changed  changed
+	4 AB     unknown      changed
+	4 AB     batch        ask AB
+	4 AB     batch-plain  ask AB
+	4 B      none         ask B
+	4 B      one          stop one
+	4 B      one-level    stop one
+	4 B      one-changed  changed
+	4 B      unknown      changed
+	4 B      batch        ask B
+	4 B      batch-plain  ask B
+	4 refuse none         refuse
+	4 refuse one          refuse
+	4 refuse one-level    refuse
+	4 refuse one-changed  refuse
+	4 refuse unknown      refuse
+	4 refuse batch        refuse
+	4 refuse batch-plain  refuse
+	3 act    none         ask every
+	3 act    one          stop one
+	3 act    one-level    stop one
+	3 act    one-changed  changed
+	3 act    unknown      changed
+	3 act    batch        run
+	3 act    batch-plain  run
+	3 wait   none         run
+	3 wait   one          stop one
+	3 wait   one-level    stop one
+	3 wait   one-changed  stop one
+	3 wait   unknown      stop one
+	3 wait   batch        run
+	3 wait   batch-plain  run
+	3 A      none         ask A
+	3 A      one          stop one
+	3 A      one-level    stop one
+	3 A      one-changed  changed
+	3 A      unknown      changed
+	3 A      batch        stop batch
+	3 A      batch-plain  ask A
+	3 AB     none         ask AB
+	3 AB     one          stop one
+	3 AB     one-level    stop one
+	3 AB     one-changed  changed
+	3 AB     unknown      changed
+	3 AB     batch        ask AB
+	3 AB     batch-plain  ask AB
+	3 B      none         ask B
+	3 B      one          stop one
+	3 B      one-level    stop one
+	3 B      one-changed  changed
+	3 B      unknown      changed
+	3 B      batch        ask B
+	3 B      batch-plain  ask B
+	3 refuse none         refuse
+	3 refuse one          refuse
+	3 refuse one-level    refuse
+	3 refuse one-changed  refuse
+	3 refuse unknown      refuse
+	3 refuse batch        refuse
+	3 refuse batch-plain  refuse
+`;
+
+const A = "its words say “delete”";
+const B = "it submits a form";
+const REFUSED = "The user must type into this field themselves.";
+
+const STEPS: Record<string, { acts: boolean; risk: Risk }> = {
+	act: { acts: true, risk: { reasons: [] } },
+	wait: { acts: false, risk: { reasons: [] } },
+	A: { acts: true, risk: { reasons: [A] } },
+	AB: { acts: true, risk: { reasons: [A, B] } },
+	B: { acts: true, risk: { reasons: [B] } },
+	refuse: { acts: true, risk: { refuse: REFUSED, reasons: [] } },
+};
+
+const COVERS: Record<string, Cover | undefined> = {
+	none: undefined,
+	one: { one: true, same: true, risky: true, shown: [A] },
+	"one-level": { one: true, same: true, risky: true, shown: [EVERY] },
+	"one-changed": { one: true, same: false, risky: true, shown: [A] },
+	unknown: { one: true, same: false, risky: true, shown: [] },
+	batch: { one: false, same: true, risky: true, shown: [A] },
+	"batch-plain": { one: false, same: true, risky: false, shown: [] },
+};
+
+const NAMES: Record<string, string> = { [A]: "A", [B]: "B", [EVERY]: "every" };
+
+/** A decision as the table writes it. */
+function written(decision: Decision): string {
+	switch (decision.do) {
+		case "run-then-stop":
+			return `stop ${decision.allowed}`;
+		case "ask":
+			return `ask ${decision.reasons.map((r) => NAMES[r] ?? r).join("")}`;
+		default:
+			return decision.do;
+	}
+}
+
+const lines = DECISIONS.trim()
+	.split("\n")
+	.map((line) => line.trim().split(/\s+/));
+
+describe("decide(): every combination (finding 8)", () => {
+	for (const [level, step, cover, ...decision] of lines)
+		test(`level ${level}, ${step}, ${cover}: ${decision.join(" ")}`, () => {
+			const facts = STEPS[step ?? ""];
+			if (!facts || !(cover && cover in COVERS)) throw new Error("no row");
+			expect(
+				written(
+					decide({
+						level: Number(level) as Level,
+						yolo: false,
+						...facts,
+						cover: COVERS[cover],
+					}),
+				),
+			).toBe(decision.join(" "));
+		});
+
+	test("the table holds every combination once", () => {
+		const keys = lines.map(
+			([level, step, cover]) => `${level} ${step} ${cover}`,
+		);
+		const all = ["4", "3"].flatMap((level) =>
+			Object.keys(STEPS).flatMap((step) =>
+				Object.keys(COVERS).map((cover) => `${level} ${step} ${cover}`),
+			),
+		);
+		expect(keys).toEqual(all);
+	});
+
+	test("a refusal says the risk check's reason", () => {
+		expect(
+			decide({
+				level: 4,
+				yolo: false,
+				acts: true,
+				risk: { refuse: REFUSED, reasons: [] },
+				cover: COVERS["one"],
+			}),
+		).toEqual({ do: "refuse", message: REFUSED });
+	});
+
+	test("levels 1 and 2, and Never ask (owner, 2026-12-21; not reachable yet)", () => {
+		const facts = (level: Level, yolo: boolean, step: string) => ({
+			level,
+			yolo,
+			...(STEPS[step] as { acts: boolean; risk: Risk }),
+			cover: undefined,
+		});
+		// No step runs at levels 1 and 2, Never ask or not; a refusal keeps its reason.
+		for (const level of [1, 2] as const)
+			for (const yolo of [false, true]) {
+				expect(decide(facts(level, yolo, "act"))).toEqual({
+					do: "refuse",
+					message: READ_ONLY,
+				});
+				expect(decide(facts(level, yolo, "refuse"))).toEqual({
+					do: "refuse",
+					message: REFUSED,
+				});
+			}
+		// Never ask: no question and no end after a risky step; the hard rules stay.
+		for (const level of [3, 4] as const) {
+			for (const step of ["act", "wait", "A", "AB"])
+				expect(decide(facts(level, true, step))).toEqual({ do: "run" });
+			expect(decide(facts(level, true, "refuse"))).toEqual({
+				do: "refuse",
+				message: REFUSED,
+			});
+			expect(asksFirst(level, true)).toBe(false);
+		}
+		expect(asksFirst(3, false)).toBe(true);
+		expect(asksFirst(4, false)).toBe(false);
+		expect(levelOf("every")).toBe(3);
+		expect(levelOf("risky")).toBe(4);
+	});
+});
+
+describe("coverOf(): what an Allow says about a step", () => {
+	const one: Asked = {
+		one: true,
+		href: PAGE,
+		steps: ['{"op":"click","ref":"e1"}'],
+		risky: [true],
+		reasons: [[A]],
+		states: ["s"],
+		verified: true,
+	};
+	const batch: Asked = {
+		one: false,
+		href: PAGE,
+		steps: ['{"op":"click","ref":"e1"}', '{"op":"click","ref":"e2"}'],
+		risky: [false, true],
+		reasons: [[], [A]],
+		states: [undefined, "s"],
+		verified: true,
+	};
+	const e1 = '{"op":"click","ref":"e1"}';
+	const e2 = '{"op":"click","ref":"e2"}';
+	const state = (value: string) => () => value;
+
+	test("no Allow covers nothing", () => {
+		expect(coverOf(one, undefined, 0, e1, state("s"))).toBeUndefined();
+	});
+
+	test("one step's: its index only, the same when its state is", () => {
+		const allowed = { index: 0 };
+		expect(coverOf(one, allowed, 0, e1, state("s"))).toEqual({
+			one: true,
+			same: true,
+			risky: true,
+			shown: [A],
+		});
+		expect(coverOf(one, allowed, 0, e1, state("t"))?.same).toBe(false);
+		expect(coverOf(one, allowed, 1, e2, state("s"))).toBeUndefined();
+	});
+
+	test("an unknown token: one step's that matches no page", () => {
+		expect(
+			coverOf(undefined, { index: 0, offset: 1 }, 0, e1, state("s")),
+		).toEqual({ one: true, same: false, risky: true, shown: [] });
+		expect(coverOf(undefined, { index: 0 }, 1, e1, state("s"))).toBeUndefined();
+	});
+
+	test("a batch's: the step listed at its place after the offset, once verified", () => {
+		const allowed = { index: 0, offset: 0 };
+		expect(coverOf(batch, allowed, 0, e1, state("x"))).toEqual({
+			one: false,
+			same: true,
+			risky: false,
+			shown: [],
+		});
+		expect(coverOf(batch, allowed, 1, e2, state("x"))).toEqual({
+			one: false,
+			same: true,
+			risky: true,
+			shown: [A],
+		});
+		// After an address move: the run's step 0 is the batch's step 1.
+		expect(
+			coverOf(batch, { index: 0, offset: 1 }, 0, e2, state("x"))?.risky,
+		).toBe(true);
+		// Not the step listed at that place, past its end, or not verified.
+		expect(
+			coverOf(batch, { index: 0, offset: 1 }, 0, e1, state("x")),
+		).toBeUndefined();
+		expect(coverOf(batch, allowed, 2, e1, state("x"))).toBeUndefined();
+		expect(
+			coverOf({ ...batch, verified: false }, allowed, 0, e1, state("x")),
+		).toBeUndefined();
 	});
 });
