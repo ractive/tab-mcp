@@ -54,10 +54,12 @@ export function queryFlat(
 	selector: string,
 ): Element[] {
 	const found: Element[] = [];
+	// One pass over each root's elements: its matches, and the roots below.
 	const visit = (scope: Element | Document | ShadowRoot) => {
-		found.push(...scope.querySelectorAll(selector));
-		for (const element of scope.querySelectorAll("*"))
+		for (const element of scope.querySelectorAll("*")) {
+			if (element.matches(selector)) found.push(element);
 			if (element.shadowRoot) visit(element.shadowRoot);
+		}
 	};
 	visit(root);
 	const own = (root as Element).shadowRoot;
@@ -89,11 +91,11 @@ const FIELDS = "input, select, textarea";
 export function formFields(form: HTMLFormElement): Element[] {
 	const fields: Element[] = Array.from(form.elements);
 	const root = form.getRootNode();
+	// Form association is within a tree: one in another root is never in `elements`.
 	for (const field of queryFlat(form, FIELDS))
 		if (
 			field.getRootNode() !== root &&
-			(field as HTMLInputElement).form == null &&
-			!fields.includes(field)
+			(field as HTMLInputElement).form == null
 		)
 			fields.push(field);
 	return fields;

@@ -629,6 +629,42 @@ describe("finding 12: a form split over shadow roots (iteration 59, PR 3)", () =
 		).toEqual(reasons);
 	});
 
+	test.each([
+		[
+			"a POST form whose only search field is a component's",
+			`<form method="post" action="/items"><input type="hidden" name="id" value="7"><x-search></x-search><button>Go</button></form>`,
+			`<input type="search" name="q">`,
+			["it submits a form sent with POST"],
+		],
+		[
+			"a GET form whose only text field is a component's (the browser does not send it)",
+			`<form action="/account/update"><x-search></x-search><button>Go</button></form>`,
+			`<input name="q">`,
+			["it submits a form"],
+		],
+	])(
+		"a field in a shadow root never makes a form a search that asks nothing: %s",
+		(_, html, inside, reasons) => {
+			const document = page(html);
+			const root = $(document, "x-search").attachShadow({ mode: "open" });
+			root.innerHTML = inside;
+			expect(clickRisk($(document, "button"), context, "Go").reasons).toEqual(
+				reasons,
+			);
+		},
+	);
+
+	test("the page's label around a component never makes its password field only a code field", () => {
+		const document = page(
+			`<form method="post"><label>Verification code <x-field id="f"></x-field></label></form>`,
+		);
+		const root = $(document, "#f").attachShadow({ mode: "open" });
+		root.innerHTML = `<input name="password">`;
+		expect(
+			typeRisk(root.querySelector("input") as Element, context).refuse,
+		).toBe(TYPING_REFUSED);
+	});
+
 	test("a plain field in a component is no secret field", () => {
 		const document = splitForm();
 		expect(typeRisk(inner(document, "plain", "input"), context)).toEqual({

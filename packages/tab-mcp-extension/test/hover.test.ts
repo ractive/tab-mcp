@@ -329,3 +329,13 @@ describe("controls shown on hover: the click", () => {
 		);
 	});
 });
+
+describe("the row of a hover control has a box (review of PR 341)", () => {
+	test("an element with no box of its own (display: contents, as a slot) is passed over for the row", () => {
+		const document = page(
+			`.card .edit { display: none; } .card:hover .edit { display: inline; }`,
+			`<ul><li class="card"><div id="wrap" style="display: contents"><button class="edit">Edit</button></div></li></ul>`,
+		);
+		expect(hoverRow($(document, ".edit"))).toBe($(document, "li"));
+	});
+});

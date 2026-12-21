@@ -17,7 +17,6 @@ import {
 	flatParent,
 	flatParentElement,
 	formFields,
-	queryFlat,
 } from "./flat.ts";
 import { nameOf, roleOf } from "./outline.ts";
 import type { AskMode } from "./protocol.ts";
@@ -251,13 +250,17 @@ function weights(form: HTMLFormElement): {
 	let card = false;
 	let file = false;
 	let text = 0;
-	// Its fields in shadow roots too: a password field in a text field component.
+	/** What the browser sends: only these make a form a search (`text`). */
+	const sent = new Set<Element>(Array.from(form.elements));
+	// A password, card or file field weighs also in a component's shadow
+	// root; one there never makes the form a search, so never asks less.
 	for (const field of formFields(form)) {
 		const type = (field.getAttribute("type") ?? "").toLowerCase();
 		if (field.localName === "input" && type === "file") file = true;
 		const secret = secretKind(field);
 		if (secret === "password") password = true;
 		if (secret === "card") card = true;
+		if (!sent.has(field)) continue;
 		if (field.localName !== "input" && field.localName !== "textarea") continue;
 		if (field.localName === "input" && type === "hidden") continue;
 		// A date is not what a search searches for: only free text counts.
@@ -293,7 +296,7 @@ export function submissionReasons(
 	const search =
 		form.getAttribute("role") === "search" ||
 		closestFlat(form, "[role=search], search") !== null ||
-		(queryFlat(form, "input[type=search]").length > 0 && weight.text === 1);
+		(form.querySelector("input[type=search]") !== null && weight.text === 1);
 	if (!heavy && here && search) return [];
 	if (!heavy && here && method === "get" && weight.text === 1) return [];
 	const parts: string[] = [];
