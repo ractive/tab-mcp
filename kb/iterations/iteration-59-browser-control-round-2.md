@@ -325,10 +325,13 @@ agents. Here are the ones for what this iteration touches and the lows not taken
   element). The digest takes `formFields` (the form's own and those in shadow roots
   inside it that no form owns) of the form in the flat tree, else the fields of the
   nearest dialog or `main`. A submit button inside a shadow root counts the form it is
-  in in the flat tree; a form's weight (password, card, file, text fields) counts its
-  fields in shadow roots; `inCookieBanner` walks the flat tree; `fieldWords` finds a
-  label by `for` in the field's own root, the page's `label` around a component, and
-  `aria-labelledby` in the field's own root. Not changed: `leaksSecret` and
+  in in the flat tree; a form's password, card and file fields weigh from every root,
+  but its text count and search field only from what the browser sends (`elements`),
+  so a component's field never makes a form a search that asks nothing (review of PR
+  341); `inCookieBanner` walks the flat tree; `fieldWords` finds a label by `for` in the
+  field's own root, the page's `label` around a component, and `aria-labelledby` in the
+  field's own root, and those words may make a field a card or password field, never
+  only a code field. `hoverRow` takes no element without a box (a slot) as the row. Not changed: `leaksSecret` and
   `implicitSubmission` (the browser's own submission sends `form.elements` only), and
   `pageState`, which covers the roots the last walk went into (walking every shadow
   root every 25 ms would cost more than it finds). Fixtures: a form split over five
