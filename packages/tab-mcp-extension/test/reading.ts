@@ -10,11 +10,8 @@
 
 import { expect } from "bun:test";
 import { OTHER_MEMBER } from "../src/worker/control.ts";
-import {
-	MAX_RESULT_CHARS,
-	NOT_IN_FRONT,
-	noPictures,
-} from "../src/worker/control-tools.ts";
+import { MAX_RESULT_CHARS } from "../src/worker/control-text.ts";
+import { NOT_IN_FRONT, noPictures } from "../src/worker/control-tools.ts";
 import { MAX_PICTURE_BASE64 } from "../src/worker/picture.ts";
 
 export interface ReadingResult {
@@ -224,7 +221,9 @@ async function takesAPicture(h: Reading): Promise<void> {
 	expect(text?.text).toStartWith(
 		`A picture of the page as ${h.site} shows it (the page's own content). Tab `,
 	);
-	expect(text?.text).toMatch(/· \d+×\d+ pixels\.$/);
+	expect(text?.text).toMatch(
+		/· \d+×\d+ pixels; the page's viewport is \d+×\d+ CSS pixels\.$/,
+	);
 }
 
 /** Refused for want of access, with what the user does: Allow pictures. */

@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { Window } from "happy-dom";
+import { checkoutPage } from "../src/control/address.ts";
 import { changes } from "../src/control/diff.ts";
 import {
 	ALLOWED_BATCH,
@@ -36,7 +37,6 @@ import {
 	TIME_UP,
 } from "../src/control/protocol.ts";
 import {
-	checkoutPage,
 	clickRisk,
 	keyRisk,
 	parseKey,
@@ -3242,5 +3242,95 @@ describe("check boxes a page draws over a hidden native one", () => {
 		expect(agreed.changes?.split("\n")).toContain(
 			`~ button "Next step" [${submit}]`,
 		);
+	});
+});
+
+describe("the current entry and the selected tab (iteration 59, PR 3)", () => {
+	const fast = {
+		layout: false,
+		waits: {
+			reaction: 5,
+			late: 20,
+			quiet: 5,
+			cap: 100,
+			scroll: 1,
+			ready: 100,
+			poll: 2,
+		},
+	} as const;
+	const refOf = (text: string, name: string) => {
+		const found = text.split("\n").find((l) => l.includes(`"${name}"`));
+		const ref = /\[(e\d+)\]/.exec(found ?? "")?.[1];
+		if (!ref) throw new Error(`no ref for ${name} in\n${text}`);
+		return ref;
+	};
+
+	test("aria-current marks [current] (any token but false), aria-selected [selected]", () => {
+		const document = page(`
+			<nav><a href="/a" aria-current="page">Home</a><a href="/b" aria-current="false">Shop</a><a href="/c" aria-current="step">Pay</a><a href="/d" aria-current="">Help</a></nav>
+			<div role="tablist"><button role="tab" aria-selected="true">Overview</button><button role="tab" aria-selected="false">Details</button></div>`);
+		const text = outline(document.body, new Refs("k3f9x2"), {
+			layout: false,
+		}).outline;
+		expect(text).toBe(
+			[
+				"- navigation:",
+				'  - link "Home" [current] [e1]',
+				'  - link "Shop" [e2]',
+				'  - link "Pay" [current] [e3]',
+				'  - link "Help" [e4]',
+				"- tablist:",
+				'  - tab "Overview" [selected] [e5]',
+				'  - tab "Details" [e6]',
+			].join("\n"),
+		);
+	});
+
+	test("a click that moves the current entry and the selected tab: the change list says which is now", async () => {
+		const document = page(`
+			<nav><ul>
+				<li><a href="#/home" aria-current="page">Home</a></li>
+				<li><a href="#/orders">Orders</a></li>
+			</ul></nav>
+			<div role="tablist"><button role="tab" aria-selected="true">Overview</button><button role="tab" aria-selected="false">Details</button></div>`);
+		for (const link of document.querySelectorAll("nav a"))
+			link.addEventListener("click", (event) => {
+				event.preventDefault();
+				for (const other of document.querySelectorAll("nav a"))
+					other.removeAttribute("aria-current");
+				link.setAttribute("aria-current", "page");
+			});
+		for (const tab of document.querySelectorAll("[role=tab]"))
+			tab.addEventListener("click", () => {
+				for (const other of document.querySelectorAll("[role=tab]"))
+					other.setAttribute("aria-selected", String(other === tab));
+			});
+		const engine = new Engine(document, fast);
+		const { outline: before } = engine.snapshot();
+		const orders = refOf(before, "Orders");
+		const home = refOf(before, "Home");
+		const overview = refOf(before, "Overview");
+		const details = refOf(before, "Details");
+		const result = await engine.run({
+			key: engine.key,
+			origin: new URL(PAGE).origin,
+			href: PAGE,
+			ask: "risky",
+			steps: [
+				{ op: "click", ref: orders },
+				{ op: "click", ref: details },
+			],
+			changes: { batch: crypto.randomUUID(), first: true },
+		});
+		expect(result.error).toBeUndefined();
+		const changed = (result.changes?.split("\n") ?? [])
+			.filter((line) => line.startsWith("~"))
+			.map((line) => line.slice(1).trim());
+		expect(changed).toEqual([
+			`link "Home" [${home}]`,
+			`link "Orders" [current] [${orders}]`,
+			`tab "Overview" [${overview}]`,
+			`tab "Details" [selected] [${details}]`,
+		]);
 	});
 });

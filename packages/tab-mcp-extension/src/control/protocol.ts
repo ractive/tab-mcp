@@ -144,6 +144,18 @@ export type Step =
 			timeout?: number;
 	  };
 
+/**
+ * A step's kind: the key that names it in `browser_act` and its `op`. Each
+ * kind is one row in two tables sharing this type (finding 7 of iteration
+ * 59): the worker's (`worker/act.ts`: its schema, how it is read, its name
+ * in the answer) and the page's (`control/steps.ts`: its risk, how it runs
+ * and is waited for, its verb in a question).
+ */
+export type StepKind = Step["op"];
+
+/** The step of one kind. */
+export type StepOf<K extends StepKind> = Extract<Step, { op: K }>;
+
 /** How a site asks: before risky actions, or before every one. */
 export type AskMode = "risky" | "every";
 

@@ -10,8 +10,8 @@
  * switches the site off here and tells the panel why.
  */
 
+import { checkoutPage } from "../control/address.ts";
 import type { AskMode } from "../control/protocol.ts";
-import { checkoutPage } from "../control/risk.ts";
 import type {
 	ActionStepView,
 	ActionView,

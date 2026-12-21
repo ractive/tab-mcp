@@ -5,7 +5,19 @@
  * shows, or a refusal for what is never done.
  */
 
+import {
+	checkoutPage,
+	downloadPath,
+	linkAddress,
+	parseAddress,
+} from "./address.ts";
 import { dateFormat, isTextField, secretKind } from "./fields.ts";
+import {
+	closestFlat,
+	flatParent,
+	flatParentElement,
+	formFields,
+} from "./flat.ts";
 import { nameOf, roleOf } from "./outline.ts";
 import type { AskMode } from "./protocol.ts";
 import {
@@ -26,34 +38,6 @@ export interface PageContext {
 	/** The page's address. */
 	href: string;
 	ask: AskMode;
-}
-
-/**
- * The parent in the flat tree: the slot a slotted node shows in, else the
- * parent, a shadow root's host in place of the root.
- */
-export function flatParent(node: globalThis.Node): globalThis.Node | null {
-	const slot = (node as Element).assignedSlot;
-	if (slot) return slot;
-	const parent: globalThis.Node | null = node.parentNode;
-	return parent?.nodeType === 11
-		? ((parent as ShadowRoot).host ?? null)
-		: parent;
-}
-
-/** `closest` in the flat tree (open shadow roots, slots). */
-export function closestFlat(
-	element: Element,
-	selector: string,
-): Element | null {
-	for (
-		let node: globalThis.Node | null = element;
-		node;
-		node = flatParent(node)
-	)
-		if (node.nodeType === 1 && (node as Element).matches(selector))
-			return node as Element;
-	return null;
 }
 
 const BUTTON_OR_LINK =
@@ -102,14 +86,6 @@ function speaking(element: Element): Element {
 	return closestFlat(element, ACTIVATES) ?? element;
 }
 
-const parse = (href: string, base: string): URL | undefined => {
-	try {
-		return new URL(href, base);
-	} catch {
-		return undefined;
-	}
-};
-
 /**
  * Where an `a[href]` or `area[href]` goes, whatever its role: an http(s)
  * address that is not this document with another fragment.
@@ -119,17 +95,7 @@ export function linkTarget(element: Element, page: string): URL | undefined {
 		return undefined;
 	const href = element.getAttribute("href");
 	if (href === null) return undefined;
-	// Resolved first, as the browser does: under a `<base>`, "#top" is another page.
-	const url = parse(href, element.baseURI || page);
-	if (!url || (url.protocol !== "http:" && url.protocol !== "https:"))
-		return undefined;
-	const withoutHash = (u: URL) => u.href.split("#")[0];
-	const here = parse(page, page);
-	const sameDocument =
-		here !== undefined && withoutHash(url) === withoutHash(here);
-	if (sameDocument && (url.hash !== "" || href.trim().startsWith("#")))
-		return undefined;
-	return url;
+	return linkAddress(href, element.baseURI || page, page);
 }
 
 /**
@@ -155,12 +121,20 @@ function isSubmitButton(element: Element): boolean {
 	);
 }
 
-/** The submit button's form, if `element` is a submit button. */
+/**
+ * The submit button's form, if `element` is a submit button: its own, or
+ * for one in a shadow root (a design system's button, which has none) the
+ * form it is in in the flat tree, which the component submits by script.
+ */
 function submitted(
 	element: Element,
 ): { form: HTMLFormElement; submitter: Element } | undefined {
 	if (!isSubmitButton(element)) return undefined;
-	const form = (element as HTMLButtonElement).form;
+	const form =
+		(element as HTMLButtonElement).form ??
+		(element.getRootNode().nodeType === 11
+			? (closestFlat(element, "form") as HTMLFormElement | null)
+			: null);
 	return form ? { form, submitter: element } : undefined;
 }
 
@@ -276,12 +250,17 @@ function weights(form: HTMLFormElement): {
 	let card = false;
 	let file = false;
 	let text = 0;
-	for (const field of Array.from(form.elements)) {
+	/** What the browser sends: only these make a form a search (`text`). */
+	const sent = new Set<Element>(Array.from(form.elements));
+	// A password, card or file field weighs also in a component's shadow
+	// root; one there never makes the form a search, so never asks less.
+	for (const field of formFields(form)) {
 		const type = (field.getAttribute("type") ?? "").toLowerCase();
 		if (field.localName === "input" && type === "file") file = true;
 		const secret = secretKind(field);
 		if (secret === "password") password = true;
 		if (secret === "card") card = true;
+		if (!sent.has(field)) continue;
 		if (field.localName !== "input" && field.localName !== "textarea") continue;
 		if (field.localName === "input" && type === "hidden") continue;
 		// A date is not what a search searches for: only free text counts.
@@ -308,8 +287,8 @@ export function submissionReasons(
 		.toLowerCase();
 	const actionAttribute =
 		submitter?.getAttribute("formaction") ?? form.getAttribute("action");
-	const action = parse(actionAttribute || page, form.baseURI || page);
-	const origin = parse(page, page)?.origin;
+	const action = parseAddress(actionAttribute || page, form.baseURI || page);
+	const origin = parseAddress(page, page)?.origin;
 	const weight = weights(form);
 	const heavy = weight.password || weight.card || weight.file;
 	// A search stays on this site: one to another site asks (rule 2).
@@ -336,8 +315,13 @@ export function submissionReasons(
 
 const COOKIE_BANNER = /cookie|consent|datenschutz|gdpr|privacy/i;
 
+/** Whether `element` is in a cookie banner (in the flat tree: a banner component's button too). */
 function inCookieBanner(element: Element): boolean {
-	for (let node: Element | null = element; node; node = node.parentElement) {
+	for (
+		let node: Element | null = element;
+		node;
+		node = flatParentElement(node)
+	) {
 		const text = [
 			node.id,
 			typeof node.className === "string" ? node.className : "",
@@ -384,38 +368,6 @@ function targetWords(target: Element, name: string, page: string): WordMatch[] {
 			if (!seen.has(match.kind)) seen.set(match.kind, match);
 	return [...seen.values()];
 }
-
-const CHECKOUT_WORDS = new Set([
-	"cart",
-	"checkout",
-	"payment",
-	"pay",
-	"billing",
-	"order",
-	"kasse",
-	"warenkorb",
-	"panier",
-	"carrello",
-]);
-
-/** Rule 4: the page's address says checkout or account settings. */
-export function checkoutPage(page: string): boolean {
-	const url = parse(page, page);
-	if (!url) return false;
-	const path = url.pathname.toLowerCase();
-	if (path.includes("account/delete") || path.includes("settings/security"))
-		return true;
-	return path
-		.split(/[/\-_.]+/)
-		.some(
-			(segment) =>
-				CHECKOUT_WORDS.has(segment) ||
-				(segment.endsWith("s") && CHECKOUT_WORDS.has(segment.slice(0, -1))),
-		);
-}
-
-const DOWNLOADS =
-	/\.(exe|dmg|pkg|msi|zip|apk|deb|rpm|appimage|iso|bat|cmd|scr|jar|7z|rar|tar|gz|xz)$/i;
 
 /** The only reason where the site asks before every action and nothing else does. */
 export const EVERY = "the site is set to ask before every action";
@@ -464,7 +416,7 @@ export function clickRisk(
 	// Any a[href] counts for where it goes, whatever its role (a sanitizer keeps roles).
 	const address = linkTarget(target, page);
 	const link = navigatingLink(target, page);
-	const origin = parse(page, page)?.origin;
+	const origin = parseAddress(page, page)?.origin;
 	if (address && address.origin !== origin)
 		reasons.push(`it goes to another site: ${address.origin}`);
 	const nameOfElement = (named: Element) => {
@@ -490,7 +442,7 @@ export function clickRisk(
 	if (
 		(target.localName === "a" || target.localName === "area") &&
 		(target.hasAttribute("download") ||
-			(address !== undefined && DOWNLOADS.test(address.pathname)))
+			(address !== undefined && downloadPath(address.pathname)))
 	)
 		reasons.push("it downloads a file");
 	return finish(reasons, context);

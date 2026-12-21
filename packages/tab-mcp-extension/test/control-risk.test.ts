@@ -550,3 +550,177 @@ describe("M9: Enter and submit as the browser does", () => {
 		).toBe(LEAKS_SECRET);
 	});
 });
+
+describe("finding 12: a form split over shadow roots (iteration 59, PR 3)", () => {
+	/**
+	 * A design system's form: the page's `form` in the light DOM, each field
+	 * and the submit button a component with its own open shadow root (none
+	 * of them in `form.elements`), and a cookie banner component.
+	 */
+	function splitForm(): Document {
+		const document = page(`
+			<form id="pay" method="post" action="/account/update">
+				<x-field id="pw"></x-field>
+				<x-field id="card"></x-field>
+				<label>Kennwort <x-field id="wrapped"></x-field></label>
+				<x-field id="plain"></x-field>
+				<x-button id="save"></x-button>
+			</form>
+			<div role="dialog" aria-label="Rename">
+				<x-field id="title"></x-field>
+				<x-button id="remove"></x-button>
+			</div>
+			<x-banner id="consent-banner"></x-banner>`);
+		const shadow = (id: string, html: string) => {
+			const root = $(document, `#${id}`).attachShadow({ mode: "open" });
+			root.innerHTML = html;
+		};
+		shadow("pw", `<label for="i">Passwort</label><input id="i">`);
+		shadow(
+			"card",
+			`<span id="l">Card number</span><input aria-labelledby="l">`,
+		);
+		shadow("wrapped", `<input name="x">`);
+		shadow("plain", `<input name="note" aria-label="Note">`);
+		shadow("save", `<button>Save</button>`);
+		shadow("title", `<input name="title" aria-label="Title">`);
+		shadow("remove", `<button>Delete</button>`);
+		shadow("consent-banner", `<button>Accept all</button>`);
+		return document;
+	}
+
+	const inner = (document: Document, id: string, selector: string) => {
+		const found = $(document, `#${id}`).shadowRoot?.querySelector(selector);
+		if (!found) throw new Error(`no ${selector} in #${id}`);
+		return found;
+	};
+
+	const TYPING_REFUSED = "The user must type into this field themselves.";
+
+	test.each([
+		["a field labelled by `for` in its own root", "pw"],
+		["a field labelled by aria-labelledby in its own root", "card"],
+		["a field inside the page's label", "wrapped"],
+	])("typing into %s is refused as a secret field's", (_, id) => {
+		const document = splitForm();
+		expect(typeRisk(inner(document, id, "input"), context).refuse).toBe(
+			TYPING_REFUSED,
+		);
+	});
+
+	test.each([
+		[
+			"a submit button in a component counts the form it is in, with the fields in other roots",
+			"save",
+			[
+				"it submits a form sent with POST, with a password field, with a payment card field",
+			],
+		],
+		[
+			"a button in a cookie banner component says so",
+			"consent-banner",
+			["its words say “accept all” (a cookie banner)"],
+		],
+	])("%s", (_, id, reasons) => {
+		const document = splitForm();
+		const button = inner(document, id, "button");
+		expect(
+			clickRisk(button, context, button.textContent ?? "").reasons,
+		).toEqual(reasons);
+	});
+
+	test.each([
+		[
+			"a POST form whose only search field is a component's",
+			`<form method="post" action="/items"><input type="hidden" name="id" value="7"><x-search></x-search><button>Go</button></form>`,
+			`<input type="search" name="q">`,
+			["it submits a form sent with POST"],
+		],
+		[
+			"a GET form whose only text field is a component's (the browser does not send it)",
+			`<form action="/account/update"><x-search></x-search><button>Go</button></form>`,
+			`<input name="q">`,
+			["it submits a form"],
+		],
+	])(
+		"a field in a shadow root never makes a form a search that asks nothing: %s",
+		(_, html, inside, reasons) => {
+			const document = page(html);
+			const root = $(document, "x-search").attachShadow({ mode: "open" });
+			root.innerHTML = inside;
+			expect(clickRisk($(document, "button"), context, "Go").reasons).toEqual(
+				reasons,
+			);
+		},
+	);
+
+	test("the page's label around a component never makes its password field only a code field", () => {
+		const document = page(
+			`<form method="post"><label>Verification code <x-field id="f"></x-field></label></form>`,
+		);
+		const root = $(document, "#f").attachShadow({ mode: "open" });
+		root.innerHTML = `<input name="password">`;
+		expect(
+			typeRisk(root.querySelector("input") as Element, context).refuse,
+		).toBe(TYPING_REFUSED);
+	});
+
+	test("a plain field in a component is no secret field", () => {
+		const document = splitForm();
+		expect(typeRisk(inner(document, "plain", "input"), context)).toEqual({
+			reasons: [],
+		});
+	});
+
+	test.each([
+		[
+			"the form's submit button, a field of the form in another root",
+			"save",
+			"plain",
+			"Save",
+		],
+		[
+			"a dialog's button (no form), a field of the dialog in another root",
+			"remove",
+			"title",
+			"Delete",
+		],
+	])(
+		"the question binds the values: %s changed while asked, nothing is done",
+		async (_, button, field, name) => {
+			const document = splitForm();
+			let clicked = 0;
+			inner(document, button, "button").addEventListener("click", (event) => {
+				clicked++;
+				event.preventDefault();
+			});
+			const engine = new Engine(document, fast);
+			const ref = refOf(engine.snapshot().outline, name);
+			const ask = async () => {
+				const asked = await engine.run(request(engine, [{ op: "click", ref }]));
+				expect(asked.ask?.reasons.length).toBeGreaterThan(0);
+				return asked.ask?.token ?? "";
+			};
+			const token = await ask();
+			(inner(document, field, "input") as HTMLInputElement).value = "changed";
+			const refused = await engine.run(
+				request(engine, [{ op: "click", ref }], {
+					allowed: { index: 0, token },
+				}),
+			);
+			expect(refused.error?.message).toBe(
+				"The page changed while the user was asked; nothing was done.",
+			);
+			expect(clicked).toBe(0);
+			// Asked again and nothing changed meanwhile: the click runs.
+			const again = await ask();
+			const done = await engine.run(
+				request(engine, [{ op: "click", ref }], {
+					allowed: { index: 0, token: again },
+				}),
+			);
+			expect(done.error).toBeUndefined();
+			expect(clicked).toBe(1);
+		},
+	);
+});

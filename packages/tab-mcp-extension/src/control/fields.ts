@@ -5,6 +5,7 @@
  * by the words of the field's name, id, placeholder and label.
  */
 
+import { byId, closestFlat } from "./flat.ts";
 import { normalize } from "./words.ts";
 
 /** Why a field's value is hidden. */
@@ -142,8 +143,15 @@ const asWords = (parts: (string | null | undefined)[]) =>
 			.replace(/[_-]+/g, " "),
 	);
 
-/** The words a field is known by: its name, id, placeholder, labels, aria-label. */
-function fieldWords(field: Element): string {
+/**
+ * The words a field is known by: its name, id, placeholder, labels,
+ * aria-label. `own`: as the field's document reads them (its `labels`,
+ * `aria-labelledby` in the document); `all`: with what the page shows
+ * around it in the flat tree too (finding 12 of iteration 59): a label by
+ * `for` or `aria-labelledby` in its own shadow root, the page's `label`
+ * around its component.
+ */
+function fieldWords(field: Element): { own: string; all: string } {
 	const parts = [
 		field.getAttribute("name"),
 		field.getAttribute("id"),
@@ -151,13 +159,29 @@ function fieldWords(field: Element): string {
 		field.getAttribute("aria-label"),
 		field.getAttribute("title"),
 	];
-	const labels = (field as HTMLInputElement).labels;
-	if (labels) for (const label of labels) parts.push(label.textContent);
-	const labelledBy = field.getAttribute("aria-labelledby");
-	if (labelledBy)
-		for (const id of labelledBy.split(/\s+/))
-			parts.push(field.ownerDocument.getElementById(id)?.textContent ?? null);
-	return asWords(parts);
+	const labels = new Set<Element>(
+		Array.from((field as HTMLInputElement).labels ?? []),
+	);
+	for (const label of labels) parts.push(label.textContent);
+	const ids = (field.getAttribute("aria-labelledby") ?? "")
+		.split(/\s+/)
+		.filter(Boolean);
+	for (const id of ids)
+		parts.push(field.ownerDocument.getElementById(id)?.textContent ?? null);
+	const own = asWords(parts);
+	const more: (string | null)[] = [];
+	const root = field.getRootNode() as Document | ShadowRoot;
+	const id = field.getAttribute("id");
+	if (root.nodeType === 11) {
+		if (id)
+			for (const label of root.querySelectorAll("label[for]"))
+				if (label.getAttribute("for") === id && !labels.has(label))
+					more.push(label.textContent);
+		for (const one of ids) more.push(byId(field, one)?.textContent ?? null);
+	}
+	const around = closestFlat(field, "label");
+	if (around && !labels.has(around)) more.push(around.textContent);
+	return { own, all: more.length === 0 ? own : asWords([...parts, ...more]) };
 }
 
 const has = (words: string, list: readonly string[]) =>
@@ -276,9 +300,12 @@ export function secretKind(field: Element): SecretKind | undefined {
 		autocomplete.includes("new-password")
 	)
 		return "password";
-	const words = fieldWords(field);
+	// Words from around the field in the flat tree may make it a card or
+	// password field, never only a code field (which asks, not refuses).
+	const { own, all: words } = fieldWords(field);
 	if (has(words, CARD_WORDS)) return "card";
-	if (has(words, CODE_WORDS)) return "code";
+	if (has(own, CODE_WORDS) && !(own !== words && saysPassword(words)))
+		return "code";
 	if (
 		saysPassword(words) ||
 		passName(field.getAttribute("name")) ||

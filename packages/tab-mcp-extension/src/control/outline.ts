@@ -17,6 +17,7 @@
 
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { dateFormat, secretKind } from "./fields.ts";
+import { flatParentElement, inFlat } from "./flat.ts";
 import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
 import { isOwn } from "./own.ts";
 import { cutText, DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
@@ -715,10 +716,10 @@ function boxParts(box: Element, host: Element): Element[] {
 	for (
 		let node: Element | null = box, n = 0;
 		node && n < 8;
-		node = upOf(node), n++
+		node = flatParentElement(node), n++
 	) {
 		parts.add(node);
-		if (inFlatTree(host, node)) {
+		if (inFlat(host, node)) {
 			top = node;
 			break;
 		}
@@ -726,7 +727,7 @@ function boxParts(box: Element, host: Element): Element[] {
 	for (
 		let node: Element | null = host, n = 0;
 		node && n < 8 && top !== undefined;
-		node = upOf(node), n++
+		node = flatParentElement(node), n++
 	) {
 		parts.add(node);
 		if (node === top) break;
@@ -912,13 +913,6 @@ const CONTROL_TAGS = new Set([
 	"option",
 ]);
 
-/** The parent in the flat tree for a walk up: a slot's, then the shadow root's host. */
-const upOf = (node: Element): Element | null =>
-	node.assignedSlot ??
-	node.parentElement ??
-	((node.getRootNode() as ShadowRoot).host as Element | undefined) ??
-	null;
-
 /**
  * The row `element` is in, as the page shows it: the first text of its
  * nearest list item, table row or article that is not in a control (the
@@ -932,7 +926,11 @@ const upOf = (node: Element): Element | null =>
  */
 export function contextOf(element: Element): string | undefined {
 	let item: Element | undefined;
-	for (let node = upOf(element); node; node = upOf(node)) {
+	for (
+		let node = flatParentElement(element);
+		node;
+		node = flatParentElement(node)
+	) {
 		const role = explicitRole(node);
 		if (role ? ROW_ROLES.has(role) : ROW_TAGS.has(node.localName)) {
 			item = node;
@@ -985,17 +983,6 @@ function clickable(element: Element, style: CSSStyleDeclaration): boolean {
 	if (!parent) return true;
 	const view = element.ownerDocument.defaultView;
 	return view?.getComputedStyle(parent).cursor !== "pointer";
-}
-
-/** Whether `inner` is `outer` or inside it, through shadow roots. */
-function inFlatTree(inner: Element, outer: Element): boolean {
-	for (
-		let node: Element | null = inner;
-		node;
-		node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
-	)
-		if (node === outer) return true;
-	return false;
 }
 
 /** Whether `element` and every element it is in are shown (not left out, not hidden). */
@@ -1236,6 +1223,11 @@ function marks(element: Element, role: string): string[] {
 	if (expanded === "true" || expanded === "false")
 		out.push(`expanded=${expanded}`);
 	if (element.getAttribute("aria-selected") === "true") out.push("selected");
+	// The entry a menu, a navigation or a wizard shows as the current one
+	// (`page`, `step`, `location`, `date`, `time`, `true`; ARIA reads an
+	// unknown token as `true`), so the change list says where a click went.
+	const current = (element.getAttribute("aria-current") ?? "").trim();
+	if (current !== "" && current !== "false") out.push("current");
 	const pressed = element.getAttribute("aria-pressed");
 	if (pressed === "true" || pressed === "mixed")
 		out.push(pressed === "true" ? "pressed" : "pressed=mixed");
@@ -1396,10 +1388,10 @@ class Walker {
 		// A box without a name has its host's words as its name: the host's line.
 		if (
 			boxName(box) !== "" &&
-			inFlatTree(box, this.#root) &&
+			inFlat(box, this.#root) &&
 			shows(box, this.#options)
 		)
-			return inFlatTree(box, host) ? this.element(box) : [];
+			return inFlat(box, host) ? this.element(box) : [];
 		const labels = [...((box as HTMLInputElement).labels ?? [])];
 		/** A label of the box that shows and is a line of it too. */
 		const line = (one: Element) => {
@@ -1414,8 +1406,8 @@ class Walker {
 			spacedText(host, true) === "" &&
 			labels.some(
 				(one) =>
-					!inFlatTree(one, host) &&
-					inFlatTree(one, this.#root) &&
+					!inFlat(one, host) &&
+					inFlat(one, this.#root) &&
 					spacedText(one, true) !== "" &&
 					line(one),
 			)
@@ -1423,7 +1415,7 @@ class Walker {
 			return [];
 		this.#boxes.add(box);
 		const label = labels.find(
-			(one) => one !== host && inFlatTree(one, host) && line(one),
+			(one) => one !== host && inFlat(one, host) && line(one),
 		);
 		return [this.node(label ?? host, role)];
 	}
@@ -1456,7 +1448,7 @@ class Walker {
 			lines.length > 0 ||
 			!(INTERACTIVE.has(role) || LEAF.has(role)) ||
 			!shows(control, this.#options) ||
-			!inFlatTree(control, this.#root)
+			!inFlat(control, this.#root)
 		)
 			return children;
 		const name = normalize(nameOf(control, role));
