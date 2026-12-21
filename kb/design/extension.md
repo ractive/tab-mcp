@@ -303,8 +303,11 @@ with a second extension).
   not in front), `alarms` (waking the worker while AI access is on). No `storage`: the
   settings are in IndexedDB, and without the permission content scripts have no
   `chrome.storage` area at all (ext/review-fixes).
-- Host access is optional (`http://*/*` and `https://*/*` in
-  `optional_host_permissions`, not `<all_urls>`: no `file:` pages, iteration 35): without
+- Host access is optional: "Give access to all sites" and "Allow pictures" ask for
+  `<all_urls>` (DEC-244, iteration 60: the only host permission under which Chrome and
+  Firefox take a picture of a tab; it replaced `http://*/*` with `https://*/*`, asked for
+  since iteration 35 to keep `file:` pages out, which stay in the optional permissions so
+  the old grant can be removed). The extension still acts on http(s) pages only. Without
   it the extension runs on a tab only after a click on its icon, as Overmark does, and
   only for that origin in that tab (Chrome keeps the grant across navigations on the same
   origin, not to another subdomain; Firefox ends it at every navigation, a reload too,

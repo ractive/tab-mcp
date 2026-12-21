@@ -407,6 +407,12 @@ export interface PanelState {
 	replaced?: { sibling: boolean };
 	/** Host access on all sites ("Give access to all sites") is granted. */
 	allSites: boolean;
+	/**
+	 * `<all_urls>` is granted (DEC-244): `browser_screenshot` works without
+	 * a click on the icon. Not with the old grant of all sites, `http://*\/*`
+	 * with `https://*\/*`.
+	 */
+	pictures?: boolean;
 	/** Filling in the code on the relay's pairing page is on (DEC-203). */
 	fillCode?: boolean;
 	/** Filling in went off by itself: the relay's site was taken away. */

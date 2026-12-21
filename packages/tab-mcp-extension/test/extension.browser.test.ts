@@ -3752,18 +3752,14 @@ describe.skipIf(chrome === undefined)(
 			}
 		});
 
-		test("browser_screenshot: the click on the icon, a JPEG under 640 KiB, not of a tab behind", async () => {
-			// The stack's tab had the click that opened the panel.
+		test("browser_screenshot: with access to all sites, no click on the icon; a JPEG under 640 KiB, not of a tab behind", async () => {
 			await stack.tab.activate();
 			const first = await tabIdOf();
+			// A tab that had no click on the icon: the test build holds
+			// `<all_urls>`, as after Allow pictures (DEC-244).
 			const tab = await stack.browser.newPage(`${SITE}/control.html`);
 			try {
-				await pictures(
-					h(),
-					() => stack.browser.clickIcon(tab),
-					false,
-					async () => first,
-				);
+				await pictures(h(), { held: true }, async () => first);
 			} finally {
 				await tab.close();
 				await stack.tab.activate();
@@ -3845,7 +3841,7 @@ describe.skipIf(chrome === undefined)(
 			await offByDefault(h());
 			await switchOn(h());
 			await readsThePage(h());
-			await pictures(h(), async () => {}, true);
+			await pictures(h(), { held: true });
 		});
 	},
 );

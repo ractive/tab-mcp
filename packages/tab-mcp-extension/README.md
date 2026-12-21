@@ -51,7 +51,7 @@ Privacy policy: [PRIVACY.md](PRIVACY.md).
 | `use_tab` | Pins a tab from `list_tabs`: calls without `tab` go there from now on, wherever you are, until another tab is pinned or you unpin it in the panel (which shows the pin). Only a tab `list_tabs` would list, else it fails as an id that names no tab. Answers with the tab's `page_info`. |
 | `browser_snapshot` | Browser control (below): an outline of the page's visible elements, each with a reference (`[hover]`: a control the page shows only while the pointer is over its row, which a click reaches as it is), under a header with the page key, the tab, address and title and the page's own WebMCP tools (called with `webmcp_call`). The whole result is at most 50,000 characters; the values of the fields it recognises as password, payment card or one-time code fields are left out; a frame of another origin is one line. Its text is the page's own (untrusted). Takes `tab`. Read-only. |
 | `browser_act` | Browser control: up to 16 steps in the page in one call, each naming its element by a reference from `browser_snapshot` (with the page key): `click`, `type` (replaces the text, or adds to it; may submit its form), `select` (a native list), `key`, `scroll`, `wait_for` (a text, at most 5 s). It stops at the first step that fails, that the page did not react to, that left the page, or that asked you. The answer says what each step did, which steps were not done and why, the tabs a step opened, the page's own WebMCP tools when they changed, and what changed in the page (or a new page's outline), at most 50,000 characters. Never types into fields it recognises as password or payment card fields, nor chooses in a card's expiry list. Takes `tab`. Marked destructive. |
-| `browser_screenshot` | Browser control: a JPEG of the visible part of the tab, in front of its window, under 640 KiB as base64. Only on a tab you clicked the extension's icon on (`activeTab`; in Firefox for that page only). Takes `tab`. Read-only. |
+| `browser_screenshot` | Browser control: a JPEG of the visible part of the tab, in front of its window, under 640 KiB as base64. Only once you clicked "Allow pictures" in the panel's browser control section, which gives the extension access to all sites (`<all_urls>`: the browsers take pictures with no narrower access, DEC-244); or on a tab you clicked the extension's icon on (`activeTab`; in Firefox for that page only). Takes `tab`. Read-only. |
 
 Every tool above that acts on a tab but `list_tabs` and `use_tab` takes an optional `tab`
 argument, a tab's id from `list_tabs` (a string): the call goes to that tab, whatever is
@@ -68,7 +68,12 @@ AI app then keep to their own tabs, while the pin is one for the browser.
 Off until you switch it on for a site: in the panel, the "Browser control" switch for
 the site of the tab, and under Settings the list "Sites AI apps can control", with Remove. Switching it on
 asks the browser for access to that site, unless the extension has it already; the
-site's tabs are then readable without a click. `browser_snapshot`, `browser_act` and
+site's tabs are then readable without a click. Pictures (`browser_screenshot`) need more:
+Chrome and Firefox let an extension take a picture of a tab only with access to all sites
+(`<all_urls>`), or after a click on its icon on that tab. While the extension has no such
+access, the section shows "Allow pictures", which asks the browser for it (also what "Give
+access to all sites" asks for); from then on pictures work on every site browser control
+is on for, without a click (DEC-244). `browser_snapshot`, `browser_act` and
 `browser_screenshot` are announced only while browser control is on for at least one site in
 this browser (and the policy below does not turn it off). Once announced they stay until
 AI access goes off. Some AI apps read the tool list once per conversation and see them
@@ -648,13 +653,14 @@ itself once, for "Signed in as <address> with <provider>".
 
 | Permission | Why |
 |---|---|
-| `activeTab` | Read the tab you click the icon on (its WebMCP tools), without access to other sites; and a picture of the tab in front (`browser_screenshot`). |
+| `activeTab` | Read the tab you click the icon on (its WebMCP tools), without access to other sites; and a picture of that tab (`browser_screenshot`) without access to all sites. |
 | `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none (DEC-223). And, on sites where you turned on browser control, the script that reads the page's elements and clicks and types in it. |
 | `sidePanel` | The side panel: the connection's state, pairing, the tab's tools, the questions. |
 | `notifications` | Ask before a tool that is not read-only runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session`: the pinned tab's id, for one browser session (DEC-230). `storage.managed`, read only: the relay address an organization set by policy ([For administrators](#for-administrators-the-relay-address-by-policy), DEC-238). Nothing goes into `storage.local` or `sync`. |
-| `http://*/*`, `https://*/*` (optional) | Only after "Give access to all sites": read every tab of an http(s) site without a click. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. Or one site, when you turn on browser control for it. |
+| `<all_urls>` (optional) | Only after "Give access to all sites" or "Allow pictures" (DEC-244): read every tab of an http(s) site without a click, and take pictures of the tab in front where browser control is on (`browser_screenshot`; the browsers take a picture with no narrower host access). The extension still acts on http(s) pages only, not on `file:` pages. |
+| `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for before DEC-244 (Remove takes it away too): every tab of an http(s) site without a click, no pictures. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. Or one site, when you turn on browser control for it. |
 
 The manifest sets `"incognito": "not_allowed"`: Incognito tabs are never offered to an AI
 app. Its only web-accessible resource is `signin.html`, for `https://*/*` and the

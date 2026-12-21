@@ -2,8 +2,9 @@
  * Browser control's reading part in the test Firefox (iteration 57, PR 3),
  * on every pull request: the switch in the panel, `browser_snapshot`
  * through the relay to the AI app (the whole result at most 50,000
- * characters), and `browser_screenshot`, which needs the click on the icon
- * (`activeTab`) as in Chrome; and the actions (PR 4b): `browser_act`, a
+ * characters), and `browser_screenshot`, which needs `<all_urls>` ("Allow
+ * pictures" in the panel, asked for through Firefox's own prompt, DEC-244)
+ * or the click on the icon on the page; and the actions (PR 4b): `browser_act`, a
  * risky step's question in the panel, a tab not in front, Stop in the
  * page's frame. The scenarios are Chrome's (extension.browser.test.ts):
  * test/reading.ts and test/acting.ts.
@@ -37,6 +38,11 @@ import {
 	toolNames,
 	useFirefox,
 } from "./firefox-e2e.ts";
+import {
+	answerPermissionPrompt,
+	type Side,
+	untilPermissionPrompt,
+} from "./firefox-signin.ts";
 import {
 	atMostTheLimit,
 	offByDefault,
@@ -101,8 +107,28 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 	test("the whole text result is at most 50,000 characters on a page that reaches the limit", () =>
 		atMostTheLimit(h()));
 
-	test("browser_screenshot: refused before the click on the icon, a JPEG after it", () =>
-		pictures(h(), () => clickIcon(stack), false));
+	test("browser_screenshot: refused without access, the icon's click for one page; Allow pictures and Firefox's prompt, then no click, on a new page too", async () => {
+		const page = `${stack.site}/control.html`;
+		try {
+			await pictures(h(), {
+				held: false,
+				clickIcon: () => clickIcon(stack),
+				newPage: () => stack.tab.navigate(`${page}?${Date.now()}`),
+				allowPrompt: async () => {
+					const side = stack as unknown as Side;
+					const text = await untilPermissionPrompt(side);
+					await answerPermissionPrompt(side, true);
+					return text;
+				},
+			});
+		} finally {
+			// The other scenarios as before: the old grant only, the page anew.
+			await stack.panel.eval(
+				`browser.permissions.remove({ origins: ["<all_urls>"] }).then(() => true)`,
+			);
+			await stack.tab.navigate(page);
+		}
+	});
 
 	test("browser_act: several steps in one call, what changed; a bad step refused", () =>
 		actsInThePage(h()));
