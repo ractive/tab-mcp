@@ -7,7 +7,7 @@
  * page's tools changed.
  */
 
-import { FIREFOX, PRODUCT } from "./browser.ts";
+import { PRODUCT } from "./browser.ts";
 import type { Level } from "./control/consent.ts";
 import type { ContentEvent } from "./messages.ts";
 import type { NoAccessReason } from "./tabs.ts";
@@ -17,12 +17,10 @@ export type { SignInView } from "./worker/signin.ts";
 
 /**
  * The extension's MCP server name: the worker's connection gives it to the
- * relay, and the side panel's setup commands name the server by it (its own
- * in the Firefox build, so one AI app can pair with both browsers).
+ * relay, and the side panel's setup commands name the server by it. The same
+ * in every browser, as the address is (DEC-249).
  */
-export const SERVER_NAME = FIREFOX
-	? "tab-mcp-browser-extension-firefox"
-	: "tab-mcp-browser-extension";
+export const SERVER_NAME = "tab-mcp-browser-extension";
 
 /**
  * The extension's app id: its MCP address is `<relay>/s/<APP_ID>/mcp`, the

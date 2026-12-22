@@ -345,7 +345,7 @@ jobs:
         Testing: open https://ractive.ch/tab-mcp/examples/diagram/ (a page with WebMCP
         tools), click the toolbar icon, the sidebar shows its tools. Connecting an AI app
         needs an MCP client such as Claude Code: claude mcp add --transport http
-        tab-mcp-browser-extension-firefox <address shown in the sidebar>.
+        tab-mcp-browser-extension <address shown in the sidebar>.
         Browser control (off by default): in the sidebar, under "On ractive.ch, AI apps may",
         choose "Also click and type on their own" (Firefox asks for access to that site); the AI app
         can then read the page (browser_snapshot), and click and type in it (browser_act; on

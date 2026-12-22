@@ -2064,7 +2064,11 @@ describe("the Firefox build's panel", () => {
 		const html = panel.doc.body.innerHTML;
 		expect(html).not.toContain("Chrome");
 		expect(html).not.toContain("chrome://");
-		expect(html).toContain("tab-mcp-browser-extension-firefox");
+		// The same server name in every browser, as the address (DEC-249).
+		expect(html).toContain(
+			"claude mcp add --transport http tab-mcp-browser-extension https://",
+		);
+		expect(html).not.toContain("tab-mcp-browser-extension-firefox");
 		expect(html).toContain("Click into the sidebar to answer.");
 		expect(html.toLowerCase()).not.toContain("for-chrome");
 	});
