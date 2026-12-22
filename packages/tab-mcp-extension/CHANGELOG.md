@@ -55,9 +55,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   text can mislead the AI app into acting in your mail or bank, what stays refused); "Turn
   on" takes no click for its first 3 seconds, and the browser asks for access to all sites
   if the extension has not got it. **Still refused:** typing into password and payment card
-  fields, a secret into an address, choosing files, tools you left out, and browser control
+  fields, sending what is in one in an address (a form's, or a `navigate` with a parameter
+  named as one), choosing files, tools you left out, and browser control
   on the sites tab-mcp never controls or where your organisation turned it off (then the
-  switch cannot be turned on). **It ends** with "Turn off" in the panel, with Stop (in the
+  switch cannot be turned on). Connecting a new AI app asks too, "Always allow" or not. **It ends** with "Turn off" in the panel, with Stop (in the
   panel or the page), with AI access off, when you take the access to all sites away, and
   when you quit the browser; a call that ran under it ends too. It is for this browser
   only and never stored beyond the browser's session. While it is on, the panel shows a

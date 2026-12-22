@@ -1312,6 +1312,7 @@ const neverAsk = neverAskPanel(
 		warning: $("never-ask-warning"),
 		access: $("never-ask-access"),
 		turnOn: $("never-ask-turn-on"),
+		wait: $("never-ask-wait"),
 		cancel: $("never-ask-cancel"),
 		declined: $("never-ask-declined"),
 		fold: $<HTMLDetailsElement>("settings"),

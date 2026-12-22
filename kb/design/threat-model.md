@@ -697,9 +697,12 @@ that nobody else can turn it on, that it does not outlast the user's intent, and
 things stay shut:
 
 - **Hard rules hold, before it is looked at:** typing into, or choosing in, a recognised
-  password or card field, a recognised secret into an address, a file field, a page tool
-  the user left out, browser control on the blocked sites and under the policy. They are
-  the same heuristics as below, with the same gaps, and now the only net. Blocked sites are
+  password or card field, a form that would put a filled one into the address, a file field,
+  a page tool the user left out, browser control on the blocked sites and under the policy.
+  They are the same heuristics as below, with the same gaps, and now the only net. While it
+  is on `navigate` refuses an address on another site with a parameter named as a password
+  or a card (at the levels its question shows that value as hidden). **A secret anywhere
+  else in an address is not recognised**: `?q=<what was read>` goes out. Blocked sites are
   blocked for browser control only: `navigate` opens them without a question, and a tool
   such a page offers runs (the approved table). An OAuth consent page can thus be opened,
   not clicked.
@@ -709,7 +712,8 @@ things stay shut:
   have no way to say it. A page cannot frame the panel (not web-accessible). `browser_act`
   cannot reach the panel: the extension acts on http(s) pages only. In the panel the switch
   only opens the warning; "Turn on" is dead until the warning was visible, focused and
-  uncovered for 3 s without a break, so a click meant for something else does not hit it.
+  uncovered for 3 s without a break, and at rest for the last 750 ms, so a click meant for
+  something else does not hit it.
   The worker does not take the panel's word for the access: it asks the browser itself.
 - **What it needs is checked again for each call**: AI access on, no policy, `<all_urls>`
   held. Whatever ends one of them turns it off: AI access off or taken over, the policy,
@@ -719,15 +723,18 @@ things stay shut:
   default access level, the browser empties it when it quits (on macOS closing the last
   window does not quit). A worker that starts again reads it back and checks the
   conditions; anything unreadable, malformed or from the future is off. A value that could
-  not be removed is removed again each minute; were the worker to stop before that
-  succeeds, the next start would find it on.
-- **Going off is at once**: the flag falls before anything else, then every call that ran
-  under it is ended and its page told. A step, a page's tool or a navigation already
-  handed to the page or the browser is not recalled. A call begun under a site's own level
-  goes on under it. An "off" during "on" wins.
+  not be removed is removed again each minute and as AI access goes on; were the worker to
+  stop before that succeeds, the next start would find it on.
+- **Going off is at once**: "off", the policy and another relay do not wait behind other
+  commands; the flag falls before anything else, then every call that ran under it is ended
+  and its page told. A page's tool or a navigation let through by it checks again right
+  before it reaches the page or the browser. What was handed over by then is not recalled (a
+  page's tool is asked to cancel, which it may ignore). A call begun under a site's own
+  level goes on under it. An "off" during "on" wins, and the panel says "off" again until
+  the worker's state agrees.
 - **A question open when it goes on stays a question**: its text was shown to the user, and
-  only their answer counts. Pairing a new AI app still asks: Never ask covers what
-  connected AI apps do, not which are connected. But every one connected later, or by
+  only their answer counts. Pairing a new AI app still asks, also for a host on "Always
+  allow" (DEC-213): Never ask covers what connected AI apps do, not which are connected. But every one connected later, or by
   the group (A17), has it too.
 - **It is in sight**: a red strip in the panel, the badge "YOLO", the page's frame, and
   "Never ask" at each call in Recent activity that would have asked. With the panel

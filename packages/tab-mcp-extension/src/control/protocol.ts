@@ -404,6 +404,8 @@ export interface RunResult {
 	key: string;
 	url: string;
 	steps: StepResult[];
+	/** A step ran that would have asked: "Never ask" is on (`RunRequest.neverAsk`). */
+	unasked?: true;
 	/** The run stopped before step `index`: a question to ask. */
 	ask?: AskAnswer;
 	/**

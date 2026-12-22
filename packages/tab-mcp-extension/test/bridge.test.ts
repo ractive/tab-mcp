@@ -1880,6 +1880,40 @@ describe("PageToolBridge", () => {
 		expect(state.settled).toEqual([1, 1]);
 	});
 
+	test("a tool let through by “Never ask” runs only while that is on: off before the page got it, it does not run; off while it runs, the page's call is cancelled (DEC-248)", async () => {
+		const reg = registrar();
+		const { state, chrome } = fakeChrome(
+			page([pageTool("pay", { annotations: { consequentialHint: true } })]),
+		);
+		const off = new Error("Never ask was turned off.");
+		let until = new AbortController();
+		const bridge = new PageToolBridge(reg, chrome, {
+			confirm: async () => until.signal,
+		});
+		await bridge.refresh();
+		const pay = () =>
+			Promise.resolve(reg.tools.get("page_pay")?.execute({}, options()));
+		until.abort(off);
+		await expect(pay()).rejects.toBe(off);
+		await expect(bridge.callByName("pay", {}, options())).rejects.toBe(off);
+		expect(state.calls).toEqual([]);
+
+		until = new AbortController();
+		let cancelled = false;
+		state.answer = (signal: AbortSignal) =>
+			new Promise(() => {
+				signal.addEventListener("abort", () => {
+					cancelled = true;
+				});
+			});
+		const running = pay();
+		await Bun.sleep(1);
+		expect(cancelled).toBe(false);
+		until.abort(off);
+		await expect(running).rejects.toBe(off);
+		expect(cancelled).toBe(true);
+	});
+
 	test("cancelling the AI app's call cancels the page's, and ends it", async () => {
 		const reg = registrar();
 		const { state, chrome } = fakeChrome(page([pageTool("slow")]));

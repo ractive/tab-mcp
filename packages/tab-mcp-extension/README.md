@@ -146,11 +146,16 @@ injection). With this on, nothing asks you before the AI app follows it, on any 
 are signed in to: it can read and send mail, pay, delete. Nothing in tab-mcp recognises
 such text.
 
-**What stays refused** with it on: typing into a password or payment card field, a secret
-into an address (both as far as tab-mcp recognises them), choosing files, a page tool you
-left out ("Offer" off), and browser control on the sites that cannot be put above the
-first level (above). Those sites are closed to browser control only: an AI app may still
-open them (`navigate`), and tools such a page itself offers run.
+**What stays refused** with it on: typing into a password or payment card field, sending
+what is in one in an address, choosing files, a page tool you left out ("Offer" off), and
+browser control on the sites that cannot be put above the first level (above). Those sites
+are closed to browser control only: an AI app may still open them (`navigate`), and tools
+such a page itself offers run.
+
+"In an address" is two things tab-mcp can see: a form that would put a filled password or
+card field into the address, and, only while this is on, a `navigate` to another site
+whose address has a parameter named as one (`?password=…`). It cannot see a secret
+anywhere else in an address: what the AI app read on a page can leave in `?q=…`.
 
 **Turning it on** works only in the extension's own panel. A click on the switch opens a
 warning; "Turn on" there takes no click until the warning has been in front of you for 3
@@ -165,10 +170,12 @@ address over), when the access to all sites is taken away, when the policy arriv
 when you quit the browser. It is kept in `storage.session` alone, for this browser: the
 service worker may stop and start with it on, a browser start finds it off, and so does an
 update of the extension. On macOS closing the last window does not quit the browser.
+Another relay in Settings ends it too.
 What it does not go off with: closing the panel, "Disconnect all AI apps", or time.
 
-A call that runs under it ends as it goes off, and the AI app is told; what the call did by
-then is done, and so is a step, a page's tool or a navigation that was already on its way.
+A call that runs under it ends as it goes off, and the AI app is told; a page's tool is
+asked to cancel. What the call did by then is done, and a step, a page's tool that does
+not stop or a navigation that was already on its way is not taken back.
 The next call is decided by the site's level. A question that is already open when you turn
 it on stays open for your answer.
 
@@ -177,7 +184,8 @@ While it is on, the panel shows a red strip with "Turn off" under its bar, the i
 this page · Never ask is on · Stop", and "Recent activity" marks each call that would have
 asked with "Never ask". The levels show the last one as held; your own choice for the
 site is kept, and counts again once it is off. The question that connects a new AI app
-("Fill in the code for me") still asks: Never ask covers what AI apps do, not which.
+("Fill in the code for me") still asks: Never ask covers what AI apps do, not which. It asks
+while Never ask is on also where you chose "Always allow" for the AI app's host.
 
 The AI app is not told that it is on: the tools' descriptions still say that tab-mcp asks
 the user first.
@@ -773,7 +781,7 @@ itself once, for "Signed in as <address> with <provider>".
 | `notifications` | Ask before a tool the page marks consequential runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session`: the pinned tab's id (DEC-230) and whether "Never ask" is on, since when (DEC-248), for one browser session. `storage.managed`, read only: the relay address an organization set by policy ([For administrators](#for-administrators-the-relay-address-by-policy), DEC-238). Nothing goes into `storage.local` or `sync`. |
-| `<all_urls>` (optional) | Only after "Give access to all sites" (in Settings) , "Allow screenshots" in a screenshot's question (DEC-244, DEC-247) or "Turn on" in the warning of "Never ask" (DEC-248): read every tab of an http(s) site without a click, and take screenshots of the tab in front on a site at the second level or higher, or on every site while "Never ask" is on (`browser_screenshot`; the browsers take a screenshot with no narrower host access). The extension still acts on http(s) pages only, not on `file:` pages. |
+| `<all_urls>` (optional) | Only after "Give access to all sites" (in Settings), "Allow screenshots" in a screenshot's question (DEC-244, DEC-247) or "Turn on" in the warning of "Never ask" (DEC-248): read every tab of an http(s) site without a click, and take screenshots of the tab in front on a site at the second level or higher, or on every site while "Never ask" is on (`browser_screenshot`; the browsers take a screenshot with no narrower host access). The extension still acts on http(s) pages only, not on `file:` pages. |
 | `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for before DEC-244 (Remove takes it away too): every tab of an http(s) site without a click, no screenshots. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. Or one site, when you turn on browser control for it. |
 
 The manifest sets `"incognito": "not_allowed"`: Incognito tabs are never offered to an AI

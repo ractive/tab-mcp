@@ -339,7 +339,7 @@ export const toolsTitle = (count: number): string =>
 /**
  * What the tools fold says at its end without being opened: how many ask
  * first, how many are left out (DEC-245); every one runs without asking
- * while "Always allow all tools on <host>" is on, and none asks first while
+ * while "Always allow all tools on <host>" is on, and none asks while
  * "Never ask" is (the strip says why).
  */
 export function toolsValue(tab: TabView | undefined, neverAsk = false): string {
@@ -356,7 +356,9 @@ export function toolsValue(tab: TabView | undefined, neverAsk = false): string {
 			? "all run without asking"
 			: asks > 0 && !neverAsk
 				? `${asks} ask${asks === 1 ? "s" : ""} first`
-				: "none ask first",
+				: neverAsk
+					? "none ask"
+					: "none ask first",
 		...(leftOut > 0 ? [`${leftOut} left out`] : []),
 	];
 	return parts.join(" · ");

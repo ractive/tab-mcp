@@ -120,6 +120,7 @@ import {
 } from "./managed.ts";
 import {
 	goInTab,
+	httpOrigin,
 	type NavigationOutline,
 	navigationTools,
 	settledPage,
@@ -588,6 +589,7 @@ export class Connection {
 				this.#changed();
 			},
 			aiOn: () => this.#aiOn && this.#replaced === undefined,
+			unasked: (call) => this.#recent.note(call, { neverAsk: true }),
 			askAction: (question, action, signal) =>
 				this.#askAction(question, action, signal),
 			askSite: (question, access, signal, action) =>
@@ -926,7 +928,10 @@ export class Connection {
 	 * allowed (DEC-237), or with "Never ask" on, it runs; anywhere else it
 	 * asks, every time.
 	 */
-	#decide(request: ConfirmRequest, tool: LookedUp): Promise<void> {
+	#decide(
+		request: ConfirmRequest,
+		tool: LookedUp,
+	): Promise<AbortSignal | undefined> {
 		return decide(
 			{
 				siteAllowed: (origin) => {
@@ -944,12 +949,14 @@ export class Connection {
 
 	/**
 	 * "Never ask" is on: the call of `signal` runs without the question it
-	 * would have asked, and "Recent activity" says so.
+	 * would have asked, and "Recent activity" says so. What it runs until
+	 * (`NeverAsk.ended`); undefined: it is off.
 	 */
-	async #withoutAsking(signal: AbortSignal): Promise<boolean> {
-		if ((await this.#control.neverAsk.active()) === undefined) return false;
+	async #withoutAsking(signal: AbortSignal): Promise<AbortSignal | undefined> {
+		const { neverAsk } = this.#control;
+		if ((await neverAsk.active()) === undefined) return undefined;
 		this.#recent.note(signal, { neverAsk: true });
-		return true;
+		return neverAsk.ended;
 	}
 
 	/**
@@ -1098,6 +1105,8 @@ export class Connection {
 			this.#control.neverAsk.off();
 			this.#filler.withdrawAll();
 		}
+		// What an "off" could not take out of the storage while the alarm was gone.
+		else this.#control.neverAsk.retry();
 		await saveAiOn(this.#kv, on);
 		if (on) await chrome.alarms.create(ALARM, { periodInMinutes: 1 });
 		else await chrome.alarms.clear(ALARM);
@@ -1169,6 +1178,14 @@ export class Connection {
 	 * again.
 	 */
 	managedChanged(): void {
+		// Browser control off holds at once, not behind a panel's command that
+		// waits on the relay; the read in the queue settles the rest.
+		readControlPolicyOff().then(
+			(off) => {
+				if (off === true) this.#control.setPolicy(true);
+			},
+			() => {},
+		);
 		this.#queue(() => this.#readManaged()).catch(() => {});
 	}
 
@@ -1476,7 +1493,11 @@ export class Connection {
 				this.#stopTab(command.tabId);
 				return;
 			}
-			if (command.type === "stop") this.#control.neverAsk.off();
+			if (
+				command.type === "stop" ||
+				(command.type === "set-relay" && this.#mayUseRelay(command.relay))
+			)
+				this.#control.neverAsk.off();
 			// A failure is shown as the problem (`#queue`).
 			this.#queue(() => this.#command(panel, command)).catch(() => {});
 		};
@@ -1534,6 +1555,19 @@ export class Connection {
 		if (call !== undefined)
 			control.stop(call.tabId, call.origin, true).catch(() => {});
 		neverAsk.off();
+	}
+
+	/**
+	 * Whether the user's `relay` is a change: the organization's address is
+	 * not the user's to change, valid or not (DEC-238).
+	 */
+	#mayUseRelay(relay: string): boolean {
+		return (
+			this.#managed === undefined &&
+			this.#pendingManaged === undefined &&
+			relayProblem(relay) === undefined &&
+			(relay !== this.#relay || this.#switchTo !== undefined)
+		);
 	}
 
 	async #command(panel: Panel, command: PanelCommand): Promise<void> {
@@ -1602,15 +1636,7 @@ export class Connection {
 				await this.#disconnectAll();
 				return;
 			case "set-relay":
-				// The organization's address is not the user's to change, valid
-				// or not (DEC-238).
-				if (
-					this.#managed !== undefined ||
-					this.#pendingManaged !== undefined ||
-					relayProblem(command.relay) !== undefined ||
-					(command.relay === this.#relay && this.#switchTo === undefined)
-				)
-					return;
+				if (!this.#mayUseRelay(command.relay)) return;
 				// AI access was on for the relay before, not for this one: the
 				// user connects to it with a click.
 				await this.#setAiOn(false);
@@ -1918,7 +1944,12 @@ export class Connection {
 		const relay = this.#relay;
 		// A mark of an earlier page in the tab whose code never came.
 		this.#unasked.clear(tabId);
-		if (await this.#fill.takeUnasked(relay, client.host, Date.now())) {
+		// While "Never ask" is on, an AI app opens this page without the user:
+		// who gets in with it stays the user's answer, each time.
+		if (
+			this.#control.neverAsk.since === undefined &&
+			(await this.#fill.takeUnasked(relay, client.host, Date.now()))
+		) {
 			this.#unasked.start(tabId, client.host, signal);
 			return "allow";
 		}
@@ -2538,6 +2569,10 @@ export class Connection {
 				if (!this.#control.announced) return undefined;
 				const deps = this.#controlToolsDeps(bridge);
 				const limit = resultLimit(undefined, deps.inGroup?.() ?? false);
+				// Read only because "Never ask" is on, also within the site.
+				const origin = httpOrigin((await getTab(tabId))?.url ?? "");
+				if (origin === undefined || this.#control.levelAt(origin) < 2)
+					await this.#withoutAsking(signal);
 				return readPage(
 					deps,
 					{ tab: tabArgument(tabId), quiet: true },

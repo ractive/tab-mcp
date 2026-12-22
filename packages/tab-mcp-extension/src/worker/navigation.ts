@@ -352,11 +352,15 @@ export interface NavigationWhere {
 	navigation: { to: string };
 }
 
-/** Ask the user (the connection's questions). */
+/**
+ * Ask the user (the connection's questions). A signal: allowed without a
+ * question, only until that aborts ("Never ask" goes off), whose reason the
+ * AI app is told.
+ */
 export type AskNavigation = (
 	request: AppRequest,
 	where: NavigationWhere,
-) => Promise<Answer | "timeout" | "busy">;
+) => Promise<Answer | "timeout" | "busy" | AbortSignal>;
 
 /** A navigation tool's result: the new page's `page_info`, or why it cannot be read. */
 export type NavigationResult = (
@@ -422,7 +426,7 @@ async function targetOf(
 
 /**
  * Ask the user about a navigation to another origin; throws unless they
- * allow it.
+ * allow it. The signal it may go on until, if `ask` gave one.
  */
 async function askFirst(
 	ask: AskNavigation,
@@ -432,7 +436,7 @@ async function askFirst(
 	tab: TargetTab,
 	from: string | undefined,
 	target: Target,
-): Promise<void> {
+): Promise<AbortSignal | undefined> {
 	const { client } = options;
 	// Only AI apps through the relay call the extension's tools.
 	if (client.kind !== "relay")
@@ -466,6 +470,7 @@ async function askFirst(
 		throw new Error(
 			"The user did not allow this navigation; the tab stays where it is.",
 		);
+	return answer instanceof AbortSignal ? answer : undefined;
 }
 
 /** The page in tab `tabId` after a navigation, or why it cannot be read. */
@@ -501,8 +506,10 @@ async function navigation(
 	const from = httpOrigin(tab.url);
 	const target = await targetOf(kind, args, tab, from, chrome);
 	// A reload stays where the page is: it never asks.
-	if (kind !== "reload" && (from === undefined || target.origin !== from))
-		await askFirst(ask, name, args, options, tab, from, target);
+	const until =
+		kind !== "reload" && (from === undefined || target.origin !== from)
+			? await askFirst(ask, name, args, options, tab, from, target)
+			: undefined;
 	// Still on that origin (a question takes a while; a page can move on).
 	const now = await chrome.tab(tab.id);
 	if (now === undefined) throw new Error("The tab was closed.");
@@ -525,9 +532,19 @@ async function navigation(
 		outline !== undefined &&
 		target.origin !== undefined &&
 		(await outline.on(target.origin).catch(() => false));
-	const loaded = readable
-		? await chrome.go(tab.id, target.step, options.signal, true)
-		: await chrome.go(tab.id, target.step, options.signal);
+	until?.throwIfAborted();
+	const signal = until
+		? AbortSignal.any([options.signal, until])
+		: options.signal;
+	const loaded = await (readable
+		? chrome.go(tab.id, target.step, signal, true)
+		: chrome.go(tab.id, target.step, signal)
+	).catch((error: unknown) => {
+		until?.throwIfAborted();
+		throw error;
+	});
+	// What follows reads the new page for the AI app: not after it went off.
+	until?.throwIfAborted();
 	if (loaded === "closed") throw new Error("The tab was closed.");
 	// The new page's page_<name> tools are offered before the answer.
 	await refresh().catch(() => {});

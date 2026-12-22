@@ -90,6 +90,8 @@ export interface ControlHostDeps {
 		signal: AbortSignal,
 		action?: ActionView,
 	): Promise<Answer | "timeout" | "busy">;
+	/** A call got something without the question it would have asked (`ControlDeps.unasked`). */
+	unasked?(call: AbortSignal): void;
 	/** AI access is on (`never-ask.ts`); without it, "Never ask" cannot be turned on. */
 	aiOn?(): boolean;
 	/** Where "Never ask" is kept: the browser session's storage (the tests give their own). */
@@ -285,6 +287,7 @@ export class ControlHost {
 				? { askSite: (question, signal) => this.#askSite(question, signal) }
 				: {}),
 			working: () => deps.working?.(),
+			unasked: (call) => deps.unasked?.(call),
 		});
 	}
 

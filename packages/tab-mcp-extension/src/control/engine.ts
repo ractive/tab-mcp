@@ -997,13 +997,14 @@ export class Engine {
 				// One step's Allow is used once it covered its step.
 				if (cover?.one && request.allowed)
 					this.#asked.delete(request.allowed.token);
-				const decision = decide({
-					level,
-					yolo,
-					acts: kindOf(step).acts,
-					risk,
-					cover,
-				});
+				const facts = { level, acts: kindOf(step).acts, risk, cover };
+				const decision = decide({ ...facts, yolo });
+				if (
+					yolo &&
+					decision.do === "run" &&
+					decide({ ...facts, yolo: false }).do !== "run"
+				)
+					result.unasked = true;
 				if (decision.do === "refuse") {
 					result.error = { index, message: decision.message };
 					break;

@@ -24,10 +24,13 @@ import {
 	NEVER_ASK_NOT_ON,
 	NEVER_ASK_ON,
 } from "../src/worker/connection.ts";
+import { SECRET_IN_ADDRESS } from "../src/worker/decide.ts";
 import { FillSetting } from "../src/worker/fill.ts";
 import { memoryKv } from "../src/worker/kv.ts";
 import type { ManagedRelay } from "../src/worker/managed.ts";
+import { NEVER_ASK_OFF } from "../src/worker/never-ask.ts";
 import { ARGS_CUT_NOTE } from "../src/worker/questions.ts";
+import { RecentCalls } from "../src/worker/recent.ts";
 import { CachedSecretStorage } from "../src/worker/secret.ts";
 import {
 	NO_LONGER_SIGNED_IN,
@@ -576,6 +579,10 @@ describe("the panel's check of its port (sync)", () => {
 		expect(states(panel)).toBe(before + 1);
 		expect(states(other)).toBe(otherBefore);
 		expect(panel.state()?.status).toBe(c.state.status);
+		// The attempt ends here, not after its 15 s in another file's test.
+		await until(() => panel.state()?.status === "connecting", "connecting");
+		receive({ type: "stop" });
+		await until(() => panel.state()?.status === "off", "off");
 	});
 });
 
@@ -3336,6 +3343,187 @@ describe("Never ask (YOLO), from the panel (DEC-248)", () => {
 			if (atOnce) expect([what, t.c.state.neverAsk]).toEqual([what, undefined]);
 			await until(() => t.panel.state()?.neverAsk === undefined, what);
 			await until(() => !t.fake.session.has("neverAsk"), `${what}: forgotten`);
+		}
+	});
+
+	/** Once a call was let through without its question, reading the tab waits for `release`. */
+	function holdAfterUnasked() {
+		const api = g.chrome as {
+			permissions: { contains: (p: unknown) => Promise<boolean> };
+			tabs: { get: (id: number) => Promise<unknown> };
+		};
+		const gate = Promise.withResolvers<void>();
+		const s = { passed: false, waiting: false, release: gate.resolve };
+		const contains = api.permissions.contains;
+		api.permissions.contains = async (p) => {
+			if (JSON.stringify(p).includes("<all_urls>")) s.passed = true;
+			return await contains(p);
+		};
+		const get = api.tabs.get;
+		api.tabs.get = async (id) => {
+			if (s.passed) {
+				s.waiting = true;
+				await gate.promise;
+			}
+			return await get(id);
+		};
+		return s;
+	}
+
+	test("off after a navigation's question was skipped, before the tab went: it stays where it is (review)", async () => {
+		const t = await on();
+		await until(() => t.panel.state()?.tab !== undefined, "the tab");
+		const held = holdAfterUnasked();
+		const call = callTool("navigate", { url: `${OTHER}/` }).then(
+			() => "went",
+			(e: Error) => e.message,
+		);
+		await until(() => held.waiting, "the tab looked at again");
+		t.receive({ type: "never-ask", on: false });
+		held.release();
+		expect(await call).toBe(NEVER_ASK_OFF);
+		expect(t.fake.calls.filter((x) => x.startsWith("tabs.update "))).toEqual(
+			[],
+		);
+	});
+
+	test("an address with a parameter named as a password or a card is not opened on another site; any other is", async () => {
+		const t = await on();
+		await until(() => t.panel.state()?.tab !== undefined, "the tab");
+		for (const query of ["?password=hunter2", "?a=1&card_number=4111"])
+			await expect(
+				callTool("navigate", { url: `${OTHER}/${query}` }),
+			).rejects.toThrow(SECRET_IN_ADDRESS);
+		expect(t.fake.calls.some((x) => x.startsWith("tabs.update "))).toBe(false);
+		await callTool("navigate", { url: `${OTHER}/?q=socks` });
+		expect(t.fake.calls.some((x) => x.startsWith("tabs.update "))).toBe(true);
+	});
+
+	test("the policy and a change of relay turn it off at once, not behind a command that waits on the relay (review)", async () => {
+		for (const end of ["the policy", "a relay"] as const) {
+			const t = await on();
+			const never = Promise.withResolvers<void>();
+			const set = t.kv.set.bind(t.kv);
+			// A command ahead in the queue that does not get done.
+			t.kv.set = async () => await never.promise;
+			t.receive({
+				type: "set-offered",
+				origin: SITE,
+				name: "place_order",
+				on: false,
+			});
+			await Bun.sleep(1);
+			if (end === "a relay") {
+				// Not a relay: nothing changes.
+				t.receive({ type: "set-relay", relay: "nonsense" });
+				expect(t.c.state.neverAsk).toBe(true);
+				t.receive({ type: "set-relay", relay: "https://other-relay.example" });
+				expect(t.c.state.neverAsk).toBeUndefined();
+			} else {
+				t.fake.managed = { browserControl: "off" };
+				t.c.managedChanged();
+				await until(() => t.c.state.neverAsk === undefined, end);
+				expect(t.c.state.controlOff).toBe(true);
+			}
+			t.kv.set = set;
+			never.resolve();
+			await until(() => !t.fake.session.has("neverAsk"), `${end}: forgotten`);
+			t.receive({ type: "stop" });
+			await until(() => t.panel.state()?.status === "off", `${end}: stopped`);
+		}
+	});
+
+	test("the address taken over turns it off; so does a connection the user ends in the library", async () => {
+		for (const [type, detail] of [
+			["replaced", { sibling: false }],
+			["statechange", { state: "disconnected", reason: "user" }],
+		] as const) {
+			const t = await on();
+			// The connection's library, from a tool it registered last.
+			const mcp = registered.mock.contexts.at(-1) as unknown as EventTarget;
+			mcp.dispatchEvent(new CustomEvent(type, { detail }));
+			expect([type, t.c.state.neverAsk]).toEqual([type, undefined]);
+			await until(() => !t.fake.session.has("neverAsk"), `${type}: forgotten`);
+		}
+	});
+
+	test("what the storage did not forget is forgotten by the alarm, and as AI access goes on again: no restart brings it back", async () => {
+		const warn = spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			for (const again of ["the alarm", "AI access"] as const) {
+				const t = await on();
+				const { session } = (
+					g.chrome as {
+						storage: { session: { remove: (k: string) => Promise<void> } };
+					}
+				).storage;
+				const remove = session.remove;
+				session.remove = async () => {
+					throw new Error("not now");
+				};
+				t.receive({ type: "stop" });
+				await until(() => t.panel.state()?.status === "off", "off");
+				await Bun.sleep(1);
+				expect(t.fake.session.has("neverAsk")).toBe(true);
+				session.remove = remove;
+				if (again === "the alarm") t.c.keepUp();
+				else t.receive({ type: "connect" });
+				await until(() => !t.fake.session.has("neverAsk"), again);
+				if (again === "AI access") {
+					await until(() => t.panel.state()?.status !== "off", "on again");
+					t.receive({ type: "stop" });
+					await until(() => t.panel.state()?.status === "off", "off again");
+				}
+			}
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	test("an AI app whose host is on “Always allow” for the code asks all the same while it is on", async () => {
+		const t = await on({ fill: true, alwaysHosts: ["claude.ai"] });
+		await until(
+			() => t.panel.state()?.fillAlways?.includes("claude.ai") === true,
+			"the host",
+		);
+		const page = pairingPage();
+		t.c.pairingPage(page);
+		await until(() => t.panel.state()?.questions.length === 1, "the question");
+		expect(page.sent).toEqual([]);
+		t.receive({ type: "stop" });
+		await until(() => page.closed, "the page's port closed");
+	});
+
+	test("“Recent activity” marks what ran without its question: a page's tool, a navigation, a read; not a tool that never asks", async () => {
+		const noted: string[] = [];
+		const note = spyOn(RecentCalls.prototype, "note").mockImplementation(
+			(_signal, fact) => {
+				if ("neverAsk" in fact) noted.push("never ask");
+			},
+		);
+		try {
+			const plain = { ...pageTool("search", true), annotations: {} };
+			const t = await on({
+				tools: [
+					pageTool("place_order", false),
+					pageTool("get", true),
+					plain as PageTool,
+				],
+			});
+			await until(() => t.panel.state()?.tab?.tools.length === 3, "the tools");
+			// The tools without the hint run as they always do, with no question.
+			await callTool("page_get");
+			await callTool("page_search");
+			expect(noted).toEqual([]);
+			await callTool("page_place_order");
+			expect(noted).toHaveLength(1);
+			await callTool("browser_snapshot").catch(() => {});
+			expect(noted).toHaveLength(2);
+			await callTool("navigate", { url: `${OTHER}/` });
+			expect(noted.length).toBeGreaterThan(2);
+			expect(t.panel.state()?.questions).toEqual([]);
+		} finally {
+			note.mockRestore();
 		}
 	});
 

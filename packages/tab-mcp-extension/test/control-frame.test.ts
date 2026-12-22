@@ -16,7 +16,12 @@ import {
 } from "../src/control/frame.ts";
 import { outline, Refs } from "../src/control/outline.ts";
 import { isOwn } from "../src/control/own.ts";
-import { type RunRequest, STOPPED } from "../src/control/protocol.ts";
+import {
+	CONTROL_GLOBAL,
+	FRAME_GLOBAL,
+	type RunRequest,
+	STOPPED,
+} from "../src/control/protocol.ts";
 import { Mutations } from "../src/control/wait.ts";
 
 const PAGE = "https://shop.example/products/1";
@@ -296,6 +301,46 @@ describe("the page's frame", () => {
 		mutations.flush();
 		expect(mutations.count).toBe(1);
 		mutations.stop();
+	});
+});
+
+describe("the content script", () => {
+	test("a run under Never ask shows the frame that says so; any other does not (DEC-248)", async () => {
+		const show = spyOn(Frame.prototype, "show").mockImplementation(() => {});
+		const g = globalThis as unknown as Record<string, unknown>;
+		const before = {
+			document: g["document"],
+			addEventListener: g["addEventListener"],
+		};
+		try {
+			g["document"] = page("<button>Save</button>");
+			g["addEventListener"] = () => {};
+			await import(`${"../src/control.ts"}?never-ask`);
+			const engine = g[CONTROL_GLOBAL] as Engine;
+			const run = (more: Partial<RunRequest>) =>
+				engine.run({
+					key: engine.key,
+					origin: new URL(PAGE).origin,
+					href: PAGE,
+					ask: "risky",
+					steps: [],
+					frame: "Claude",
+					...more,
+				});
+			await run({});
+			await run({ neverAsk: true });
+			expect(show.mock.calls).toEqual([
+				["Claude", false],
+				["Claude", true],
+			]);
+		} finally {
+			show.mockRestore();
+			delete g[CONTROL_GLOBAL];
+			delete g[FRAME_GLOBAL];
+			for (const [name, value] of Object.entries(before))
+				if (value === undefined) delete g[name];
+				else g[name] = value;
+		}
 	});
 });
 

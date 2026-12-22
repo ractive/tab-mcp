@@ -7273,10 +7273,15 @@ Risks and limits: [threat model, A19](/design/threat-model.md).
 
 - **What it lifts:** the question of a consequential page tool, of a site below its level, of
   a step that looks risky, of a navigation to another site. **What it does not:** the hard
-  rules (password and card fields, a secret into an address, files), tools left out,
+  rules (password and card fields, a form that puts one into the address, files), tools left out,
   browser control on the sites never controlled, the policy. `decide()` and `gate()` look at
   those first. The table's YOLO column is tested through the code calls take
   (`test/decision-table.test.ts`).
+- **The table's row "a secret into an address" is narrower than its words**, at every
+  level: the hard rule knows a form's filled password or card field, nothing else. So that
+  the row holds for `navigate` while nobody is asked, an address on another site with a
+  parameter named as a password or a card is refused while it is on (the levels ask, and
+  hide the value). Any other secret in an address is not recognised.
 - **On only from the panel**, through a warning whose "Turn on" takes no click for 3 s in
   sight, in every build; that click asks the browser for `<all_urls>`. The worker checks
   the access, AI access and the policy itself.
@@ -7287,12 +7292,13 @@ Risks and limits: [threat model, A19](/design/threat-model.md).
   before), AI access off or taken over, the access to all sites removed, the policy. **Calls
   that run under it end then**, with a text that says so, rather than being weighed again
   in the middle: an AI app's next call is decided by the site's level. A step on its way is
-  not recalled.
+  not recalled; a page's tool is asked to cancel.
 - **A question already open when it goes on keeps waiting for its answer.** Answering it by
   the switch would allow something the user may have left open on purpose; it runs out in 60 s.
 - **Levels are not touched:** the panel shows the fourth as held, with the reason and the
   user's own choice.
 - **The badge:** "?" of a waiting question goes before "YOLO", as it wants the user.
-- **Not lifted: pairing.** "Fill in the code for me" asks as before.
+- **Not lifted: pairing.** "Fill in the code for me" asks while it is on, also for a host on
+  "Always allow" (DEC-213): a connection made unseen would have the whole browser.
 - **Left as is, for the owner to decide:** the access to all sites stays after it goes off;
   "Disconnect all AI apps" does not turn it off; the AI app is not told that it is on.

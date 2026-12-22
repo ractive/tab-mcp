@@ -347,7 +347,10 @@ async function neverAsking() {
 		host,
 		tab,
 		ask,
-		neverAsk: async () => (await host.neverAsk.active()) !== undefined,
+		neverAsk: async () =>
+			(await host.neverAsk.active()) === undefined
+				? undefined
+				: host.neverAsk.ended,
 		/** What a call did: whether anyone was asked, else as it ended. */
 		cell: async (call: () => Promise<string>) => {
 			const does = await call();
@@ -367,7 +370,8 @@ async function neverAskColumn(): Promise<Record<string, string>> {
 	const tool = async (hints: Hints) => {
 		const t = await neverAsking();
 		return t.cell(async () =>
-			// The bridge asks the worker only about a consequential tool.
+			// The bridge asks the worker only about a consequential tool (that the
+			// others run without a question with it on: connection.test.ts).
 			consequentialOf(hints)
 				? ran(
 						decidePageTool(

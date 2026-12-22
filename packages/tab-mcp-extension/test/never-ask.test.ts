@@ -6,7 +6,11 @@
  */
 
 import { describe, expect, spyOn, test } from "bun:test";
-import { NEVER_ASK_KEY, NeverAsk } from "../src/worker/never-ask.ts";
+import {
+	NEVER_ASK_KEY,
+	NEVER_ASK_OFF,
+	NeverAsk,
+} from "../src/worker/never-ask.ts";
 import { memorySession } from "../src/worker/targets.ts";
 
 function setup(session = memorySession()) {
@@ -49,6 +53,25 @@ describe("Never ask (DEC-248)", () => {
 		expect(next.since).toBeUndefined();
 		await next.load();
 		expect(next.since).toBe(it.since as number);
+	});
+
+	test("what runs because of it runs until `ended` aborts: at once as it goes off, a new one each time it goes on", async () => {
+		const { it, make } = setup();
+		expect(it.ended).toBeUndefined();
+		await it.turnOn();
+		const first = it.ended as AbortSignal;
+		expect(first.aborted).toBe(false);
+		it.off();
+		expect(first.aborted).toBe(true);
+		expect((first.reason as Error).message).toBe(NEVER_ASK_OFF);
+		expect(it.ended).toBeUndefined();
+		await it.turnOn();
+		expect(it.ended).not.toBe(first);
+		expect(it.ended?.aborted).toBe(false);
+		// Read back after a restart too.
+		const next = make();
+		await next.load();
+		expect(next.ended?.aborted).toBe(false);
 	});
 
 	test("a browser start (the session's storage empty) finds it off", async () => {

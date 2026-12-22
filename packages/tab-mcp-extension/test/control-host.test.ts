@@ -77,6 +77,8 @@ function setup(
 	}[] = [];
 	const session = memorySession();
 	const told: { page: unknown; what: string }[] = [];
+	const opened: string[] = [];
+	const unasked: AbortSignal[] = [];
 	const ai = { on: true };
 	const kv = memoryKv(
 		options.sites ? { browserControlSites: options.sites } : {},
@@ -118,6 +120,7 @@ function setup(
 			},
 			permissions,
 			aiOn: () => ai.on,
+			unasked: (call) => void unasked.push(call),
 			session,
 			getTab: async (id) => ({ id, url: `${SHOP}/form`, title: "Form" }),
 			browser: {
@@ -153,7 +156,7 @@ function setup(
 				},
 				waitForLoad: async () => {},
 				watchOpened: () => async () => [],
-				openTab: async () => undefined,
+				openTab: async (url) => void opened.push(url),
 				hideFrame: async (tabId) =>
 					void told.push({ page: tabId, what: "hide" }),
 				cancelRun: async (tabId) =>
@@ -178,6 +181,8 @@ function setup(
 		session,
 		ai,
 		told,
+		opened,
+		unasked,
 	};
 }
 
@@ -1348,6 +1353,92 @@ describe("one question for the site and the steps (owner, 2026-12-22)", () => {
 			own.document.body.append("Shown now");
 			expect((await running).steps).toHaveLength(2);
 			expect(own.done).toEqual(["more"]);
+		});
+
+		test("a call that ran without a question it would have asked is marked: a site below its level, a risky step; not one the level allows", async () => {
+			const s = await yolo();
+			// One mark a call, however often it is made.
+			const marked = () => new Set(s.unasked).size;
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			expect(marked()).toBe(1);
+			await s.host.setLevel(SHOP, 4);
+			s.unasked.length = 0;
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			await s.host.control.snapshot(
+				{ client: CLIENT },
+				new AbortController().signal,
+			);
+			expect(s.unasked).toEqual([]);
+			await s.act([{ op: "click", ref: s.ref("Place order") }]);
+			expect(marked()).toBe(1);
+			// Level 3 asks before every step.
+			await s.host.setLevel(SHOP, 3);
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			expect(marked()).toBe(2);
+			s.host.neverAsk.off();
+			await s.host.setLevel(SHOP, 4);
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			expect(marked()).toBe(2);
+		});
+
+		test("turned on again after Stop in the page, the page works again: the run says since when", async () => {
+			const s = await yolo();
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			expect(s.runs.at(-1)?.since).toBe(s.host.neverAsk.since as number);
+		});
+
+		test("off between two calls: the frame that says it is on goes from the page", async () => {
+			const s = await yolo();
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			s.told.length = 0;
+			s.host.neverAsk.off();
+			expect(s.told).toEqual([{ page: 1, what: "hide" }]);
+			// A frame of a call under the site's own level stays.
+			const own = await shop(2);
+			await own.host.setLevel(SHOP, 4);
+			await own.act([{ op: "click", ref: own.ref("More") }]);
+			own.granted.add(ALL);
+			await own.host.neverAsk.turnOn();
+			own.told.length = 0;
+			own.host.neverAsk.off();
+			expect(own.told).toEqual([]);
+		});
+
+		test("off while a link's tab is waited for: tab-mcp opens none for the call", async () => {
+			const s = await yolo();
+			const link = s.document.createElement("a");
+			link.href = `${SHOP}/help`;
+			link.target = "_blank";
+			link.textContent = "Help";
+			s.document.body.append(link);
+			const { snapshot } = await s.host.control.snapshot({ client: CLIENT });
+			const ref =
+				/\[(e\d+)\]/.exec(
+					snapshot.outline.split("\n").find((l) => l.includes(`"Help"`)) ?? "",
+				)?.[1] ?? "";
+			const run = () =>
+				s.host.control.act(
+					{
+						page: snapshot.key,
+						steps: [{ op: "click", ref }],
+						client: CLIENT,
+						app: "Claude",
+					},
+					new AbortController().signal,
+				);
+			await run();
+			expect(s.opened).toEqual([`${SHOP}/help`]);
+			s.runs.length = 0;
+			const acting = run().then(
+				() => "ran",
+				(e: Error) => e.message,
+			);
+			while (s.runs.length === 0) await Bun.sleep(1);
+			// The step is done by now; the wait for the browser's tab is not.
+			await Bun.sleep(120);
+			s.host.neverAsk.off();
+			expect(await acting).toBe(NEVER_ASK_OFF);
+			expect(s.opened).toHaveLength(1);
 		});
 
 		test("turned on while a question is open: the question stays the user's to answer", async () => {

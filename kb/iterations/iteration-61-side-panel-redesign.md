@@ -206,7 +206,8 @@ Decided by the owner (2026-12-22, PR 2's review):
 alone; `ControlHost` owns it, and what ends AI access, the access to all sites or the
 policy's leave turns it off. The panel's port is the only way to turn it on. Calls that run
 under it end as it goes off; the next call is decided by the site's level. A question open
-when it goes on waits for its answer. Pairing still asks. The strip, the warning, the
+when it goes on waits for its answer. Pairing still asks, also with "Always allow". While it
+is on `navigate` refuses an address with a parameter named as a password or a card. The strip, the warning, the
 held levels and the badge as in the mockups, with the owner's words. "3 s" is real in every
 build, the tests' too.
 

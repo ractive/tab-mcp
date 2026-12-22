@@ -123,7 +123,20 @@ export async function turnsOn(
 	// By the panel's own clock from the click on; a little less here.
 	expect(Date.now() - opened).toBeGreaterThan(2_500);
 	await shows(h, false);
-	await h.click("#never-ask-turn-on");
+	// Scrolled to its place it waits a moment more: a click it takes, at rest.
+	await until(
+		"“Turn on” at rest and taking clicks",
+		async () => {
+			await h.focusPanel();
+			await h.panel(
+				`document.getElementById("never-ask-turn-on").scrollIntoView({ block: "center" })`,
+			);
+			await Bun.sleep(200);
+			return waits();
+		},
+		(waiting) => !waiting,
+	);
+	await clickAtRest(h, "#never-ask-turn-on");
 	if (h.allowPrompt) {
 		expect(await h.allowPrompt()).toContain(
 			"Access your data for all websites",

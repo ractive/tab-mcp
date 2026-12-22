@@ -550,7 +550,7 @@ function execOptions(): ToolExecuteCallbackOptions {
 /** The tools with a fake question that answers `answer`; what it was asked. */
 function tools(
 	chrome: NavigationChrome,
-	answer: Answer | "timeout" | "busy" = "allow",
+	answer: Answer | "timeout" | "busy" | AbortSignal = "allow",
 	outline?: NavigationOutline,
 ) {
 	const asked: { request: AppRequest; where: NavigationWhere }[] = [];
@@ -750,6 +750,26 @@ describe("the navigation tools", () => {
 			).rejects.toThrow(text);
 			expect(chrome.steps).toEqual([]);
 		}
+	});
+
+	test("let through by “Never ask”, it goes only while that is on: off before the tab went, it stays (DEC-248)", async () => {
+		const chrome = fakeChrome({
+			url: SHOP,
+			readable: true,
+			history: history(),
+		});
+		const until = new AbortController();
+		const call = () =>
+			tools(chrome, until.signal).call("navigate", {
+				url: "https://other.test/",
+			});
+		await call();
+		expect(chrome.steps).toHaveLength(1);
+		Object.assign(chrome.tab_, { url: SHOP, readable: true });
+		const off = new Error("Never ask was turned off.");
+		until.abort(off);
+		await expect(call()).rejects.toBe(off);
+		expect(chrome.steps).toHaveLength(1);
 	});
 
 	test("a tab the extension may not read: nothing happens, page_info's message", async () => {

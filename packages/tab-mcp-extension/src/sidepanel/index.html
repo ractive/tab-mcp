@@ -304,7 +304,7 @@
 				<ul id="never-ask-text">
 					<li><strong>What it opens.</strong> Every AI app you connect, now or later, can read, click, type and take screenshots in every tab, use every tool a page offers, and go to any site. tab-mcp asks you nothing. That includes the sites you are signed in to, such as your mail and your bank.</li>
 					<li><strong>The danger.</strong> A page can hold text written to mislead your AI app (prompt injection). One such page, or one e-mail, can send it to your mail or your bank and have it act there as you: send, pay, delete. Nobody asks you first.</li>
-					<li><strong>What stays refused.</strong> Typing into password and payment card fields, putting what looks like a password or key into an address, choosing files, tools you left out, and browser control on the sites tab-mcp never controls, such as sign-in pages and password managers.</li>
+					<li><strong>What stays refused.</strong> Typing into password and payment card fields, sending what is in them in an address, choosing files, tools you left out, and browser control on the sites tab-mcp never controls, such as sign-in pages and password managers. tab-mcp knows such fields and addresses by their names and types, so it can miss one.</li>
 				</ul>
 				<p class="small">It goes off when you turn it off, press Stop, turn off AI access or quit the browser.</p>
 				<p id="never-ask-access" class="small"></p>
@@ -312,7 +312,7 @@
 					<button id="never-ask-cancel" type="button">Cancel</button>
 					<button id="never-ask-turn-on" type="button" aria-describedby="never-ask-wait" aria-disabled="true">Turn on</button>
 				</div>
-				<p id="never-ask-wait" class="small">“Turn on” works after 3 seconds, so that you can read this first.</p>
+				<p id="never-ask-wait" class="small" role="status">“Turn on” works after 3 seconds, so that you can read this first.</p>
 			</fieldset>
 		</section>
 		</details>

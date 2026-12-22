@@ -17,6 +17,14 @@ import { isUnavailable, setAvailable } from "./question.ts";
 /** How long "Turn on" takes no click, with the warning in sight; the same in every build. */
 export const NEVER_ASK_WAIT_MS = 3_000;
 
+/** After "Turn on", or the page around it, moved: no click for this long. */
+const MOVED_WAIT_MS = 750;
+
+/** Under "Turn on": while it waits, and once it takes clicks (read out). */
+export const WAIT_LINE =
+	"“Turn on” works after 3 seconds, so that you can read this first.";
+export const READY_LINE = "“Turn on” works now.";
+
 export const NEVER_ASK_TITLE = "Never ask is on";
 export const NEVER_ASK_LINE =
 	"AI apps may do anything on every site, without asking.";
@@ -58,6 +66,8 @@ export interface NeverAskElements {
 	warning: HTMLElement;
 	access: HTMLElement;
 	turnOn: HTMLElement;
+	/** Under it, a status: `WAIT_LINE`, then `READY_LINE`. */
+	wait: HTMLElement;
 	cancel: HTMLElement;
 	declined: HTMLElement;
 	/** Settings, around the switch: closed, the warning closes. */
@@ -88,6 +98,11 @@ export function neverAskPanel(
 	let openSince: number | undefined;
 	/** The browser's question is open for this opening of the warning. */
 	let asking = false;
+	/** Where "Turn on" was at the last look, and since when. */
+	let place = "";
+	let restSince = 0;
+	/** "Turn off" was clicked, and no state has said yet that it is off. */
+	let offWanted = false;
 	/** Counts the warning's closings: an answer for one that was closed turns nothing on. */
 	let closed = 0;
 
@@ -104,6 +119,14 @@ export function neverAskPanel(
 		if (open) setText(el.access, accessNote(state?.pictures === true));
 	};
 
+	const look = (now: number) => {
+		const { x, y } = el.turnOn.getBoundingClientRect();
+		const at = `${Math.round(x)},${Math.round(y)}`;
+		if (at === place) return;
+		place = at;
+		restSince = now;
+	};
+
 	const close = (focus: boolean) => {
 		if (openSince === undefined) return;
 		openSince = undefined;
@@ -111,6 +134,12 @@ export function neverAskPanel(
 		closed++;
 		render();
 		if (focus) el.toggle.focus();
+	};
+
+	/** Off: never kept waiting, and said again until the worker's state says so (a port that just went takes no message). */
+	const turnOff = () => {
+		offWanted = true;
+		send({ type: "never-ask", on: false });
 	};
 
 	const decline = (text: string) => {
@@ -121,8 +150,7 @@ export function neverAskPanel(
 	el.toggle.addEventListener("click", (event) => {
 		if (state?.neverAsk === true) {
 			// Off is one click; the state follows.
-			if (options.quiet()) event.preventDefault();
-			else send({ type: "never-ask", on: false });
+			turnOff();
 			return;
 		}
 		// Off it stays, whatever the click: only the warning can turn it on.
@@ -135,9 +163,11 @@ export function neverAskPanel(
 		}
 		openSince = Date.now();
 		setAvailable(el.turnOn, false);
+		setText(el.wait, WAIT_LINE);
 		render();
 		el.warning.focus();
 		el.warning.scrollIntoView?.({ block: "nearest" });
+		look(openSince);
 	});
 
 	el.cancel.addEventListener("click", () => close(true));
@@ -185,16 +215,15 @@ export function neverAskPanel(
 		);
 	});
 
-	el.off.addEventListener("click", () => {
-		if (options.quiet()) return;
-		send({ type: "never-ask", on: false });
-	});
+	el.off.addEventListener("click", turnOff);
 
 	return {
 		show(next: PanelState): void {
 			const was = state?.neverAsk === true;
 			state = next;
 			const on = next.neverAsk === true;
+			if (!on) offWanted = false;
+			else if (offWanted) send({ type: "never-ask", on: false });
 			// On (from another window's panel too), or not possible any more.
 			if (on || neverAskWhy(next) !== undefined)
 				close(el.warning.contains(el.warning.ownerDocument.activeElement));
@@ -211,15 +240,19 @@ export function neverAskPanel(
 		 * "Turn on" waits until the warning has been in sight, with the panel
 		 * visible and focused (`focusedSince`) and no question over it
 		 * (`covered`), for `NEVER_ASK_WAIT_MS`; leaving starts the wait again.
+		 * After it moved (a scroll, something above it that grew), a moment
+		 * more, as for every button that allows something: a click meant for
+		 * what was there before is none.
 		 */
 		arm(now: number, focusedSince: number | undefined, covered: boolean): void {
 			if (openSince === undefined) return;
 			if (covered) openSince = now;
-			setAvailable(
-				el.turnOn,
+			look(now);
+			const read =
 				focusedSince !== undefined &&
-					now - Math.max(openSince, focusedSince) >= NEVER_ASK_WAIT_MS,
-			);
+				now - Math.max(openSince, focusedSince) >= NEVER_ASK_WAIT_MS;
+			setAvailable(el.turnOn, read && now - restSince >= MOVED_WAIT_MS);
+			setText(el.wait, read ? READY_LINE : WAIT_LINE);
 		},
 		/** The warning is open: `arm` is to be called. */
 		get open(): boolean {

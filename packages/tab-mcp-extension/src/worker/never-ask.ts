@@ -17,6 +17,10 @@
 
 import type { SessionArea } from "./targets.ts";
 
+/** "Never ask (YOLO)" went off (Turn off, Stop, AI access, the access to all sites) while a call ran under it (iteration 61). */
+export const NEVER_ASK_OFF =
+	"“Never ask” was turned off in tab-mcp while the call ran, so it was ended; steps before that may have run. Call browser_snapshot to see the page; from now on what the user set for the site decides.";
+
 /** Its key in the session's storage: `{ since }`, when it was turned on. */
 export const NEVER_ASK_KEY = "neverAsk";
 
@@ -26,7 +30,7 @@ export interface NeverAskDeps {
 	may(): boolean;
 	/** The browser gives the extension access to all sites (`<all_urls>`). */
 	held(): Promise<boolean>;
-	/** It went off (also where only the stored value said on): calls that run under it end. */
+	/** It went off after it was on: browser control's calls that run under it end. */
 	wentOff(): void;
 	/** It went on or off: the panels, the badge. */
 	changed(): void;
@@ -39,6 +43,8 @@ export class NeverAsk {
 	readonly #deps: NeverAskDeps;
 	/** When the user turned it on (ms since the epoch); undefined: it is off. */
 	#since: number | undefined;
+	/** Aborts as it goes off (`ended`); one per time it is on. */
+	#period: AbortController | undefined;
 	/** Counts every "off", so one that comes while it is being turned on wins. */
 	#offs = 0;
 	/** The storage's writes, one after the other. */
@@ -53,6 +59,14 @@ export class NeverAsk {
 	/** When it was turned on; undefined while it is off. */
 	get since(): number | undefined {
 		return this.#since;
+	}
+
+	/**
+	 * While it is on: aborts, with what the AI app is told, the moment it
+	 * goes off. What runs because of it runs until then.
+	 */
+	get ended(): AbortSignal | undefined {
+		return this.#period?.signal;
 	}
 
 	/** The worker started: on again if this browser session left it on, and everything it needs still holds. */
@@ -80,8 +94,7 @@ export class NeverAsk {
 			this.off();
 			return;
 		}
-		this.#since = since as number;
-		this.#deps.changed();
+		this.#begin(since as number);
 	}
 
 	/**
@@ -106,9 +119,14 @@ export class NeverAsk {
 		// An "off" during the write queued its removal behind it.
 		if (offs !== this.#offs) return false;
 		this.#left = false;
-		this.#since = since;
-		this.#deps.changed();
+		this.#begin(since);
 		return true;
+	}
+
+	#begin(since: number): void {
+		this.#since = since;
+		this.#period = new AbortController();
+		this.#deps.changed();
 	}
 
 	/**
@@ -119,12 +137,14 @@ export class NeverAsk {
 		this.#offs++;
 		const was = this.#since !== undefined;
 		this.#since = undefined;
+		this.#period?.abort(new Error(NEVER_ASK_OFF));
+		this.#period = undefined;
 		if (was) this.#deps.wentOff();
 		this.#remove();
 		if (was) this.#deps.changed();
 	}
 
-	/** The stored value could not be removed: once more (the alarm, a later "off"). */
+	/** The stored value could not be removed: once more (the alarm, AI access on again, a later "off"). */
 	retry(): void {
 		if (this.#left && this.#since === undefined) this.#remove();
 	}

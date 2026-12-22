@@ -49,7 +49,7 @@ import { glowAfterMs } from "../sidepanel/glow.ts";
 import type { TargetTab } from "../tabs.ts";
 import { type BlockedContext, blockedReason } from "./blocked.ts";
 import type { ControlSites } from "./control-sites.ts";
-import type { NeverAskNow } from "./never-ask.ts";
+import { NEVER_ASK_OFF, type NeverAskNow } from "./never-ask.ts";
 
 /** An answer for the AI app: the call did nothing (more). */
 export class ControlError extends Error {}
@@ -90,9 +90,7 @@ export const NO_ANSWER =
 export const SWITCHED_OFF =
 	"Browser control was switched off on this site while the call ran, so nothing more was done.";
 
-/** "Never ask (YOLO)" went off (Turn off, Stop, AI access, the access to all sites) while a call ran under it (iteration 61). */
-export const NEVER_ASK_OFF =
-	"“Never ask” was turned off in tab-mcp while the call ran, so it was ended; steps before that may have run. Call browser_snapshot to see the page; from now on what the user set for the site decides.";
+export { NEVER_ASK_OFF };
 
 /** What a level lets AI apps do, as the answers say it. */
 const doing = (need: Need) => (need === 2 ? "read" : "click and type");
@@ -162,6 +160,8 @@ export interface ControlDeps {
 	policyOff(): boolean;
 	/** "Never ask (YOLO)" (`never-ask.ts`); without it, it is off. */
 	neverAsk?: NeverAskNow;
+	/** The AI app's call `call` got something without the question it would have asked: "Never ask" is on. */
+	unasked?(call: AbortSignal): void;
 	/**
 	 * Call the engine in the tab's top document (put in first if missing);
 	 * `signal`: the worker no longer waits for it, so nothing more is sent.
@@ -607,6 +607,8 @@ export class BrowserControl {
 				...(described === undefined ? {} : { allowed: described.token }),
 			};
 		}
+		if (asker !== undefined && gate(level, need, false) === "ask")
+			deps.unasked?.(asker.call);
 		if (!(await deps.granted(origin)))
 			throw new ControlError(
 				`tab-mcp no longer has access to ${host}, so browser control is off there. Ask the user to turn it on again in the tab-mcp ${PANEL}.`,
@@ -1195,6 +1197,8 @@ export class BrowserControl {
 				if (links.length > 0)
 					await new Promise((r) => setTimeout(r, OPEN_WAIT_MS));
 				const watched = (await stop?.()) ?? [];
+				// Stop, or "Never ask" off, meanwhile: no tab is opened for the call.
+				stopped.throwIfAborted();
 				// Only the links' tabs are this call's (not one the user opened meanwhile);
 				// a link whose tab the browser did not open (Firefox) is opened here,
 				// only where a click on it would have been: the address the step's risk
@@ -1396,6 +1400,7 @@ export class BrowserControl {
 			outcome.key = result.key;
 			page = ran.page;
 			outcome.steps.push(...result.steps);
+			if (result.unasked) deps.unasked?.(call);
 			if (result.changes !== undefined) {
 				outcome.changes = result.changes;
 				if (result.changesAs === undefined) delete outcome.changesAs;

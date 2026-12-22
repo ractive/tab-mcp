@@ -45,6 +45,8 @@ import {
 	NEVER_ASK_LINE,
 	NEVER_ASK_WAIT_MS,
 	NOT_BY_POLICY,
+	READY_LINE,
+	WAIT_LINE,
 } from "../src/sidepanel/never-ask.ts";
 
 const SITE = "https://shop.example";
@@ -438,6 +440,7 @@ describe("Recent activity (DEC-226)", () => {
 			[{ state: "cancelled" }, "Cancelled by the AI app"],
 			[{ state: "timeout" }, "The page did not answer in time"],
 			[{ state: "ok", allowed: "always" }, "Always allowed · Ran"],
+			[{ state: "ok", allowed: "unasked" }, "Never ask · Ran"],
 			[{ state: "ok", app: "" }, "Ran"],
 		];
 		panel.post({
@@ -3605,6 +3608,52 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		expect(disabled(p.id("never-ask-turn-on"))).toBeNull();
 	});
 
+	test("no click for a moment after “Turn on” moved, and the 3 s start again while a question covers it; the line under it says when it works", async () => {
+		const p = await open();
+		p.toggle.click();
+		const turnOn = p.id("never-ask-turn-on");
+		const wait = p.id("never-ask-wait");
+		expect(wait.getAttribute("role")).toBe("status");
+		expect(wait.textContent).toBe(WAIT_LINE);
+		p.later(NEVER_ASK_WAIT_MS);
+		expect([disabled(turnOn), wait.textContent]).toEqual([null, READY_LINE]);
+		// Something above it grew.
+		turnOn.getBoundingClientRect = () => ({ x: 0, y: 80 }) as DOMRect;
+		p.later(0);
+		expect(disabled(turnOn)).toBe("true");
+		turnOn.click();
+		p.later(749);
+		expect(disabled(turnOn)).toBe("true");
+		p.later(1);
+		expect(disabled(turnOn)).toBeNull();
+		// A question over it: what was read before does not count.
+		(p.id("questions") as HTMLDialogElement).open = true;
+		p.later(1);
+		expect(disabled(turnOn)).toBe("true");
+		(p.id("questions") as HTMLDialogElement).open = false;
+		p.later(NEVER_ASK_WAIT_MS - 1);
+		expect(disabled(turnOn)).toBe("true");
+		p.later(1);
+		expect(disabled(turnOn)).toBeNull();
+		expect([p.asked, p.never()]).toEqual([[], []]);
+	});
+
+	test("Turn off is never lost: it takes a click right after a question's dialog, and is said again until the worker's state says off", async () => {
+		const p = await open();
+		p.show(on());
+		p.id("never-ask-off").click();
+		expect(p.never()).toEqual([{ type: "never-ask", on: false }]);
+		// The port died with the message: the next worker's state says on.
+		p.drop();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		p.never();
+		p.show(on());
+		expect(p.never()).toEqual([{ type: "never-ask", on: false }]);
+		p.show(stateWith([]));
+		p.show(on());
+		expect(p.never()).toEqual([]);
+	});
+
 	test("the browser's no: it stays off and says so; the next opening takes the line away", async () => {
 		const p = await open(async () => false, { brands: ["Google Chrome"] });
 		p.toggle.click();
@@ -3713,7 +3762,7 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		const p = await open();
 		const base = stateWith([tool("place_order", true)]);
 		p.show({ ...base, neverAsk: true });
-		expect(p.id("tools-value").textContent).toBe("none ask first");
+		expect(p.id("tools-value").textContent).toBe("none ask");
 		expect(p.id("tools").textContent).toContain(NEVER_ASKS);
 		expect(p.id("tools-note").textContent).not.toContain("tab-mcp asks you");
 		const working = [

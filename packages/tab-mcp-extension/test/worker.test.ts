@@ -979,7 +979,8 @@ describe("deciding whether a consequential page tool may run (DEC-245)", () => {
 			sites,
 			asked,
 			reply,
-			neverAsk: false,
+			/** "Never ask" is on, until this aborts. */
+			neverAsk: undefined as AbortSignal | undefined,
 			d: {
 				siteAllowed: (origin: string) => isSiteAllowed(sites, origin),
 				neverAsk: async () => t.neverAsk,
@@ -1011,14 +1012,15 @@ describe("deciding whether a consequential page tool may run (DEC-245)", () => {
 
 	test("Never ask on: it runs without a question, on every site; but only for an AI app through the relay (DEC-248)", async () => {
 		const t = decider("deny");
-		t.neverAsk = true;
-		await decide(t.d, request(), page1);
+		t.neverAsk = new AbortController().signal;
+		// It may run until "Never ask" goes off.
+		expect(await decide(t.d, request(), page1)).toBe(t.neverAsk);
 		await decide(t.d, request(), { ...page1, origin: "null" });
 		expect(t.asked).toEqual([]);
 		await expect(
 			decide(t.d, { ...request(), client: { kind: "webmcp" } }, page1),
 		).rejects.toThrow("did not allow");
-		t.neverAsk = false;
+		t.neverAsk = undefined;
 		await expect(decide(t.d, request(), page1)).rejects.toThrow(
 			"did not allow",
 		);
