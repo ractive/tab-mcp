@@ -284,6 +284,12 @@ export function secretKind(field: Element): SecretKind | undefined {
 	if (tag !== "input" && tag !== "textarea" && tag !== "select") {
 		if ((field as HTMLElement).isContentEditable !== true) return undefined;
 	}
+	return secretOf(field);
+}
+
+/** `secretKind` for an element that is no field but shows a value (a custom list box's button): by the same words. */
+export function secretOf(field: Element): SecretKind | undefined {
+	const tag = field.localName;
 	const type = (field.getAttribute("type") ?? "").toLowerCase();
 	if (tag === "input" && type === "password") {
 		WAS_PASSWORD.add(field);

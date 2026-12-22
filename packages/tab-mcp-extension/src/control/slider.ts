@@ -20,6 +20,20 @@ export function plainNumber(
 		: undefined;
 }
 
+/** A number a page's attribute has, as HTML and ARIA write them (".1", "3e2", 0.30000000000000004). */
+export function pageNumber(
+	text: string | null | undefined,
+): number | undefined {
+	const trimmed = (text ?? "").trim();
+	if (!/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(trimmed)) return undefined;
+	const number = Number(trimmed);
+	return Number.isFinite(number) ? number : undefined;
+}
+
+/** `value` without what adding steps of 0.1 leaves, for an answer. */
+export const shownNumber = (value: number): number =>
+	Number(value.toPrecision(12));
+
 /** The slider a step names: `element` itself, or the range input in it. */
 export function sliderOf(element: Element, role: string): Element | undefined {
 	if (isRange(element)) return element;
@@ -32,7 +46,7 @@ export function sliderEnds(slider: Element): { min?: number; max?: number } {
 	const range = isRange(slider);
 	// A range input goes from 0 to 100 unless it says otherwise; a slider role does too (ARIA).
 	const end = (attribute: string, otherwise: number) =>
-		plainNumber(slider.getAttribute(attribute)) ??
+		pageNumber(slider.getAttribute(attribute)) ??
 		(slider.hasAttribute(attribute) && !range ? undefined : otherwise);
 	const min = end(range ? "min" : "aria-valuemin", 0);
 	const max = end(range ? "max" : "aria-valuemax", 100);
@@ -54,7 +68,7 @@ export function rangeAfterKey(
 ): number | undefined {
 	const { min = 0, max = 100 } = sliderEnds(range);
 	const now = Number(range.value);
-	const said = plainNumber(range.getAttribute("step"));
+	const said = pageNumber(range.getAttribute("step"));
 	const step =
 		said !== undefined && said > 0
 			? said

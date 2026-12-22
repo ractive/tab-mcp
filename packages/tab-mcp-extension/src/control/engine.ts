@@ -83,12 +83,15 @@ import {
 	parseKey,
 	type Risk,
 	SHORTCUT,
+	typeRisk,
 } from "./risk.ts";
 import {
 	isRange,
+	pageNumber,
 	plainNumber,
 	rangeAfterKey,
 	sameValue,
+	shownNumber,
 	sliderEnds,
 	sliderOf,
 } from "./slider.ts";
@@ -99,6 +102,7 @@ import {
 	StepError,
 	type StepPage,
 	type StepRun,
+	typedInto,
 	type Use,
 } from "./steps.ts";
 import { nextFocus } from "./tab-order.ts";
@@ -112,6 +116,9 @@ const BETWEEN_KEYS_MS = 10;
 /** Moving a slider by its keys: at most this many, and this long for the page to move it after one. */
 const MAX_SLIDER_KEYS = 400;
 const SLIDER_MOVES_MS = 300;
+/** It is where the key put it once this many reads in a row say the same; not waited for longer than this. */
+const SLIDER_STEADY_READS = 3;
+const SLIDER_STEADY_MS = 2_000;
 /** From this many arrow keys on, Page Up or Page Down is tried first. */
 const SLIDER_PAGES_FROM = 15;
 const AFTER_MOVE_KEY_MS = 60;
@@ -2611,22 +2618,14 @@ export class Engine {
 		submit: boolean,
 		run: StepRun,
 	): Promise<StepResult> {
-		let field = resolved.element;
+		const field = typedInto(resolved);
 		const slider = isTextField(field)
 			? undefined
 			: sliderOf(field, resolved.role);
-		if (slider !== undefined) field = slider;
-		else if (!isTextField(field)) {
-			// An editor's wrapper: the editing host inside it.
-			const host = field.querySelector(
-				"[contenteditable]:not([contenteditable=false])",
+		if (slider === undefined && !isTextField(field))
+			throw new StepError(
+				`It does not take text: ${describe(resolved.role, resolved.name)}. Use a textbox's or a slider's ref.`,
 			);
-			if (host && isTextField(host)) field = host;
-			else
-				throw new StepError(
-					`It does not take text: ${describe(resolved.role, resolved.name)}. Use a textbox's or a slider's ref.`,
-				);
-		}
 		if ((field as HTMLInputElement).readOnly === true || isDisabled(field))
 			throw new StepError(
 				`It does not take text now (read-only or disabled): ${describe(resolved.role, resolved.name)}.`,
@@ -2655,9 +2654,22 @@ export class Engine {
 		const input = field.localName === "input" || field.localName === "textarea";
 		const format = dateFormat(field);
 		if (slider !== undefined) {
-			const slid = await this.#slide(slider, resolved, text, run);
-			if (slid.left || slid.leaving) return slid;
-			notes.push(...slid.notes);
+			/** What submitting weighed when it was asked about: the page may change its form as the slider moves. */
+			const weighed = typeRisk(slider, this.#context(), submit).reasons;
+			notes.push(...(await this.#slide(slider, resolved, text, run)));
+			if (this.#left) return { notes, left: true };
+			if (this.#leaving) return { notes, leaving: true };
+			if (submit) {
+				const risk = typeRisk(slider, this.#context(), true);
+				if (
+					!slider.isConnected ||
+					risk.refuse !== undefined ||
+					risk.reasons.some((reason) => !weighed.includes(reason))
+				)
+					throw new StepError(
+						"The slider was moved, but the page changed its form meanwhile, so it was not submitted: submit it in a step of its own.",
+					);
+			}
 		} else if (format !== undefined) {
 			// No insertText in a date field: its value, which the browser empties unless well formed.
 			const control = field as HTMLInputElement;
@@ -2767,7 +2779,7 @@ export class Engine {
 		resolved: Resolved,
 		text: string,
 		run: StepRun,
-	): Promise<StepResult> {
+	): Promise<string[]> {
 		const what = describe(resolved.role, resolved.name);
 		const wanted = plainNumber(text);
 		const { min, max } = sliderEnds(slider);
@@ -2780,48 +2792,64 @@ export class Engine {
 				`It takes a number${min === undefined || max === undefined ? "" : ` from ${min} to ${max}`}, such as "${min ?? max ?? 5}": ${what}. It was not moved.`,
 			);
 		const nearest = (at: number) =>
-			`It is at ${at}, the nearest it goes to ${wanted}.`;
+			`It is at ${shownNumber(at)}, the nearest it goes to ${wanted}.`;
 		if (isRange(slider)) {
 			const at = this.#setRange(slider, wanted);
 			const now = Number(slider.value);
 			if (!sameValue(now, at))
-				return { notes: [`The page put it at ${now} instead.`] };
-			return { notes: sameValue(now, wanted) ? [] : [nearest(now)] };
+				return [`The page put it at ${shownNumber(now)} instead.`];
+			return sameValue(now, wanted) ? [] : [nearest(now)];
 		}
-		const value = () => plainNumber(slider.getAttribute("aria-valuenow"));
+		const value = () => pageNumber(slider.getAttribute("aria-valuenow"));
 		const start = value();
 		if (start === undefined)
 			throw new StepError(
 				`It does not say its value as a number, so it cannot be set: ${what}. Press its arrow keys or drag it.`,
 			);
 		let now = start;
-		/** What an arrow key and a page key move it by, once seen; 0: a page key is of no use here. */
-		let arrow: number | undefined;
-		let page: number | undefined;
-		/** Press `key`; how far it moved, 0 if it did not. */
-		const press = async (key: string): Promise<number> => {
-			this.#keyOnly(key, slider);
-			for (let waited = 0; ; waited += BETWEEN_KEYS_MS) {
-				const next = value();
-				if (next !== undefined && next !== now) {
-					const moved = next - now;
-					now = next;
-					return moved;
-				}
-				if (waited >= SLIDER_MOVES_MS) return 0;
-				await this.#tick(BETWEEN_KEYS_MS);
-			}
-		};
-		for (let keys = 0; !sameValue(now, wanted); keys++) {
-			if (this.#left) return { notes: [], left: true };
-			if (this.#leaving) return { notes: [], leaving: true };
-			const ended = (why: string) =>
-				new StepError(`${why} The slider is at ${now} now: ${what}.`);
+		const ended = (why: string) =>
+			new StepError(
+				`${why} The slider is at ${shownNumber(now)} now: ${what}.`,
+			);
+		/** Whether the page is being left; throws where the step may not go on. */
+		const over = (): boolean => {
+			if (this.#left || this.#leaving) return true;
 			if (this.#over()) throw ended(CANCELLED);
 			if (this.#userInput >= run.started)
 				throw ended(this.#stoppedAt >= run.started ? STOPPED : USER_ACTED);
 			if (Date.now() >= run.until) throw ended(TIME_UP);
-			if (!slider.isConnected) throw ended(PAGE_CHANGED);
+			if (!slider.isConnected)
+				throw new StepError(
+					`The page replaced the slider as it moved, so where it is now is not known: ${what}. Call browser_snapshot.`,
+				);
+			return false;
+		};
+		/** What an arrow key and a page key move it by, once seen; 0: a page key is of no use here. */
+		let arrow: number | undefined;
+		let page: number | undefined;
+		/** Press `key`; how far it moved once it stays there (a page may ease it to its place), 0 if it did not. */
+		const press = async (key: string): Promise<number> => {
+			const before = now;
+			this.#keyOnly(key, slider);
+			let steady = 0;
+			for (let waited = 0; waited <= SLIDER_STEADY_MS; ) {
+				const next = value() ?? now;
+				steady = next === now ? steady + 1 : 0;
+				now = next;
+				if (
+					now === before
+						? waited >= SLIDER_MOVES_MS
+						: steady >= SLIDER_STEADY_READS
+				)
+					break;
+				if (over()) break;
+				await this.#tick(BETWEEN_KEYS_MS);
+				waited += BETWEEN_KEYS_MS;
+			}
+			return now - before;
+		};
+		for (let keys = 0; !sameValue(now, wanted); keys++) {
+			if (over()) return [];
 			if (keys >= MAX_SLIDER_KEYS)
 				throw ended(
 					`It was not at ${wanted} after ${MAX_SLIDER_KEYS} keys; drag it instead.`,
@@ -2836,6 +2864,7 @@ export class Engine {
 			const moved = await press(
 				paging ? (up ? "PageUp" : "PageDown") : up ? "ArrowUp" : "ArrowDown",
 			);
+			if (over()) return [];
 			if (paging) {
 				const right = moved !== 0 && moved > 0 === up;
 				page = right && Math.abs(moved) > (arrow ?? 0) ? Math.abs(moved) : 0;
@@ -2849,11 +2878,13 @@ export class Engine {
 			const past = wanted - now;
 			if (sameValue(now, wanted) || past > 0 === up) continue;
 			// Past it: its steps do not meet the value. The nearer of the two.
-			if (Math.abs(past) > Math.abs(gap))
+			if (Math.abs(past) > Math.abs(gap)) {
 				await press(up ? "ArrowDown" : "ArrowUp");
-			return { notes: [nearest(now)] };
+				if (over()) return [];
+			}
+			return [nearest(now)];
 		}
-		return { notes: [] };
+		return [];
 	}
 
 	/** Set a range input, which keeps to its ends and steps, with the events of a user's change; the value it took. */

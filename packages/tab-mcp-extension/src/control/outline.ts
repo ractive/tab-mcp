@@ -16,7 +16,7 @@
  */
 
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
-import { dateFormat, isTextField, secretKind } from "./fields.ts";
+import { dateFormat, isTextField, secretKind, secretOf } from "./fields.ts";
 import { flatParentElement, inFlat } from "./flat.ts";
 import { frameLine, framePath, frameSite } from "./frame-path.ts";
 import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
@@ -1243,12 +1243,18 @@ function visibleWords(element: Element, options: OutlineOptions): string {
 	return normalize(parts.join(" "));
 }
 
+/** A value that is not shown: no text, so a page's own "(hidden)" is quoted as any text of its. */
+const HIDDEN = Symbol("hidden");
+
 /** The value part of a line: a field's value, a select's choice. */
-function fieldValue(element: Element, role: string): string | undefined {
+function fieldValue(
+	element: Element,
+	role: string,
+): string | typeof HIDDEN | undefined {
 	const tag = element.localName;
 	if (tag === "select") {
 		// A card's expiry month or year: hidden, as a card field's text is.
-		if (secretKind(element) !== undefined) return "(hidden)";
+		if (secretKind(element) !== undefined) return HIDDEN;
 		const chosen = [...(element as HTMLSelectElement).selectedOptions].map(
 			(o) => collapse(o.label || o.text),
 		);
@@ -1261,7 +1267,7 @@ function fieldValue(element: Element, role: string): string | undefined {
 		role === "spinbutton" ||
 		role === "slider"
 	) {
-		if (secretKind(element) !== undefined) return "(hidden)";
+		if (secretKind(element) !== undefined) return HIDDEN;
 		let value: string | undefined;
 		if (tag === "input" || tag === "textarea")
 			value = (element as HTMLInputElement).value;
@@ -1585,7 +1591,7 @@ class Walker {
 		if (element.localName === "select") {
 			// A secret select lists no options: they would say which is chosen,
 			// and a `select` step refuses it anyway.
-			if (value === "(hidden)")
+			if (value === HIDDEN)
 				return { ...own, line: `${lineOf(true)}: (hidden)`, children: [] };
 			const options = [...(element as HTMLSelectElement).options]
 				.slice(0, MAX_OPTIONS)
@@ -1602,8 +1608,8 @@ class Walker {
 		if (value !== undefined)
 			return {
 				...own,
-				...(value === "(hidden)" ? {} : { value }),
-				line: `${lineOf(true)}: ${value === "(hidden)" ? value : quote(value)}`,
+				...(value === HIDDEN ? {} : { value }),
+				line: `${lineOf(true)}: ${value === HIDDEN ? "(hidden)" : quote(value)}`,
 				children: [],
 			};
 		// A custom list box (not a `select`, listed above) shows its options.
@@ -1693,15 +1699,26 @@ class Walker {
 	/**
 	 * What a custom list box's button shows, its choice and perhaps its label
 	 * (a `combobox` that is no field; Radix, MUI): its value, unless its name
-	 * says it already. The options, where they are inside it, are not it.
+	 * says it already. The options and fields inside it are not it; one for a
+	 * password, a card or a code is hidden, as a field for it is.
 	 */
-	#choice(element: Element, name: string): string | undefined {
+	#choice(element: Element, name: string): string | typeof HIDDEN | undefined {
 		const shown = collapse(
-			shownWords(element, this.#options, (inside) =>
-				/^(listbox|option|tree|grid|dialog)$/.test(explicitRole(inside) ?? ""),
+			shownWords(
+				element,
+				this.#options,
+				(inside) =>
+					isTextField(inside) ||
+					inside.localName === "input" ||
+					inside.localName === "select" ||
+					/^(listbox|option|tree|grid|dialog)$/.test(
+						explicitRole(inside) ?? "",
+					),
 			),
 		);
-		return shown === "" || normalize(name).includes(normalize(shown))
+		if (shown === "") return undefined;
+		if (secretOf(element) !== undefined) return HIDDEN;
+		return normalize(name).includes(normalize(shown))
 			? undefined
 			: cut(shown, MAX_NAME);
 	}

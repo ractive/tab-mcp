@@ -170,6 +170,116 @@ describe("a slider of the page's own", () => {
 	});
 });
 
+describe("what a page may not gain by a slider", () => {
+	const PAY = `<form method="post" action="https://other.example/pay">`;
+	const submissions = (document: Document) => {
+		const sent: Event[] = [];
+		document.defaultView?.addEventListener("submit", (event) => {
+			sent.push(event);
+			event.preventDefault();
+		});
+		return sent;
+	};
+	const submit = (engine: Engine, text: string) =>
+		run(engine, { op: "type", ref: refIn(engine), text, submit: true });
+
+	test("a range input in a wrapper with the role: its form is weighed, as its own is", async () => {
+		const document = page(
+			`${PAY}<div role="slider" tabindex="0" aria-label="Amount"><input type="range"></div><button>Pay now</button></form>`,
+		);
+		const sent = submissions(document);
+		const asked = await submit(engineOf(document), "70");
+		expect(asked.ask?.reasons).toContain(
+			"it submits a form sent with POST, to another site (https://other.example)",
+		);
+		expect(sent).toEqual([]);
+	});
+
+	test("a form its page changes as the slider moves is not submitted; nor after Stop during the last key", async () => {
+		const html = `<form role="search"><button type="button" role="slider" aria-label="Pages" aria-valuemin="0" aria-valuemax="9" aria-valuenow="0"></button><button id="go">Go</button></form>`;
+		const moved = (document: Document, during: () => void) => {
+			const slider = $(document, "[role=slider]");
+			slider.addEventListener("keydown", () => {
+				setTimeout(during, 10);
+				setTimeout(() => slider.setAttribute("aria-valuenow", "1"), 40);
+			});
+		};
+		const changed = page(html);
+		const sent = submissions(changed);
+		moved(changed, () => {
+			const form = $(changed, "form");
+			form.setAttribute("method", "post");
+			form.setAttribute("action", "https://other.example/pay");
+		});
+		expect((await submit(engineOf(changed), "1")).error?.message).toStartWith(
+			"The slider was moved, but the page changed its form meanwhile",
+		);
+		const stopped = page(html);
+		const sentToo = submissions(stopped);
+		const engine = engineOf(stopped);
+		moved(stopped, () => engine.stop());
+		expect((await submit(engine, "1")).error?.message).toStartWith(
+			"The user pressed Stop",
+		);
+		expect([...sent, ...sentToo]).toEqual([]);
+	});
+
+	test("a range whose onchange submits its form asks, typed into or moved by a key", async () => {
+		const html = `<form method="post" action="/pay"><input type="range" aria-label="Amount" onchange="this.form.submit()"></form>`;
+		for (const step of [
+			{ op: "type", text: "70" },
+			{ op: "key", key: "ArrowRight" },
+		] as const) {
+			const engine = engineOf(page(html));
+			const asked = await run(engine, { ...step, ref: refIn(engine) });
+			expect(asked.ask?.reasons).toEqual(["it submits a form sent with POST"]);
+		}
+	});
+});
+
+describe("a page that redraws, eases or counts in floats", () => {
+	test("a slider replaced as it moves: its place is not known, not a wrong one", async () => {
+		const document = page(`<div id="around">${SLIDER("3")}</div>`);
+		const around = $(document, "#around");
+		around.addEventListener("keydown", () => {
+			around.innerHTML = SLIDER("4");
+		});
+		expect((await type(engineOf(document), "5")).error?.message).toStartWith(
+			"The page replaced the slider as it moved",
+		);
+	});
+
+	test("one that eases to its place is waited for before the next key", async () => {
+		const document = page(SLIDER("0"));
+		const slider = $(document, "[role=slider]");
+		let goal = 0;
+		let now = 0;
+		slider.addEventListener("keydown", () => {
+			goal += 10;
+		});
+		const easing = setInterval(() => {
+			if (now !== goal) slider.setAttribute("aria-valuenow", String(++now));
+		}, 10);
+		const done = await type(engineOf(document), "30");
+		await Bun.sleep(100);
+		clearInterval(easing);
+		expect(done.error).toBeUndefined();
+		expect([now, goal]).toEqual([30, 30]);
+	});
+
+	test("0.1 + 0.2 in aria-valuenow is a number", async () => {
+		const document = page(SLIDER("0", "1"));
+		const slider = $(document, "[role=slider]");
+		let now = 0;
+		slider.addEventListener("keydown", () => {
+			now += 0.1;
+			slider.setAttribute("aria-valuenow", String(now));
+		});
+		expect((await type(engineOf(document), "0.3")).error).toBeUndefined();
+		expect(slider.getAttribute("aria-valuenow")).toBe("0.30000000000000004");
+	});
+});
+
 describe("numbers and ends", () => {
 	test("plain numbers only", () => {
 		expect(
@@ -186,5 +296,11 @@ describe("numbers and ends", () => {
 		expect(rangeAfterKey(range, "ArrowRight", false)).toBe(51);
 		expect(rangeAfterKey(range, "ArrowRight", true)).toBe(49);
 		expect(rangeAfterKey(range, "a", false)).toBeUndefined();
+		const small = $(
+			page(`<input type="range" min="-.5" max="1" step=".1" value=".5">`),
+			"input",
+		) as HTMLInputElement;
+		expect(sliderEnds(small)).toEqual({ min: -0.5, max: 1 });
+		expect(rangeAfterKey(small, "ArrowRight", false)).toBe(0.6);
 	});
 });

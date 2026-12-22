@@ -20,6 +20,7 @@ import {
 	formFields,
 } from "./flat.ts";
 import { nameOf, namesForRisk, roleOf } from "./outline.ts";
+import { isRange } from "./slider.ts";
 import {
 	addressMatches,
 	type WordMatch,
@@ -522,14 +523,25 @@ export function typeRisk(
 			refuse: "The user must type into this field themselves.",
 			reasons: [],
 		};
-	const reasons: string[] = [];
+	const changed = changeRisk(field, context);
+	if (changed.refuse) return changed;
+	const reasons = [...changed.reasons];
 	if (secret === "code") reasons.push("it types into a one-time code field");
 	if (submit) {
 		const submission = enterSubmission(field, context);
 		if (submission.refuse) return submission;
 		reasons.push(...submission.reasons);
 	}
-	return { reasons };
+	return { reasons: [...new Set(reasons)] };
+}
+
+/** A field whose form its own `onchange` or `oninput` submits: a change of it is a submission (`form.submit()` fires no event the engine's guard hears). */
+function changeRisk(field: Element, context: PageContext): Risk {
+	const form = (field as HTMLInputElement).form;
+	const handlers = `${field.getAttribute("onchange") ?? ""} ${field.getAttribute("oninput") ?? ""}`;
+	return form && /submit/i.test(handlers)
+		? submissionRisk(form, undefined, context.href, true)
+		: { reasons: [] };
 }
 
 /**
@@ -730,6 +742,11 @@ const MOVES = new Set([
 	"End",
 ]);
 
+/** The keys that move a range input (`rangeAfterKey`). */
+const RANGE_KEYS = new Set(
+	[...MOVES].filter((key) => key !== "Tab" && key !== "Escape"),
+);
+
 const printable = (key: string) => [...key].length === 1;
 
 /** Why Enter in a field asks: a message may go, a form be sent. */
@@ -785,7 +802,10 @@ function fieldKeyRisk(
 			refuse: "The user must type into this field themselves.",
 			reasons: [],
 		};
-	if (MOVES.has(key.key) && !modified) return { reasons: [] };
+	if (MOVES.has(key.key) && !modified)
+		return focused && isRange(focused) && RANGE_KEYS.has(key.key)
+			? changeRisk(focused, context)
+			: { reasons: [] };
 	/** Enter or Space on a focused element: a button or link always asks (the page's keydown acts first), plus what a click on it weighs. */
 	const press = (element: Element, label: string): Risk => {
 		const click = clickRisk(element, context, name);

@@ -41,6 +41,7 @@ import {
 	selectRisk,
 	typeRisk,
 } from "./risk.ts";
+import { sliderOf } from "./slider.ts";
 
 import { nextFocus } from "./tab-order.ts";
 
@@ -290,11 +291,22 @@ const click: PageKind<"click"> = {
 	atFocus: false,
 };
 
+/** The element a type step on `resolved` types into, which is weighed too: a slider's range input, an editor's host, else itself. */
+export function typedInto({ element, role }: Resolved): Element {
+	if (isTextField(element)) return element;
+	const slider = sliderOf(element, role);
+	if (slider !== undefined) return slider;
+	const host = element.querySelector(
+		"[contenteditable]:not([contenteditable=false])",
+	);
+	return host && isTextField(host) ? host : element;
+}
+
 const type: PageKind<"type"> = {
 	risk(step, page, context) {
 		const resolved = page.resolve(step.ref);
 		if (resolved.point === undefined)
-			return typeRisk(resolved.element, context, step.submit === true);
+			return typeRisk(typedInto(resolved), context, step.submit === true);
 		// A click there, then keys: each of them is checked as it is pressed
 		// too, where the focus is by then.
 		return joined([

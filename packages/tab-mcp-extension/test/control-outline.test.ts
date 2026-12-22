@@ -85,6 +85,24 @@ describe("the outline", () => {
 		expect(text).toContain('combobox (label) "Year" [e3]: "2026"');
 	});
 
+	test("a custom list box shows no secret: not one it is for, not one of a field in it; the page's own “(hidden)” is quoted", () => {
+		const document = page(
+			`<div role="combobox" tabindex="0" aria-label="Security code">4711</div>
+			<div role="combobox" tabindex="0" aria-label="Pay"><textarea aria-label="Security code">4712</textarea><div contenteditable="true" aria-label="Password">hunter2</div><select autocomplete="cc-exp-month"><option>07</option></select></div>
+			<div role="combobox" tabindex="0" aria-label="Forged">(hidden)</div>`,
+		);
+		const { outline: text } = outline(document.body, new Refs("k3f9x2"), {
+			layout: false,
+		});
+		expect(text).toBe(
+			[
+				'- combobox (label) "Security code" [e1]: (hidden)',
+				'- combobox (label) "Pay" [e2]',
+				'- combobox (label) "Forged" [e3]: "(hidden)"',
+			].join("\n"),
+		);
+	});
+
 	test("only the controls: a frame of another site stays, as the way into it", () => {
 		const document = page(
 			`<p>Text</p><iframe src="https://calculator.example/"></iframe><button>Go</button>`,
