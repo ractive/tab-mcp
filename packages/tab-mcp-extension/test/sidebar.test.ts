@@ -100,9 +100,9 @@ describe("an empty sidebar (Firefox)", () => {
 		expect(await sidebars.shows(1)).toBe(true);
 		expect(state).toMatchObject({ loads: 0, reconnects: 1 });
 		expect(state.connected.has(1)).toBe(true);
-		// It is in sight all the same if that takes longer.
+		// One that never connects shows no question, so it does not count.
 		const slow = fake([1], [], undefined, [1]);
-		expect(await slow.sidebars.shows(1)).toBe(true);
+		expect(await slow.sidebars.shows(1)).toBe(false);
 		expect(slow.state.loads).toBe(0);
 	});
 

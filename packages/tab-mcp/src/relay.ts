@@ -104,7 +104,7 @@ const MAX_LISTEN_STREAMS_PER_GRANT = 2;
  * they stay without a browser, so no browser's slots bound them. In all, at
  * most `maxSessions`.
  */
-const MAX_FOLLOWED_PER_GROUP = 64;
+const MAX_FOLLOWED_PER_GROUP = 32;
 
 /**
  * How long this instance remembers a revocation for requests that were

@@ -85,16 +85,17 @@ export class Sidebars {
 
 	/**
 	 * Whether the sidebar shows the panel in window `windowId`: open there,
-	 * with the panel's page in it. An empty one is loaded again first; a
-	 * page that lost the worker is told, so that it shows the question now.
+	 * with its panel connected. An empty one is loaded again first; a page
+	 * that lost the worker is told, so that it shows the question now. One
+	 * that does not connect in time shows no question: the caller opens the
+	 * panel another way.
 	 */
 	async shows(windowId: number): Promise<boolean> {
 		if (!(await this.#isOpen(windowId))) return false;
 		if (await this.#comes(windowId, CLICK_EMPTY_AFTER_MS)) return true;
 		if (this.#api.filled(windowId)) this.#api.reconnect(windowId);
 		else await this.#load(windowId);
-		await this.#comes(windowId, LOAD_WAIT_MS);
-		return this.#api.filled(windowId);
+		return this.#comes(windowId, LOAD_WAIT_MS);
 	}
 
 	async #load(windowId: number): Promise<void> {

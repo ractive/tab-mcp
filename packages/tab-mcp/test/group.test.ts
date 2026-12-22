@@ -894,12 +894,12 @@ describe("a listen stream follows the browser that answers", () => {
 		for (const s of streams) s.close();
 	});
 
-	test("at most 64 held streams for a group, though no browser has one", async () => {
+	test("at most 32 held streams for a group, though no browser has one", async () => {
 		const ctx = start({ maxConcurrentRequests: 100 });
 		const a = await member(ctx, "A");
 		const group = await groupOf(ctx, a);
 		const streams: Awaited<ReturnType<typeof listen>>[] = [];
-		for (let i = 0; i < 32; i++) {
+		for (let i = 0; i < 16; i++) {
 			const token = await groupToken(ctx, group, `g_${i}`);
 			streams.push(await listen(ctx, token, 1), await listen(ctx, token, 2));
 		}

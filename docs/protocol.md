@@ -400,7 +400,7 @@ before), and sends the AI app `notifications/tools/list_changed` when another me
 answers from now on (its window had the focus last, a pin, a member went offline or came
 back). It stays open while no member is online, and ends with the AI app, its grant
 (`-31009`; a grant that ran out ends it at the relay's next sweep) or the relay
-(`-31010`). The relay holds at most 64 such streams for one group and `maxSessions` in all;
+(`-31010`). The relay holds at most 32 such streams for one group and `maxSessions` in all;
 one more gets 429 (`-31004`). It opens one on another member only where that leaves a slot
 free for calls; the AI app hears of the change without it. A listen request over 16 KiB
 stays on the member it went to. Members see ordinary listen requests. Older relays leave
