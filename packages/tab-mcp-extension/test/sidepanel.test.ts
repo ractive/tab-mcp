@@ -2682,6 +2682,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(fold()?.querySelector("summary")?.textContent).toBe("AI appsClaude");
 		expect(fold()?.nextElementSibling?.id).toBe("account");
 		expect(panel.$("#account")?.nextElementSibling?.id).toBe("settings");
+		expect(panel.$("#settings")?.nextElementSibling?.id).toBe("calls");
 		expect(value()).toBe("Claude");
 		expect(texts(panel, "#grants .app-name")).toEqual(["Claude"]);
 		// The bar names them too, always.
@@ -3738,7 +3739,6 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		};
 		const $ = (id: string) => panel.$(`#${id}`) as HTMLElement;
 		panel.show(stateWith([]));
-		($("settings") as HTMLDetailsElement).open = true;
 		panel.later(WAIT_MS);
 		panel.take();
 		return {
@@ -3880,7 +3880,7 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		expect(declined.hidden).toBe(true);
 	});
 
-	test("Cancel, Escape, closing Settings and the switch again close the warning; cancelled while the browser asks, nothing goes on and the access goes back, unless it was there before", async () => {
+	test("Cancel, Escape and the switch again close the warning; cancelled while the browser asks, nothing goes on and the access goes back, unless it was there before", async () => {
 		for (const held of [false, true]) {
 			const answer = Promise.withResolvers<boolean>();
 			const p = await open(() => answer.promise);
@@ -3909,12 +3909,30 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		p.toggle.click();
 		// Opened again, it waits its 3 s again.
 		expect(disabled(p.id("never-ask-turn-on"))).toBe("true");
-		const settings = p.id("settings") as HTMLDetailsElement;
-		settings.open = false;
-		settings.dispatchEvent(
-			new (p.doc.defaultView as unknown as typeof globalThis).Event("toggle"),
-		);
-		expect(warning.hidden).toBe(true);
+	});
+
+	test("the switch is right under the levels, in no fold, and there without them; why they are held comes after it, and goes with them", async () => {
+		const p = await open();
+		const never = p.id("never-ask");
+		const held = p.id("control-held");
+		expect(never.previousElementSibling?.id).toBe("control");
+		expect(never.nextElementSibling).toBe(held);
+		expect(never.closest("details")).toBeNull();
+		const site = (tab: PanelState["tab"]) => on(tab ? { tab } : {});
+		const tab = on().tab;
+		if (tab === undefined) throw new Error("no tab");
+		const control = {
+			origin: "https://shop.example",
+			host: "shop.example",
+			level: 1 as const,
+			granted: false,
+		};
+		p.show(site({ ...tab, control }));
+		expect([p.id("control").hidden, held.hidden]).toEqual([false, false]);
+		const { control: _, ...without } = { ...tab, control };
+		p.show(site(without));
+		expect([p.id("control").hidden, held.hidden]).toEqual([true, true]);
+		expect(never.hidden).toBe(false);
 	});
 
 	test("not without AI access, nor against the organisation's policy: the switch says why, and a warning that is open closes", async () => {
@@ -3948,9 +3966,8 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		expect(status.textContent?.trim()).toBe("");
 		expect(p.id("never-ask-off").hidden).toBe(true);
 		p.show(on());
-		expect(status.textContent).toBe(`Never ask is on ${NEVER_ASK_LINE}`);
+		expect(status.textContent).toBe(`Never ask (YOLO) is on ${NEVER_ASK_LINE}`);
 		expect(strip.hasAttribute("data-on")).toBe(true);
-		expect(p.id("settings-value").textContent).toBe("Never ask is on");
 		expect(p.id("allowed-all-never").hidden).toBe(false);
 		p.id("never-ask-off").focus();
 		p.id("never-ask-off").click();
@@ -3958,7 +3975,6 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		p.show(stateWith([]));
 		expect(status.textContent?.trim()).toBe("");
 		expect(p.id("never-ask-off").hidden).toBe(true);
-		expect(p.id("settings-value").textContent).toBe("");
 		// The button went: the focus is not lost with it.
 		expect(p.doc.activeElement?.tagName).toBe("INPUT");
 		p.show(on());
@@ -3981,7 +3997,7 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		p.id("dock-stop").click();
 		p.show(base);
 		expect(p.id("dock-status").textContent).toBe(
-			"Stopped. Never ask is off, and browser control is off for shop.example.",
+			"Stopped. Never ask (YOLO) is off, and browser control is off for shop.example.",
 		);
 		p.show({ ...base, working });
 		expect(p.id("dock-note").textContent).toBe(DOCK_NOTE);

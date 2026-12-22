@@ -365,7 +365,7 @@ by themselves.
 > app's own, the sign-in pages of Google, Microsoft and others, and password manager
 > vaults, cannot be controlled.
 >
-> "Never ask (YOLO)" in Settings, off by default, turns these questions off for every site:
+> "Never ask (YOLO)" in the side panel, off by default, turns these questions off for every site:
 > your AI app may then do anything there without asking. A warning says what that opens
 > before you turn it on: a page's text can mislead an AI app, also into acting in your mail or
 > bank. Password and card fields and the sites above stay closed. It ends when you turn it
@@ -544,7 +544,7 @@ build steps and `control.js`'s source):
 **At the release that brings "Never ask (YOLO)"**, add too (the AMO text in both workflows is
 near its 3000 characters: shorten something there, not this):
 
-> "Never ask (YOLO)" (off by default, in Settings) turns every question off for this browser
+> "Never ask (YOLO)" (off by default, in the panel under the site's levels) turns every question off for this browser
 > session. To test: click the switch, read the warning, click "Turn on" after 3 seconds (the
 > browser asks for access to all sites). A red strip in the panel and the badge "YOLO" show
 > it; steps then run without a question, but typing into a password field stays refused.

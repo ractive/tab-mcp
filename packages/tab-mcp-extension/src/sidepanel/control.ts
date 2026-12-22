@@ -21,7 +21,7 @@ export const CONTROL_TEXT =
 
 /** The same while "Never ask" is on (DEC-248). */
 export const CONTROL_TEXT_NEVER_ASK =
-	"What AI apps read on a page goes through the relay to your AI app. While Never ask is on, tab-mcp does not ask you before any step.";
+	"What AI apps read on a page goes through the relay to your AI app. While Never ask (YOLO) is on, tab-mcp does not ask you before any step.";
 
 /** Under each level, what it adds (the first: `toolsLine`). */
 export const LEVEL_LINES = [
@@ -78,7 +78,7 @@ export const MONEY_LINE =
 
 /** The same while "Never ask" is on (DEC-248). */
 export const MONEY_LINE_NEVER_ASK =
-	"This looks like a shop's checkout or a bank. Your AI app could pay or transfer money here, and tab-mcp does not ask: Never ask is on.";
+	"This looks like a shop's checkout or a bank. Your AI app could pay or transfer money here, and tab-mcp does not ask: Never ask (YOLO) is on.";
 
 /** Under the fourth level, chosen because "Never ask" is on. */
 export const NEVER_ASK_LEVEL_LINE =
@@ -226,7 +226,11 @@ export function controlPanel(
 		const v = view;
 		elements.box.hidden = v === undefined;
 		if (elements.why) elements.why.hidden = v === undefined;
-		if (v === undefined) return;
+		if (v === undefined) {
+			// Outside the box, under the switch that holds the levels.
+			elements.held.hidden = true;
+			return;
+		}
 		// "Never ask" holds every level but a blocked site's, which it does not open.
 		const held = neverAsk && v.blocked === undefined;
 		const chosen = wanted?.origin === v.origin ? wanted.level : v.level;

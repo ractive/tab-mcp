@@ -7331,6 +7331,10 @@ Risks and limits: [threat model, A19](/design/threat-model.md).
 - **The badge:** "?" of a waiting question goes before "YOLO", as it wants the user.
 - **Not lifted: pairing.** "Fill in the code for me" asks while it is on, also for a host on
   "Always allow" (DEC-213): a connection made unseen would have the whole browser.
+- **Where the switch is** (owner, 2026-12-22, after trying it): right under the site's
+  levels, not in Settings. It counts for every site, as its line says, and shows where no
+  level can be chosen too. Why the levels are held comes under the switch, so that it stays
+  where it was clicked.
 - **Left as is, for the owner to decide:** the access to all sites stays after it goes off;
   "Disconnect all AI apps" does not turn it off; the AI app is not told that it is on.
 

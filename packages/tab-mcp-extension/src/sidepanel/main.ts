@@ -60,7 +60,7 @@ import { controlPanel, DOCK_NOTE, DOCK_NOTE_NEVER_ASK } from "./control.ts";
 import { fillPanel } from "./fill.ts";
 import { Glow } from "./glow.ts";
 import { Liveness } from "./liveness.ts";
-import { NEVER_ASK_TITLE, neverAskPanel } from "./never-ask.ts";
+import { neverAskPanel } from "./never-ask.ts";
 import {
 	expiredText,
 	isUnavailable,
@@ -1391,7 +1391,7 @@ const browserControl = controlPanel(
 	(text) => problem(text),
 );
 
-/** "Never ask (YOLO)": its switch and warning in Settings, the strip under the bar (DEC-248). */
+/** "Never ask (YOLO)": its switch and warning under the levels, the strip under the bar (DEC-248). */
 const neverAsk = neverAskPanel(
 	{
 		strip: $("never-ask-strip"),
@@ -1406,7 +1406,6 @@ const neverAsk = neverAskPanel(
 		wait: $("never-ask-wait"),
 		cancel: $("never-ask-cancel"),
 		declined: $("never-ask-declined"),
-		fold: $<HTMLDetailsElement>("settings"),
 	},
 	(command) => send(command),
 	{
@@ -1497,7 +1496,7 @@ let accountAlert = false;
 
 /**
  * The folds' lines (iteration 61), and a fold that has something to say
- * (a notice, a problem) opens: it is at the end, so nothing above it moves.
+ * (a notice, a problem) opens: only Settings and "Recent activity" are under it.
  */
 function showFolds(s: PanelState): void {
 	const v = s.signIn;
@@ -1519,7 +1518,6 @@ function showFolds(s: PanelState): void {
 	// Once, as the notice or problem comes: the user may close the fold again.
 	if (alert && !accountAlert) account.open = true;
 	accountAlert = alert;
-	setText($("settings-value"), s.neverAsk === true ? NEVER_ASK_TITLE : "");
 }
 
 /**
@@ -1565,7 +1563,7 @@ function showDock(s: PanelState): void {
 			$("dock-status"),
 			stoppedOn === undefined
 				? ""
-				: `Stopped. ${stoppedNever ? "Never ask is off, and browser" : "Browser"} control is off for ${stoppedOn}.`,
+				: `Stopped. ${stoppedNever ? "Never ask (YOLO) is off, and browser" : "Browser"} control is off for ${stoppedOn}.`,
 		);
 		stoppedOn = undefined;
 		stoppedNever = false;

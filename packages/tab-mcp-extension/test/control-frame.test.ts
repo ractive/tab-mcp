@@ -104,7 +104,7 @@ describe("the page's frame", () => {
 		expect(document.querySelector(`[${FRAME_ATTRIBUTE}]`)).toBeNull();
 	});
 
-	test("while Never ask is on the bar says so, beside the app's name and never cut with it (DEC-248)", () => {
+	test("while Never ask (YOLO) is on the bar says so, beside the app's name and never cut with it (DEC-248)", () => {
 		const document = page(``);
 		const caught = rootOf(document);
 		const frame = new Frame(document, () => {});
@@ -117,7 +117,9 @@ describe("the page's frame", () => {
 			[...(caught.root().querySelector(".label")?.children ?? [])]
 				.map(shownText)
 				.join(" "),
-		).toBe("tab-mcp: Claude is using this page · Never ask is on · Stop");
+		).toBe(
+			"tab-mcp: Claude is using this page · Never ask (YOLO) is on · Stop",
+		);
 		expect(caught.root().querySelector(".text")?.contains(never)).toBe(false);
 		frame.show("Claude");
 		expect(never.hidden).toBe(true);

@@ -1559,7 +1559,7 @@ button.pin[data-pinned="true"] .pin-head {
 }
 
 /*
- * "Recent activity" (DEC-226): under the tab (iteration 61), the last three
+ * "Recent activity" (DEC-226): the last of the folds, the last three
  * calls one line each (the tool, how it went and the AI app, the time);
  * "All N" shows the whole list, each row as before: the tool (monospace)
  * and the time, how it went, the AI app and the site, the arguments on one
@@ -1768,7 +1768,7 @@ button.pin[data-pinned="true"] .pin-head {
 	margin: 0;
 }
 
-/* Settings > Never ask (YOLO) (DEC-248): the switch, what it is, and the warning it opens. */
+/* Never ask (YOLO) (DEC-248), under the levels: the switch, what it is, and the warning it opens. */
 .never-ask {
 	display: flex;
 	flex-direction: column;

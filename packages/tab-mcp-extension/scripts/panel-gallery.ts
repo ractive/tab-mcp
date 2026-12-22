@@ -1105,19 +1105,18 @@ const SHOTS: Shot[] = [
 		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],
 	},
 	{
-		name: "never-ask-settings",
+		name: "never-ask-off",
 		state: base({ tab: { ...shopTab(), control: controlView() } }),
-		click: `document.querySelector("details.settings").open = true; document.getElementById("never-ask").scrollIntoView()`,
 	},
 	{
 		name: "never-ask-warning",
 		state: base({ tab: { ...shopTab(), control: controlView() } }),
-		click: `document.querySelector("details.settings").open = true; document.getElementById("never-ask-switch").click()`,
+		click: `document.getElementById("never-ask-switch").click()`,
 	},
 	{
 		name: "never-ask-warning-narrow",
 		state: base({ tab: { ...shopTab(), control: controlView() } }),
-		click: `document.querySelector("details.settings").open = true; document.getElementById("never-ask-switch").click()`,
+		click: `document.getElementById("never-ask-switch").click()`,
 		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],
 	},
 	{
@@ -1147,15 +1146,6 @@ const SHOTS: Shot[] = [
 		heights: [880],
 	},
 	{
-		name: "never-ask-on-settings",
-		state: base({
-			neverAsk: true,
-			pictures: true,
-			tab: { ...shopTab(), control: controlView() },
-		}),
-		click: `document.querySelector("details.settings").open = true; document.getElementById("never-ask").scrollIntoView()`,
-	},
-	{
 		name: "never-ask-on-narrow",
 		state: base({
 			neverAsk: true,
@@ -1167,7 +1157,6 @@ const SHOTS: Shot[] = [
 	{
 		name: "never-ask-by-organization",
 		state: base({ tab: shopTab(), controlOff: true }),
-		click: `document.querySelector("details.settings").open = true; document.getElementById("never-ask").scrollIntoView()`,
 	},
 ];
 

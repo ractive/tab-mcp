@@ -1,7 +1,7 @@
 /**
  * The frame around a page while an AI app uses it through browser control
  * (iteration 57, "The visible stop"): a coloured edge and a small label,
- * "tab-mcp: <AI app> is using this page" (and "Never ask is on" while it
+ * "tab-mcp: <AI app> is using this page" (and "Never ask (YOLO) is on" while it
  * is, iteration 61), with Stop. Drawn in a closed
  * shadow root (the page cannot reach into it, and snapshots do not walk
  * it), with `pointer-events: none` but on Stop, and marked as the
@@ -279,7 +279,7 @@ export class Frame {
 		// Beside the text, not in it: a long name is cut, this never.
 		const never = document.createElement("span");
 		never.className = "never";
-		never.textContent = "· Never ask is on ·";
+		never.textContent = "· Never ask (YOLO) is on ·";
 		never.hidden = true;
 		const stop = document.createElement("button");
 		stop.type = "button";
