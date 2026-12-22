@@ -801,7 +801,7 @@ describe("a tool's Details", () => {
 		expect(panel.take()).toEqual([
 			{ type: "tool-details", tabId: 5, name: "search_docs" },
 		]);
-		// The list is drawn anew: the button is open and keeps the focus.
+		// The button is open and keeps the focus.
 		expect(info()?.getAttribute("aria-expanded")).toBe("true");
 		expect(panel.doc.activeElement).toBe(info());
 		const block = () => panel.$(".tool-details");
@@ -894,6 +894,65 @@ describe("a tool's Details", () => {
 			{ type: "tool-details", tabId: 5, name: "search_docs" },
 		]);
 		expect(block()?.textContent).toBe("Loading…");
+	});
+
+	test("opening and closing one tool's Details leaves every other row and its switch as it is, and looks like no wait; a click on a switch waits all the same (owner, 2026-12-22)", async () => {
+		const panel = await openPanel();
+		panel.show(
+			shown([tool("search", true), tool("add", true), tool("clear", true)]),
+		);
+		panel.later(WAIT_MS);
+		const info = panel.$<HTMLButtonElement>(infoOf("add"));
+		const offers = () => [
+			...panel.doc.querySelectorAll<HTMLInputElement>("#tools input.offer"),
+		];
+		const rows = () => [...panel.doc.querySelectorAll("#tools > li")];
+		const rowsBefore = rows();
+		const offersBefore = offers();
+		expect(offersBefore.length).toBe(3);
+		const unchanged = () => {
+			// The same elements, not equal ones: none was made anew.
+			expect(rows().every((li, i) => li === rowsBefore[i])).toBe(true);
+			expect(offers().every((o, i) => o === offersBefore[i])).toBe(true);
+			expect(panel.$(infoOf("add")) === info).toBe(true);
+			for (const offer of offers()) {
+				expect(offer.checked).toBe(true);
+				expect(disabled(offer)).toBeNull();
+			}
+			expect(disabled(panel.$("#allow-site"))).toBeNull();
+		};
+		/** A click on the row's switch under the block sends nothing yet. */
+		const waits = () => {
+			panel.take();
+			offers()[2]?.click();
+			expect(panel.take()).toEqual([]);
+			expect(offers()[2]?.checked).toBe(true);
+		};
+		info?.click();
+		unchanged();
+		waits();
+		// The answer comes late: the rows moved again, and wait from then.
+		panel.later(WAIT_MS - 100);
+		panel.post({
+			type: "tool-details",
+			tabId: 5,
+			name: "add",
+			details: DETAILS,
+		});
+		unchanged();
+		panel.later(200);
+		waits();
+		panel.later(WAIT_MS);
+		info?.click();
+		expect(panel.$(".tool-details")).toBeNull();
+		unchanged();
+		waits();
+		panel.later(WAIT_MS);
+		panel.take();
+		offers()[2]?.click();
+		expect(panel.take()).toEqual([
+			{ type: "set-offered", origin: SITE, name: "clear", on: false },
+		]);
 	});
 
 	test("the fields of an object, or of a list's objects, are a list of their own under its field", async () => {
@@ -2676,8 +2735,8 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 
 	test("Sign in again waits after the panel moved, also through a redraw of the card (ES 5, review of PR 280)", async () => {
 		const panel = await openPanel();
-		const legacy = (): PanelState => ({
-			...stateWith([tool("search")]),
+		const legacy = (tools = [tool("search")]): PanelState => ({
+			...stateWith(tools),
 			signIn: {
 				providers: [],
 				connected: true,
@@ -2696,8 +2755,16 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(disabled(again())).toBe("true");
 		panel.later(WAIT_MS);
 		expect(disabled(again())).toBeNull();
-		// A tool's Details opens: the rows moved, the panel's controls wait.
+		// A tool's Details opens: the rows moved, what is under them waits
+		// unseen, as the user's own click moved it.
 		panel.$<HTMLButtonElement>('button.info[data-details="search"]')?.click();
+		expect(disabled(again())).toBeNull();
+		panel.take();
+		again()?.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		// The page changes its tools by itself: the wait shows.
+		panel.show(legacy([tool("search"), tool("add")]));
 		expect(disabled(again())).toBe("true");
 		// Remove armed: the card is drawn again, and Sign in again still waits.
 		panel.$<HTMLButtonElement>(`button[data-remove="${OTHER}"]`)?.click();

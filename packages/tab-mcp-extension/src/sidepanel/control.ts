@@ -33,17 +33,18 @@ export const LEVEL_LINES = [
 
 /** What the page's tools are, under level 1. */
 export function toolsLine(tab: TabView | undefined, neverAsk = false): string {
-	if (tab?.webmcp === undefined) return "Its own tools, if it offers any.";
+	if (tab?.webmcp === undefined)
+		return "Its own WebMCP tools, if it offers any.";
 	const tools = (tab.tools ?? []).filter(
 		(t) => t.problem === undefined && t.offered,
 	);
 	if (tools.length === 0)
-		return "This page offers none. AI apps see only its address and title.";
+		return "This page offers no WebMCP tools. AI apps see only its address and title.";
 	const asks =
 		!neverAsk && tab.siteAllowed !== true && tools.some((t) => t.consequential)
 			? " Those it marks to confirm ask you first."
 			: "";
-	return `It offers ${tools.length}.${asks}`;
+	return `It offers ${tools.length} WebMCP ${tools.length === 1 ? "tool" : "tools"}.${asks}`;
 }
 
 /** Under Settings' list: a level in a few words. */

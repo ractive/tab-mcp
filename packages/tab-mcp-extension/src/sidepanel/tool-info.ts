@@ -17,15 +17,13 @@ const SVG = "http://www.w3.org/2000/svg";
 export const DETAILS = "Details";
 
 /**
- * The "Details" button of tool `name` (`label`: its title, else its name):
- * `open` says whether its block, `blockId`, is shown.
+ * The "Details" button of tool `name` (`label`: its title, else its name),
+ * closed; `setDetails` opens and closes its row.
  */
 export function detailsButton(
 	doc: Document,
 	name: string,
 	label: string,
-	open: boolean,
-	blockId: string,
 ): HTMLButtonElement {
 	const button = doc.createElement("button");
 	button.type = "button";
@@ -33,8 +31,7 @@ export function detailsButton(
 	button.dataset["details"] = name;
 	button.setAttribute("aria-label", `${DETAILS}: ${label}`);
 	button.title = DETAILS;
-	button.setAttribute("aria-expanded", String(open));
-	if (open) button.setAttribute("aria-controls", blockId);
+	button.setAttribute("aria-expanded", "false");
 	const svg = doc.createElementNS(SVG, "svg");
 	svg.setAttribute("class", "info-icon");
 	svg.setAttribute("viewBox", "0 0 24 24");
@@ -139,4 +136,23 @@ export function detailsBlock(
 	if (details.more !== undefined)
 		block.append(line(doc, "muted small", `And ${details.more} more.`));
 	return block;
+}
+
+/**
+ * Opens (`block` given) or closes the row `li` of `button`, in place: no
+ * other row, and nothing else of this one, is made anew.
+ */
+export function setDetails(
+	li: HTMLElement,
+	button: HTMLElement,
+	block: HTMLElement | undefined,
+): void {
+	li.querySelector(":scope > .tool-details")?.remove();
+	button.setAttribute("aria-expanded", String(block !== undefined));
+	if (block === undefined) {
+		button.removeAttribute("aria-controls");
+		return;
+	}
+	button.setAttribute("aria-controls", block.id);
+	li.append(block);
 }

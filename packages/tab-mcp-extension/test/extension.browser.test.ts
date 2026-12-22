@@ -1599,7 +1599,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		// bare "No WebMCP" (EQ 7). Where the levels show, their first line says
 		// it, not a line of its own (iteration 61).
 		await stack.panel.waitFor(
-			`document.getElementById("control-line-1").textContent === "This page offers none. AI apps see only its address and title."`,
+			`document.getElementById("control-line-1").textContent === "This page offers no WebMCP tools. AI apps see only its address and title."`,
 		);
 		expect(
 			await stack.panel.eval(

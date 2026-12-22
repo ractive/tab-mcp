@@ -5983,6 +5983,10 @@ another tab; for 750 ms the switches were flat and grey (DEC-160), which reads a
 - A later change of the same tab's tools (`toolchange`, a navigation, a reload) waits in
   the disabled look as before (DEC-160: flat, no opacity), so a click that did nothing
   there is explained.
+- **Added 2026-12-22 (owner: "the toggles go off and on again").** The user's own click on
+  a tool's "Details" moves the rows under it: the tools' switches and the controls under
+  the list wait unseen too (`rowsQuietUntil`), and only that tool's row is drawn. A
+  description the page changes by itself still waits in the disabled look.
 
 ## DEC-229: signed-in browsers form one group per account (owner)
 
