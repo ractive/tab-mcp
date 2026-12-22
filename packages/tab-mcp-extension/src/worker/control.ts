@@ -95,7 +95,7 @@ export const KEY_CLASH =
 export const TAB_CLOSED = "The tab was closed.";
 /** The frame a page key is of is no longer in its tab's page. */
 export const FRAME_GONE =
-	"The frame this page key is of is no longer in the page. Call browser_snapshot of the tab again.";
+	"The frame this page key is of is no longer in the page, or tab-mcp has no access to its site any more. Call browser_snapshot of the tab again.";
 /** After a step in a frame: the frame went, or the page around it. */
 export const FRAME_LEFT =
 	"The frame the steps ran in is gone from the page. Call browser_snapshot of the tab to see it.";
@@ -105,6 +105,12 @@ export const FRAME_WITH_REF =
 /** A point for a frame whose place in the tab is not known (turned, or in a page without access). */
 export const FRAME_PLACE_UNKNOWN =
 	"Where this frame is in the tab's viewport is not known (it is drawn turned, say), so it takes no points; use references. Nothing was done.";
+/** Something of the page around the frame is over it at a point, or it is scrolled out of sight there. */
+export const FRAME_COVERED =
+	"The page does not show this frame at that point: something is over it, or it is scrolled out of sight. Nothing was done. Call browser_screenshot to see the page.";
+/** The page around the frame went to another address since it was checked. */
+export const AROUND_MOVED =
+	"The page around this frame went to another address meanwhile, so nothing was done. Call browser_snapshot of the tab again.";
 /** `frame` names no frame the extension can read. */
 export const noFrame = (path: string) =>
 	`No frame ${JSON.stringify(frameNameOf(path))} that tab-mcp can read is in the page now. Give a name as the outline of the tab has it; if it does, tab-mcp has no access to that frame's site: the user can give it access to all sites in the tab-mcp ${PANEL}, Settings.`;
@@ -236,6 +242,8 @@ export interface ControlDeps {
 	cancelRun?(tabId: number, run: string, frameId?: number): Promise<void>;
 	/** The documents in the tab the extension may read (`control-frames.ts`); without it, no call works in a frame. */
 	frames?(tabId: number): Promise<FrameSeen[]>;
+	/** Whether the tab shows the frame `tab` names at each of `points`, in the tab's viewport; without it, a frame takes no points. */
+	frameShownAt?(tab: TargetTab, points: readonly Point[]): Promise<boolean>;
 	/**
 	 * Whether the document `page` names is gone from its tab (Chrome, which
 	 * names documents); undefined: not known (Firefox).
@@ -319,6 +327,8 @@ export interface Asker {
 interface Turn {
 	/** Until the call's first check. */
 	asker?: Asker;
+	/** The AI app's call: its cancel ends what the turn waits for. */
+	call?: AbortSignal;
 	/** The level it needs at every check. */
 	need: Need;
 	/** Allowed for this call only: origin → the level and when. */
@@ -492,42 +502,39 @@ const sitesOf = (tab: TargetTab): string[] => [
 	...new Set([originOf(topUrl(tab)), originOf(tab.url)]),
 ];
 
-/**
- * `options` with its points, which the AI app gives in the tab's viewport
- * (a screenshot's), in the viewport of the frame the call works in.
- */
-function inFrame(options: ActOptions, frame: FrameView): ActOptions {
-	const { box } = frame;
-	const point = (spot: Point): Point => {
+/** The points in `steps`, in the tab's viewport as the AI app gives them (a screenshot's). */
+const pointsOf = (steps: readonly Step[]): Point[] =>
+	steps.flatMap((step) => [
+		...("ref" in step && isPoint(step.ref) ? [step.ref] : []),
+		...("to" in step && isPoint(step.to) ? [step.to] : []),
+	]);
+
+/** `steps` with their points in the viewport of the frame the call works in. */
+function inFrame(steps: readonly Step[], { box }: FrameView): Step[] {
+	const point = ({ x, y }: Point): Point => {
 		if (box === undefined) throw new ControlError(FRAME_PLACE_UNKNOWN);
 		if (
-			spot.x < box.x ||
-			spot.y < box.y ||
-			spot.x >= box.x + box.width ||
-			spot.y >= box.y + box.height
+			x < box.x ||
+			y < box.y ||
+			x >= box.x + box.width ||
+			y >= box.y + box.height
 		)
 			throw new ControlError(
-				`The point ${pointName(spot)} is outside the frame this page key is of, which is at ${pointName(box)} to ${pointName({ x: box.x + box.width, y: box.y + box.height })} in the tab's viewport; nothing was done. For what is around it, give the page key of browser_snapshot without frame.`,
+				`The point ${pointName({ x, y })} is outside the frame this page key is of, which is at ${pointName({ x: box.x, y: box.y })} to ${pointName({ x: box.x + box.width, y: box.y + box.height })} in the tab's viewport; nothing was done. For what is around it, give the page key of browser_snapshot without frame.`,
 			);
 		return {
-			x: (spot.x - box.x) / box.scaleX,
-			y: (spot.y - box.y) / box.scaleY,
+			x: (x - box.x) / box.scaleX,
+			y: (y - box.y) / box.scaleY,
+			inTab: { x, y },
 		};
 	};
-	const said = new Map<Step, Step>();
-	const steps = options.steps.map((step) => {
+	return steps.map((step) => {
 		let now = step;
 		if ("ref" in now && isPoint(now.ref))
 			now = { ...now, ref: point(now.ref) } as Step;
 		if ("to" in now && isPoint(now.to)) now = { ...now, to: point(now.to) };
-		said.set(now, step);
 		return now;
 	});
-	return {
-		...options,
-		steps,
-		element: (step) => options.element?.(said.get(step) ?? step),
-	};
 }
 
 /** `work`'s value, or its end with `ends` or after `ms` (`NO_ANSWER`). */
@@ -561,6 +568,10 @@ const MAX_PAGES = 500;
 const MAX_MOVES = 3;
 /** After a click on a link to another tab: how long the browser has to open it. */
 const OPEN_WAIT_MS = 300;
+/** A tab's frames, or what is over one, are looked up for this long: a page behind a dialog does not answer. */
+const FRAMES_DEADLINE_MS = 5_000;
+/** For the sites of an outline's frames, which it can do without, this long. */
+const NAMES_DEADLINE_MS = 1_000;
 /** After a step in a frame that went to another page: looked at this often, */
 const FRAME_POLL_MS = 100;
 /** at most this long, */
@@ -868,7 +879,7 @@ export class BrowserControl {
 				need,
 				once: new Map(),
 				releases: [],
-				...(asker === undefined ? {} : { asker }),
+				...(asker === undefined ? {} : { asker, call: asker.call }),
 			};
 			this.#turns.set(tabId, turn);
 			this.#running.set(tabId, call);
@@ -885,6 +896,7 @@ export class BrowserControl {
 						? top
 						: await this.#frame(top, (frame) => frame.frameId === frameId);
 				if (!tab) throw new ControlError(FRAME_GONE);
+				this.#worksIn(tab);
 				const value = await work(tab, stop.signal);
 				stop.signal.throwIfAborted();
 				return value;
@@ -912,13 +924,55 @@ export class BrowserControl {
 		return Promise.race([mine, refused.promise]);
 	}
 
+	/** The call going on in the tab works in the frame `tab` names: Stop, and a site put lower, reach it from here on, a question of its too. */
+	#worksIn(tab: TargetTab): void {
+		const call = this.#running.get(tab.id);
+		if (call && tab.frame !== undefined) call.inner = originOf(tab.url);
+	}
+
+	/** `work` on the pages of a tab, ended with the call there, Stop, or after `ms` (`NO_ANSWER`). */
+	#look<T>(
+		tabId: number,
+		work: Promise<T>,
+		signal?: AbortSignal,
+		ms = FRAMES_DEADLINE_MS,
+	): Promise<T> {
+		const running = this.#running.get(tabId)?.stop.signal;
+		const turn = this.#turns.get(tabId)?.call;
+		const ends = [running, turn, signal].filter((one) => one !== undefined);
+		return withDeadline(work, ms, AbortSignal.any(ends));
+	}
+
+	/** The documents in the tab; undefined: they cannot be read. Rejects at the deadline and with the call. */
+	async #frames(
+		tabId: number,
+		signal?: AbortSignal,
+		ms?: number,
+	): Promise<FrameSeen[] | undefined> {
+		const read = this.#deps.frames?.(tabId).catch(() => undefined);
+		return read && this.#look(tabId, read, signal, ms);
+	}
+
 	/** The frame of `top`'s page that `wanted` finds, as the tab a call works in. */
 	async #frame(
 		top: TargetTab,
 		wanted: (frame: FrameSeen) => boolean,
 	): Promise<TargetTab | undefined> {
-		const frames = await this.#deps.frames?.(top.id).catch(() => undefined);
+		const frames = await this.#frames(top.id);
 		return frames && frameTab(top, frames, wanted);
+	}
+
+	/** `steps` for a run in `tab`: in a frame with its own points, where the tab shows it at them. */
+	async #stepsIn(tab: TargetTab, steps: readonly Step[]): Promise<Step[]> {
+		if (tab.frame === undefined) return [...steps];
+		const own = inFrame(steps, tab.frame);
+		const points = pointsOf(steps);
+		if (points.length === 0) return own;
+		const shown = this.#deps.frameShownAt?.(tab, points).catch(() => false);
+		if (shown === undefined) throw new ControlError(FRAME_PLACE_UNKNOWN);
+		if (!(await this.#look(tab.id, shown)))
+			throw new ControlError(FRAME_COVERED);
+		return own;
 	}
 
 	/** `tab` as it is now, for a call in a frame the frame; undefined: gone. */
@@ -1157,6 +1211,7 @@ export class BrowserControl {
 			ends,
 		);
 		if (result.error) throw new ControlError(result.error.message);
+		if (result.moved !== undefined) throw new ControlError(AROUND_MOVED);
 	}
 
 	/**
@@ -1236,6 +1291,7 @@ export class BrowserControl {
 					if (turn && asker) turn.asker = asker;
 					const tab = await this.#frame(top, (one) => one.path === frame);
 					if (tab === undefined) throw new ControlError(noFrame(frame));
+					this.#worksIn(tab);
 					return this.#read(tab, undefined, undefined, what, signal);
 				},
 				2,
@@ -1345,13 +1401,16 @@ export class BrowserControl {
 				if (result.error.stale && result.snapshot)
 					return {
 						tab,
-						snapshot: result.snapshot,
+						snapshot: await this.#named(tab, result.snapshot, signal),
 						stale: result.error.message,
 					};
 				throw new ControlError(result.error.message);
 			}
 			if (result.snapshot)
-				return { tab, snapshot: await this.#named(tab, result.snapshot) };
+				return {
+					tab,
+					snapshot: await this.#named(tab, result.snapshot, signal),
+				};
 			if (result.moved === undefined || moves >= MAX_MOVES)
 				throw new ControlError(KEEPS_MOVING);
 			tab = { ...tab, url: result.moved };
@@ -1359,10 +1418,19 @@ export class BrowserControl {
 	}
 
 	/** `snapshot` with the sites of frames whose page does not say them (a form was sent into one). */
-	async #named(tab: TargetTab, snapshot: Snapshot): Promise<Snapshot> {
+	async #named(
+		tab: TargetTab,
+		snapshot: Snapshot,
+		signal?: AbortSignal,
+	): Promise<Snapshot> {
 		if (!hasUnnamedFrames(snapshot.outline)) return snapshot;
 		const frames =
-			(await this.#deps.frames?.(tab.id).catch(() => undefined)) ?? [];
+			(await this.#frames(tab.id, signal, NAMES_DEADLINE_MS).catch((error) => {
+				// Not in time: the outline as it is.
+				if (error instanceof ControlError && error.message === NO_ANSWER)
+					return undefined;
+				throw error;
+			})) ?? [];
 		const site = (path: string) => {
 			const url = frames.find((frame) => frame.path === path)?.url;
 			return url !== undefined && /^https?:/.test(url)
@@ -1449,7 +1517,6 @@ export class BrowserControl {
 			async (tab, stopped) => {
 				const deps = this.#deps;
 				const origin = originOf(tab.url);
-				const wanted = tab.frame ? inFrame(options, tab.frame) : options;
 				const before = await this.#pageTools(tab);
 				const stop = deps.watchOpened?.(tab.id);
 				let outcome: ActOutcome;
@@ -1458,7 +1525,7 @@ export class BrowserControl {
 						tab,
 						target.page,
 						target.key,
-						wanted,
+						options,
 						AbortSignal.any([signal, stopped]),
 						signal,
 					);
@@ -1601,11 +1668,13 @@ export class BrowserControl {
 				allowedBatch = true;
 				withSite = true;
 			}
+			// In a frame after each question anew: the page may have moved it.
+			const steps = await this.#stepsIn(tab, pending);
 			const request: RunRequest = {
 				...(key === undefined ? {} : { key }),
 				...may,
 				href: tab.url,
-				steps: pending,
+				steps,
 				...(allowed ? { allowed } : {}),
 				budget: Math.max(0, ACT_BUDGET_MS - spent),
 				...(batch === undefined ? {} : { changes: { batch, first } }),
@@ -1838,7 +1907,7 @@ export class BrowserControl {
 					href: tab.url,
 					ask: "every",
 					since: Date.now(),
-					steps: options.steps,
+					steps: await this.#stepsIn(tab, options.steps),
 					describe: true,
 				},
 				signal,
@@ -1869,7 +1938,8 @@ export class BrowserControl {
 		const began = Date.now();
 		for (;;) {
 			signal.throwIfAborted();
-			const frames = await this.#deps.frames?.(id).catch(() => undefined);
+			const frames = await this.#frames(id, signal).catch(() => undefined);
+			signal.throwIfAborted();
 			const now = frames?.find((one) => one.frameId === frame?.id);
 			const took = Date.now() - began;
 			if (now && now.state !== "loading" && now.key !== from) return;

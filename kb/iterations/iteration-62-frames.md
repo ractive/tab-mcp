@@ -40,4 +40,8 @@ In Excel for the web, in Firefox, with a small trial add-on:
 - [x] Unit tests (`control-frames.test.ts`, `control-keys.test.ts`)
 - [x] Browser tests in Chrome and Firefox (`worksInAFrame`, `pages/grid.html`)
 - [x] Threat model A19, DEC-251, README, changelog
+- [x] Fresh-context review (PR 361): a frame that does not answer held up the tab, a
+  question about the page's site did not name the frame's, "Stop asking" that changed
+  nothing, the page moving under the overlay, Stop during a question, points where the
+  page covers its frame, Control+Z sent with Shift; all fixed, each with a test
 - [ ] The sum in the owner's workbook, entered through browser control

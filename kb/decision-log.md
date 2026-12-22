@@ -7374,7 +7374,7 @@ control showed it as one line. **Amends DEC-247** (levels per site) for frames.
   number 0, and "0.10" as 0.1, another frame.
 - **Both sites count**: the lower level of the tab's site and the frame's; every page
   around it may not be blocked. Each site below the level is asked about by itself, the
-  frame's as "a, inside b". The other way, the frame's site alone, would let an allowed
+  frame's as "a, inside b", the page's as "b, for its frame of a". The other way, the frame's site alone, would let an allowed
   site act for a page the user never allowed.
 - **Stop and the overlay stay in the tab's own page**; Stop ends both sites.
 - **`type` at a point types key by key**, with the key codes of a US keyboard, a tab as

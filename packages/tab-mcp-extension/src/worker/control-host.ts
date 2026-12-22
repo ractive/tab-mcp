@@ -34,7 +34,7 @@ import {
 	type SiteAnswer,
 	type SiteQuestion,
 } from "./control.ts";
-import { framesIn } from "./control-frames.ts";
+import { frameShownAt, framesIn } from "./control-frames.ts";
 import {
 	type ControlSites,
 	removeControlSite,
@@ -116,6 +116,7 @@ export interface ControlHostDeps {
 			| "cancelRun"
 			| "documentGone"
 			| "frames"
+			| "frameShownAt"
 		>
 	>;
 }
@@ -179,14 +180,19 @@ const hostOf = (origin: string) => {
 	}
 };
 
-/** For a question about `origin` in a frame of `tab`: the host of the page it is in, where that is another site. */
+/**
+ * For a question about `origin` whose call works in a frame of `tab`: the
+ * host of the page the frame is in, or, where the question is about that
+ * page's site, the frame's host. Neither where both are one site.
+ */
 export function insidePage(
 	tab: TargetTab,
 	origin: string,
-): { inside?: string } {
+): { inside?: string; frameOf?: string } {
 	const around = tab.frame?.around[0];
-	return around === undefined || originOf(around) === origin
-		? {}
+	if (around === undefined || originOf(around) === originOf(tab.url)) return {};
+	return originOf(around) === origin
+		? { frameOf: hostOf(tab.url) }
 		: { inside: hostOf(around) };
 }
 
@@ -354,6 +360,7 @@ export class ControlHost {
 			cancelRun: browser.cancelRun ?? cancelRun,
 			documentGone: browser.documentGone ?? documentGone,
 			frames: browser.frames ?? framesIn,
+			frameShownAt: browser.frameShownAt ?? frameShownAt,
 			...(deps.pageTools ? { pageTools: deps.pageTools } : {}),
 			// Stop, in a page's frame or the panel's dock: "Never ask" goes off
 			// at once, the site to level 1, and the panel told (the gate ended
@@ -462,8 +469,17 @@ export class ControlHost {
 	): Promise<boolean | "unanswered"> {
 		// Nobody to name in the question: no answer to get (not the user's no).
 		if (question.client === undefined) throw new ControlError(NEEDS_APP);
+		// In a frame the lower of the two sites' levels holds: only where this
+		// one going up ends the questions.
+		const around = question.tab.frame?.around[0];
+		const alone =
+			around === undefined ||
+			originOf(around) === question.origin ||
+			this.levelAt(originOf(around)) === 4;
 		const stopAsking =
-			this.#sites[question.origin]?.ask === "every" && !risky(question);
+			alone &&
+			this.#sites[question.origin]?.ask === "every" &&
+			!risky(question);
 		const answer = await this.#deps.askAction(
 			question,
 			actionView(question, stopAsking),

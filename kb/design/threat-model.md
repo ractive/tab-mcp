@@ -848,14 +848,20 @@ what an injected instruction can reach:
   The frame is part of what the user sees as one page, so both sites count: the rules for
   blocked sites hold for every page around the frame and for the frame, what is allowed is
   the lower level of the tab's site and the frame's, and each site below the level is
-  asked about by itself, the frame's as "a, inside b". Allowing a site for its own tab is
+  asked about by itself, naming the other too ("a, inside b"; "b, for its frame of a").
+  "Stop asking" is offered only where it ends the questions, the page's site being at
+  level 4. Allowing a site for its own tab is
   so enough for it as a frame only where the page around it is allowed too. The site is
   the browser's word (the frame's address as the extension reads it), not the page's
   `src`. A frame whose pages around cannot be read is refused, as whether they are blocked
   is not known. A frame in a checkout page is weighed as a checkout. The overlay and its
   Stop are in the tab's own page, not in the frame, which could cover them; Stop puts both
-  sites back at the first level. Points are given in the tab's viewport and checked to be
-  in the frame.
+  sites back at the first level, also while a question is open. If the page around moved
+  as the overlay came, nothing is done. Points are given in the tab's viewport; each page
+  around has to show the frame there (a hit test), so a page cannot lay a harmless
+  picture over a frame for the AI app to click through; after a question they are placed
+  anew. A tab whose frames do not answer (one behind a dialog) refuses after 5 s and
+  holds up no other call.
 - **Typing at a point (iteration 62)**: a click there, then the text key by key where the
   page put the focus, for an app that draws its page itself. Each key is checked where it
   goes: into a text field only, never one recognised as for a password, a card or a code,

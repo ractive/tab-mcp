@@ -212,7 +212,7 @@ function actionText(view: QuestionView, action: ActionView): NotificationText {
 			100,
 		),
 		message,
-		contextMessage: `On ${insideText(host, view.inside)} · ${CLOSE_NOTE}`,
+		contextMessage: `On ${insideText(host, view)} · ${CLOSE_NOTE}`,
 		buttons: [...NOTIFICATION_BUTTONS],
 	};
 }
@@ -241,7 +241,7 @@ function accessText(
 			steps === undefined
 				? cut(`${accessWants(view.app, view.tool)}${other}${where}`, 300)
 				: `${cut(steps, 300 - where.length)}${where}`,
-		contextMessage: `On ${insideText(host, view.inside)} · ${CLOSE_NOTE}`,
+		contextMessage: `On ${insideText(host, view)} · ${CLOSE_NOTE}`,
 		buttons: access.grant === undefined ? [...NOTIFICATION_BUTTONS] : [],
 	};
 }
@@ -491,6 +491,7 @@ export class Questions {
 			tabId: number;
 			origin: string;
 			inside?: string;
+			frameOf?: string;
 			inTab?: { title: string; pinned: boolean };
 		},
 		action: ActionView,
@@ -503,6 +504,7 @@ export class Questions {
 			tool: "browser_act",
 			origin: where.origin,
 			...(where.inside === undefined ? {} : { inside: where.inside }),
+			...(where.frameOf === undefined ? {} : { frameOf: where.frameOf }),
 			action: cleanAction(action),
 			...(where.inTab
 				? {
@@ -539,6 +541,7 @@ export class Questions {
 			tabId: number;
 			origin: string;
 			inside?: string;
+			frameOf?: string;
 			inTab?: { title: string; pinned: boolean };
 		},
 		tool: string,
@@ -553,6 +556,7 @@ export class Questions {
 			tool,
 			origin: where.origin,
 			...(where.inside === undefined ? {} : { inside: where.inside }),
+			...(where.frameOf === undefined ? {} : { frameOf: where.frameOf }),
 			access: { ...access },
 			...(action === undefined ? {} : { action: cleanAction(action) }),
 			...(where.inTab

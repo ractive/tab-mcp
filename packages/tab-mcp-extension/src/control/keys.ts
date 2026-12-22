@@ -92,15 +92,19 @@ export function keyEvents(key: Key): {
 	press: KeyboardEventInit;
 } {
 	const { code, keyCode: number, shift } = keyCode(key.key);
+	// In a shortcut Shift is the step's own: "Control+Z" is undo, not
+	// Control+Shift+Z, and its key is "z" as a keyboard sends it.
+	const shortcut = key.control || key.alt || key.meta;
+	const letter = shortcut && !key.shift && /^[A-Z]$/.test(key.key);
 	const down: KeyboardEventInit = {
-		key: key.key,
+		key: letter ? key.key.toLowerCase() : key.key,
 		code,
 		keyCode: number,
 		which: number,
 		bubbles: true,
 		composed: true,
 		cancelable: true,
-		shiftKey: key.shift || shift,
+		shiftKey: key.shift || (shift && !letter),
 		ctrlKey: key.control,
 		altKey: key.alt,
 		metaKey: key.meta,

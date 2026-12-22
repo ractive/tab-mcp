@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { insideText } from "../src/action-text.ts";
 import {
 	frameLine,
 	frameNameOf,
@@ -17,10 +18,13 @@ import type {
 	RunRequest,
 	RunResult,
 } from "../src/control/protocol.ts";
+import { STOPPED } from "../src/control/protocol.ts";
 import type { TargetTab } from "../src/tabs.ts";
 import {
+	AROUND_MOVED,
 	BrowserControl,
 	type ControlDeps,
+	FRAME_COVERED,
 	FRAME_GONE,
 	FRAME_LEFT,
 	FRAME_PLACE_UNKNOWN,
@@ -34,6 +38,7 @@ import {
 	type FrameSeen,
 	frameTab,
 } from "../src/worker/control-frames.ts";
+import { insidePage } from "../src/worker/control-host.ts";
 
 const DRIVE = "https://drive.example";
 const GRID = "https://grid.example";
@@ -119,6 +124,22 @@ describe("a frame as the tab a call works in", () => {
 				documentId: "doc7",
 				path: "0.1",
 				around: [TOP.url, `${GRID}/`],
+				through: [
+					{ id: 0, documentId: "doc0", index: 0 },
+					{
+						id: 4,
+						documentId: "doc4",
+						index: 1,
+						box: {
+							x: 100,
+							y: 50,
+							scaleX: 2,
+							scaleY: 2,
+							width: 800,
+							height: 600,
+						},
+					},
+				],
 				box: { x: 120, y: 90, scaleX: 2, scaleY: 2, width: 60, height: 80 },
 			},
 		});
@@ -153,6 +174,9 @@ interface Fake {
 	off: string[];
 	cancelled: [number, number | undefined][];
 	top: TargetTab;
+	/** The points the tab was asked about, and whether it shows the frame there. */
+	shownAt: { x: number; y: number }[];
+	shown: boolean;
 }
 
 /** The gate for a tab of `DRIVE` whose frame f0 is of `GRID`, at (100, 50). */
@@ -171,6 +195,8 @@ function fake(more: Partial<ControlDeps> = {}): Fake {
 		off: [],
 		cancelled: [],
 		top: TOP,
+		shownAt: [],
+		shown: true,
 	} as unknown as Fake;
 	f.control = new BrowserControl({
 		forCall: async () => f.top,
@@ -232,6 +258,10 @@ function fake(more: Partial<ControlDeps> = {}): Fake {
 			f.cancelled.push([tabId, frameId]);
 		},
 		frames: async () => f.frames,
+		frameShownAt: async (_tab, points) => {
+			f.shownAt.push(...points);
+			return f.shown;
+		},
 		waitForLoad: async () => {},
 		...more,
 	});
@@ -274,7 +304,11 @@ describe("the gate in a frame of another site", () => {
 		const f = fake();
 		await f.control.snapshot({ frame: "0" });
 		await f.control.act({ page: "p4aaaa", steps: [click(110, 70)] }, signal());
-		expect(f.runs.at(-1)?.request.steps).toEqual([click(10, 20)]);
+		// Named by the tab's point, which the AI app gave.
+		expect(f.runs.at(-1)?.request.steps).toEqual([
+			{ op: "click", ref: { x: 10, y: 20, inTab: { x: 110, y: 70 } } },
+		]);
+		expect(f.shownAt).toEqual([{ x: 110, y: 70 }]);
 		const ran = f.runs.length;
 		await expect(
 			f.control.act({ page: "p4aaaa", steps: [click(99, 70)] }, signal()),
@@ -284,6 +318,113 @@ describe("the gate in a frame of another site", () => {
 			f.control.act({ page: "p4aaaa", steps: [click(110, 70)] }, signal()),
 		).rejects.toThrow(FRAME_PLACE_UNKNOWN);
 		expect(f.runs).toHaveLength(ran);
+	});
+
+	test("a point where the page shows something over the frame does nothing; one is moved with a frame that moved while the user was asked", async () => {
+		const f = fake();
+		await f.control.snapshot({ frame: "0" });
+		f.shown = false;
+		const ran = f.runs.length;
+		const act = () =>
+			f.control.act(
+				{ page: "p4aaaa", steps: [click(310, 70)], client: CLIENT },
+				signal(),
+			);
+		await expect(act()).rejects.toThrow(FRAME_COVERED);
+		expect(f.runs).toHaveLength(ran);
+		f.shown = true;
+		f.answers.push(() => {
+			f.frames[0]?.children.splice(0, 1, child(0, { x: 300, y: 50 }));
+			return {
+				steps: [],
+				ask: {
+					index: 0,
+					verb: "click",
+					target: "button",
+					reasons: ["it says “delete”"],
+					token: "t1",
+				},
+			};
+		});
+		await act();
+		expect(f.runs.at(-1)?.request.steps).toEqual([
+			{ op: "click", ref: { x: 10, y: 20, inTab: { x: 310, y: 70 } } },
+		]);
+	});
+
+	test("a page whose frames do not answer (one behind a dialog): the AI app's cancel and Stop end the call, and the next one runs", async () => {
+		let hang = false;
+		const f = fake();
+		const frames = () =>
+			hang ? new Promise<never>(() => {}) : Promise.resolve(f.frames);
+		const g = fake({ frames });
+		await g.control.snapshot({ frame: "0" });
+		hang = true;
+		const cancel = new AbortController();
+		const cancelled = g.control.snapshot({ client: CLIENT }, cancel.signal);
+		await Bun.sleep(5);
+		cancel.abort(new Error("cancelled"));
+		await expect(cancelled).rejects.toThrow("cancelled");
+		const stopped = g.control.snapshot(
+			{ frame: "0", client: CLIENT },
+			signal(),
+		);
+		await Bun.sleep(5);
+		await g.control.stop(1, DRIVE, true);
+		await expect(stopped).rejects.toThrow(STOPPED);
+		hang = false;
+		expect((await g.control.snapshot({})).snapshot.key).toBe("p0aaaa");
+	});
+
+	test("frames that do not answer in time: the page is read with its frame unnamed", async () => {
+		const f = fake({ frames: () => new Promise<never>(() => {}) });
+		const read = await f.control.snapshot({});
+		expect(read.snapshot.outline).toBe(`- ${frameLine(undefined, "0")}`);
+	});
+
+	test("the page around moved as the overlay came: nothing is read in the frame", async () => {
+		const f = fake();
+		f.answers.push(() => ({
+			moved: `${DRIVE}/oauth/authorize?client_id=1&redirect_uri=x`,
+		}));
+		await expect(
+			f.control.snapshot({ frame: "0", app: "claude.ai" }),
+		).rejects.toThrow(AROUND_MOVED);
+		expect(f.runs).toHaveLength(1);
+	});
+
+	test("Stop while the frame's question is open turns both sites off", async () => {
+		const f = fake({
+			askSite: (_question, ends) =>
+				new Promise((resolve) =>
+					ends.addEventListener("abort", () => resolve({ answer: "deny" })),
+				),
+		});
+		f.levels = { [DRIVE]: "risky" };
+		const reading = f.control.snapshot(
+			{ frame: "0", client: CLIENT },
+			signal(),
+		);
+		await Bun.sleep(5);
+		await f.control.stop(1, DRIVE, true);
+		await expect(reading).rejects.toThrow(STOPPED);
+		expect(f.off).toEqual([DRIVE, GRID]);
+	});
+
+	test("a question names both sites, whichever it is about; one site alone where both are the same", () => {
+		const tab = frameTab(
+			TOP,
+			[seen(0, "", TOP.url), seen(4, "0", `${GRID}/sheet`)],
+			() => true,
+		) as TargetTab;
+		const said = (origin: string, of = tab) =>
+			insideText(new URL(origin).host, insidePage(of, origin));
+		expect(said(GRID)).toBe("grid.example, inside drive.example");
+		expect(said(DRIVE)).toBe("drive.example, for its frame of grid.example");
+		expect(said(DRIVE, TOP)).toBe("drive.example");
+		expect(said(DRIVE, { ...tab, url: `${DRIVE}/inner` })).toBe(
+			"drive.example",
+		);
 	});
 
 	test("the lower level of the two sites holds", async () => {

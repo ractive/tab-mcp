@@ -139,6 +139,8 @@ export type Target = string | Named;
 export interface Point {
 	x: number;
 	y: number;
+	/** In a frame of another site: the point as the AI app gave it, in the tab's viewport, which answers and questions name. */
+	inTab?: { x: number; y: number };
 }
 
 /**
@@ -217,8 +219,10 @@ export const isPoint = (spot: Spot | undefined): spot is Point =>
 	typeof spot === "object" && spot !== null && "x" in spot;
 
 /** A point as an answer names it: `(412, 230)`. */
-export const pointName = (point: Point): string =>
-	`(${Math.round(point.x)}, ${Math.round(point.y)})`;
+export const pointName = ({ inTab, ...own }: Point): string => {
+	const { x, y } = inTab ?? own;
+	return `(${Math.round(x)}, ${Math.round(y)})`;
+};
 
 /** A target as an answer names it: `e10`, `menuitem "Delete"`, or a point's `at (412, 230)`. */
 export const targetName = (target: Spot): string =>

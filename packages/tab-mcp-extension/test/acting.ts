@@ -20,7 +20,11 @@ import {
 	noAccessToPage,
 	wantsAccess,
 } from "../src/worker/browser-errors.ts";
-import { declinedLevel, NEVER_DONE } from "../src/worker/control.ts";
+import {
+	declinedLevel,
+	FRAME_COVERED,
+	NEVER_DONE,
+} from "../src/worker/control.ts";
 import {
 	checkedLevel,
 	chooseLevel,
@@ -375,6 +379,15 @@ export async function worksInAFrame(h: Acting): Promise<void> {
 				await h.call("browser_act", { page: outer, steps: [{ click: at }] }),
 			),
 		).toContain('call browser_snapshot with frame "f0"');
+
+		// Something of the page's over the frame there: the click is not made.
+		await h.page(
+			`(() => { const cover = document.createElement("div"); cover.id = "cover"; cover.style = "position: fixed; inset: 0; background: #eee"; document.body.append(cover); return true; })()`,
+		);
+		expect(
+			textOf(await h.call("browser_act", { page, steps: [{ click: at }] })),
+		).toContain(FRAME_COVERED);
+		await h.page(`document.getElementById("cover").remove()`);
 
 		await frameGone(h);
 		const acting = h

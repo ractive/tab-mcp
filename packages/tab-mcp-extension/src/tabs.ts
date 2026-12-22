@@ -219,6 +219,8 @@ export interface FrameView {
 	path: string;
 	/** The addresses of the pages it is in, the tab's own first. */
 	around: string[];
+	/** Each of these pages, as the browser names it, the index of its frame that leads here, and where it is itself in the tab's viewport (the tab's own: no box). */
+	through: { id: number; documentId?: string; index: number; box?: FrameBox }[];
 	/** Undefined: not known, so no points. */
 	box?: FrameBox;
 }

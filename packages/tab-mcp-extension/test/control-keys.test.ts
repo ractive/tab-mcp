@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { Engine } from "../src/control/engine.ts";
 import { keyCode, keyEvents } from "../src/control/keys.ts";
 import type { RunRequest, Step } from "../src/control/protocol.ts";
+import { parseKey } from "../src/control/risk.ts";
 import { $, PAGE, testPages } from "./control-dom.ts";
 
 const { page } = testPages();
@@ -83,6 +84,24 @@ describe("a key's numbers", () => {
 		const { down, press } = keyEvents(key);
 		expect(down).toMatchObject({ key: "(", keyCode: 57, shiftKey: true });
 		expect(press).toMatchObject({ keyCode: 40, charCode: 40 });
+	});
+});
+
+describe("a shortcut's keys", () => {
+	test("Control+Z is undo: no Shift from the capital letter; with Shift named, it is", () => {
+		const events = (name: string) => {
+			const key = parseKey(name);
+			if (!key) throw new Error(name);
+			const { key: sent, shiftKey, ctrlKey } = keyEvents(key).down;
+			return { sent, shiftKey, ctrlKey };
+		};
+		expect(events("Control+Z")).toEqual({
+			sent: "z",
+			shiftKey: false,
+			ctrlKey: true,
+		});
+		expect(events("Control+Shift+Z")).toMatchObject({ shiftKey: true });
+		expect(events("Z")).toEqual({ sent: "Z", shiftKey: true, ctrlKey: false });
 	});
 });
 

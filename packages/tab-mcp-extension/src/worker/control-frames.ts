@@ -9,7 +9,7 @@
  */
 
 import { CONTROL_GLOBAL } from "../control/protocol.ts";
-import type { FrameBox, TargetTab } from "../tabs.ts";
+import type { FrameBox, FrameView, TargetTab } from "../tabs.ts";
 
 /** A frame's own frame, as its page draws it: the content box's corner in the page's viewport, and the scale. */
 export interface FrameChild extends FrameBox {
@@ -69,15 +69,32 @@ function look(engine: string) {
 		const right = Number.parseFloat(style.paddingRight) || 0;
 		const bottom = Number.parseFloat(style.paddingBottom) || 0;
 		let turned = false;
-		for (let node: Element | null = frame; node; node = node.parentElement) {
-			const { transform, rotate } = getComputedStyle(node);
-			const matrix = /^matrix\([^,]+, ([^,]+), ([^,]+),/.exec(transform);
+		// Through the slots and hosts around it too.
+		let node: Element | null = frame;
+		while (node) {
+			const { transform, rotate, scale } = getComputedStyle(node);
+			const [a = 1, b = 0, c = 0, d = 1] = (
+				/^matrix\((.+)\)$/.exec(transform)?.[1] ?? ""
+			)
+				.split(",")
+				.filter((part) => part !== "")
+				.map(Number);
 			if (
 				transform.startsWith("matrix3d") ||
-				(matrix && (Number(matrix[1]) !== 0 || Number(matrix[2]) !== 0)) ||
-				(rotate !== undefined && rotate !== "" && rotate !== "none")
+				b !== 0 ||
+				c !== 0 ||
+				// Mirrored.
+				a < 0 ||
+				d < 0 ||
+				(rotate !== undefined && rotate !== "" && rotate !== "none") ||
+				scale?.includes("-")
 			)
 				turned = true;
+			const root: Node = node.getRootNode();
+			node =
+				node.assignedSlot ??
+				node.parentElement ??
+				(root instanceof ShadowRoot ? root.host : null);
 		}
 		children.push({
 			index,
@@ -103,12 +120,13 @@ function look(engine: string) {
 	};
 }
 
-/** Every document in the tab the extension may read, the top page's too. */
+/** Every document in the tab the extension may read, the top page's too: as it is now, one still loading does not hold it up. */
 export async function framesIn(tabId: number): Promise<FrameSeen[]> {
 	const results = await chrome.scripting.executeScript({
 		target: { tabId, allFrames: true },
 		func: look,
 		args: [CONTROL_GLOBAL],
+		injectImmediately: true,
 	});
 	const frames: FrameSeen[] = [];
 	for (const { frameId, documentId, result } of results) {
@@ -122,6 +140,59 @@ export async function framesIn(tabId: number): Promise<FrameSeen[]> {
 		});
 	}
 	return frames;
+}
+
+/** Runs in a page: whether what it shows at each of `points` is its frame `index`, not something over it. */
+function shows(
+	engine: string,
+	index: number,
+	points: { x: number; y: number }[],
+): boolean {
+	const frame = (window as unknown as Record<number, unknown>)[index];
+	const installed = (globalThis as unknown as Record<string, unknown>)[
+		engine
+	] as { isOwn?: (node: Node) => boolean } | undefined;
+	return points.every(({ x, y }) => {
+		const at = document
+			.elementsFromPoint(x, y)
+			.find((element) => installed?.isOwn?.(element) !== true);
+		return (
+			at !== undefined &&
+			"contentWindow" in at &&
+			frame !== undefined &&
+			at.contentWindow === frame
+		);
+	});
+}
+
+/**
+ * Whether the frame `tab` names is what the tab shows at each of `points`
+ * (in the tab's viewport): no page around it draws something over it, and
+ * it is not scrolled out of sight there. As a click by reference is not
+ * made on a covered element.
+ */
+export async function frameShownAt(
+	tab: TargetTab,
+	points: readonly { x: number; y: number }[],
+): Promise<boolean> {
+	for (const { id, documentId, index, box } of tab.frame?.through ?? []) {
+		const own = points.map(({ x, y }) =>
+			box === undefined
+				? { x, y }
+				: { x: (x - box.x) / box.scaleX, y: (y - box.y) / box.scaleY },
+		);
+		const [result] = await chrome.scripting.executeScript({
+			target:
+				documentId === undefined
+					? { tabId: tab.id, frameIds: [id] }
+					: { tabId: tab.id, documentIds: [documentId] },
+			func: shows,
+			args: [CONTROL_GLOBAL, index, own],
+			injectImmediately: true,
+		});
+		if (result?.result !== true) return false;
+	}
+	return true;
 }
 
 /** Where the frame at `path` is drawn in the tab's viewport; undefined: not known (a turned one, a page between without access). */
@@ -166,14 +237,23 @@ export function frameTab(
 ): TargetTab | undefined {
 	const frame = frames.find((one) => one.path !== "" && wanted(one));
 	if (frame === undefined) return undefined;
-	const around = [top.url];
+	const around: string[] = [];
+	const through: FrameView["through"] = [];
 	const parts = frame.path.split(".");
-	for (let depth = 1; depth < parts.length; depth++) {
-		const outer = frames.find(
-			(one) => one.path === parts.slice(0, depth).join("."),
-		);
+	for (let depth = 0; depth < parts.length; depth++) {
+		const path = parts.slice(0, depth).join(".");
+		const outer = frames.find((one) => one.path === path);
 		if (outer === undefined) return undefined;
-		around.push(outer.url);
+		around.push(depth === 0 ? top.url : outer.url);
+		const place = depth === 0 ? undefined : boxOf(frames, path);
+		through.push({
+			id: outer.frameId,
+			...(outer.documentId === undefined
+				? {}
+				: { documentId: outer.documentId }),
+			index: Number(parts[depth]),
+			...(place === undefined ? {} : { box: place }),
+		});
 	}
 	const box = boxOf(frames, frame.path);
 	return {
@@ -187,6 +267,7 @@ export function frameTab(
 				: { documentId: frame.documentId }),
 			path: frame.path,
 			around,
+			through,
 			...(box === undefined ? {} : { box }),
 		},
 	};

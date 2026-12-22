@@ -348,7 +348,10 @@ function exec(
 function caretIn(field: Element): void {
 	if ((field as HTMLElement).isContentEditable !== true) return;
 	const document = field.ownerDocument;
-	const selection = document.getSelection();
+	// In a shadow root the document's selection names only its host in Chrome.
+	const root = field.getRootNode() as Document | ShadowRoot;
+	const selection =
+		(root as Document).getSelection?.() ?? document.getSelection();
 	if (
 		!selection ||
 		(selection.anchorNode && inFlat(selection.anchorNode, field))
@@ -747,6 +750,11 @@ export class Engine {
 
 	get key(): string {
 		return this.refs.key;
+	}
+
+	/** Whether `node` is the extension's own, not the page's (`control-frames.ts` asks). */
+	isOwn(node: Node): boolean {
+		return isOwn(node);
 	}
 
 	/** The user pressed Stop in the frame: a running batch ends as for their own input, saying so. */
