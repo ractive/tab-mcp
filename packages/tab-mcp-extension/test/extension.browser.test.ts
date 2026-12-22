@@ -2164,6 +2164,9 @@ describe.skipIf(chrome === undefined)(
 			await stack.panel.waitFor(`document.getElementById("pairing").hidden`);
 			expect(await inSight("#add-app")).toEqual([true, true]);
 			await stack.panel.send("Emulation.clearDeviceMetricsOverride");
+			// The page has its own size again only some frames later: a click
+			// aimed before that lands beside the button.
+			await stack.panel.waitFor("innerHeight !== 360");
 			// Disconnect asks first: one click only arms it, and the second
 			// click of a double click does not confirm it.
 			await stack.panel.click("#grants button");
