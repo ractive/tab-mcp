@@ -8,7 +8,7 @@
  */
 
 import { isTextField } from "./fields.ts";
-import type { Point, Pointer } from "./pointer.ts";
+import { elementAt, type Point, type Pointer } from "./pointer.ts";
 import type {
 	Named,
 	Spot,
@@ -46,6 +46,8 @@ export interface Resolved {
 	point?: Point;
 	/** For a point: what is there as an answer names it (`button "Save" [e12]`). */
 	shown?: string;
+	/** For a point: the element the answer names (the control or the element with a role the hit is in), weighed too. */
+	around?: Element;
 }
 
 /**
@@ -193,10 +195,35 @@ const atPoint = (resolved: Resolved, what = "The point was on") =>
 		? []
 		: [`${what} ${resolved.shown}.`];
 
+/**
+ * The elements a step at `resolved` is weighed on: its element, and for a
+ * point also the one the answer names (review of PR 347: a text in a
+ * `div` with a click handler is that `div`'s click, whose words count).
+ */
+const weighed = (resolved: Resolved): Element[] =>
+	resolved.around !== undefined && resolved.around !== resolved.element
+		? [resolved.element, resolved.around]
+		: [resolved.element];
+
+/** Risks put together: the first refusal, else every reason once. */
+function joined(risks: Risk[]): Risk {
+	const refused = risks.find((risk) => risk.refuse !== undefined);
+	if (refused) return refused;
+	return { reasons: [...new Set(risks.flatMap((risk) => risk.reasons))] };
+}
+
 const click: PageKind<"click"> = {
 	risk(step, page, context) {
-		const { element, name } = page.resolve(step.ref);
-		return clickRisk(element, context, name);
+		const resolved = page.resolve(step.ref);
+		return joined(
+			weighed(resolved).map((element) =>
+				clickRisk(
+					element,
+					context,
+					element === resolved.element ? resolved.name : "",
+				),
+			),
+		);
 	},
 	run(step, page) {
 		const resolved = page.resolve(step.ref);
@@ -392,12 +419,14 @@ const drag: PageKind<"drag"> = {
 	risk(step, page, context) {
 		const from = page.resolve(step.ref);
 		const to = page.resolve(step.to, "place");
-		return dragRisk(from.element, to.element, context, {
-			source: from.name,
-			target: to.name,
-		});
+		const names = { source: from.name, target: to.name };
+		return joined(
+			weighed(from).flatMap((source) =>
+				weighed(to).map((target) => dragRisk(source, target, context, names)),
+			),
+		);
 	},
-	async run(step, page) {
+	async run(step, page, run) {
 		const from = page.resolve(step.ref);
 		const to = page.resolve(step.to, "place");
 		if (from.element.ownerDocument !== to.element.ownerDocument)
@@ -411,6 +440,27 @@ const drag: PageKind<"drag"> = {
 		const end = page.reach(to, fixed ? "none" : "center");
 		const start = page.reach(from, fixed ? "none" : "nearest");
 		const drop = fixed ? end : page.reach(to, "none");
+		// The element at the drop point takes the drop: a part of the drop
+		// target (a "Trash" in a list of folders) that weighs more than the
+		// drop target was not asked about (review of PR 347).
+		if (to.point === undefined) {
+			const landed = elementAt(to.element.ownerDocument, drop.point);
+			if (landed && landed !== to.element) {
+				const context = { href: run.href };
+				const names = { source: from.name, target: to.name };
+				const asked = dragRisk(from.element, to.element, context, names);
+				const there = dragRisk(from.element, landed, context);
+				const more =
+					there.refuse ??
+					there.reasons.find((reason) => !asked.reasons.includes(reason));
+				if (more !== undefined) {
+					const { role, name } = page.describe(landed);
+					throw new StepError(
+						`The drop would land on ${name ? `${role} ${JSON.stringify(name)}` : role}, inside the drop target, which weighs more (${more}): give it as the drop target, by its reference or a point, so that it is weighed. Nothing was done.`,
+					);
+				}
+			}
+		}
 		const dragged = await page.pointer.drag(
 			{ element: from.element, point: start.point },
 			{ element: to.element, point: drop.point },

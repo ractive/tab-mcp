@@ -759,8 +759,12 @@ what an injected instruction can reach:
   (no click is sent, so nothing it presses follows a link or submits), or HTML drag and
   drop with a new `DataTransfer` that carries only what the page's own `dragstart` puts
   in it. The drop target is checked as a click's element is: its words ("Delete", a
-  trash) ask, a file field at either end is refused, a checkout page asks; the question
-  names both ends, and an Allow is bound to both. A drop target in another site's frame
+  trash) ask, as do the words of a control the drag starts on (a page may act on the
+  press), a file field at either end is refused, a checkout page asks; the question
+  names both ends, and an Allow is bound to both. A drop that would land on a part of
+  the drop target that weighs more (a "Delete" inside a list of folders) is refused,
+  naming that part. At a point, the control or the element with a role the hit is in
+  is weighed too (a text in a `div` with a click handler counts as that `div`). A drop target in another site's frame
   is refused; a drag between a frame and the page is not done. Hover sends the events a
   mouse sends on its way (over, enter, move), no click, and weighs nothing.
 - **References bound to a document**: an action goes to the document its reference came

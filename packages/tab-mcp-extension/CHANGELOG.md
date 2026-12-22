@@ -40,7 +40,9 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   reference; the page key is required for a point too. The risk check, the question
   and an Allow are on the element at the point when the step runs, and the answer names
   it ("The point was on img “Diagram”."); a drag's drop target is checked too (its
-  words "Delete" ask, a file field is refused, the question names both ends). A point
+  words "Delete" ask, as do those of a control the drag starts on, a file field is
+  refused, the question names both ends, and a drop that would land on a part of the
+  drop target that weighs more is refused). A point
   in another site's frame, out of the viewport or on nothing is refused, and nothing is
   done. The events are synthetic, without the `debugger` permission or page scripts:
   CSS `:hover` does not apply, and pages that check `isTrusted` and some canvas

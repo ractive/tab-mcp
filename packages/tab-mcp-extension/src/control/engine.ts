@@ -1336,8 +1336,11 @@ export class Engine {
 	async #ready(step: Step, started: number): Promise<void> {
 		if (!("ref" in step) || step.ref === undefined) return;
 		const target = step.ref;
+		// A drop target by role and name: until it shows too (review of PR 347).
+		const spot = kindOf(step).also?.spot(step);
+		const second = spot !== undefined && isNamed(spot) ? spot : undefined;
 		// A point is where it is: nothing to wait for.
-		if (isPoint(target)) return;
+		if (isPoint(target) && second === undefined) return;
 		const start = Date.now();
 		/** When the page may be walked again for a role and name. */
 		let next = 0;
@@ -1351,7 +1354,9 @@ export class Engine {
 		};
 		for (;;) {
 			let element: Element | undefined;
-			if (isNamed(target)) {
+			let ready = false;
+			if (isPoint(target)) ready = true;
+			else if (isNamed(target)) {
 				if (Date.now() >= next) {
 					const began = performance.now();
 					const { found, stopped } = this.#lookup(target, true);
@@ -1368,6 +1373,12 @@ export class Engine {
 			if (
 				element !== undefined &&
 				(there ? element.isConnected : actionable(element, layout, rules))
+			)
+				ready = true;
+			if (
+				ready &&
+				(second === undefined ||
+					this.#spotElement(second, "place") !== undefined)
 			)
 				return;
 			if (
@@ -1566,11 +1577,36 @@ export class Engine {
 		const unseen = `${json} @?`;
 		if (asked !== undefined && !asked.one && asked.steps[place] === unseen)
 			return unseen;
-		// A point, as an element by role and name: the element there now (PR 7).
-		if (!("ref" in step) || !(isNamed(step.ref) || isPoint(step.ref)))
-			return json;
-		const element = this.#target(real);
-		return `${json} @${element ? this.#idOf(element) : "?"}`;
+		return `${json}${this.#bound(step, real)}`;
+	}
+
+	/**
+	 * The elements a step's JSON leaves open, as it names them now: for an
+	 * element by role and name or a point (PR 7), ` @<id>` of the element
+	 * (` @?` where none), and so for a drop target (`also`; review of PR
+	 * 347). Empty where the JSON names its elements by reference.
+	 */
+	#bound(step: Step, real: Step): string {
+		const open = (spot: Spot | undefined) =>
+			spot !== undefined && (isNamed(spot) || isPoint(spot));
+		const at = (element: Element | undefined) =>
+			` @${element ? this.#idOf(element) : "?"}`;
+		let bound = "";
+		if (open("ref" in step ? step.ref : undefined))
+			bound += at(this.#target(real));
+		const also = kindOf(step).also;
+		if (also && open(also.spot(step))) bound += at(this.#second(real));
+		return bound;
+	}
+
+	/** A drop target by role and name (`also`) that does not show now. */
+	#unseenSecond(step: Step): boolean {
+		const spot = kindOf(step).also?.spot(step);
+		return (
+			spot !== undefined &&
+			isNamed(spot) &&
+			this.#spotElement(spot, "place") === undefined
+		);
 	}
 
 	/**
@@ -1588,19 +1624,15 @@ export class Engine {
 		const ref = "ref" in step ? step.ref : undefined;
 		if (lost && ref === undefined && kindOf(step).atFocus)
 			return { real: undefined, json: `${json} @?` };
-		// A point: the element there now, which the run's step must still hit.
-		if (isPoint(ref)) {
-			const element = this.#target(step);
-			return {
-				real: step,
-				json: `${json} @${element ? this.#idOf(element) : "?"}`,
-			};
-		}
-		if (!isNamed(ref)) return { real: step, json };
+		// A drop target an earlier step brings up: weighed when it runs.
+		if (this.#unseenSecond(step))
+			return { real: undefined, json: `${json} @?` };
+		// A reference or a point (bound to the element there now, which the run's step must still hit).
+		if (!isNamed(ref))
+			return { real: step, json: json + this.#bound(step, step) };
 		try {
 			const real = this.#concrete(step);
-			const element = this.#target(real);
-			return { real, json: `${json} @${element ? this.#idOf(element) : "?"}` };
+			return { real, json: json + this.#bound(step, real) };
 		} catch (error) {
 			if (error instanceof Several || !(error instanceof StepError))
 				throw error;
@@ -1670,23 +1702,19 @@ export class Engine {
 		if ("none" in hit)
 			throw new StepError(`Nothing in the page is at the point ${where}.`);
 		const { role, name } = this.#describe(hit.element);
+		const around = this.#namedAround(hit.element);
 		return {
 			element: hit.element,
 			role,
 			name,
 			point: hit.point,
-			shown: this.#shown(hit.element),
+			around,
+			shown: this.#shown(around),
 		};
 	}
 
-	/**
-	 * An element hit at a point as an answer names it: the control it is
-	 * in where there is one (a button's icon is the button), else the
-	 * nearest element with a role, with its reference where the last
-	 * snapshot gave it one.
-	 */
-	#shown(element: Element): string {
-		const at = this.#namedAround(element);
+	/** An element as an answer names it (`#namedAround`'s), with its reference where the last snapshot gave it one. */
+	#shown(at: Element): string {
 		const { role, name } = this.#describe(at);
 		const ref = this.refs.known(at);
 		return `${describe(role, cutText(name, MAX_COVER_NAME))}${ref ? ` [${ref}]` : ""}`;
@@ -1702,8 +1730,11 @@ export class Engine {
 			node = flatParentElement(node)
 		) {
 			if (this.refs.known(node) !== undefined) return node;
-			const { role } = this.#describe(node);
-			if (role !== node.localName && !PLAIN.has(role)) return node;
+			// Its own role, not `#describe`'s tag-name fallback (review of PR 347:
+			// a `button`'s role is its tag name too).
+			const view = node.ownerDocument.defaultView;
+			const role = roleOf(node, view ? view.getComputedStyle(node) : undefined);
+			if (role !== "" && !PLAIN.has(role)) return node;
 		}
 		return element;
 	}

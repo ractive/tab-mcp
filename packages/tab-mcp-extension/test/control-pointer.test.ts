@@ -200,6 +200,27 @@ describe("a click at a point (iteration 59, PR 7)", () => {
 		expect(asked.ask?.reasons).toEqual(["its words say “buy”"]);
 	});
 
+	test("text in a div with a click handler: the div's words count, as for its reference (review of PR 347)", async () => {
+		const document = page(
+			`<div id="acct" onclick="void 0"><span id="t">Delete account</span></div>`,
+		);
+		hits(document, () => $(document, "#t"));
+		const engine = new Engine(document, fast);
+		const asked = await run(engine, [{ op: "click", ref: { x: 5, y: 5 } }]);
+		expect(asked.ask?.target).toBe("clickable “Delete account” at (5, 5)");
+		expect(asked.ask?.reasons).toEqual(["its words say “delete”"]);
+	});
+
+	test("a button the snapshot did not show is named as itself, not as what it is in (review of PR 347)", async () => {
+		const document = page(
+			`<dialog open id="d"><button id="b">Delete</button></dialog>`,
+		);
+		hits(document, () => $(document, "#b"));
+		const engine = new Engine(document, fast);
+		const asked = await run(engine, [{ op: "click", ref: { x: 5, y: 5 } }]);
+		expect(asked.ask?.target).toBe("button “Delete” at (5, 5)");
+	});
+
 	test("refused: a frame of another site, a point out of the viewport, nothing there; a page key is needed", async () => {
 		const document = page(
 			`<iframe id="f" src="https://ads.example/x" title="Ad"></iframe>`,
@@ -375,6 +396,98 @@ describe("drag (iteration 59, PR 7)", () => {
 		expect(into.error?.message).toBe(
 			"The point (200, 10) is in a frame of another site (https://ads.example): browser control does not act in it, so nothing was done.",
 		);
+	});
+
+	test("a part of the drop target that weighs more takes the drop: refused, naming it (review of PR 347)", async () => {
+		const document = page(`
+			<div id="card" draggable="true">Report</div>
+			<div role="region" aria-label="Folders" id="folders">
+				<div role="button" id="bin" aria-label="Delete forever">Bin</div>
+			</div>`);
+		let started = 0;
+		document.addEventListener("dragstart", () => started++);
+		hits(document, () => $(document, "#bin"));
+		const engine = new Engine(document, fast);
+		const text = engine.snapshot().outline;
+		const result = await run(engine, [
+			{
+				op: "drag",
+				ref: refOf(text, "Report"),
+				to: { role: "region", name: "Folders" },
+			},
+		]);
+		expect(result.error?.message).toBe(
+			'The drop would land on button "Delete forever", inside the drop target, which weighs more (the drop target\'s words say “delete”): give it as the drop target, by its reference or a point, so that it is weighed. Nothing was done.',
+		);
+		expect(started).toBe(0);
+	});
+
+	test("a drag that starts on a control weighs the control's words (review of PR 347)", async () => {
+		const document = board();
+		document.body.insertAdjacentHTML(
+			"beforeend",
+			`<button id="del">Delete</button>`,
+		);
+		hits(document, () => $(document, "#done-title"));
+		const engine = new Engine(document, fast);
+		const text = engine.snapshot().outline;
+		const asked = await run(engine, [
+			{
+				op: "drag",
+				ref: refOf(text, "Delete"),
+				to: { role: "heading", name: "Done" },
+			},
+		]);
+		expect(asked.ask?.reasons).toEqual([
+			"the dragged control's words say “delete”",
+		]);
+	});
+
+	test("a batch's Allow binds a drop target by a point; one an earlier step brings up is weighed when it runs (review of PR 347)", async () => {
+		const document = board();
+		document.body.insertAdjacentHTML(
+			"beforeend",
+			`<button id="open">Show archive</button><div id="slot"></div>`,
+		);
+		$(document, "#open").addEventListener("click", () => {
+			$(document, "#slot").innerHTML =
+				`<div id="archive" role="region" aria-label="Archive"></div>`;
+		});
+		let started = 0;
+		document.addEventListener("dragstart", () => started++);
+		let at: Element = $(document, "#done-title");
+		hits(document, () => at);
+		const engine = new Engine(document, fast);
+		const text = engine.snapshot().outline;
+		const card = cardOf(text);
+		// A point: another element there by the time it runs is not covered.
+		const onto: Step = { op: "drag", ref: card, to: { x: 40, y: 40 } };
+		const asked = await run(engine, [onto], { ask: "every" });
+		expect(asked.ask?.steps).toHaveLength(1);
+		at = $(document, "#todo");
+		const moved = await run(engine, [onto], {
+			ask: "every",
+			allowed: { index: 0, token: asked.ask?.token ?? "" },
+		});
+		expect(moved.steps).toHaveLength(0);
+		expect(started).toBe(0);
+		// By role and name, brought up by the step before: the question lists it.
+		const plan: Step[] = [
+			{ op: "click", ref: refOf(text, "Show archive") },
+			{ op: "drag", ref: card, to: { role: "region", name: "Archive" } },
+		];
+		const batch = await run(engine, plan, { ask: "every" });
+		expect(batch.error).toBeUndefined();
+		expect(batch.ask?.steps).toHaveLength(2);
+		at = document.createElement("div");
+		hits(document, () => document.querySelector("#archive"));
+		const done = await run(engine, plan, {
+			ask: "every",
+			allowed: { index: 0, token: batch.ask?.token ?? "" },
+		});
+		expect(done.error).toBeUndefined();
+		expect(done.steps).toHaveLength(2);
+		expect(started).toBe(1);
 	});
 
 	test("a file field at either end is refused", async () => {

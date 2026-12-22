@@ -448,8 +448,9 @@ export function scrollRisk(): Risk {
  * `names` (if known). A drag sends no click, so nothing it presses
  * follows a link or submits a form; what it does is the drop target's
  * doing: the drop target's words count as a click's would ("Delete", a
- * trash), and either end in a file field is refused, as is choosing a
- * file. On a checkout or an account's settings page it asks.
+ * trash), as do the words of a control the drag starts on (a press is
+ * what some pages act on), and either end in a file field is refused, as
+ * is choosing a file. On a checkout or an account's settings page it asks.
  */
 export function dragRisk(
 	source: Element,
@@ -483,9 +484,32 @@ export function dragRisk(
 	const reasons = wordReasons(words, drop).map(
 		(reason) => `the drop target's ${reason.slice("its ".length)}`,
 	);
+	// A press on a control ("Delete", "Pay") is what a page acting on
+	// pointerdown acts on (review of PR 347); a card's own words are its title.
+	const pressed = closestFlat(source, ACTIVATES);
+	if (pressed)
+		for (const reason of wordReasons(
+			targetWords(pressed, nameOfSource(pressed, source, names.source), page),
+			pressed,
+		))
+			reasons.push(`the dragged control's ${reason.slice("its ".length)}`);
 	if (checkoutPage(page))
 		reasons.push("the page is a checkout or an account's settings");
 	return { reasons };
+}
+
+/** The accessible name of `element`: `name` where it is `source` and the name is known. */
+function nameOfSource(
+	element: Element,
+	source: Element,
+	name?: string,
+): string {
+	if (element === source && name) return name;
+	const view = element.ownerDocument.defaultView;
+	return nameOf(
+		element,
+		roleOf(element, view ? view.getComputedStyle(element) : undefined),
+	);
 }
 
 /** Typing `text` into `field`; `submit`: its form is submitted afterwards. */
