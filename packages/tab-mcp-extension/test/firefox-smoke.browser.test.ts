@@ -26,6 +26,7 @@ import { step } from "../../../test/step.ts";
 import { FIREFOX_ID } from "../scripts/build.ts";
 import { TEST_NOTIFICATION_GUARD_MS } from "../src/worker/questions.ts";
 import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
+import { FIRST_DETAILS_CLICK, NOTHING_GREYED } from "./details-look.ts";
 import { findFirefox, Tab } from "./firefox.ts";
 import {
 	answerInPanel,
@@ -211,6 +212,12 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 			},
 		);
 	}, 220_000);
+
+	test("the first click on a tool's Details after its list was unfolded greys no switch", async () => {
+		expect(await stack.panel.eval<unknown>(FIRST_DETAILS_CLICK)).toEqual(
+			NOTHING_GREYED,
+		);
+	});
 
 	test("a tool not marked read-only asks in the panel first; the AI access switch glows while it runs and for the hold after (DEC-225)", async () => {
 		let allowed: Promise<CallResult> | undefined;

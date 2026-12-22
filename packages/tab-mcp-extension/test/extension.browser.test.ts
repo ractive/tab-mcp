@@ -89,6 +89,7 @@ import {
 	type Served,
 	type Worker,
 } from "./browser.ts";
+import { FIRST_DETAILS_CLICK, NOTHING_GREYED } from "./details-look.ts";
 import { glowsWhileCalling } from "./glow.ts";
 import {
 	actsWithoutAsking,
@@ -878,6 +879,12 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			},
 		);
 	}, 220_000);
+
+	test("the first click on a tool's Details after its list was unfolded greys no switch", async () => {
+		expect(await stack.panel.eval<unknown>(FIRST_DETAILS_CLICK)).toEqual(
+			NOTHING_GREYED,
+		);
+	});
 
 	test("a consequential tool asks in the side panel first, with no Always allow (DEC-245)", async () => {
 		const allowed = call(stack, "page_place_order", { item: "tea" });

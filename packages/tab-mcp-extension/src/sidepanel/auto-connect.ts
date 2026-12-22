@@ -410,9 +410,9 @@ export function autoConnectPanel(
 				?.focus();
 	}
 
-	/** The buttons that grant came, went or moved: they wait again (ES 5). */
-	function mark(now: number): void {
-		const at = JSON.stringify([
+	/** Which buttons that grant show, and where. */
+	function place(): string {
+		return JSON.stringify([
 			el.box.hidden,
 			el.operator.hidden ? "" : el.operator.dataset["shown"],
 			el.operator.offsetTop,
@@ -421,6 +421,11 @@ export function autoConnectPanel(
 			el.again.hidden,
 			el.signIn.offsetTop,
 		]);
+	}
+
+	/** The buttons that grant came, went or moved: they wait again (ES 5). */
+	function mark(now: number): void {
+		const at = place();
 		if (at === shownAs) return;
 		shownAs = at;
 		until = now + options.waitMs;
@@ -483,6 +488,10 @@ export function autoConnectPanel(
 	});
 
 	return {
+		/** The user moved the buttons themselves (a fold): no wait for that. */
+		settle(): void {
+			shownAs = place();
+		},
 		show(s: PanelState): void {
 			signIn = s.signIn;
 			view = s.signIn?.connected === true ? s.signIn.autoConnect : undefined;

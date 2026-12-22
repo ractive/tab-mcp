@@ -919,7 +919,8 @@ function gotDetails(
 	details.set(name, next);
 	drawDetails(name);
 	rowsMoved(own);
-	checkPositions();
+	if (own) settlePositions();
+	else checkPositions();
 }
 
 /** A click on a tool's "Details": its block opens or closes. */
@@ -931,7 +932,7 @@ function toggleDetails(name: string): void {
 	}
 	drawDetails(name);
 	rowsMoved(true);
-	checkPositions();
+	settlePositions();
 }
 
 function toolItem(
@@ -1553,6 +1554,32 @@ let showing = false;
 /** Where the tool list was: the tab shown, the list's and its head's places. */
 let toolsAt: { tab: number | undefined; at: string } | undefined;
 
+/** Where the list is; `undefined` while there is none, or it is folded away. */
+function toolsPlace(): typeof toolsAt {
+	const list = $("tools");
+	if (list.children.length === 0 || !$<HTMLDetailsElement>("tools-fold").open)
+		return undefined;
+	return {
+		tab: shownTab,
+		at: JSON.stringify([list.offsetTop, $("tools-head").offsetTop]),
+	};
+}
+
+/**
+ * The user moved it all themselves (a fold opened or closed, a tool's
+ * "Details"): where things are now is where they are, no move to wait for.
+ * Else the next look, at a later click or state, would take it for one and
+ * grey the switches (owner, 2026-12-22).
+ */
+function settlePositions(): void {
+	if (showing || state === undefined) return;
+	toolsAt = toolsPlace();
+	account.settle();
+	autoConnect.settle();
+}
+// `toggle` does not bubble: caught on its way down.
+document.addEventListener("toggle", settlePositions, true);
+
 /**
  * What moved under the pointer, after a state or a change of the panel's
  * own (an armed button's longer label, a rename's field, "Your browsers"
@@ -1565,14 +1592,7 @@ let toolsAt: { tab: number | undefined; at: string } | undefined;
 function checkPositions(): void {
 	if (showing || state === undefined) return;
 	showTarget(state);
-	const list = $("tools");
-	const now =
-		list.children.length === 0
-			? undefined
-			: {
-					tab: shownTab,
-					at: JSON.stringify([list.offsetTop, $("tools-head").offsetTop]),
-				};
+	const now = toolsPlace();
 	if (
 		now !== undefined &&
 		toolsAt !== undefined &&
