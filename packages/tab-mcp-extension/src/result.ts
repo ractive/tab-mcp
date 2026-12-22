@@ -5,6 +5,8 @@
  * (DEC-224). Pure, so that both use the very same rules.
  */
 
+import { cutText } from "./control/protocol.ts";
+
 /** A result's text, all blocks together, is cut to this many characters. */
 export const MAX_RESULT = 100_000;
 /** At most this many content blocks. */
@@ -15,9 +17,6 @@ export const MAX_BLOCKS = 32;
  * 1 MiB per response; an image beyond it is left out with a note.
  */
 export const MAX_IMAGES_BASE64 = 640 * 1024;
-
-const cut = (text: string, max: number) =>
-	text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
@@ -135,7 +134,7 @@ export function mcpResult(value: unknown): Record<string, unknown> | undefined {
 		} else
 			items.push(
 				note(
-					`[${type === "image" ? `An image (${cut(String(mimeType), 50)})` : `${String(type)} content`} was left out: ${CARRIED}]`,
+					`[${type === "image" ? `An image (${cutText(String(mimeType), 50)})` : `${String(type)} content`} was left out: ${CARRIED}]`,
 				),
 			);
 	}
@@ -165,7 +164,7 @@ export function mcpResult(value: unknown): Record<string, unknown> | undefined {
 		if (item.type === "image") content.push(item);
 		else if ("note" in item) content.push({ type: "text", text: item.text });
 		else if (room > 0) {
-			const kept = cut(item.text, room);
+			const kept = cutText(item.text, room);
 			room -= kept.length;
 			content.push({ type: "text", text: kept });
 		}
@@ -208,7 +207,7 @@ export function resultOf(value: string): unknown {
 	if (value.startsWith("{") || value.startsWith('"')) {
 		try {
 			const parsed: unknown = JSON.parse(value);
-			if (typeof parsed === "string") return cut(parsed, MAX_RESULT);
+			if (typeof parsed === "string") return cutText(parsed, MAX_RESULT);
 			const result = mcpResult(parsed);
 			if (result !== undefined) return result;
 			// Not with a `content` key: the library would take it for an MCP
@@ -223,5 +222,5 @@ export function resultOf(value: string): unknown {
 			// Not JSON: the text as it is.
 		}
 	}
-	return cut(value, MAX_RESULT);
+	return cutText(value, MAX_RESULT);
 }

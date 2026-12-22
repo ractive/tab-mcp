@@ -275,8 +275,6 @@ export interface RunRequest {
 	budget?: number;
 	/** A snapshot at the end; none if absent. */
 	snapshot?: SnapshotOptions;
-	/** Wait for the page to settle after each step (default true). */
-	settle?: boolean;
 	/**
 	 * Before a read after a navigation: until the page has had no mutation
 	 * for `QUIET_MS` (at most `READABLE_MS`), as a page just loaded may still

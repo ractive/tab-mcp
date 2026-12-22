@@ -408,6 +408,26 @@ export class Tab {
 		});
 	}
 
+	/** A real Tab (`back`: Shift+Tab): the browser moves the focus. */
+	async pressTab(back: boolean): Promise<void> {
+		const [shift, tab] = ["\uE008", "\uE004"];
+		await this.#firefox.send("input.performActions", {
+			context: this.context,
+			actions: [
+				{
+					type: "key",
+					id: "keyboard",
+					actions: [
+						...(back ? [{ type: "keyDown", value: shift }] : []),
+						{ type: "keyDown", value: tab },
+						{ type: "keyUp", value: tab },
+						...(back ? [{ type: "keyUp", value: shift }] : []),
+					],
+				},
+			],
+		});
+	}
+
 	async close(): Promise<void> {
 		await this.#firefox.send("browsingContext.close", {
 			context: this.context,

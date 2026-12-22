@@ -192,6 +192,32 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Fixed
 
+- **Browser control: a call that waits while you are asked is refused at once (iteration
+  59, PR 6).** A call queued behind another in the same tab waited until the question of
+  the first was answered, up to a minute, without a word to the AI app; a call that came
+  after the question opened was refused at once. Both are refused now ("The user is being
+  asked about a step in this tab"), and a refused call does nothing in the page. A call
+  behind one that asks nothing waits as before.
+- **Browser control: Tab goes where the browser's own goes.** A Tab step followed only the
+  page's source order: not a positive `tabindex`, nor into web components (open shadow
+  roots, slots). The question at level 3, the risk check and the key now use one answer to
+  where Tab goes, and a key after it is still weighed on the element that has the focus.
+- **Browser control: a click moves the focus as a mouse's does.** A click on an icon in a
+  button focuses the button, a click on plain text takes the focus away (menus and
+  editors that close on blur), and a page that keeps the focus where it is (a toolbar)
+  keeps it.
+- **Browser control: typing keeps what the field makes of the text.** A field that formats
+  or cuts the typed text (groups of four digits, a length limit) had it overwritten with
+  the raw text and got a second `input` event.
+- **Browser control: a cover over a frame.** A click into a frame of the same site under
+  something that covers the frame is refused, as for the page's own elements.
+- **Browser control: hidden text in a clickable part.** The name of a part without a role
+  held text the page hides; the outline leaves it out. The risk check still reads it.
+- **The page cannot find out which AI app uses it.** The frame's label is in a closed
+  shadow root, but `window.find` searches text there too, so a page could try the names of
+  AI apps. The name is now drawn without being text.
+- **Answers never end in half a character** where a long text is cut (a page's title, a
+  tool's description, a result): that is not well-formed text, which an AI app may refuse.
 - **Browser control in Firefox: a link to a new tab opens also from another window.** The
   extension opens such a link's tab itself in Firefox. It did so in the current window, and
   Firefox refuses that when the page is in another one (the user works elsewhere): no tab

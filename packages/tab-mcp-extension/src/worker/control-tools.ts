@@ -25,6 +25,7 @@ import {
 	STEPS_DESCRIPTION,
 	stepSchema,
 } from "./act.ts";
+import { wantsAccess } from "./browser-errors.ts";
 import { type BrowserControl, ControlError, TAB_CLOSED } from "./control.ts";
 import {
 	actText,
@@ -237,14 +238,6 @@ export const screenshotsDeclined = (unanswered: boolean) =>
  */
 export const noPictures = (firefox: boolean) =>
 	`Screenshots are not allowed yet. The user can allow them in the tab-mcp ${firefox ? "sidebar" : "side panel"}: Settings, Give access to all sites. Use browser_snapshot to read the page meanwhile.`;
-
-/**
- * Whether a capture failed for want of `<all_urls>` or `activeTab`
- * (Chrome: "Either the '<all_urls>' or 'activeTab' permission is
- * required."; Firefox: "Missing activeTab permission").
- */
-export const wantsAccess = (message: string) =>
-	/activeTab|all_urls|permission/i.test(message);
 
 /**
  * The page's viewport in CSS pixels, from the tab's size and zoom: what a

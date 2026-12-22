@@ -66,6 +66,14 @@ function rootOf(document: Document): { root: () => ShadowRoot } {
 	};
 }
 
+/** What an element shows: its text, and the app's name, which the style sheet draws. */
+const shownText = (element: Element | null | undefined): string => {
+	const copy = element?.cloneNode(true) as HTMLElement | undefined;
+	const app = copy?.querySelector<HTMLElement>(".app");
+	if (app) app.append(app.dataset["app"] ?? "");
+	return copy?.textContent ?? "";
+};
+
 describe("the page's frame", () => {
 	test("shown with the AI app's name in a closed root under <html>, again after the page removed it, and taken away", () => {
 		const document = page(`<p>Hello</p>`);
@@ -78,15 +86,17 @@ describe("the page's frame", () => {
 		expect(host.shadowRoot).toBeNull();
 		expect(isOwn(host)).toBe(true);
 		expect(host.style.getPropertyValue("pointer-events")).toBe("none");
-		expect(caught.root().querySelector(".text")?.textContent).toBe(
+		expect(shownText(caught.root().querySelector(".text"))).toBe(
 			"tab-mcp: Claude is using this page",
 		);
+		// Not as text, which a page's `window.find` would find.
+		expect(caught.root().textContent).not.toContain("Claude");
 		expect(caught.root().querySelector("button")?.textContent).toBe("Stop");
 		host.remove();
 		frame.show("ChatGPT");
 		expect(frame.shown).toBe(true);
 		expect(document.querySelectorAll(`[${FRAME_ATTRIBUTE}]`)).toHaveLength(1);
-		expect(caught.root().querySelector(".text")?.textContent).toBe(
+		expect(shownText(caught.root().querySelector(".text"))).toBe(
 			"tab-mcp: ChatGPT is using this page",
 		);
 		frame.hide();
@@ -105,7 +115,7 @@ describe("the page's frame", () => {
 		expect(never.hidden).toBe(false);
 		expect(
 			[...(caught.root().querySelector(".label")?.children ?? [])]
-				.map((part) => part.textContent)
+				.map(shownText)
 				.join(" "),
 		).toBe("tab-mcp: Claude is using this page · Never ask is on · Stop");
 		expect(caught.root().querySelector(".text")?.contains(never)).toBe(false);

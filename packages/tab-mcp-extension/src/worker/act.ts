@@ -10,6 +10,7 @@
  */
 
 import {
+	cutText,
 	isPoint,
 	MAX_POINT,
 	MAX_STEPS,
@@ -65,7 +66,7 @@ export interface WorkerKind<K extends StepKind> {
 /** A text's length as the schema counts it: in code points. */
 const chars = (text: string) => Array.from(text).length;
 
-const quote = (value: unknown) => JSON.stringify(value)?.slice(0, 60) ?? "";
+const quote = (value: unknown) => cutText(JSON.stringify(value) ?? "", 60);
 
 /** A role and name (finding 1 of iteration 59), or undefined where `value` is none. */
 function namedOf(value: unknown, what: string): Named | undefined {
@@ -404,7 +405,7 @@ const waitFor: WorkerKind<"wait_for"> = {
 		};
 	},
 	name: (step) =>
-		`wait_for ${"named" in step ? targetName(step.named) : JSON.stringify(step.text.slice(0, 60))}`,
+		`wait_for ${"named" in step ? targetName(step.named) : JSON.stringify(cutText(step.text, 60))}`,
 };
 
 const hover: WorkerKind<"hover"> = {

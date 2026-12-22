@@ -86,6 +86,16 @@ describe.skipIf(chrome === undefined)(
 					page: (expression) => page.eval(expression),
 					world: (expression) => page.eval(expression, world),
 					click: (selector) => page.click(selector),
+					tab: async (back) => {
+						for (const type of ["rawKeyDown", "keyUp"])
+							await page.send("Input.dispatchKeyEvent", {
+								type,
+								key: "Tab",
+								code: "Tab",
+								windowsVirtualKeyCode: 9,
+								modifiers: back ? 8 : 0,
+							});
+					},
 				},
 				script,
 			);

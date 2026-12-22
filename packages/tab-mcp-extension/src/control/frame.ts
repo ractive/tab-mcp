@@ -5,7 +5,8 @@
  * is, iteration 61), with Stop. Drawn in a closed
  * shadow root (the page cannot reach into it, and snapshots do not walk
  * it), with `pointer-events: none` but on Stop, and marked as the
- * extension's own (`own.ts`). Stop counts only a click with `isTrusted`:
+ * extension's own (`own.ts`). The AI app's name is generated content: a
+ * page may see that an AI app is there, not which one. Stop counts only a click with `isTrusted`:
  * neither the page nor a `click` step can press it. A page can hide the
  * frame; it is a courtesy, the panel is the authority.
  */
@@ -62,6 +63,7 @@ const STYLE = `
 }
 .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app { unicode-bidi: isolate; font-weight: 600; }
+.app::before { content: attr(data-app); }
 .never { flex: none; font-weight: 600; color: #ffb4ab; }
 .never[hidden] { display: none; }
 button {
@@ -207,7 +209,9 @@ export class Frame {
 		try {
 			const host = this.#host ?? this.#build();
 			const name = appLabel(app);
-			(this.#app as HTMLElement).textContent = name;
+			// Drawn by the style sheet, not text: a page's `window.find` finds
+			// text in a closed shadow root too, and could try the names of AI apps.
+			(this.#app as HTMLElement).dataset["app"] = name;
 			(this.#never as HTMLElement).hidden = !neverAsk;
 			this.#stop?.setAttribute("aria-label", `Stop ${name} using this page`);
 			if (!host.isConnected) this.#document.documentElement.append(host);

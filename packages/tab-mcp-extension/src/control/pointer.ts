@@ -22,6 +22,7 @@ import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
 import { hoverRow } from "./hover.ts";
 import { isOwn } from "./own.ts";
 import type { Point } from "./protocol.ts";
+import { firstStop } from "./tab-order.ts";
 import type { Tick } from "./wait.ts";
 
 export type { Point };
@@ -61,6 +62,31 @@ export function elementAt(document: Document, point: Point): Element | null {
 
 /** Elements whose content is another document (a frame), or a plugin's. */
 const FRAMES = new Set(["iframe", "frame", "object", "embed"]);
+
+/**
+ * Where a frame's own viewport is in its page's: its content box's top
+ * left corner, and how much the page scales the frame.
+ */
+function viewportOf(
+	frame: Element,
+): Point & { scaleX: number; scaleY: number } {
+	const rect = frame.getBoundingClientRect();
+	const style = frame.ownerDocument.defaultView?.getComputedStyle(frame);
+	const { offsetWidth, offsetHeight } = frame as HTMLElement;
+	const scaleX = (offsetWidth > 0 && rect.width / offsetWidth) || 1;
+	const scaleY = (offsetHeight > 0 && rect.height / offsetHeight) || 1;
+	const left =
+		(frame.clientLeft || 0) +
+		(Number.parseFloat(style?.paddingLeft ?? "") || 0);
+	const top =
+		(frame.clientTop || 0) + (Number.parseFloat(style?.paddingTop ?? "") || 0);
+	return {
+		x: rect.left + left * scaleX,
+		y: rect.top + top * scaleY,
+		scaleX,
+		scaleY,
+	};
+}
 
 /**
  * What is at a point of `document`'s viewport: the element, with the
@@ -104,18 +130,8 @@ export function hitAt(document: Document, point: Point): Hit {
 			}
 			return { frame: element, address };
 		}
-		// The frame's content box: its viewport's top left corner in this one.
-		const rect = element.getBoundingClientRect();
-		const style = doc.defaultView?.getComputedStyle(element);
-		const left =
-			rect.left +
-			((element as HTMLElement).clientLeft || 0) +
-			(Number.parseFloat(style?.paddingLeft ?? "0") || 0);
-		const top =
-			rect.top +
-			((element as HTMLElement).clientTop || 0) +
-			(Number.parseFloat(style?.paddingTop ?? "0") || 0);
-		at = { x: at.x - left, y: at.y - top };
+		const box = viewportOf(element);
+		at = { x: (at.x - box.x) / box.scaleX, y: (at.y - box.y) / box.scaleY };
 		doc = inner;
 	}
 	return { none: true };
@@ -125,7 +141,8 @@ export function hitAt(document: Document, point: Point): Hit {
  * Where a press on `element` lands, checked: `over`, the element the
  * pointer is over (`element`, or its row for one the page shows only on
  * hover, `hover.ts`), scrolled into view, and its centre. `hidden`: no box
- * to press on; `covered`: another element is at that point (`hit`);
+ * to press on; `covered`: another element is at that point, in
+ * its page or, for one in a frame, in a page around it;
  * `outside`: out of the viewport where it may not be scrolled. With
  * `layout` false (a page without layout, the tests') nothing is measured.
  *
@@ -174,7 +191,62 @@ export function reach(
 		(closestFlat(hit, "label") as HTMLLabelElement | null)?.control !== over
 	)
 		return { covered: hit, over };
+	// In a frame: nothing of the pages around it may be over it there either.
+	let at = point;
+	for (const inner of documentsUp(element.ownerDocument)) {
+		const frame = inner.defaultView?.frameElement;
+		if (!frame) break;
+		const box = viewportOf(frame);
+		at = { x: box.x + at.x * box.scaleX, y: box.y + at.y * box.scaleY };
+		const above = elementAt(frame.ownerDocument, at);
+		if (above && above !== frame) return { covered: above, over };
+	}
 	return { over, point };
+}
+
+/**
+ * What a press on `element` focuses: it, or the nearest element it is in
+ * that takes the focus (a button around the icon pressed, an editor); a
+ * component that hands its focus on (`delegatesFocus`): what has it in
+ * there, or its first field. None: the press takes the focus away.
+ */
+export function focusOfPress(element: Element): HTMLElement | undefined {
+	for (const node of chain(element)) {
+		const root = node.shadowRoot;
+		if (root?.delegatesFocus) {
+			const inside = root.activeElement ?? firstStop(root);
+			if (inside) return inside as HTMLElement;
+		}
+		// A `tabindex="-1"` takes a mouse's focus too, though Tab passes it.
+		if (
+			((node as HTMLElement).tabIndex >= 0 ||
+				node.hasAttribute("tabindex") ||
+				node.matches("[contenteditable]:not([contenteditable=false])")) &&
+			!(node as HTMLButtonElement).disabled
+		)
+			return node as HTMLElement;
+	}
+	return undefined;
+}
+
+/** `document` and the pages its frame is in, up to the tab's own (all of one origin). */
+export function documentsUp(document: Document): Document[] {
+	const all = [document];
+	for (;;) {
+		const frame = all.at(-1)?.defaultView?.frameElement;
+		if (!frame) return all;
+		all.push(frame.ownerDocument);
+	}
+}
+
+/** The focus is taken from where it is (through open shadow roots), in `document` and the pages around its frame. */
+function blurAll(document: Document): void {
+	for (const page of documentsUp(document)) {
+		let active = page.activeElement;
+		while (active?.shadowRoot?.activeElement)
+			active = active.shadowRoot.activeElement;
+		if (active && active !== page.body) (active as HTMLElement).blur?.();
+	}
 }
 
 /** Where a press or a drop is: the element its events go to, and the point. */
@@ -381,14 +453,18 @@ export class Pointer {
 
 	/**
 	 * Press on `element` at `point` (its centre by default): pointerdown,
-	 * mousedown, and the focus moves to it. `detail`: the click count (2
+	 * mousedown, and unless the page cancels that the focus moves as a
+	 * mouse's press moves it (`focusOfPress`). `detail`: the click count (2
 	 * for a double click's second press).
 	 */
 	press(element: Element, point: Point = centre(element), detail = 1): void {
 		this.#pointer(element, "pointerdown", point, 1);
 		const cancelled = !this.#mouse(element, "mousedown", point, detail, 1);
 		this.#down = { element, point, detail, cancelled };
-		(element as HTMLElement).focus?.({ preventScroll: true });
+		if (cancelled) return;
+		const focus = focusOfPress(element);
+		if (focus) focus.focus({ preventScroll: true });
+		else blurAll(element.ownerDocument);
 	}
 
 	/**

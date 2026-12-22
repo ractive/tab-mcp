@@ -83,6 +83,7 @@ import {
 	type StepPage,
 	type Use,
 } from "./steps.ts";
+import { nextFocus } from "./tab-order.ts";
 import { Mutations, type Tick, timerTick, WAITS, type Waits } from "./wait.ts";
 
 /** How long typing into an editor waits for its `selectionchange`. */
@@ -332,26 +333,29 @@ export interface EngineOptions extends Partial<OutlineOptions> {
 	onRun?: (request: RunRequest) => void;
 }
 
+type PageState = (string | number | boolean | undefined)[];
+
 /**
  * What a click can change that no mutation shows: the fields' values and
  * states, the page's scroll position, open popovers, in the document and
  * in `roots` (open shadow roots, same-origin frames). `own` is the field a
- * typing step fills: its new value is the engine's doing.
+ * typing step fills: its new value is the engine's doing. A list compared
+ * item by item (`sameState`): a wait reads it every `POLL_MS`, and a
+ * page's long texts are not copied into one string each time.
  */
 function pageState(
 	document: Document,
 	own?: Element,
 	roots: readonly (Document | ShadowRoot)[] = [],
-): string {
-	const fields: unknown[] = [];
+): PageState {
+	const state: PageState = [];
 	let popovers = 0;
-	const scrolls: unknown[] = [];
 	for (const root of [document, ...roots]) {
 		try {
 			for (const field of root.querySelectorAll("input, select, textarea")) {
 				if (field === own) continue;
 				const f = field as HTMLInputElement & HTMLSelectElement;
-				fields.push(f.value, f.checked, f.selectedIndex);
+				state.push(f.value, f.checked, f.selectedIndex);
 			}
 			if (root.nodeType !== 9) continue;
 			popovers += Array.from(root.querySelectorAll(":popover-open")).filter(
@@ -361,10 +365,14 @@ function pageState(
 			// No `:popover-open` in this browser, or a frame gone meanwhile.
 		}
 		const view = (root as Document).defaultView;
-		if (root.nodeType === 9) scrolls.push(view?.scrollX, view?.scrollY);
+		if (root.nodeType === 9) state.push(view?.scrollX, view?.scrollY);
 	}
-	return JSON.stringify([fields, scrolls, popovers]);
+	state.push(popovers);
+	return state;
 }
+
+const sameState = (a: PageState, b: PageState): boolean =>
+	a.length === b.length && a.every((value, index) => value === b[index]);
 
 /** A link's address as the browser resolves it (`<base>` included); undefined: not a link. */
 function addressOf(target: Element): string | undefined {
@@ -505,7 +513,7 @@ export class Engine {
 		| {
 				step: string;
 				at: number;
-				state: string;
+				state: PageState;
 				roots: (Document | ShadowRoot)[];
 				watch: Mutations;
 		  }
@@ -571,7 +579,6 @@ export class Engine {
 		describe: (element) => this.#describe(element),
 		key: (text) => this.#key(text),
 		chosen: (select, values) => this.#chosen(select, values),
-		nextFocus: (from, back) => this.#nextFocus(from, back),
 		click: (element, double, point) => this.#click(element, double, point),
 		type: (resolved, text, clear, submit) =>
 			this.#type(resolved, text, clear, submit),
@@ -1060,7 +1067,7 @@ export class Engine {
 							: started + request.budget,
 					);
 					result.steps.push(done);
-					if (!done.left && !this.#going() && request.settle !== false) {
+					if (!done.left && !this.#going()) {
 						const waited = await this.#wait(
 							real,
 							request.steps[index + 1],
@@ -1257,7 +1264,7 @@ export class Engine {
 			before: string | undefined;
 			focused: Element | null;
 			href: string;
-			state: string;
+			state: PageState;
 			roots: (Document | ShadowRoot)[];
 			started: number;
 			/** The busy indicators shown before the step (`busyCount`). */
@@ -1297,7 +1304,7 @@ export class Engine {
 				(at.target !== undefined &&
 					at.before !== undefined &&
 					quietState(at.target) !== at.before) ||
-				pageState(document, at.own, at.roots) !== at.state
+				!sameState(pageState(document, at.own, at.roots), at.state)
 			);
 		};
 		const quiet = async () => {
@@ -1870,7 +1877,7 @@ export class Engine {
 		if (
 			Date.now() - dead.at >= DEAD_MS ||
 			dead.watch.count > 0 ||
-			pageState(this.#document, undefined, dead.roots) !== dead.state
+			!sameState(pageState(this.#document, undefined, dead.roots), dead.state)
 		) {
 			dead.watch.stop();
 			this.#dead = undefined;
@@ -2531,9 +2538,10 @@ export class Engine {
 						? exec(document, "delete")
 						: true
 					: exec(document, "insertText", false, text);
-			const wanted = clear ? text : before + text;
-			if (!inserted || control.value !== wanted) {
-				setValue(control, wanted);
+			// Inserted, the value is the page's: its handler may have formatted it
+			// (a card number's spaces) or the field cut it (`maxlength`).
+			if (!inserted) {
+				setValue(control, clear ? text : before + text);
 				const view = document.defaultView;
 				if (view)
 					control.dispatchEvent(
@@ -2736,7 +2744,7 @@ export class Engine {
 			}
 		}
 		if (key.key === "Tab" && !modified) {
-			this.#moveFocus(target, key.shift);
+			nextFocus(target, key.shift)?.focus();
 			return true;
 		}
 		if (field && !modified && (key.key === "Backspace" || key.key === "Delete"))
@@ -2788,34 +2796,6 @@ export class Engine {
 		}
 		void href;
 		return false;
-	}
-
-	#moveFocus(from: Element, back: boolean): void {
-		this.#nextFocus(from, back)?.focus();
-	}
-
-	/** The element Tab (`back`: Shift+Tab) moves the focus to from `from`. */
-	#nextFocus(from: Element, back: boolean): HTMLElement | undefined {
-		const document = from.ownerDocument;
-		const focusable = Array.from(
-			document.querySelectorAll<HTMLElement>(
-				"a[href], area[href], button, input:not([type=hidden]), select, textarea, summary, iframe, [tabindex], [contenteditable]:not([contenteditable=false])",
-			),
-		).filter(
-			(element) =>
-				element.tabIndex >= 0 &&
-				!(element as HTMLButtonElement).disabled &&
-				element.getClientRects().length > 0,
-		);
-		if (focusable.length === 0) return undefined;
-		const index = focusable.indexOf(from as HTMLElement);
-		const next =
-			index < 0
-				? back
-					? focusable.length - 1
-					: 0
-				: (index + (back ? -1 : 1) + focusable.length) % focusable.length;
-		return focusable[next];
 	}
 
 	#scroll(step: Extract<Step, { op: "scroll" }>): StepResult {

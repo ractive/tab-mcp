@@ -23,6 +23,9 @@ import {
 	type RunRequest,
 	type Step,
 } from "../src/control/protocol.ts";
+import { resultOf } from "../src/result.ts";
+import { parseSteps } from "../src/worker/act.ts";
+import { capped } from "../src/worker/control-text.ts";
 
 const PAGE = "https://shop.example/products/1";
 let windows: Window[] = [];
@@ -143,6 +146,25 @@ describe("L1: a cut never splits a surrogate pair", () => {
 		}).outline;
 		expect(lone.test(text)).toBe(false);
 		expect(text).toContain("…");
+	});
+
+	test("a result cut where it has no line to cut at, a wrong step quoted, a page tool's text", () => {
+		// One of two neighbours falls between the halves of a pair.
+		for (const lead of ["", "a"]) {
+			const long = `${lead}${"😀".repeat(400)}`;
+			expect(lone.test(capped(long, 200))).toBe(false);
+			expect(lone.test(String(resultOf(`${lead}${"😀".repeat(60_000)}`)))).toBe(
+				false,
+			);
+			let wrong = "";
+			try {
+				parseSteps([{ click: "e1", [long]: 1 }]);
+			} catch (error) {
+				wrong = String(error);
+			}
+			expect(wrong).toContain("😀");
+			expect(lone.test(wrong)).toBe(false);
+		}
 	});
 });
 

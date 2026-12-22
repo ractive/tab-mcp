@@ -84,9 +84,14 @@ import {
 import { type LookedUp, PageToolBridge } from "./bridge.ts";
 import { RunningCalls } from "./calls.ts";
 import type { ControlQuestion, SiteQuestion } from "./control.ts";
-import { ControlHost } from "./control-host.ts";
+import {
+	actionAnswerFact,
+	ControlHost,
+	ownToolsOf,
+	pageToolNames,
+} from "./control-host.ts";
 import { type ControlSites, loadControlSites } from "./control-sites.ts";
-import { type OwnTools, resultLimit } from "./control-text.ts";
+import { resultLimit } from "./control-text.ts";
 import {
 	type ControlToolsDeps,
 	controlTools,
@@ -129,7 +134,7 @@ import { notificationApi } from "./notifications.ts";
 import { PanelWindows } from "./panel-window.ts";
 import { camera } from "./picture.ts";
 import { argsToSend, Questions, type QuestionsHost } from "./questions.ts";
-import { type CallFact, RecentCalls } from "./recent.ts";
+import { RecentCalls } from "./recent.ts";
 import { CachedSecretStorage } from "./secret.ts";
 import {
 	loadAiOn,
@@ -338,66 +343,6 @@ function withSite(
 			return tool.execute(input, options);
 		},
 	};
-}
-
-/**
- * The page's own WebMCP tools in `tab` for `browser_snapshot`'s header: the
- * bridge's last read, when it is of that tab and site; never a read of its
- * own (each read is a moment for Chromium issue 585631961, DEC-177). Only
- * the tools offered to AI apps.
- */
-function ownToolsOf(
-	bridge: Pick<PageToolBridge, "state">,
-	tab: TargetTab,
-): OwnTools | undefined {
-	let origin: string;
-	try {
-		origin = new URL(tab.url).origin;
-	} catch {
-		return undefined;
-	}
-	const state = bridge.state;
-	if (state.tabId !== tab.id || state.origin !== origin) return undefined;
-	const offered = state.tools.filter((t) => t.inputSchema !== undefined);
-	if (offered.length === 0) return undefined;
-	return {
-		// The page's names, as webmcp_call takes them: the line says to call it.
-		names: offered.map((t) => t.name),
-		byCall: offered.every((t) => t.tool === undefined),
-	};
-}
-
-/**
- * The names of the page's own WebMCP tools in `tab`, as `webmcp_call` takes
- * them, for browser control's "The page now offers": known only while the
- * bridge holds that tab's page (its tab and origin); none: `[]`.
- */
-export function pageToolNames(
-	bridge: Pick<PageToolBridge, "state">,
-	tab: TargetTab,
-): string[] | undefined {
-	let origin: string;
-	try {
-		origin = new URL(tab.url).origin;
-	} catch {
-		return undefined;
-	}
-	const { state } = bridge;
-	if (state.tabId !== tab.id || state.origin !== origin) return undefined;
-	return ownToolsOf(bridge, tab)?.names ?? [];
-}
-
-/**
- * What "Recent activity" notes of an action's question: nothing when the
- * call ended meanwhile (Stop, AI access off: the call's end says why), and
- * "Stop asking on <host>" as an Allow (an action is never always allowed).
- */
-export function actionAnswerFact(
-	answer: Answer | "timeout" | "busy",
-	aborted: boolean,
-): CallFact | undefined {
-	if (aborted) return undefined;
-	return { answer: answer === "site" ? "allow" : answer };
 }
 
 export class Connection {
