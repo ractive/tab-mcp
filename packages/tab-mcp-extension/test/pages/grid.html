@@ -69,6 +69,17 @@
 		field.addEventListener("paste", (event) => event.preventDefault());
 	}
 	tell();
+	let words = 0;
+	addEventListener("message", (event) => {
+		if (event.data?.tabMcpFrame) parent.postMessage({ words: ++words }, "*");
+	});
+	const inner = new URLSearchParams(location.search).get("inner");
+	if (inner) {
+		const frame = document.createElement("iframe");
+		frame.src = inner;
+		frame.style = "position: absolute; left: 420px; top: 60px; width: 150px; height: 60px";
+		document.body.append(frame);
+	}
 </script>
 </body>
 </html>

@@ -124,7 +124,8 @@ such a frame, one at a time, only as far as both sites are allowed: the lower le
 two holds. A site that is not allowed yet is asked about by itself; the question names both,
 "excel.officeapps.live.com, inside onedrive.live.com". It needs the browser's access to the
 frame's site too, which "Give access to all sites" in Settings gives. Stop puts both sites
-back at the first level.
+back at the first level. A frame inside a web component (an open shadow root) is found too; one
+in a closed shadow root is not.
 
 A Tab in a step moves the focus where the browser's own Tab would: elements with a
 positive `tabindex` first, then in the page's order, through open shadow roots and slots.

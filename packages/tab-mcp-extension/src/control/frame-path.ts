@@ -1,15 +1,18 @@
 /**
- * Where a frame is in the tab's page (iteration 62): its path, the index
- * of each frame from the top page down (`0`, `0.1`), as `window[i]` counts
- * them. The page that shows a frame and the frame itself find the same one,
- * whatever sites they are of (`parent` and `length` can be read across
- * sites), so the outline can name a frame that only the worker may read.
- * But Firefox counts the frames in shadow roots too for a page of another
- * site (Firefox 160), and not for the page itself: there the worker goes
- * from the page down (`worker/control-frames.ts`) and tells the engine in a
- * frame which one it is in (`setOwnPath`). A frame in a shadow root has no
- * path.
+ * Where a frame is in the tab's page (iteration 62): its path, a part for
+ * each frame from the top page down (`0`, `0.1`, `s0.2`). A part is the
+ * frame's index as its page's `window[i]` counts it, or, for one in an
+ * open shadow root (a web component's), which `window[i]` leaves out, an
+ * "s" and its place among those, in the page's order. The page that shows a
+ * frame says its part; the frame's own count can be another one (Firefox
+ * counts the frames in shadow roots too for a page of another site, and not
+ * for the page; Firefox 160) or none (Chrome, in a shadow root). So the
+ * worker finds the path (`worker/control-frames.ts`, whose `look` counts as
+ * here) and tells the engine in a frame which one it is in (`setOwnPath`).
+ * A frame in a closed shadow root has no path.
  */
+
+import { queryFlat } from "./flat.ts";
 
 /** The page this engine runs in, where it is a frame: its window and its path. */
 let own: { view: Window; path: string } | undefined;
@@ -19,40 +22,49 @@ export function setOwnPath(view: Window | null, path?: string): void {
 	own = view && path !== undefined ? { view, path } : undefined;
 }
 
-/** The index of `inner` among `outer`'s frames; undefined: not one (a frame in a shadow root is not counted). */
-function indexIn(outer: Window, inner: unknown): number | undefined {
-	for (let i = 0; i < outer.length; i++)
-		if ((outer as unknown as Record<number, unknown>)[i] === inner) return i;
+/** The frame's part of a path, in the page that shows it; undefined: not in the page any more. */
+function partOf(frame: Element): string | undefined {
+	const document = frame.ownerDocument;
+	const inShadow = (one: Element) => one.getRootNode().nodeType === 11;
+	if (inShadow(frame)) {
+		const place = queryFlat(document, "iframe, frame")
+			.filter(inShadow)
+			.indexOf(frame);
+		return place < 0 ? undefined : `s${place}`;
+	}
+	const view = document.defaultView as
+		| (Window & Record<number, unknown>)
+		| null;
+	const inner = (frame as HTMLIFrameElement).contentWindow;
+	if (!view || !inner) return undefined;
+	for (let i = 0; i < view.length; i++) if (view[i] === inner) return `${i}`;
 	return undefined;
 }
 
 /**
  * A frame's name for AI apps, the `frame` argument of `browser_snapshot`:
- * its path after an "f" (`f0`, `f0.1`). Never the bare path: an MCP client
+ * its path after an "f" (`f0`, `f0.1`, `fs0`). Never the bare path: an MCP client
  * that does not know the argument yet sends `0` as a number, and 0.10 as 0.1.
  */
 export const frameNameOf = (path: string) => `f${path}`;
 
 /** The path a frame's name stands for; undefined: not a name. */
 export const pathOfName = (name: string): string | undefined =>
-	/^f(\d+(?:\.\d+)*)$/.exec(name)?.[1];
+	/^f(s?\d+(?:\.s?\d+)*)$/.exec(name)?.[1];
 
 /** The path of the frame element `frame`, from the tab's top page. */
 export function framePath(frame: Element): string | undefined {
 	try {
-		const path: number[] = [];
-		let inner: Window | null | undefined = (frame as HTMLIFrameElement)
-			.contentWindow;
-		let outer = frame.ownerDocument.defaultView as Window | null;
-		if (!inner) return undefined;
-		for (let depth = 0; outer && depth < 20; depth++) {
-			const index = indexIn(outer, inner);
-			if (index === undefined) return undefined;
-			path.unshift(index);
-			if (outer === own?.view) return [own.path, ...path].join(".");
-			if (outer.parent === outer) return path.join(".");
-			inner = outer;
-			outer = outer.parent;
+		const path: string[] = [];
+		let at: Element | null = frame;
+		for (let depth = 0; at && depth < 20; depth++) {
+			const view = at.ownerDocument.defaultView as Window | null;
+			const part = partOf(at);
+			if (!view || part === undefined) return undefined;
+			path.unshift(part);
+			if (view === own?.view) return [own.path, ...path].join(".");
+			if (view.parent === view) return path.join(".");
+			at = view.frameElement;
 		}
 	} catch {
 		// A frame gone meanwhile.
@@ -100,7 +112,7 @@ export const nameFrames = (
 	site: (path: string) => string | undefined,
 ): string =>
 	outline.replace(
-		/^(\s*- frame of )another page(: browser_snapshot with frame "f([\d.]+)" reads it)$/gm,
+		/^(\s*- frame of )another page(: browser_snapshot with frame "f([s\d.]+)" reads it)$/gm,
 		(line, before: string, after: string, path: string) => {
 			const origin = site(path);
 			return origin === undefined ? line : `${before}${origin}${after}`;

@@ -3937,6 +3937,9 @@ describe.skipIf(chrome === undefined)(
 		test("a frame of another site that draws its grid: read, typed into key by key, its own site asked for; Stop ends both", () =>
 			worksInAFrame(h()));
 
+		test("the same frame in a web component's shadow root, and a frame in it", () =>
+			worksInAFrame(h(), true));
+
 		test("Remove in Settings: back at the first level; a call asks again", async () => {
 			await stack.panel.waitFor(
 				`document.getElementById("control-level-4").checked`,

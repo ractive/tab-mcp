@@ -7364,6 +7364,27 @@ does not. **Amends DEC-189, DEC-196 and DEC-197** for the extension.
 - Two browsers paired by code have the same address now, as Chrome and Edge had: an AI app
   that takes an address only once needs the sign-in to reach both.
 
+## DEC-252: Frames in shadow roots are found: by the browser's word in Firefox, by the page's in Chrome
+
+2026-12-22, after iteration 62; the owner asked whether frames in web components (MDN's live
+examples) can be reached. **Amends DEC-251**, whose names counted `window[i]`, which leaves
+them out.
+
+- **A name of their own:** `fs0`, `fs1`, the place among the page's frames in open shadow
+  roots, in the page's order; `f0` still is `window[0]`. Not one count over all: it would have
+  renamed the others, and differed from the browser's.
+- **Firefox** says which frame an element is (`runtime.getFrameId`).
+- **Chrome** has nothing like it. The extension's script in the page says a random word to
+  the frame's window, its script in the frame hears it, and the worker knows both. Until
+  the frame is found: the page's script marks the element, and the worker remembers which
+  frame the mark is. No message in a tab without frames in shadow roots. The word goes down, not up (review): said
+  by the frame, the page around it saw it, and could have it repeated by another frame to
+  hide itself from the check of the pages around.
+  **Not chosen:** `webNavigation.getAllFrames`, a new permission that names the parent, not
+  the element; telling frames apart by address or size, which a page can make equal.
+- **In doubt none:** a word heard in two frames, or from another origin, finds no frame.
+- **Closed shadow roots** stay unread, as everywhere in browser control.
+
 ## DEC-251: Browser control works in a frame of another site, with permission for both sites (owner)
 
 2026-12-22, [iteration 62](/iterations/iteration-62-frames.md). The owner wanted a sum

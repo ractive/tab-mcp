@@ -40,6 +40,7 @@ import {
 	type FrameSeen,
 	frameTab,
 	fromThePage,
+	placesOf,
 } from "../src/worker/control-frames.ts";
 import { insidePage } from "../src/worker/control-host.ts";
 
@@ -47,8 +48,12 @@ const DRIVE = "https://drive.example";
 const GRID = "https://grid.example";
 const TOP: TargetTab = { id: 1, url: `${DRIVE}/doc`, title: "Doc" };
 
-const child = (index: number, more: Partial<FrameChild> = {}): FrameChild => ({
-	index,
+const child = (
+	part: number | string,
+	more: Partial<FrameChild> = {},
+): FrameChild => ({
+	part: `${part}`,
+	mark: `m${part}`,
 	x: 0,
 	y: 0,
 	scaleX: 1,
@@ -75,8 +80,8 @@ const seen = (
 });
 
 describe("a frame's path", () => {
-	test("in Firefox: from the page down, whatever a frame says itself; one in a shadow root has none", () => {
-		// The page shows 7 and, in a shadow root, 5, which it does not count; from inside, 5 is the first.
+	test("in Firefox: from the page down, whatever a frame says itself; one no page shows has none", () => {
+		// The page shows 7 and, in a closed shadow root, 5; from inside, 5 is the first.
 		const frames = [
 			seen(0, "", TOP.url, { children: [child(0, { frameId: 7 })] }),
 			seen(5, "0", `${DRIVE}/shadow`),
@@ -94,6 +99,56 @@ describe("a frame's path", () => {
 		).toEqual([0]);
 	});
 
+	test("in Chrome: a frame's own word holds; one in a shadow root, and what is in it, comes from the page", () => {
+		const lost = (frameId: number, url: string, children: FrameChild[]) => ({
+			...seen(frameId, "", url, { children }),
+			path: null,
+		});
+		const frames = [
+			seen(0, "", TOP.url, {
+				children: [child("s0", { frameId: 5 }), child(0), child("s1")],
+			}),
+			lost(5, `${GRID}/app`, [child(0, { frameId: 9 })]),
+			seen(7, "0", `${GRID}/plain`),
+			lost(9, `${GRID}/inner`, []),
+			// It did not say which it is.
+			lost(11, `${GRID}/silent`, []),
+		];
+		expect(fromThePage(frames, true).map((f) => [f.frameId, f.path])).toEqual([
+			[0, ""],
+			[5, "s0"],
+			[9, "s0.0"],
+			[7, "0"],
+		]);
+	});
+
+	test("a word heard in one frame, from the page that said it, says which frame that is; repeated in another, or from another origin, it says nothing", () => {
+		const said = new Map([
+			["a", { page: 0, origin: DRIVE, part: "s0" }],
+			["b", { page: 0, origin: DRIVE, part: "s1" }],
+		]);
+		const heard = (frameId: number, token: string, origin = DRIVE) => ({
+			frameId,
+			token,
+			origin,
+		});
+		const found = (...words: ReturnType<typeof heard>[]) =>
+			Object.fromEntries(placesOf(said, words, new Set([9])));
+		expect(found(heard(5, "a"), heard(6, "b"))).toEqual({
+			"0/s0": 5,
+			"0/s1": 6,
+		});
+		// A word the extension did not say changes nothing.
+		expect(found(heard(5, "a"), heard(5, "x"))).toEqual({ "0/s0": 5 });
+		// Passed on to another frame, through the page around that one.
+		expect(found(heard(7, "a", GRID))).toEqual({});
+		expect(found(heard(5, "a"), heard(7, "a"))).toEqual({});
+		// Passed on to a frame that is known, so was not told its own.
+		expect(found(heard(9, "a"))).toEqual({});
+		// Two words in one frame.
+		expect(found(heard(5, "a"), heard(5, "b"))).toEqual({});
+	});
+
 	test("an engine in a frame starts its frames' paths at its own, as the worker says it", () => {
 		const top: Record<string | number, unknown> = { length: 1 };
 		const view: Record<string | number, unknown> = { length: 2, parent: top };
@@ -103,9 +158,11 @@ describe("a frame's path", () => {
 		const inner = {};
 		view[0] = {};
 		view[1] = inner;
+		const document = { nodeType: 9, defaultView: view };
 		const frame = {
 			contentWindow: inner,
-			ownerDocument: { defaultView: view },
+			ownerDocument: document,
+			getRootNode: () => document,
 		} as unknown as Element;
 		expect(framePath(frame)).toBeUndefined();
 		setOwnPath(view as unknown as Window, "0");
@@ -117,12 +174,25 @@ describe("a frame's path", () => {
 
 describe("a frame's name", () => {
 	test("is no number, so that a client that does not know the argument leaves it as it is; and names one path", () => {
-		for (const path of ["0", "0.1", "0.10", "12.0.3"]) {
+		for (const path of ["0", "0.1", "0.10", "12.0.3", "s0", "0.s10.2"]) {
 			const name = frameNameOf(path);
 			expect(Number.isNaN(Number(name))).toBe(true);
 			expect(pathOfName(name)).toBe(path);
 		}
-		for (const name of ["", "0", "f", "f0.", "f.1", "f-1", "f0 ", "F0", "f0a"])
+		for (const name of [
+			"",
+			"0",
+			"f",
+			"f0.",
+			"f.1",
+			"f-1",
+			"f0 ",
+			"F0",
+			"f0a",
+			"fs",
+			"f0s",
+			"fss0",
+		])
 			expect(pathOfName(name)).toBeUndefined();
 	});
 
@@ -169,11 +239,11 @@ describe("a frame as the tab a call works in", () => {
 				path: "0.1",
 				around: [TOP.url, `${GRID}/`],
 				through: [
-					{ id: 0, documentId: "doc0", index: 0 },
+					{ id: 0, documentId: "doc0", mark: "m0" },
 					{
 						id: 4,
 						documentId: "doc4",
-						index: 1,
+						mark: "m1",
 						box: {
 							x: 100,
 							y: 50,

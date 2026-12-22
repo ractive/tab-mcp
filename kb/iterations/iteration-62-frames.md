@@ -40,15 +40,15 @@ nothing sent.
 | myliang.github.io/x-spreadsheet | canvas grid, no field until a key | typing was refused; fixed |
 | grid.glideapps.com | canvas grid with a table for screen readers | the outline reads the cells; typing as above, fixed |
 | tldraw.com, excalidraw.com | drags on a canvas, text at a point | nothing was drawn in Firefox (pointer capture), no text field after a click (the page had no turn between press and release); both fixed |
-| developer.mozilla.org (`<input type="date">`) | a frame of another site in a shadow root | it was read by a wrong count; no name now, not reached |
+| developer.mozilla.org (`<input type="date">`) | a frame of another site in a shadow root | it was read by a wrong count; since DEC-252 read as `fs0` in both browsers, the date typed in Chrome |
 | the-internet.herokuapp.com/nested_frames | frames in frames | read |
 | playground.lexical.dev, Monaco's playground | rich text and code editors | typing works |
 | toptal.com/developers/keycode | what a key's event says | as from a keyboard |
 | stripe-payments-demo.appspot.com | card fields in a frame | the frame is named; typing not tried |
 | view.officeapps.live.com | Excel's viewer | takes no address of a public file tried; not tested |
 
-Open: frames in shadow roots (MDN's examples, and probably ServiceNow and Salesforce); a
-page that failed to load answers with Firefox's own words ("Missing host permission for the
+Frames in shadow roots (MDN's examples, and probably ServiceNow and Salesforce) are found
+since DEC-252 (open ones). Open: a page that failed to load answers with Firefox's own words ("Missing host permission for the
 tab").
 
 ## Tasks
