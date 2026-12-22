@@ -8,6 +8,7 @@
  */
 
 import { FIREFOX, PRODUCT } from "./browser.ts";
+import type { Level } from "./control/consent.ts";
 import type { ContentEvent } from "./messages.ts";
 import type { NoAccessReason } from "./tabs.ts";
 import { MAX_ISSUER, type SignInView } from "./worker/signin.ts";
@@ -43,9 +44,10 @@ export const PANEL_PATH = "/sidepanel/index.html";
 export const QUESTION_TIMEOUT_MS = 60_000;
 
 /**
- * A question's answer: `site` is the code fill-in's "Always allow" (DEC-213)
- * and an action's "Stop asking on <host>"; a page tool's or a navigation's
- * question does not offer it, and takes it as "allow" (DEC-245).
+ * A question's answer: `site` is the code fill-in's "Always allow" (DEC-213),
+ * an action's "Stop asking on <host>", and a site question's "Allow on
+ * <host>" or "Allow screenshots" (iteration 61); a page tool's or a
+ * navigation's question does not offer it, and takes it as "allow" (DEC-245).
  */
 export type Answer = "allow" | "site" | "deny";
 
@@ -145,13 +147,16 @@ export type PanelCommand =
 	 */
 	| { type: "show-pinned" }
 	/**
-	 * Browser control on or off for `origin` (iteration 57): the panel's
-	 * switch, or Remove in Settings. `requested`: the panel asked the browser
-	 * for the origin's access when switching on.
+	 * What AI apps may do on `origin` (iteration 61): the panel's levels, or
+	 * Remove in Settings (level 1). `requested`: the panel asked the browser
+	 * for the origin's access for it.
 	 */
-	| { type: "set-control"; origin: string; on: boolean; requested?: boolean }
-	/** "Ask before every action" on (`every`) or off (`risky`) for `origin`. */
-	| { type: "set-control-ask"; origin: string; ask: "risky" | "every" };
+	| {
+			type: "set-control";
+			origin: string;
+			level: Level;
+			requested?: boolean;
+	  };
 
 /**
  * Where AI apps' calls go, as the panel shows it (DEC-230). The card shows
@@ -216,7 +221,7 @@ export interface ActionStepView {
 
 /**
  * A question of browser control: one step (`verb`, `target`, ...), or in
- * "Ask before every action" one for the batch (`verb` "do", `steps`).
+ * level 3 ("Also click and type, with your OK") one for the batch (`verb` "do", `steps`).
  */
 export interface ActionView extends ActionStepView {
 	steps?: ActionStepView[];
@@ -227,6 +232,19 @@ export interface ActionView extends ActionStepView {
 	 * action" is on and nothing asked about looks risky.
 	 */
 	stopAsking: boolean;
+}
+
+/**
+ * A question to let AI apps do more on a site (iteration 61, "ask on a new
+ * site"): the level the call needs (2 read, 3 click and type), or only the
+ * browser's access to all sites for a screenshot on a site that may be
+ * read. `grant`: what the answer's click asks the browser for first (the
+ * site's access, or all sites'); a notification cannot, so it then only
+ * opens the panel.
+ */
+export interface AccessView {
+	need: 2 | 3 | "screenshots";
+	grant?: "site" | "all";
 }
 
 /** A question waiting for the user (a tool that asks first). */
@@ -263,6 +281,12 @@ export interface QuestionView {
 	 * "The question"). All its text through `visible()`; `args` is "".
 	 */
 	action?: ActionView;
+	/**
+	 * Not a tool's own question: a `browser_*` tool (`tool`) on a site below
+	 * the level it needs (iteration 61); `args` is "". With `action`, the
+	 * call's steps, which either Allow is for too.
+	 */
+	access?: AccessView;
 	/** The arguments as JSON, invisible characters written as `\uXXXX`. */
 	args: string;
 	/**
@@ -340,10 +364,9 @@ export interface TabView {
 export interface ControlView {
 	origin: string;
 	host: string;
-	/** Switched on for this origin. */
-	on: boolean;
-	ask: "risky" | "every";
-	/** The browser grants the origin already: switching on asks nothing. */
+	/** What AI apps may do on it (iteration 61): 1 its tools, 2 read, 3 and 4 click and type. */
+	level: Level;
+	/** The browser grants the origin already: a level above 1 asks nothing. */
 	granted: boolean;
 	/** Why it can never be switched on here (`worker/blocked.ts`). */
 	blocked?:
@@ -436,8 +459,8 @@ export interface PanelState {
 	fillNotice?: { text: string; at: number };
 	/** The tab AI apps work in (DEC-230): the pinned tab, else the tab in front. */
 	tab?: TabView;
-	/** The origins browser control is on for (Settings, "Sites AI apps can control"). */
-	controlSites?: string[];
+	/** The sites above level 1, with their level (Settings, "Sites AI apps can do more on"). */
+	controlSites?: { origin: string; level: Level }[];
 	/** The organization turned browser control off (policy `browserControl`). */
 	controlOff?: true;
 	/** Hosts browser control went off on because their access was taken away. */
@@ -809,19 +832,17 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 		}
 		case "set-control":
 			return isString(m["origin"]) &&
-				typeof m["on"] === "boolean" &&
+				(m["level"] === 1 ||
+					m["level"] === 2 ||
+					m["level"] === 3 ||
+					m["level"] === 4) &&
 				(m["requested"] === undefined || typeof m["requested"] === "boolean")
 				? {
 						type: "set-control",
 						origin: m["origin"],
-						on: m["on"],
+						level: m["level"],
 						...(m["requested"] === true ? { requested: true } : {}),
 					}
-				: undefined;
-		case "set-control-ask":
-			return isString(m["origin"]) &&
-				(m["ask"] === "risky" || m["ask"] === "every")
-				? { type: "set-control-ask", origin: m["origin"], ask: m["ask"] }
 				: undefined;
 		case "unpin":
 			return { type: "unpin" };

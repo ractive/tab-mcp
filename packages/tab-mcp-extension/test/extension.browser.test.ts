@@ -55,6 +55,7 @@ import {
 	actsInAHiddenTab,
 	actsInThePage,
 	asksInThePanel,
+	asksOnceForSiteAndSteps,
 	stopInTheFrame,
 } from "./acting.ts";
 import {
@@ -76,13 +77,14 @@ import {
 import { glowsWhileCalling } from "./glow.ts";
 import { picturesThroughTheExtension } from "./pictures.ts";
 import {
+	asksOnANewSite,
 	atMostTheLimit,
-	offByDefault,
+	chooseLevel,
+	firstLevel,
 	pictures,
 	type Reading,
 	readsThePage,
 	removeInSettings,
-	switchOn,
 } from "./reading.ts";
 import { listsTheCalls } from "./recent-calls.ts";
 import { toolManagerPage } from "./tool-manager.ts";
@@ -562,8 +564,11 @@ async function waitForTools(
 	}
 }
 
-/** The extension's own tools, sorted. */
+/** The extension's own tools, sorted: browser control's too, offered whenever the policy allows (iteration 61). */
 const OWN_TOOLS = [
+	"browser_act",
+	"browser_screenshot",
+	"browser_snapshot",
 	"go_back",
 	"go_forward",
 	"list_tabs",
@@ -1561,13 +1566,16 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			await waitForTools(stack, (n) => n.length === OWN_TOOLS.length),
 		).toEqual(OWN_TOOLS);
 		// The panel on a page without tools: what still works, instead of a
-		// bare "No WebMCP" (EQ 7).
-		await stack.panel.waitFor(`!document.getElementById("no-tools").hidden`);
+		// bare "No WebMCP" (EQ 7). Where the levels show, their first line says
+		// it, not a line of its own (iteration 61).
+		await stack.panel.waitFor(
+			`document.getElementById("control-line-1").textContent === "This page offers none. AI apps see only its address and title."`,
+		);
 		expect(
 			await stack.panel.eval(
-				`[document.getElementById("no-webmcp").hidden, document.getElementById("tab-badges").textContent]`,
+				`[document.getElementById("no-tools").hidden, document.getElementById("no-webmcp").hidden, document.getElementById("tab-badges").textContent]`,
 			),
-		).toEqual([true, ""]);
+		).toEqual([true, true, ""]);
 	});
 
 	test("it follows a tab switch, tools included", async () => {
@@ -3723,11 +3731,17 @@ describe.skipIf(chrome === undefined)(
 			await stack?.stop();
 		});
 
-		test("off by default: no browser_* tool, the panel's switch off", () =>
-			offByDefault(h()));
+		test("the first level by default: the three tools offered, the first level checked", () =>
+			firstLevel(h()));
 
-		test("switched on in the panel: the three tools come; Settings lists the site", () =>
-			switchOn(h()));
+		test("a new site asks: Don't allow refuses, Allow once reads and keeps the first level", () =>
+			asksOnANewSite(h()));
+
+		test("steps on a new site: one question for the site and the steps; a password field refused without one", () =>
+			asksOnceForSiteAndSteps(h()));
+
+		test("the fourth level chosen in the panel: checked; Settings lists the site", () =>
+			chooseLevel(h(), 4));
 
 		test("browser_snapshot: the header, references, what is left out, find, only, ref, max, another browser's tab", () =>
 			readsThePage(h()));
@@ -3780,13 +3794,14 @@ describe.skipIf(chrome === undefined)(
 					"Browser control never works on the relay's own pages",
 				);
 				await stack.panel.waitFor(
-					`document.getElementById("control-blocked").textContent === "AI apps cannot control this site: it is the relay's site." && !document.getElementById("control-blocked").hidden`,
+					`document.getElementById("control-blocked").textContent === "AI apps cannot read or control this site: it is the relay's site." && !document.getElementById("control-blocked").hidden`,
 				);
+				// Only the first level: the others cannot be chosen.
 				expect(
 					await stack.panel.eval(
-						`document.getElementById("control-switch").getAttribute("aria-disabled")`,
+						`[1, 2, 3, 4].map((n) => document.getElementById("control-level-" + n).getAttribute("aria-disabled") ?? "none").join(" ")`,
 					),
-				).toBe("true");
+				).toBe("none true true true");
 			} finally {
 				await tab.close();
 				await stack.tab.activate();
@@ -3804,14 +3819,14 @@ describe.skipIf(chrome === undefined)(
 		test("in a tab not in front: a submit, Enter, a choice, a click and its settle wait", () =>
 			actsInAHiddenTab(h()));
 
-		test("Remove in Settings: off for the site; a call hears why", async () => {
+		test("Remove in Settings: back at the first level; a call asks again", async () => {
 			await stack.panel.waitFor(
-				`document.getElementById("control-switch").checked`,
+				`document.getElementById("control-level-4").checked`,
 			);
 			await removeInSettings(h());
 		});
 
-		test("Stop in the page's frame (a real click) ends the call and switches the site off", () =>
+		test("Stop in the page's frame (a real click) ends the call and puts the site back at the first level", () =>
 			stopInTheFrame(h()));
 	},
 );
@@ -3829,6 +3844,7 @@ describe.skipIf(chrome === undefined)(
 			panel: (expression) => stack.panel.eval(expression),
 			click: (selector) => stack.panel.click(selector),
 			page: (expression) => stack.tab.eval(expression),
+			answer: (answer) => answerInPanel(stack, answer),
 		});
 
 		beforeAll(async () => {
@@ -3842,9 +3858,9 @@ describe.skipIf(chrome === undefined)(
 			await stack?.stop();
 		});
 
-		test("the switch announces the tools; snapshot and picture go through the old relay as through the new", async () => {
-			await offByDefault(h());
-			await switchOn(h());
+		test("the tools offered at the first level; snapshot and picture go through the old relay as through the new", async () => {
+			await firstLevel(h());
+			await chooseLevel(h(), 2);
 			await readsThePage(h());
 			await pictures(h(), { held: true });
 		});
@@ -3860,7 +3876,10 @@ describe.skipIf(chrome === undefined)(
 		beforeAll(async () => {
 			stack = await start({ store: false }, `${SITE}/control.html`);
 			await stack.panel.waitFor(`!document.getElementById("control").hidden`);
-			await stack.panel.click("#control-switch");
+			await stack.panel.click("#control-level-4");
+			await stack.panel.waitFor(
+				`document.getElementById("control-level-4").checked`,
+			);
 			await waitForTools(stack, (names) => names.includes("browser_snapshot"));
 		}, 90_000);
 

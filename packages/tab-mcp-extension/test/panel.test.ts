@@ -610,7 +610,7 @@ describe("the tab card's texts", () => {
 				// In Settings, the browser's one permission (iteration 61).
 				"Access to all sites",
 				// In Settings, with a site switched on (iteration 57).
-				"Sites AI apps can control",
+				"Sites AI apps can do more on",
 			]);
 			// The folds at the end: their titles in their lines.
 			expect(

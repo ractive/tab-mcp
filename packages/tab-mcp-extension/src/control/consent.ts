@@ -15,24 +15,42 @@ import type { AskMode } from "./protocol.ts";
 import type { Risk } from "./risk.ts";
 
 /**
- * How much browser control a site has (owner, 2026-12-21): 1 its page's
- * own tools only, 2 also reading the page (no step runs), 3 clicking and
- * typing with a question before every step, 4 with a question only where
- * the risk check finds a reason. Only 3 ("Ask before every action") and 4
- * are reachable today; the worker refuses a call before it comes here
- * where browser control is off.
+ * What AI apps may do on a site (owner, 2026-12-21; iteration 61, model 1):
+ * 1 use its page's own tools only, 2 also read the page (snapshots and
+ * screenshots, no step runs), 3 also click and type with a question before
+ * every step, 4 with a question only where the risk check finds a reason.
  */
 export type Level = 1 | 2 | 3 | 4;
 
-/** The site's setting as the worker sends it today, as a level. */
-export const levelOf = (ask: AskMode): Level => (ask === "every" ? 3 : 4);
+/** What a browser-control call needs of its site: 2 to read, 3 to click and type. */
+export type Need = 2 | 3;
+
+/** The site's stored setting (`ask`; none: level 1) as a level. */
+export const levelOf = (ask: AskMode | undefined): Level =>
+	ask === undefined ? 1 : ask === "read" ? 2 : ask === "every" ? 3 : 4;
+
+/** A level above 1 as the site's stored setting. */
+export const askOf = (level: 2 | 3 | 4): AskMode =>
+	level === 2 ? "read" : level === 3 ? "every" : "risky";
+
+/**
+ * Whether a browser-control call that needs `need` goes on at the site's
+ * `level` ("go"), or asks the user to let AI apps do more there first
+ * ("ask": Don't allow, Allow once, or the site moves up to `need`). "Never
+ * ask (YOLO)" lifts every site (owner, 2026-12-21; built in PR 3).
+ */
+export const gate = (level: Level, need: Need, yolo: boolean): "go" | "ask" =>
+	yolo || level >= need ? "go" : "ask";
 
 /** The only reason at level 3 for a step the risk check finds nothing in. */
-export const EVERY = "the site is set to ask before every action";
+export const EVERY = "the site is set to ask before every step";
 
-/** A step at level 1 or 2 (not reachable yet: the worker refuses such a call first). */
+/**
+ * A step at level 1 or 2: the worker asks to move the site up before the
+ * call comes here, so only a run whose site moved down meanwhile finds it.
+ */
 export const READ_ONLY =
-	"Browser control on this site does not click or type. The user can change that in the tab-mcp side panel.";
+	"On this site AI apps may not click or type. The user can change that in the tab-mcp side panel.";
 
 /**
  * Level 3 asks about all of a call's steps in one question before any of
@@ -130,8 +148,8 @@ export interface Facts {
 	/** The site's level. */
 	level: Level;
 	/**
-	 * "Never ask (YOLO)" (owner, 2026-12-21; not built yet, always false):
-	 * no question on any site that clicks and types (level 3 or 4); the
+	 * "Never ask (YOLO)" (owner, 2026-12-21; built in PR 3 of iteration 61,
+	 * always false until then): no question on any site, at any level; the
 	 * hard rules (the risk check's `refuse`) still hold.
 	 */
 	yolo: boolean;
@@ -161,9 +179,10 @@ export function decide(facts: Facts): Decision {
 	// The hard rules hold at every level, "Never ask" too: a password or
 	// card field, a secret into an address, a file chooser.
 	if (risk.refuse) return { do: "refuse", message: risk.refuse };
-	// A site the user keeps from clicking and typing stays so, "Never ask" or not.
-	if (facts.level < 3) return { do: "refuse", message: READ_ONLY };
+	// "Never ask" lifts every site (owner, 2026-12-21), levels 1 and 2 too.
 	if (facts.yolo) return { do: "run" };
+	// A site the user keeps from clicking and typing stays so.
+	if (facts.level < 3) return { do: "refuse", message: READ_ONLY };
 	const reasons =
 		facts.level === 3 && facts.acts && risk.reasons.length === 0
 			? [EVERY]

@@ -1,10 +1,11 @@
 /**
  * Browser control's reading part in the test Firefox (iteration 57, PR 3),
- * on every pull request: the switch in the panel, `browser_snapshot`
- * through the relay to the AI app (the whole result at most 50,000
- * characters), and `browser_screenshot`, which needs `<all_urls>` ("Allow
- * pictures" in the panel, asked for through Firefox's own prompt, DEC-244)
- * or the click on the icon on the page; and the actions (PR 4b): `browser_act`, a
+ * on every pull request: the levels in the panel and the question on a new
+ * site (iteration 61), `browser_snapshot` through the relay to the AI app
+ * (the whole result at most 50,000 characters), and `browser_screenshot`,
+ * which needs `<all_urls>` ("Allow screenshots" in the call's question,
+ * asked for through Firefox's own prompt, DEC-244) or the click on the
+ * icon on the page; and the actions (PR 4b): `browser_act`, a
  * risky step's question in the panel, a tab not in front, Stop in the
  * page's frame. The scenarios are Chrome's (extension.browser.test.ts):
  * test/reading.ts and test/acting.ts.
@@ -25,6 +26,7 @@ import {
 	actsInAHiddenTab,
 	actsInThePage,
 	asksInThePanel,
+	asksOnceForSiteAndSteps,
 	stopInTheFrame,
 } from "./acting.ts";
 import { findFirefox } from "./firefox.ts";
@@ -44,12 +46,13 @@ import {
 	untilPermissionPrompt,
 } from "./firefox-signin.ts";
 import {
+	asksOnANewSite,
 	atMostTheLimit,
-	offByDefault,
+	chooseLevel,
+	firstLevel,
 	pictures,
 	readsThePage,
 	removeInSettings,
-	switchOn,
 } from "./reading.ts";
 
 setDefaultTimeout(30_000);
@@ -96,9 +99,11 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 		await stack?.stop();
 	});
 
-	test("off by default; switched on in the panel, the three tools come", async () => {
-		await offByDefault(h());
-		await switchOn(h());
+	test("the first level by default with the three tools; a new site asks (Don't allow, Allow once), its steps in the same question; the fourth level chosen in the panel", async () => {
+		await firstLevel(h());
+		await asksOnANewSite(h());
+		await asksOnceForSiteAndSteps(h());
+		await chooseLevel(h(), 4);
 	});
 
 	test("browser_snapshot: the header, references, what is left out, find, only, ref, max", () =>
@@ -107,7 +112,7 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 	test("the whole text result is at most 50,000 characters on a page that reaches the limit", () =>
 		atMostTheLimit(h()));
 
-	test("browser_screenshot: refused without access, the icon's click for one page; Allow screenshots and Firefox's prompt, then no click, on a new page too", async () => {
+	test("browser_screenshot: asked without access (Don't allow), the icon's click for one page; Allow screenshots in the question and Firefox's prompt, then no question, on a new page too", async () => {
 		const page = `${stack.site}/control.html`;
 		try {
 			await pictures(h(), {
@@ -139,9 +144,9 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 	test("in a tab not in front: a submit, Enter, a choice, a click and its settle wait", () =>
 		actsInAHiddenTab(h()));
 
-	test("Remove in Settings: off for the site; a call hears why", () =>
+	test("Remove in Settings: back at the first level; a call asks again", () =>
 		removeInSettings(h()));
 
-	test("Stop in the page's frame (a real click) ends the call and switches the site off", () =>
+	test("Stop in the page's frame (a real click) ends the call and puts the site back at the first level", () =>
 		stopInTheFrame(h()));
 });

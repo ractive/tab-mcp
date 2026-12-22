@@ -22,11 +22,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import {
 	type Asked,
+	askOf,
 	asksFirst,
 	type Cover,
 	coverOf,
 	type Decision,
 	decide,
+	gate,
 	type Level,
 	levelOf,
 	READ_ONLY,
@@ -43,7 +45,7 @@ import { LEAKS_SECRET, type Risk } from "../src/control/risk.ts";
 const PAGE = "https://shop.example/products/1";
 const MOVED = "https://shop.example/products/1/step2";
 const CHANGED = "The page changed while the user was asked; nothing was done.";
-const EVERY = "the site is set to ask before every action";
+const EVERY = "the site is set to ask before every step";
 
 let windows: Window[] = [];
 afterEach(() => {
@@ -866,27 +868,28 @@ describe("decide(): every combination (finding 8)", () => {
 		).toEqual({ do: "refuse", message: REFUSED });
 	});
 
-	test("levels 1 and 2, and Never ask (owner, 2026-12-21; not reachable yet)", () => {
+	test("levels 1 and 2, and Never ask (owner, 2026-12-21; Never ask not reachable until PR 3)", () => {
 		const facts = (level: Level, yolo: boolean, step: string) => ({
 			level,
 			yolo,
 			...(STEPS[step] as { acts: boolean; risk: Risk }),
 			cover: undefined,
 		});
-		// No step runs at levels 1 and 2, Never ask or not; a refusal keeps its reason.
-		for (const level of [1, 2] as const)
-			for (const yolo of [false, true]) {
-				expect(decide(facts(level, yolo, "act"))).toEqual({
-					do: "refuse",
-					message: READ_ONLY,
-				});
+		// No step runs at levels 1 and 2 (the gate asks first: `gate()`); a refusal keeps its reason.
+		for (const level of [1, 2] as const) {
+			expect(decide(facts(level, false, "act"))).toEqual({
+				do: "refuse",
+				message: READ_ONLY,
+			});
+			for (const yolo of [false, true])
 				expect(decide(facts(level, yolo, "refuse"))).toEqual({
 					do: "refuse",
 					message: REFUSED,
 				});
-			}
-		// Never ask: no question and no end after a risky step; the hard rules stay.
-		for (const level of [3, 4] as const) {
+		}
+		// Never ask lifts every level, 1 and 2 too: no question and no end
+		// after a risky step; the hard rules stay.
+		for (const level of [1, 2, 3, 4] as const) {
 			for (const step of ["act", "wait", "A", "AB"])
 				expect(decide(facts(level, true, step))).toEqual({ do: "run" });
 			expect(decide(facts(level, true, "refuse"))).toEqual({
@@ -897,8 +900,34 @@ describe("decide(): every combination (finding 8)", () => {
 		}
 		expect(asksFirst(3, false)).toBe(true);
 		expect(asksFirst(4, false)).toBe(false);
+	});
+
+	test("the stored setting as a level, and the gate before a call (iteration 61)", () => {
+		// No entry: level 1; values stored by 0.6 keep their meaning.
+		expect(levelOf(undefined)).toBe(1);
+		expect(levelOf("read")).toBe(2);
 		expect(levelOf("every")).toBe(3);
 		expect(levelOf("risky")).toBe(4);
+		for (const level of [2, 3, 4] as const)
+			expect(levelOf(askOf(level))).toBe(level);
+		// A call asks where the site is below what it needs; Never ask lifts every site.
+		const cells: string[] = [];
+		for (const need of [2, 3] as const)
+			for (const level of [1, 2, 3, 4] as const)
+				cells.push(`${need}@${level}:${gate(level, need, false)}`);
+		expect(cells).toEqual([
+			"2@1:ask",
+			"2@2:go",
+			"2@3:go",
+			"2@4:go",
+			"3@1:ask",
+			"3@2:ask",
+			"3@3:go",
+			"3@4:go",
+		]);
+		for (const need of [2, 3] as const)
+			for (const level of [1, 2, 3, 4] as const)
+				expect(gate(level, need, true)).toBe("go");
 	});
 });
 

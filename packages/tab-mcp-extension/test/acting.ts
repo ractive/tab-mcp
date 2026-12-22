@@ -5,18 +5,22 @@
  * to the AI app, its answer with what changed, a risky step's question in
  * the panel (Don't allow, then Allow once), a tab not in front (Enter, a
  * submit, a choice, a click and its settle wait), and Stop in the
- * page's frame, which switches the site off. On `pages/control.html`,
- * after `reading.ts`'s `switchOn`.
+ * page's frame, which puts the site back at the first level. On
+ * `pages/control.html`, after `reading.ts`'s `chooseLevel(h, 4)`.
  */
 
 import { expect } from "bun:test";
 import { STOPPED } from "../src/control/protocol.ts";
-import type { Reading, ReadingResult } from "./reading.ts";
+import { declinedLevel, NEVER_DONE } from "../src/worker/control.ts";
+import {
+	checkedLevel,
+	chooseLevel,
+	type Reading,
+	type ReadingResult,
+} from "./reading.ts";
 
 /** What the scenarios need beyond reading's harness. */
 export interface Acting extends Reading {
-	/** Answer the newest question in the panel, as the user would. */
-	answer(answer: "allow" | "deny"): Promise<void>;
 	/** Put another tab in front of the page's; the function returned brings the page's back. */
 	hide(): Promise<() => Promise<void>>;
 	/** A real click at a point of the page's viewport. */
@@ -115,6 +119,50 @@ export async function actsInThePage(h: Acting): Promise<void> {
 }
 
 /**
+ * Steps on a site at the first level (iteration 61; owner, 2026-12-22): one
+ * question for the site and the steps. A password field is refused without
+ * one; Allow once runs the steps and keeps the level; Allow on <host> runs
+ * them and puts the site at the third level, with no second question.
+ */
+export async function asksOnceForSiteAndSteps(h: Acting): Promise<void> {
+	const host = new URL(h.site).host;
+	const reading = snapshot(h);
+	await h.answer("allow");
+	const { page, text } = await reading;
+	const before = (await state(h)).count;
+	const act = (step: Record<string, unknown>) =>
+		h.call("browser_act", { page, steps: [step] });
+	const secret = await act({ type: refOf(text, "Password"), text: "x" });
+	expect(secret.isError).toBe(true);
+	expect(textOf(secret)).toContain(NEVER_DONE);
+	const card = `[...document.querySelectorAll("[data-question]")].at(-1)?.textContent ?? ""`;
+	for (const [answer, level, count] of [
+		["allow", 1, before + 1],
+		["site", 3, before + 2],
+	] as const) {
+		const call = act({ click: refOf(text, "Add one") });
+		const shown = await until(
+			"the question",
+			() => h.panel<string>(card),
+			(seen) => seen !== "",
+		);
+		expect(shown).toContain(`Let AI apps click and type on ${host}?`);
+		expect(shown).toContain("click button “Add one”");
+		expect((await state(h)).count).toBe(count - 1);
+		await h.answer(answer);
+		const done = await call;
+		expect(done.isError).toBeFalsy();
+		expect(textOf(done)).toContain("Done: 1 of 1 step.");
+		expect((await state(h)).count).toBe(count);
+		await until(
+			"the site's level",
+			() => checkedLevel(h),
+			(seen) => seen === level,
+		);
+	}
+}
+
+/**
  * A risky step asks in the panel, with the AI app's words for the element:
  * Don't allow does nothing and says so; Allow once runs the step.
  */
@@ -207,32 +255,21 @@ export async function actsInAHiddenTab(h: Acting): Promise<void> {
 			"the panel on the page's site",
 			() =>
 				h.panel<string>(
-					`document.getElementById("control-label")?.textContent ?? ""`,
+					`document.getElementById("control-legend")?.textContent ?? ""`,
 				),
-			(label) => label.endsWith(new URL(h.site).host),
+			(legend) => legend === `On ${new URL(h.site).host}, AI apps may`,
 		);
 	}
 }
 
 /**
  * Stop in the page's frame (a real click) while a call waits there: the
- * call ends, browser control goes off for the site, and the panel shows it.
+ * call ends, the site goes back to the first level, the panel shows it,
+ * and the next call asks again.
  */
 export async function stopInTheFrame(h: Acting): Promise<void> {
-	// On again, after Remove in Settings (the access is still there: no prompt).
-	if (
-		!(await h.panel<boolean>(
-			`document.getElementById("control-switch").checked`,
-		))
-	) {
-		await h.click("#control-switch");
-		await until(
-			"switched on",
-			() =>
-				h.panel<boolean>(`document.getElementById("control-switch").checked`),
-			(on) => on,
-		);
-	}
+	// Up again, after Remove in Settings (the access is still there: no prompt).
+	if ((await checkedLevel(h)) !== 4) await chooseLevel(h, 4);
 	const { page } = await snapshot(h);
 	const acting = h
 		.call("browser_act", {
@@ -253,13 +290,15 @@ export async function stopInTheFrame(h: Acting): Promise<void> {
 	await h.clickPageAt(at.x, at.y);
 	expect(await acting).toContain(STOPPED);
 	await until(
-		"switched off in the panel",
-		() => h.panel<boolean>(`document.getElementById("control-switch").checked`),
-		(on) => !on,
+		"the first level in the panel",
+		() => checkedLevel(h),
+		(level) => level === 1,
 	);
-	const after = await h.call("browser_snapshot");
+	const asked = h.call("browser_snapshot");
+	await h.answer("deny");
+	const after = await asked;
 	expect(after.isError).toBe(true);
 	expect(textOf(after)).toContain(
-		`Browser control is off on ${new URL(h.site).host}.`,
+		declinedLevel(new URL(h.site).host, 2, 1, false),
 	);
 }

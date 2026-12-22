@@ -2965,25 +2965,30 @@ describe("the relay address the organization sets (DEC-238)", () => {
 	});
 });
 
-// Browser control (iteration 57) adds nothing an AI app sees while every
-// site is off: the tools and the server's instructions are those of the
-// tag extension-v0.5.1 (test/fixtures/tools-0.5.1.json, taken from that
-// tag, not from main), and no setting is written.
-describe("with browser control off everywhere, the AI app sees 0.5.1 (iteration 57)", () => {
-	test("tools/list and instructions equal extension-v0.5.1's; nothing of browser control is stored", async () => {
+// Browser control (iteration 57) adds only its three tools while every site
+// is at the first level (iteration 61: a call there asks the user): the
+// other tools and the server's instructions are those of the tag
+// extension-v0.5.1 (test/fixtures/tools-0.5.1.json, taken from that tag,
+// not from main), and no setting is written.
+describe("with every site at the first level, the AI app sees 0.5.1 and the browser_* tools (iterations 57, 61)", () => {
+	test("tools/list and instructions equal extension-v0.5.1's but for browser_*; nothing of browser control is stored", async () => {
 		const fixture = (await Bun.file(
 			new URL("./fixtures/tools-0.5.1.json", import.meta.url),
 		).json()) as { instructions: string; tools: unknown[] };
 		const before = registered.mock.calls.length;
 		const { kv } = await connection({ aiOn: true });
 		await until(
-			() => registered.mock.calls.length - before >= fixture.tools.length,
+			() => registered.mock.calls.length - before >= fixture.tools.length + 3,
 			"the extension's own tools",
 		);
-		const tools = registered.mock.calls.slice(before).map(([tool]) => {
+		const all = registered.mock.calls.slice(before).map(([tool]) => {
 			const { execute: _, ...definition } = tool as ModelContextTool;
-			return JSON.parse(JSON.stringify(definition)) as unknown;
+			return JSON.parse(JSON.stringify(definition)) as { name: string };
 		});
+		expect(
+			all.filter((t) => t.name.startsWith("browser_")).map((t) => t.name),
+		).toEqual(["browser_snapshot", "browser_act", "browser_screenshot"]);
+		const tools = all.filter((t) => !t.name.startsWith("browser_"));
 		// Since 0.5.1 only the words of webmcp_call and webmcp_tools on who
 		// asks changed (DEC-245).
 		const since = fixture.tools.map((tool) => {
@@ -3012,7 +3017,7 @@ describe("with browser control off everywhere, the AI app sees 0.5.1 (iteration 
 	});
 });
 
-describe("browser control's tools, announced while a site is on (iteration 57)", () => {
+describe("browser control's tools and the sites' levels (iterations 57, 61)", () => {
 	/** The `browser_*` tools registered since `from`, with their options. */
 	const controlRegistered = (from: number) =>
 		registered.mock.calls
@@ -3025,14 +3030,11 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 				signal: (options as { signal?: AbortSignal } | undefined)?.signal,
 			}));
 
-	test("the first site switched on adds browser_snapshot, browser_act and browser_screenshot, once; alwaysLoad on the snapshot and act", async () => {
+	test("announced with AI access on, no site up yet: browser_snapshot, browser_act and browser_screenshot, once; alwaysLoad on the snapshot and act", async () => {
 		const before = registered.mock.calls.length;
 		const { c, kv } = await connection({ aiOn: true });
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
-		await Bun.sleep(10);
-		expect(controlRegistered(before)).toEqual([]);
-		receive({ type: "set-control", origin: SITE, on: true, requested: true });
 		await until(() => controlRegistered(before).length === 3, "the tools");
 		const [snapshot, act, screenshot] = controlRegistered(before).map(
 			(r) => r.tool,
@@ -3053,19 +3055,17 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		});
 		expect(screenshot?.name).toBe("browser_screenshot");
 		expect(screenshot?._meta).toBeUndefined();
+		receive({ type: "set-control", origin: SITE, level: 4, requested: true });
+		await until(
+			() => panel.state()?.controlSites?.length === 1,
+			"the panel's list",
+		);
 		expect(kv.data.get("browserControlSites")).toMatchObject({
 			[SITE]: { ask: "risky", requested: true },
 		});
-		await until(
-			() => panel.state()?.controlSites?.includes(SITE) === true,
-			"the panel's list",
-		);
+		expect(panel.state()?.controlSites).toEqual([{ origin: SITE, level: 4 }]);
 		// A second site adds nothing more.
-		receive({
-			type: "set-control",
-			origin: "https://other.example",
-			on: true,
-		});
+		receive({ type: "set-control", origin: "https://other.example", level: 2 });
 		await until(
 			() => panel.state()?.controlSites?.length === 2,
 			"the second site",
@@ -3073,33 +3073,48 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		expect(controlRegistered(before)).toHaveLength(3);
 	});
 
-	test("the last site off leaves them until a connection is made anew; a call meanwhile hears why", async () => {
+	test("a call on a site at the first level asks in the panel: Don't allow refuses; Allow on <host> puts the site up, and the call reads", async () => {
 		const before = registered.mock.calls.length;
-		const { c } = await connection({
-			aiOn: true,
-			controlSites: { [SITE]: { ask: "risky", requested: false, since: 1 } },
-		});
+		const { c, kv } = await connection({ aiOn: true });
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
 		await until(() => controlRegistered(before).length === 3, "the tools");
-		receive({ type: "set-control", origin: SITE, on: false });
-		await until(
-			() => panel.state()?.controlSites?.length === 0,
-			"switched off",
+		const question = async () => {
+			await until(
+				() => (panel.state()?.questions.length ?? 0) > 0,
+				"the question",
+			);
+			return panel.state()?.questions[0];
+		};
+		const refused = callTool("browser_snapshot").then(
+			() => "ran",
+			(error: Error) => error.message,
 		);
-		const tools = controlRegistered(before);
-		expect(tools.every((t) => t.signal?.aborted === false)).toBe(true);
-		const result = (await callTool("browser_snapshot").catch(
-			(error: Error) => error,
-		)) as Error;
-		expect(result.message).toBe(
-			"Browser control is off on shop.example. Ask the user to turn it on for this site in the tab-mcp side panel.",
+		const first = await question();
+		// The test build's access is the site's already: no browser prompt.
+		expect(first).toMatchObject({
+			tool: "browser_snapshot",
+			origin: SITE,
+			access: { need: 2 },
+		});
+		receive({ type: "answer", id: first?.id ?? "", answer: "deny" });
+		expect(await refused).toBe(
+			"The user did not allow AI apps to read on shop.example, so nothing was done.",
 		);
-		// AI access off: taken back.
-		receive({ type: "stop" });
+		const read = callTool("browser_snapshot").then(
+			() => "ran",
+			(error: Error) => error.message,
+		);
+		const second = await question();
+		receive({ type: "answer", id: second?.id ?? "", answer: "site" });
+		// Past the gate: what the faked page answers, not why it may not.
+		expect(await read).not.toContain("AI apps may not");
+		expect(kv.data.get("browserControlSites")).toMatchObject({
+			[SITE]: { ask: "read" },
+		});
 		await until(
-			() => tools.every((t) => t.signal?.aborted === true),
-			"taken back",
+			() => panel.state()?.tab?.control?.level === 2,
+			"the panel's level",
 		);
 	});
 
@@ -3117,7 +3132,7 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		receive({
 			type: "set-control",
 			origin: "https://other.example",
-			on: true,
+			level: 4,
 		});
 		await until(() => panel.state()?.controlOff === true, "the state");
 		await Bun.sleep(20);
@@ -3145,7 +3160,7 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		fake.managed = {};
 		c.managedChanged();
 		await until(() => controlRegistered(before).length === 6, "back again");
-		expect(panel.state()?.controlSites).toEqual([SITE]);
+		expect(panel.state()?.controlSites).toEqual([{ origin: SITE, level: 4 }]);
 	});
 
 	test("the site's access taken away in the browser (permissions.onRemoved): switched off, the panel says so", async () => {
@@ -3168,7 +3183,7 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		expect(kv.data.get("browserControlSites")).toEqual({});
 	});
 
-	test("the panel's view of the tab: the switch, how it asks, whether the browser asks first", async () => {
+	test("the panel's view of the tab: the level, whether the browser asks first", async () => {
 		const { c } = await connection({ aiOn: true });
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
@@ -3176,17 +3191,12 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		expect(panel.state()?.tab?.control).toEqual({
 			origin: SITE,
 			host: "shop.example",
-			on: false,
-			ask: "risky",
+			level: 1,
 			granted: true,
 		});
-		receive({ type: "set-control", origin: SITE, on: true });
-		receive({ type: "set-control-ask", origin: SITE, ask: "every" });
-		await until(
-			() => panel.state()?.tab?.control?.ask === "every",
-			"asks before every action",
-		);
-		expect(panel.state()?.tab?.control?.on).toBe(true);
+		receive({ type: "set-control", origin: SITE, level: 4 });
+		receive({ type: "set-control", origin: SITE, level: 3 });
+		await until(() => panel.state()?.tab?.control?.level === 3, "with your OK");
 	});
 
 	test("a call right after the switch's click finds the site on, also behind another panel command still storing (PR 334's Firefox failure)", async () => {
@@ -3216,8 +3226,8 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 			await set(entries);
 		};
 		receive({ type: "forget-fill-host", host: "claude.ai" });
-		// The panel shows the switch on from here (`controlPanel`).
-		receive({ type: "set-control", origin: SITE, on: true });
+		// The panel shows the level from here (`controlPanel`).
+		receive({ type: "set-control", origin: SITE, level: 4 });
 		const result = callTool("browser_snapshot").then(
 			() => "ran",
 			(error: Error) => error.message,
@@ -3226,8 +3236,8 @@ describe("browser control's tools, announced while a site is on (iteration 57)",
 		await Bun.sleep(20);
 		const waiting = [...held];
 		stored.resolve();
-		// Past the gate: what the faked page answers, not why it is off.
-		expect(await result).not.toContain("Browser control is off");
+		// Past the gate: what the faked page answers, not why it may not.
+		expect(await result).not.toContain("AI apps may not");
 		// Both writes were held: the switch's did not wait for the queue.
 		expect(waiting).toEqual(["fillCodeAlways", "browserControlSites"]);
 	});

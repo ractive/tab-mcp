@@ -1405,41 +1405,86 @@ button.pin[data-pinned="true"] .pin-head {
 	fill: currentColor;
 }
 
-/* Browser control (iteration 57): a sheet under the tab (iteration 61). */
+/* What AI apps may do on the site (iteration 61, model 1): the levels, a sheet of rows under the tab. */
 .control {
 	display: flex;
 	flex-direction: column;
-	align-items: flex-start;
+	align-items: stretch;
 	gap: var(--s2);
 	margin-top: var(--s2);
-	padding: var(--s3);
-	border: 1px solid var(--edge);
-	border-radius: var(--r-card);
-	background: var(--sheet);
 }
 
-.control h3,
 .control p {
 	margin: 0;
 }
 
-.control-on {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: var(--s2);
-}
-
-/* Until screenshots work: why, and "Allow screenshots" under it (DEC-244). */
-.control-picture {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: var(--s1);
-}
-
-.control-picture p {
+.levels {
 	margin: 0;
+	padding: 0;
+	border: 0;
+	min-width: 0;
+}
+
+.levels-legend {
+	padding: 0;
+	margin-bottom: var(--s2);
+	color: var(--ink-2);
+	font-weight: 600;
+}
+
+/* One sheet, a row per level, a rule between them; the chosen row on the wash. */
+.level {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--s3);
+	padding: 10px var(--s3);
+	border: 1px solid var(--edge);
+	border-top-width: 0;
+	background: var(--sheet);
+	cursor: pointer;
+}
+
+.level:first-of-type {
+	border-top-width: 1px;
+	border-radius: var(--r-card) var(--r-card) 0 0;
+}
+
+.level:last-of-type {
+	border-radius: 0 0 var(--r-card) var(--r-card);
+}
+
+.level[data-checked] {
+	background: var(--wash);
+}
+
+.level[data-checked] .level-name {
+	font-weight: 600;
+}
+
+.level input {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	margin: 1px 0 0;
+	accent-color: var(--ok);
+}
+
+.level input[aria-disabled="true"] {
+	cursor: not-allowed;
+}
+
+.level-text {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.level-line {
+	overflow-wrap: anywhere;
+}
+
+.control-why {
+	margin-top: var(--s2);
 }
 
 /* A checkout or a bank: the warning's colours, as the access notice. */

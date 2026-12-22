@@ -402,7 +402,11 @@ export async function waitForTools(
 	}
 }
 
+/** The extension's own tools, sorted: browser control's too, offered whenever the policy allows (iteration 61). */
 export const OWN_TOOLS = [
+	"browser_act",
+	"browser_screenshot",
+	"browser_snapshot",
 	"go_back",
 	"go_forward",
 	"list_tabs",

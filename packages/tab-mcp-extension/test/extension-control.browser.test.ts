@@ -148,7 +148,7 @@ describe.skipIf(chrome === undefined)(
 
 		test("off by default: the site must be switched on", async () => {
 			await expect(snapshot()).rejects.toThrow(
-				"Browser control is off on control.example",
+				"AI apps may not read on control.example",
 			);
 			await worker.eval(`tabMcpControlTest.setSite(${JSON.stringify(SITE)})`);
 		});
@@ -413,7 +413,7 @@ describe.skipIf(chrome === undefined)(
 				expect(questions.length).toBe(before + 1);
 				expect(questions.at(-1)).toMatchObject({
 					verb: "do",
-					target: "2 actions",
+					target: "3 steps",
 				});
 				expect(questions.at(-1)?.steps).toHaveLength(3);
 				expect(
@@ -462,7 +462,7 @@ describe.skipIf(chrome === undefined)(
 				expect(await acting).toContain(STOPPED);
 				expect(await frame()).toBe(false);
 				await expect(snapshot()).rejects.toThrow(
-					"Browser control is off on control.example",
+					"AI apps may not read on control.example",
 				);
 			} finally {
 				await worker.eval(`tabMcpControlTest.setSite(${JSON.stringify(SITE)})`);

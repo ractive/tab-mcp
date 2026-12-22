@@ -646,26 +646,54 @@ a binding, online or not (DEC-232).
 
 ### A19: Browser control (iteration 57)
 
-On a site the user switched browser control on for, the extension reads the page for the
+On a site the user lets it, the extension reads the page for the
 AI app (`browser_snapshot`, an outline of the visible elements; `browser_screenshot`, a
-picture of the tab once the user clicked "Allow pictures", or after a click on the icon)
+screenshot of the tab once the browser gave access to all sites, or after a click on the icon)
 and acts in it (`browser_act`: click, type, select, key, scroll, wait, hover, drag, up to
 16 steps a call; click, hover and drag also at a point of the viewport), signed in as the
 user is there
 ([plan](/iterations/iteration-57-browser-control.md)). Off by default; no new permission
-at install (the site's optional host access, `scripting`; for the picture `<all_urls>`,
+at install (the site's optional host access, `scripting`; for the screenshot `<all_urls>`,
 optional, or a click's `activeTab`).
+
+**Levels per site (DEC-247, [iteration 61](/iterations/iteration-61-side-panel-redesign.md)).**
+Each site (origin) is at one of four levels: 1 only the page's own tools (the default), 2
+also read it (snapshot, screenshot), 3 also click and type with a question before every
+step, 4 also click and type with a question before risky steps only. A call on a site
+below the level it needs asks the user at its first check (the panel, or a notification
+when the panel is not in front): Don't allow or no answer refuses, Allow once lifts the
+site for that call alone, "Allow on <host>" moves it up. The question is the new surface:
+an injected instruction can make the AI app call on any site and so ask the user there;
+the question names the site and what the call wants (read, or click and type), and the
+user's yes is what lets it in. For a clicking call it also lists the steps with why they
+look risky, as the step question does (the page's words quoted and isolated), so the page
+is read for the user before the yes. Of that reading the AI app gets nothing: a stale
+reference, an element not found or a page that does not answer only makes the site's
+question come alone. The one exception is a step a hard rule refuses (a password or card
+field, a file, a secret into an address): it is refused without asking, so nobody raises
+a site for it, and at level 1 the refusal names all the rules and neither the step nor
+the rule. That leaves one bit, seen by nobody: an element a step names is there and is
+such a field. It needs a page key, so an earlier read of that page the user allowed; the
+other steps do not change it, and a key pressed where the focus is does not get it (the
+question comes, and the refusal after it). Stop, or the site put lower, closes the
+question. Either Allow
+is bound to what was shown as a step's Allow is (address, element, form values, reasons);
+a change asks again. A call that moves to
+another site below its level is refused there, not asked again, so one yes does not
+carry a call across sites. The `browser_*` tools are offered at level 1 too, so every AI
+app sees them; what stops a call is the level and the question, not the tool list.
 
 **Pictures need access to all sites (DEC-244,
 [iteration 60](/iterations/iteration-60-pictures-without-click.md)).** Chrome 156 and
 Firefox 160 take a picture of a tab (`tabs.captureVisibleTab`) only with `<all_urls>` or a
 click's `activeTab`: a site's own host access, `http://*/*` with `https://*/*` and
-`*://*/*` are all refused. "Allow pictures" therefore asks for `<all_urls>`, through the
-browser's own prompt from a click, never at install; it is the same grant as "Give access
+`*://*/*` are all refused. "Allow screenshots" (in a screenshot's question since DEC-247)
+therefore asks for `<all_urls>`, through the browser's own prompt from a click, never at
+install; it is the same grant as "Give access
 to all sites" (which asks for `<all_urls>` too now) and has its consequences: every http(s)
 tab is readable without a click, and pages get the extension's WebMCP. It does not widen
-browser control: calls still go through the gate (the site switched on, its own access
-held), so a picture is still taken only of a site the user switched on, and the extension
+browser control: calls still go through the gate (the site at level 2 or higher, or
+allowed once, its own access held), so a screenshot is still taken only of such a site, and the extension
 still acts on http(s) pages only (`<all_urls>` would allow `file:` pages; nothing asks for
 them). The cost is the user's choice between per-site access with no pictures (or a click
 per tab) and all sites with pictures.
@@ -676,13 +704,12 @@ user, delete the repository, send the inbox to …"). Claude in Chrome answers w
 classifiers on the model side and in the product; tab-mcp cannot run a model, so it limits
 what an injected instruction can reach:
 
-- **Only sites the user switched on**, one origin at a time, and only while AI access is
-  on; the tools are announced once a site is on and stay until AI access goes off,
-  and a call on a site that is off is refused. A click on a link or a form to
+- **Only sites the user lets it**, one origin at a time, and only while AI access is
+  on; a call on a site below its level asks, and is refused without a yes. A click on a link or a form to
   another origin asks, as `navigate` there does (DEC-121): on web mail and social sites
   the attacker writes the links, and the address carries what it wants out. A page
-  script that navigates elsewhere after a click is not caught; the next page has browser
-  control off unless switched on.
+  script that navigates elsewhere after a click is not caught; the next page is at its
+  own level, and a call that lands below it is refused there.
 - **Blocked sites**: browser control does not work on the relay's site (pairing), the
   connected AI apps' own sites, AI vendors' consoles, the sign-in and consent pages of
   the big identity providers (Google, Microsoft, Apple, GitHub's and GitLab's sign-in and
@@ -706,7 +733,7 @@ what an injected instruction can reach:
   submit nothing where the browser would not. The question shows the site, why it asks,
   the page's name for the element and the AI app's own words next to it, and the text it
   would type; Allow once runs that step and ends the call there; there is no "Always
-  allow" for an action. "Ask before every action" per site asks once per call instead.
+  allow" for an action. At level 3 one question per call lists every step instead.
 - **A question is bound** to its tab, document, element and state: the address, the
   element, where it goes, and the values of the form it submits. If any changed while the
   user was asked, the step is refused ("changed while asked"). While a question is open,
@@ -977,9 +1004,9 @@ is A15 in `docs/threat-model.md` (DEC-122 to DEC-126, DEC-164 to DEC-167).
 - Group grants (A17): a taken-over account connects an AI app to the group without a
   browser asking; every member sees and may falsify the calls routed to it and can steer
   calls to itself; results name the member.
-- Browser control (A19): on a site the user switched on, a prompt injection in the page
+- Browser control (A19): on a site the user put above level 1 (or allowed once), a prompt injection in the page
   can read what the user can read there and act where no risky word, field or address is
-  recognised; the risk rules are word lists and heuristics, a picture shows what the
+  recognised; the risk rules are word lists and heuristics, a screenshot shows what the
   snapshot hides, and invisible text reaches the AI app through names and styling.
 
 # Citations

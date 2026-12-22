@@ -88,11 +88,13 @@ designed switch "Let AI apps control every site" by a single **"Never ask (YOLO)
     YOLO × kind of call) before the pull request that changes behaviour is merged; PR #344
     (`decide()`) was merged without it.
 
-## The decision table (draft; the owner reviews it in PR 2 and PR 3)
+## The decision table (levels approved by the owner, 2026-12-22; YOLO in PR 3)
 
 What happens to each kind of call. "Asks (site)" is the question of decision 4: Allow
-moves the site up to the level named, then the call goes on (and may ask again for its
-step, as the level says). "Refused" is final for that call.
+moves the site up to the level named, then the call goes on. "Asks once (site → 3 + steps)"
+is one question with the call's steps, whose Allow is for both; where the browser has not
+given the site's access yet, the site's question comes first, then the step question.
+"Refused" is final for that call.
 
 | Kind of call | Level 1 | Level 2 | Level 3 | Level 4 | YOLO (any level) |
 |---|---|---|---|---|---|
@@ -103,8 +105,8 @@ step, as the level says). "Refused" is final for that call.
 | `browser_snapshot` | asks (site → 2) | runs | runs | runs | runs |
 | `browser_screenshot`, access to all sites held | asks (site → 2) | runs | runs | runs | runs |
 | `browser_screenshot`, access not held | asks (site → 2, and the browser asks for the access) | asks for the access ("Allow screenshots") | same | same | runs (YOLO holds the access) |
-| `browser_act`, ordinary steps (click, type, key, select, scroll) | asks (site → 3), then the step question | asks (site → 3), then the step question | asks (one question for the call's steps) | runs | runs |
-| `browser_act`, a step that looks risky (submit, Enter in a form, a form with a password or card field, a link to another site, a risky word) | asks (site → 3), then asks | same | asks | asks | runs |
+| `browser_act`, ordinary steps (click, type, key, select, scroll) | asks once (site → 3 + steps) | asks once (site → 3 + steps) | asks (one question for the call's steps) | runs | runs |
+| `browser_act`, a step that looks risky (submit, Enter in a form, a form with a password or card field, a link to another site, a risky word) | asks once (site → 3 + steps, with why) | same | asks | asks | runs |
 | Typing into a password or payment card field, a secret into an address, a file chooser | refused | refused | refused | refused | refused |
 | `navigate` and friends to another site | asks | asks | asks | asks | runs |
 | `navigate` within the site, back, forward, reload | runs | runs | runs | runs | runs |
@@ -112,7 +114,7 @@ step, as the level says). "Refused" is final for that call.
 | Browser control turned off by the organisation's policy | refused | refused | refused | refused | YOLO cannot be turned on |
 
 `decide()` (`control/consent.ts`) holds the `browser_act` rows; the worker the rows
-before it (site question, access, navigation); `test/control-consent.test.ts` holds the
+before it (site question, access, navigation); `test/decision-table.test.ts` holds the
 table row for row.
 
 ## Pull requests
@@ -164,6 +166,28 @@ table row for row.
 - `decide()` takes level 1 to 4 for real; table test rows follow the table above.
 - Settings' "Sites AI apps can control" lists each site with its level.
 
+**As built (DEC-247).** The question is asked once per call, at its first check;
+a call that then moves to a site below its level is refused there. Answers: Don't allow
+(and no answer in time) refuses; Allow once lifts the site for that call alone (a site
+access the browser gave just for it goes back at the call's end); "Allow on <host>" moves
+the site up to the level the call needs. The question also comes as a notification when
+the panel is not in front; with a browser access to ask for, the notification has no
+buttons and a click on it opens the panel. Settings' list is "Sites AI apps can do more
+on". `test/decision-table.test.ts` holds the pull request's table row for row, each cell
+computed from `gate()`, `decide()` and the risk check.
+
+Decided by the owner (2026-12-22, PR 2's review):
+
+- A `browser_act` call on a level 1 or 2 site asks once: the site's question lists the
+  steps too, and its Allow is for both. Without the browser's access to the site, still
+  two questions: the page cannot be read before the first.
+- Allow once is not offered where the answer would ask the browser for access to all
+  sites (a screenshot without it): that access stays until removed in Settings.
+- Hover, a click at a point and drag (iteration 59, PR 7) are clicking and typing: level
+  3 and up, as the table's row says.
+- The `browser_*` tools are offered at level 1 too, so an AI app sees them on every site
+  (supersedes iteration 59's `tools/list` criterion).
+
 ### PR 3: "Never ask (YOLO)"
 
 - The switch in Settings; a click opens the warning, "Turn on" (no click for its first
@@ -184,8 +208,8 @@ table row for row.
   700 px at 360 px wide; at 200 px nothing overflows; dark mode; keyboard and screen
   reader as before; every browser test green.
 - [x] PR 1: no "picture" left in a user or AI-app text.
-- [ ] PR 2: the owner approved the decision table; the table test holds it row for row.
-- [ ] PR 2: a call on a level 1 site asks, and the site is at the level asked for after
+- [x] PR 2: the owner approved the decision table; the table test holds it row for row.
+- [x] PR 2: a call on a level 1 site asks, and the site is at the level asked for after
   Allow; Don't allow refuses with the answer the AI app reads.
 - [ ] PR 3: YOLO is off after a browser restart, after AI access off, after Stop.
 - [ ] PR 3: typing into a password field is refused with YOLO on.

@@ -201,8 +201,7 @@ const shopTab = (tools = SHOP_TOOLS): TabView => ({
 const controlView = (more: Partial<ControlView> = {}): ControlView => ({
 	origin: "https://shop.example",
 	host: "shop.example",
-	on: false,
-	ask: "risky",
+	level: 1,
 	granted: true,
 	...more,
 });
@@ -627,7 +626,7 @@ const SHOTS: Shot[] = [
 		}),
 	},
 	{
-		// "Ask before every action": one question for the batch.
+		// Level 3 ("with your OK"): one question for the batch.
 		name: "question-action-batch",
 		args: [{ id: "q4", args: "" }],
 		state: base({
@@ -642,7 +641,7 @@ const SHOTS: Shot[] = [
 						args: "",
 						action: {
 							verb: "do",
-							target: "3 actions",
+							target: "3 steps",
 							reasons: [],
 							steps: [
 								{
@@ -660,6 +659,154 @@ const SHOTS: Shot[] = [
 							],
 							stopAsking: true,
 						},
+					}),
+				),
+			],
+		}),
+	},
+	{
+		// A call on a site below the level it needs (iteration 61).
+		name: "question-site-read",
+		args: [{ id: "q5", args: "" }],
+		state: base({
+			calling: true,
+			tab: { ...shopTab(), control: controlView() },
+			questions: [
+				summary(
+					question({
+						id: "q5",
+						tool: "browser_snapshot",
+						title: "",
+						site: false,
+						args: "",
+						access: { need: 2, grant: "site" },
+					}),
+				),
+			],
+		}),
+	},
+	{
+		name: "question-site-act",
+		args: [{ id: "q6", args: "" }],
+		state: base({
+			calling: true,
+			tab: { ...shopTab(), control: controlView() },
+			questions: [
+				summary(
+					question({
+						id: "q6",
+						tool: "browser_act",
+						title: "",
+						site: false,
+						args: "",
+						access: { need: 3, grant: "site" },
+					}),
+				),
+			],
+		}),
+	},
+	{
+		// The site and the step in one question (owner, 2026-12-22).
+		name: "question-site-and-step",
+		args: [{ id: "q8", args: "" }],
+		state: base({
+			calling: true,
+			tab: { ...shopTab(), control: controlView({ level: 2 }) },
+			questions: [
+				summary(
+					question({
+						id: "q8",
+						tool: "browser_act",
+						title: "",
+						site: false,
+						args: "",
+						access: { need: 3 },
+						action: {
+							verb: "do",
+							target: "1 step",
+							reasons: [],
+							steps: [
+								{
+									verb: "click",
+									target: "button “Place order”",
+									reasons: [
+										"it submits a form sent with POST",
+										"its words say “place order”",
+									],
+								},
+							],
+							stopAsking: false,
+						},
+					}),
+				),
+			],
+		}),
+	},
+	{
+		name: "question-site-and-steps",
+		args: [{ id: "q9", args: "" }],
+		state: base({
+			calling: true,
+			tab: { ...shopTab(), control: controlView({ level: 2 }) },
+			questions: [
+				summary(
+					question({
+						id: "q9",
+						tool: "browser_act",
+						title: "",
+						site: false,
+						args: "",
+						access: { need: 3 },
+						action: {
+							verb: "do",
+							target: "4 steps",
+							reasons: [],
+							stopsAfter: 2,
+							steps: [
+								{
+									verb: "type into",
+									target: "textbox “E-mail”",
+									reasons: [],
+									text: "joe@example.com",
+								},
+								{
+									verb: "choose in",
+									target: "combobox “Delivery”",
+									reasons: [],
+								},
+								{
+									verb: "click",
+									target: "button “Place order”",
+									reasons: [
+										"it submits a form sent with POST",
+										"its words say “place order”",
+									],
+									said: "the order button",
+								},
+								{ verb: "click", target: "link “Home”", reasons: [] },
+							],
+							stopAsking: false,
+						},
+					}),
+				),
+			],
+		}),
+	},
+	{
+		name: "question-screenshots",
+		args: [{ id: "q7", args: "" }],
+		state: base({
+			calling: true,
+			tab: { ...shopTab(), control: controlView({ level: 4 }) },
+			questions: [
+				summary(
+					question({
+						id: "q7",
+						tool: "browser_screenshot",
+						title: "",
+						site: false,
+						args: "",
+						access: { need: "screenshots", grant: "all" },
 					}),
 				),
 			],
@@ -694,8 +841,8 @@ const SHOTS: Shot[] = [
 		name: "day",
 		state: base({
 			grants: [CLAUDE, CHATGPT],
-			tab: { ...shopTab(), control: controlView({ on: true }) },
-			controlSites: ["https://shop.example"],
+			tab: { ...shopTab(), control: controlView({ level: 4 }) },
+			controlSites: [{ origin: "https://shop.example", level: 4 }],
 		}),
 		heights: [880, 700],
 	},
@@ -712,11 +859,11 @@ const SHOTS: Shot[] = [
 				control: controlView({
 					origin: "https://partner.microsoft.com",
 					host: "partner.microsoft.com",
-					on: true,
+					level: 4,
 				}),
 			},
 			target: { pinned: { tabId: 7 } },
-			controlSites: ["https://partner.microsoft.com"],
+			controlSites: [{ origin: "https://partner.microsoft.com", level: 4 }],
 		}),
 		heights: [700],
 	},
@@ -725,8 +872,8 @@ const SHOTS: Shot[] = [
 		state: base({
 			grants: [CLAUDE, CHATGPT],
 			calling: true,
-			tab: { ...shopTab(), control: controlView({ on: true }) },
-			controlSites: ["https://shop.example"],
+			tab: { ...shopTab(), control: controlView({ level: 4 }) },
+			controlSites: [{ origin: "https://shop.example", level: 4 }],
 			working: [
 				{
 					tabId: 7,
@@ -742,8 +889,8 @@ const SHOTS: Shot[] = [
 		name: "day-narrow",
 		state: base({
 			grants: [CLAUDE, CHATGPT],
-			tab: { ...shopTab(), control: controlView({ on: true }) },
-			controlSites: ["https://shop.example"],
+			tab: { ...shopTab(), control: controlView({ level: 4 }) },
+			controlSites: [{ origin: "https://shop.example", level: 4 }],
 			working: [
 				{
 					tabId: 7,
@@ -863,7 +1010,21 @@ const SHOTS: Shot[] = [
 		click: OPEN_SETTINGS,
 		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],
 	},
-	// Browser control (iteration 57): the switch per site, Settings' list.
+	// What AI apps may do on the site (iteration 61): the levels, Settings' list.
+	{
+		name: "control-read",
+		state: base({
+			tab: { ...shopTab(), control: controlView({ level: 2 }) },
+			controlSites: [{ origin: "https://shop.example", level: 2 }],
+		}),
+	},
+	{
+		name: "control-with-ok",
+		state: base({
+			tab: { ...shopTab(), control: controlView({ level: 3 }) },
+			controlSites: [{ origin: "https://shop.example", level: 3 }],
+		}),
+	},
 	{
 		name: "control-off",
 		state: base({ tab: { ...shopTab(), control: controlView() } }),
@@ -878,8 +1039,11 @@ const SHOTS: Shot[] = [
 	{
 		name: "control-on",
 		state: base({
-			tab: { ...shopTab(), control: controlView({ on: true }) },
-			controlSites: ["https://shop.example", "https://docs.example"],
+			tab: { ...shopTab(), control: controlView({ level: 4 }) },
+			controlSites: [
+				{ origin: "https://shop.example", level: 4 },
+				{ origin: "https://docs.example", level: 2 },
+			],
 		}),
 	},
 	{
@@ -888,9 +1052,9 @@ const SHOTS: Shot[] = [
 			tab: {
 				...shopTab(),
 				title: "Checkout – Example Shop",
-				control: controlView({ on: true, money: true }),
+				control: controlView({ level: 4, money: true }),
 			},
-			controlSites: ["https://shop.example"],
+			controlSites: [{ origin: "https://shop.example", level: 4 }],
 		}),
 	},
 	{
@@ -919,8 +1083,11 @@ const SHOTS: Shot[] = [
 	{
 		name: "control-sites-settings",
 		state: base({
-			tab: { ...shopTab(), control: controlView({ on: true }) },
-			controlSites: ["https://shop.example", "https://docs.example"],
+			tab: { ...shopTab(), control: controlView({ level: 4 }) },
+			controlSites: [
+				{ origin: "https://shop.example", level: 4 },
+				{ origin: "https://docs.example", level: 2 },
+			],
 		}),
 		click: `document.querySelector("details.settings").open = true; document.getElementById("control-sites").scrollIntoView()`,
 	},
@@ -932,8 +1099,8 @@ const SHOTS: Shot[] = [
 	{
 		name: "control-on-narrow",
 		state: base({
-			tab: { ...shopTab(), control: controlView({ on: true, money: true }) },
-			controlSites: ["https://shop.example"],
+			tab: { ...shopTab(), control: controlView({ level: 4, money: true }) },
+			controlSites: [{ origin: "https://shop.example", level: 4 }],
 		}),
 		widths: [FIREFOX_MIN, FIREFOX_CLASSIC_MIN],
 	},

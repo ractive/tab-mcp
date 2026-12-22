@@ -1,36 +1,40 @@
 /**
- * Browser control's place in the worker (iteration 57): the sites the user
- * switched on (`control-sites.ts`), the organization's policy, the gate
- * (`control.ts`) with the real browser under it, and what the panel shows
- * for the tab. The connection asks it whether to announce the `browser_*`
- * tools and hands it the panel's commands.
+ * Browser control's place in the worker (iteration 57): the sites' levels
+ * (`control-sites.ts`, iteration 61), the organization's policy, the gate
+ * (`control.ts`) with the real browser under it, the question that lets AI
+ * apps do more on a site, and what the panel shows for the tab. The
+ * connection asks it whether to announce the `browser_*` tools and hands it
+ * the panel's commands.
  *
- * Browser control on a site holds only while the browser grants its origin:
+ * A site above level 1 holds only while the browser grants its origin:
  * checked at every call (the gate) and when a permission is removed, which
- * switches the site off here and tells the panel why.
+ * puts the site back to level 1 here and tells the panel why.
  */
 
 import { checkoutPage } from "../control/address.ts";
-import type { AskMode } from "../control/protocol.ts";
+import { askOf, type Level, levelOf } from "../control/consent.ts";
 import type {
+	AccessView,
 	ActionStepView,
 	ActionView,
 	Answer,
 	TabView,
 } from "../protocol.ts";
-import { getTab, type TargetTab } from "../tabs.ts";
+import { EVERYWHERE, getTab, type TargetTab } from "../tabs.ts";
 import { allowable } from "./allowed.ts";
 import { type BlockedContext, blockedKind } from "./blocked.ts";
 import {
+	type AskedSteps,
 	BrowserControl,
 	type ControlDeps,
 	ControlError,
 	type ControlQuestion,
 	POLICY_OFF,
+	type SiteAnswer,
+	type SiteQuestion,
 } from "./control.ts";
 import {
 	type ControlSites,
-	controlOn,
 	removeControlSite,
 	setControlSite,
 } from "./control-sites.ts";
@@ -51,6 +55,9 @@ export type ControlPermissions = Pick<
 	"contains" | "remove"
 >;
 
+/** The levels above 1 that a site can be put at. */
+type Above = 2 | 3 | 4;
+
 export interface ControlHostDeps {
 	/** The tab a call without a page key goes to (`Targets.forCall`). */
 	forCall(tab?: string): Promise<TargetTab>;
@@ -70,6 +77,16 @@ export interface ControlHostDeps {
 		question: ControlQuestion,
 		action: ActionView,
 		signal: AbortSignal,
+	): Promise<Answer | "timeout" | "busy">;
+	/**
+	 * Put a site's question to the user (`Questions.askAccess`, iteration
+	 * 61); `action`: the steps the answer allows with it. Without it, a call below its site's level is refused.
+	 */
+	askSite?(
+		question: SiteQuestion,
+		access: AccessView,
+		signal: AbortSignal,
+		action?: ActionView,
 	): Promise<Answer | "timeout" | "busy">;
 	/** The names of the WebMCP tools the page in `tab` offers, if known. */
 	pageTools?(tab: TargetTab): Promise<string[] | undefined>;
@@ -101,7 +118,7 @@ const risky = (question: ControlQuestion) =>
  * element; `stopAsking`: offer "Stop asking on <host>".
  */
 export function actionView(
-	question: ControlQuestion,
+	question: AskedSteps,
 	stopAsking: boolean,
 ): ActionView {
 	const said = (index: number) => {
@@ -197,6 +214,11 @@ export class ControlHost {
 	#lost: string[] = [];
 	/** The end of the last change to the sites (`#serial`). */
 	#writes: Promise<void> = Promise.resolve();
+	/**
+	 * Calls allowed once on a site whose access an answer asked the browser
+	 * for, per origin: the access goes back when the last of them ends.
+	 */
+	readonly #once = new Map<string, number>();
 	readonly control: BrowserControl;
 
 	constructor(
@@ -239,14 +261,98 @@ export class ControlHost {
 			// Stop in a page's frame: off for the site, and the panel told (the
 			// gate ended the site's runs itself).
 			switchOff: (origin) => this.#serial(() => this.#switchOff(origin)),
+			...(deps.askSite
+				? { askSite: (question, signal) => this.#askSite(question, signal) }
+				: {}),
 			working: () => deps.working?.(),
 		});
 	}
 
 	/**
+	 * A call on a site below the level it needs (iteration 61): the user's
+	 * answer. Where the extension lacks the site's access (or, for a
+	 * screenshot, the access to all sites), the panel asks the browser for
+	 * it from the answer's click; an access asked for a call allowed once
+	 * goes back when the call ends. "Allow on <host>" puts the site at the
+	 * level the call needs. With `question.steps` either Allow is also the
+	 * one for those steps (the gate sends their token with the run).
+	 */
+	async #askSite(
+		question: SiteQuestion,
+		signal: AbortSignal,
+	): Promise<SiteAnswer> {
+		const { origin, need } = question;
+		// Nobody to name in the question: today's refusal.
+		if (question.client === undefined || this.#deps.askSite === undefined)
+			return { answer: "deny" };
+		const has = (what: chrome.permissions.Permissions) =>
+			this.#permissions.contains(what).catch(() => false);
+		const granted = await has({ origins: [patternOf(origin)] });
+		const all =
+			question.tool === "browser_screenshot" && !(await has(EVERYWHERE));
+		const grant = all ? "all" : granted ? undefined : "site";
+		const answer = await this.#deps.askSite(
+			question,
+			{ need, ...(grant === undefined ? {} : { grant }) },
+			signal,
+			question.steps && actionView(question.steps, false),
+		);
+		if (answer === "busy") throw new ControlError(TOO_MANY_QUESTIONS);
+		if (answer === "timeout") return { answer: "unanswered" };
+		if (answer === "deny") return { answer: "deny" };
+		// The panel sends an Allow only once the browser gave the access.
+		if (!(await has({ origins: [patternOf(origin)] })))
+			return { answer: "deny" };
+		// The call ended as the answer came (Stop, the site put lower): it
+		// raises nothing, and an access asked for it goes back.
+		if (signal.aborted) {
+			if (grant === "site") {
+				this.#once.set(origin, (this.#once.get(origin) ?? 0) + 1);
+				await this.#releaseOnce(origin);
+			}
+			return { answer: "deny" };
+		}
+		if (answer === "site") {
+			// Only up: another answer or the panel may have put the site higher
+			// while this one was open, and lowering it would end its calls.
+			if (this.levelAt(origin) < need)
+				await this.setLevel(origin, need, grant === "site");
+			return { answer: "site" };
+		}
+		// Allowed once: an access asked for it, or one another such call holds, goes back with the last.
+		const holds = this.#once.get(origin) ?? 0;
+		if (grant !== "site" && holds === 0) return { answer: "once" };
+		this.#once.set(origin, holds + 1);
+		return { answer: "once", release: () => this.#releaseOnce(origin) };
+	}
+
+	/** A call allowed once ended: the access asked for such calls goes back after the last one. */
+	async #releaseOnce(origin: string): Promise<void> {
+		const holds = (this.#once.get(origin) ?? 1) - 1;
+		if (holds > 0) {
+			this.#once.set(origin, holds);
+			return;
+		}
+		this.#once.delete(origin);
+		await this.#serial(async () => {
+			// Put above level 1 meanwhile: the access is the site's now, and goes with it.
+			if (this.#sites[origin] !== undefined) {
+				this.#sites = await setControlSite(this.#kv, origin, {
+					requested: true,
+				});
+				return;
+			}
+			if (this.#deps.usesPattern(patternOf(origin))) return;
+			await this.#permissions
+				.remove({ origins: [patternOf(origin)] })
+				.catch(() => false);
+		});
+	}
+
+	/**
 	 * The user's answer to a step's question; true: it may run. "Stop asking
-	 * on <host>" is offered only in "Ask before every action" for steps none
-	 * of which looks risky: it allows them and turns that mode off for the site.
+	 * on <host>" is offered only at level 3 for steps none of which looks
+	 * risky: it allows them and puts the site at level 4.
 	 */
 	async #ask(
 		question: ControlQuestion,
@@ -263,7 +369,8 @@ export class ControlHost {
 		);
 		if (answer === "busy") throw new ControlError(TOO_MANY_QUESTIONS);
 		if (answer === "site" && stopAsking) {
-			await this.setAsk(question.origin, "risky");
+			// Only while the site is still up: Stop meanwhile wins.
+			await this.#serial(() => this.#setLevel(question.origin, 4, false, true));
 			return true;
 		}
 		// Not answered in time: not the user's no, and the AI app is told so.
@@ -271,9 +378,22 @@ export class ControlHost {
 		return answer === "allow";
 	}
 
-	/** The origins browser control is on for. */
+	/** The origins above level 1. */
 	get sites(): string[] {
 		return Object.keys(this.#sites);
+	}
+
+	/** The sites above level 1 with their level, for Settings. */
+	get levels(): { origin: string; level: Level }[] {
+		return Object.entries(this.#sites).map(([origin, site]) => ({
+			origin,
+			level: levelOf(site.ask),
+		}));
+	}
+
+	/** What AI apps may do on `origin`. */
+	levelAt(origin: string): Level {
+		return levelOf(this.#sites[origin]?.ask);
 	}
 
 	get policyOff(): boolean {
@@ -285,9 +405,14 @@ export class ControlHost {
 		return this.#lost;
 	}
 
-	/** Whether the `browser_*` tools are to be announced: some site on, not off by policy. */
+	/**
+	 * Whether the `browser_*` tools are to be announced: unless the policy
+	 * turned browser control off. A call on a site below the level it needs
+	 * asks the user (iteration 61), so they are not kept back until a site
+	 * is up.
+	 */
 	get announced(): boolean {
-		return !this.#policyOff && this.sites.length > 0;
+		return !this.#policyOff;
 	}
 
 	/** The organization's policy, read again (`UNREADABLE` keeps the last one). */
@@ -299,11 +424,15 @@ export class ControlHost {
 	}
 
 	/**
-	 * Switch browser control on for `origin`; `requested`: the panel asked the
-	 * browser for the origin's access for it.
+	 * Put `origin` at `level` (the panel's levels, Remove in Settings, an
+	 * answer); `requested`: the browser was asked for the origin's access
+	 * for it. Level 1 is `switchOff`. A level lower than before ends the
+	 * calls running on the site, as the switch did: what they may do changed.
 	 */
-	switchOn(origin: string, requested: boolean): Promise<void> {
-		return this.#serial(() => this.#switchOn(origin, requested));
+	setLevel(origin: string, level: Level, requested = false): Promise<void> {
+		if (level === 1) return this.switchOff(origin);
+		if (level < this.levelAt(origin)) this.control.siteOff(origin);
+		return this.#serial(() => this.#setLevel(origin, level, requested));
 	}
 
 	/**
@@ -320,26 +449,28 @@ export class ControlHost {
 		return next;
 	}
 
-	async #switchOn(origin: string, requested: boolean): Promise<void> {
+	/** `kept`: only for a site still above level 1. */
+	async #setLevel(
+		origin: string,
+		level: Above,
+		requested: boolean,
+		kept = false,
+	): Promise<void> {
 		if (this.#policyOff || !allowable(origin)) return;
-		this.#sites = await setControlSite(this.#kv, origin, { requested });
+		const before = this.#sites[origin];
+		if (kept && before === undefined) return;
+		this.#sites = await setControlSite(this.#kv, origin, {
+			ask: askOf(level),
+			// Asked for it now, or before: the access goes back with the site.
+			requested: requested || before?.requested === true,
+		});
 		this.#lost = this.#lost.filter((host) => host !== hostOf(origin));
 		this.#deps.changed();
 	}
 
-	setAsk(origin: string, ask: AskMode): Promise<void> {
-		return this.#serial(() => this.#setAsk(origin, ask));
-	}
-
-	async #setAsk(origin: string, ask: AskMode): Promise<void> {
-		if (!controlOn(this.#sites, origin)) return;
-		this.#sites = await setControlSite(this.#kv, origin, { ask });
-		this.#deps.changed();
-	}
-
 	/**
-	 * Switch browser control off for `origin`. The origin's access goes back
-	 * only if the extension asked for it and nothing else uses it.
+	 * Put `origin` back to level 1. The origin's access goes back only if the
+	 * extension asked for it and nothing else uses it (nor a call allowed once).
 	 */
 	switchOff(origin: string): Promise<void> {
 		// A run already in a page of the site ends within a step (M10).
@@ -350,7 +481,11 @@ export class ControlHost {
 	async #switchOff(origin: string): Promise<void> {
 		const { sites, removed } = await removeControlSite(this.#kv, origin);
 		this.#sites = sites;
-		if (removed?.requested && !this.#deps.usesPattern(patternOf(origin)))
+		if (
+			removed?.requested &&
+			!this.#deps.usesPattern(patternOf(origin)) &&
+			!this.#once.has(origin)
+		)
 			await this.#permissions
 				.remove({ origins: [patternOf(origin)] })
 				.catch(() => false);
@@ -401,8 +536,7 @@ export class ControlHost {
 		return {
 			origin,
 			host: hostOf(origin),
-			on: site !== undefined,
-			ask: site?.ask ?? "risky",
+			level: levelOf(site?.ask),
 			granted,
 			...(blocked === undefined
 				? {}

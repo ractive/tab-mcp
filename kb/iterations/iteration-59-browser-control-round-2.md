@@ -654,6 +654,9 @@ split along their seams).
 ## Acceptance criteria
 
 - With every site off, `tools/list` and the instructions equal `extension-v0.5.1`.
+  **Superseded** by [DEC-247](/decision-log.md) (iteration 61, PR 2; the owner accepted it
+  on 2026-12-22): the `browser_*` tools are offered at every level whenever AI access is on
+  and the policy allows browser control, because a call is what asks.
 - The todo pages of the agent benchmark need at most 10 turns on the control arm (14
   and 20 today); no run's result is over 50,000 characters, and a 6,000-character
   dialog costs under 8,000 characters in the answer.

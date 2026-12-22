@@ -2487,7 +2487,7 @@ describe("the actions' batch (PR 4a)", () => {
 		expect(asked.ask).toMatchObject({
 			index: 0,
 			verb: "do",
-			target: "3 actions",
+			target: "4 steps",
 			reasons: [],
 			stopsAfter: 2,
 			steps: [
@@ -2767,7 +2767,11 @@ describe("the actions' batch (PR 4a)", () => {
 			},
 		);
 		expect(asked.ask?.steps?.[1]?.verb).toBe("add text to");
-		expect(allowed.error).toEqual({ index: 0, message: CHANGED });
+		expect(allowed.error).toEqual({
+			index: 0,
+			message: CHANGED,
+			changed: true,
+		});
 		expect(allowed.steps).toHaveLength(0);
 		expect(submits).toBe(0);
 		expect(($(document, "input[name=amount]") as HTMLInputElement).value).toBe(
@@ -3554,7 +3558,7 @@ describe("targets by role and name (iteration 59, finding 1)", () => {
 		const asked = await run(engine, steps, { ask: "every" });
 		expect(asked.ask).toMatchObject({
 			verb: "do",
-			target: "2 actions",
+			target: "2 steps",
 			steps: [
 				{ verb: "click", target: "button “More” in “Alpha”", reasons: [] },
 				{ verb: "click", target: "menuitem “Rename”", reasons: [] },
@@ -3605,10 +3609,13 @@ describe("targets by role and name (iteration 59, finding 1)", () => {
 	});
 
 	test("wait_for by role and name: until one shows, or none does; not in time, the step fails naming it", async () => {
-		const document = page(
-			`<button id="b">Go</button><div id="slot"><div role="status" aria-label="Sending">…</div></div>`,
-		);
+		const document = page(`<button id="b">Go</button><div id="slot"></div>`);
+		// The page answers the click at once and shows the dialog later: with
+		// nothing at once, the timer would race the end of the click's wait
+		// for a reaction (25 ms here), and a slow machine ends the batch there.
 		$(document, "#b").addEventListener("click", () => {
+			$(document, "#slot").innerHTML =
+				`<div role="status" aria-label="Sending">…</div>`;
 			setTimeout(() => {
 				$(document, "#slot").innerHTML =
 					`<div role="dialog" aria-label="Order  received"><button>OK</button></div>`;
@@ -3617,7 +3624,11 @@ describe("targets by role and name (iteration 59, finding 1)", () => {
 		const engine = new Engine(document, fast);
 		const shown = await run(engine, [
 			{ op: "click", ref: refOf(engine.snapshot().outline, "Go") },
-			{ op: "wait_for", named: { role: "dialog", name: "order received" } },
+			{
+				op: "wait_for",
+				named: { role: "dialog", name: "order received" },
+				timeout: 5000,
+			},
 			{
 				op: "wait_for",
 				named: { role: "status", name: "Sending" },
@@ -3626,6 +3637,7 @@ describe("targets by role and name (iteration 59, finding 1)", () => {
 			{ op: "click", ref: { role: "button", name: "OK" } },
 		]);
 		expect(shown.error).toBeUndefined();
+		expect(shown.ended).toBeUndefined();
 		expect(shown.steps).toHaveLength(4);
 		const late = await run(engine, [
 			{ op: "wait_for", named: { role: "alert", name: "Shipped" } },

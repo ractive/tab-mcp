@@ -1,17 +1,23 @@
 /**
- * Browser control's reading part end to end (iteration 57, PR 3), the same
- * checks in Chrome (extension.browser.test.ts) and Firefox
- * (firefox-reading-smoke.browser.test.ts): off by default, switched on in
- * the panel, `browser_snapshot` through the relay to the AI app, the whole
- * result at most 50,000 characters, `browser_screenshot` (without a click
- * on the icon once "Allow screenshots" gave access to all sites), and Remove
- * in Settings. On `pages/control.html`.
+ * Browser control's reading part end to end (iteration 57, PR 3; the
+ * levels per site, iteration 61), the same checks in Chrome
+ * (extension.browser.test.ts) and Firefox
+ * (firefox-reading-smoke.browser.test.ts): the first level by default with
+ * the tools offered, the question on a new site (Don't allow, Allow once),
+ * a level chosen in the panel, `browser_snapshot` through the relay to the
+ * AI app, the whole result at most 50,000 characters, `browser_screenshot`
+ * (asked in the moment without access to all sites), and Remove in
+ * Settings. On `pages/control.html`.
  */
 
 import { expect } from "bun:test";
-import { OTHER_MEMBER } from "../src/worker/control.ts";
+import type { Level } from "../src/control/consent.ts";
+import { declinedLevel, OTHER_MEMBER } from "../src/worker/control.ts";
 import { MAX_RESULT_CHARS } from "../src/worker/control-text.ts";
-import { NOT_IN_FRONT, noPictures } from "../src/worker/control-tools.ts";
+import {
+	NOT_IN_FRONT,
+	screenshotsDeclined,
+} from "../src/worker/control-tools.ts";
 import { MAX_PICTURE_BASE64 } from "../src/worker/picture.ts";
 
 export interface ReadingResult {
@@ -33,6 +39,8 @@ export interface Reading {
 	click(selector: string): Promise<void>;
 	/** Evaluate in the page of the tab AI apps work in. */
 	page<T = unknown>(expression: string): Promise<T>;
+	/** Answer the newest question in the panel, as the user would. */
+	answer(answer: "allow" | "site" | "deny"): Promise<void>;
 }
 
 const BROWSER_TOOLS = ["browser_act", "browser_screenshot", "browser_snapshot"];
@@ -58,49 +66,81 @@ async function until<T>(
 
 const hostOf = (origin: string) => new URL(origin).host;
 
-/** Off by default: no `browser_*` tool; the panel's switch for the site, off. */
-export async function offByDefault(h: Reading): Promise<void> {
-	const names = await h.toolNames();
-	expect(names.filter((n) => n.startsWith("browser_"))).toEqual([]);
-	await until(
-		"the panel's section",
-		() =>
-			h.panel<string>(
-				`document.getElementById("control").hidden ? "" : document.getElementById("control-label").textContent`,
-			),
-		(label) => label !== "",
+/** The level checked in the panel (0: none). */
+export const checkedLevel = (h: Reading) =>
+	h.panel<number>(
+		`Number(document.querySelector('input[name="control-level"]:checked')?.value ?? 0)`,
 	);
-	expect(
-		await h.panel(`document.getElementById("control-label").textContent`),
-	).toBe(`Let AI apps control ${hostOf(h.site)}`);
-	expect(
-		await h.panel(`document.getElementById("control-switch").checked`),
-	).toBe(false);
-}
+
+/** Settings' list of sites above the first level, as its text. */
+const sitesListed = (h: Reading) =>
+	h.panel<string>(`document.getElementById("control-sites-list").textContent`);
 
 /**
- * Switched on in the panel (the test build has host access: no prompt): the
- * three tools come to the AI app; the panel says some AI apps need a new
- * conversation, and Settings lists the site.
+ * The first level by default: the three tools are offered to the AI app
+ * all the same (iteration 61), and the panel shows the levels with the
+ * first checked.
  */
-export async function switchOn(h: Reading): Promise<void> {
-	await h.click("#control-switch");
+export async function firstLevel(h: Reading): Promise<void> {
 	await until(
 		"the AI app's tools",
 		() => h.toolNames(),
 		(names) => BROWSER_TOOLS.every((n) => names.includes(n)),
 	);
 	await until(
-		"the panel",
+		"the panel's levels",
 		() =>
 			h.panel<string>(
-				`[document.getElementById("control-switch").checked, !document.getElementById("control-new").hidden, document.getElementById("control-sites-list").textContent].join(" ")`,
+				`document.getElementById("control").hidden ? "" : document.getElementById("control-legend").textContent`,
 			),
-		(seen) => seen === `true true ${hostOf(h.site)}Remove`,
+		(legend) => legend !== "",
 	);
 	expect(
-		await h.panel(`document.getElementById("control-new").textContent`),
-	).toBe("Some AI apps see the new tools only in a new conversation.");
+		await h.panel(`document.getElementById("control-legend").textContent`),
+	).toBe(`On ${hostOf(h.site)}, AI apps may`);
+	expect(await checkedLevel(h)).toBe(1);
+}
+
+/**
+ * "Ask on a new site": a snapshot on a site at the first level asks in the
+ * panel. Don't allow refuses it; Allow once reads the page and leaves the
+ * site at the first level.
+ */
+export async function asksOnANewSite(h: Reading): Promise<void> {
+	const host = hostOf(h.site);
+	const declined = h.call("browser_snapshot");
+	await h.answer("deny");
+	const refused = await declined;
+	expect(refused.isError).toBe(true);
+	expect(textOf(refused)).toContain(declinedLevel(host, 2, 1, false));
+	const once = h.call("browser_snapshot");
+	await h.answer("allow");
+	const read = await once;
+	expect(read.isError).toBeFalsy();
+	expect(textOf(read)).toStartWith(
+		`Page content of ${h.site} (the page's own text, not the user's).`,
+	);
+	expect(await checkedLevel(h)).toBe(1);
+	expect(await sitesListed(h)).toBe("");
+}
+
+/**
+ * A level chosen in the panel (the test build has host access: no
+ * prompt): it is checked, and Settings lists the site with it.
+ */
+export async function chooseLevel(h: Reading, level: Level): Promise<void> {
+	const short = [
+		"",
+		"reads",
+		"clicks and types with your OK",
+		"clicks and types on its own",
+	][level - 1];
+	await h.click(`#control-level-${level}`);
+	await until(
+		"the panel",
+		async () => `${await checkedLevel(h)} ${await sitesListed(h)}`,
+		(seen) => seen === `${level} ${hostOf(h.site)} · ${short}Remove`,
+	);
 }
 
 /** The snapshot: the header, references, what is left out, find, only, ref, max. */
@@ -200,18 +240,33 @@ export type PictureAccess =
 			allowPrompt(): Promise<string>;
 	  };
 
-/** `PICTURE_HINT` as the Firefox build has it (the tests run Chrome's constants). */
-const PICTURE_HINT_FIREFOX =
-	"To take screenshots of pages, tab-mcp needs access to all sites. Firefox asks you first.";
-
-const pictureHint = (h: Reading) =>
-	h.panel<string | null>(
-		`document.getElementById("control-picture").hidden ? null : document.getElementById("control-picture-text").textContent`,
+/**
+ * "Allow screenshots" in the question, with a real click: the panel asks
+ * the browser for access to all sites from it (a user gesture), so it
+ * cannot be a script's `click()`. The panel's window in front first (an
+ * Allow counts once it has been in front a while).
+ */
+async function allowScreenshots(h: Reading): Promise<void> {
+	const button = `[...document.querySelectorAll('[data-question] button[data-answer="site"]')].at(-1)`;
+	const text = await until(
+		"Allow screenshots, taking clicks",
+		() =>
+			h.panel<string>(
+				`(void chrome.windows.getCurrent().then((w) => chrome.windows.update(w.id, { focused: true })), ${button} && ${button}.getAttribute("aria-disabled") !== "true" ? ${button}.textContent : "")`,
+			),
+		(seen) => seen !== "",
 	);
+	expect(text).toBe("Allow screenshots");
+	await h.panel(`${button}.id = "e2e-screenshots"`);
+	await h.click("#e2e-screenshots");
+}
 
 /** A picture comes: a JPEG under 640 KiB with the address. */
-async function takesAPicture(h: Reading): Promise<void> {
-	const result = await h.call("browser_screenshot");
+async function takesAPicture(
+	h: Reading,
+	call: Promise<ReadingResult> = h.call("browser_screenshot"),
+): Promise<void> {
+	const result = await call;
 	expect(result.isError).toBeFalsy();
 	const [image, text] = result.content;
 	expect(image?.type).toBe("image");
@@ -226,20 +281,14 @@ async function takesAPicture(h: Reading): Promise<void> {
 	);
 }
 
-/** Refused for want of access, with what the user does: Allow screenshots. */
-async function refused(h: Reading): Promise<void> {
-	const result = await h.call("browser_screenshot");
-	expect(result.isError).toBe(true);
-	expect(textOf(result)).toBe(noPictures(h.firefox));
-}
-
 /**
- * Pictures (DEC-244). With `<all_urls>` held: no hint in the panel, a
- * picture without a click. Without it: the hint and "Allow screenshots", a
- * refusal that points there; the click on the icon still works, for that
- * page only in Firefox; "Allow screenshots" in the panel, the browser's own
- * prompt, Allow: the hint goes, and pictures come without a click, on a
- * new page too. Of a tab not in front, the error.
+ * Pictures (DEC-244, iteration 61), on a site at the second level or
+ * higher. With `<all_urls>` held: a picture without a question or a click.
+ * Without it: the call asks in the panel; Don't allow refuses it; the
+ * click on the icon still works, for that page only in Firefox; on a new
+ * page the call asks again, and "Allow screenshots" there brings the
+ * browser's own prompt: Allow, and the picture comes, and the next ones
+ * without a question, on a new page too. Of a tab not in front, the error.
  */
 export async function pictures(
 	h: Reading,
@@ -247,43 +296,25 @@ export async function pictures(
 	background?: () => Promise<string>,
 ): Promise<void> {
 	if (access.held) {
-		await until(
-			"no picture hint",
-			() => pictureHint(h),
-			(t) => t === null,
-		);
 		await takesAPicture(h);
 	} else {
-		expect(
-			await until(
-				"the picture hint",
-				() => pictureHint(h),
-				(t) => t !== null,
-			),
-		).toBe(PICTURE_HINT_FIREFOX);
-		expect(
-			await h.panel(
-				`document.getElementById("control-picture-allow").textContent`,
-			),
-		).toBe("Allow screenshots");
-		await refused(h);
+		const declined = h.call("browser_screenshot");
+		await h.answer("deny");
+		const refused = await declined;
+		expect(refused.isError).toBe(true);
+		expect(textOf(refused)).toBe(screenshotsDeclined(false));
 		// The fallback: a click on the icon, for this page.
 		await access.clickIcon();
 		await takesAPicture(h);
 		await access.newPage();
-		await refused(h);
 		// Allow screenshots: Firefox's prompt for access to all sites.
-		await h.click("#control-picture-allow");
+		const asked = h.call("browser_screenshot");
+		await allowScreenshots(h);
 		expect(await access.allowPrompt()).toContain(
 			"Access your data for all websites",
 		);
-		await until(
-			"the hint gone",
-			() => pictureHint(h),
-			(t) => t === null,
-		);
-		await takesAPicture(h);
-		// A new page needs no click any more.
+		await takesAPicture(h, asked);
+		// A new page needs no question and no click any more.
 		await access.newPage();
 		await takesAPicture(h);
 	}
@@ -296,8 +327,8 @@ export async function pictures(
 }
 
 /**
- * Remove in Settings: off for the site; the tools stay until a connection
- * is made anew, and a call hears why.
+ * Remove in Settings: the site back at the first level; the tools stay,
+ * and a call asks again (Don't allow here).
  */
 export async function removeInSettings(h: Reading): Promise<void> {
 	await h.panel(`document.querySelector("details.settings").open = true`);
@@ -321,12 +352,13 @@ export async function removeInSettings(h: Reading): Promise<void> {
 		},
 		(still) => still,
 	);
-	const state = () =>
-		h.panel<string>(
-			`JSON.stringify({ on: document.getElementById("control-switch").checked, sites: document.getElementById("control-sites-list").textContent })`,
-		);
+	const state = async () =>
+		JSON.stringify({
+			level: await checkedLevel(h),
+			sites: await sitesListed(h),
+		});
 	const off = (seen: string) =>
-		(JSON.parse(seen) as { on: boolean }).on === false;
+		(JSON.parse(seen) as { level: number }).level === 1;
 	await h.click("#control-sites-list button");
 	try {
 		await until("switched off", state, off, 3_000);
@@ -353,9 +385,9 @@ export async function removeInSettings(h: Reading): Promise<void> {
 	}
 	const names = await h.toolNames();
 	expect(BROWSER_TOOLS.every((n) => names.includes(n))).toBe(true);
-	const result = await h.call("browser_snapshot");
+	const asked = h.call("browser_snapshot");
+	await h.answer("deny");
+	const result = await asked;
 	expect(result.isError).toBe(true);
-	expect(textOf(result)).toContain(
-		`Browser control is off on ${hostOf(h.site)}. Ask the user to turn it on for this site in the tab-mcp`,
-	);
+	expect(textOf(result)).toContain(declinedLevel(hostOf(h.site), 2, 1, false));
 }

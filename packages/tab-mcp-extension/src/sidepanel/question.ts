@@ -11,6 +11,10 @@
  */
 
 import {
+	accessAsk,
+	accessKeeps,
+	accessNote,
+	accessWants,
 	actionTitle,
 	batchLine,
 	gerund,
@@ -20,7 +24,7 @@ import {
 	stopAskingNote,
 	stopsAfterLine,
 } from "../action-text.ts";
-import { PRODUCT } from "../browser.ts";
+import { BROWSER, PRODUCT } from "../browser.ts";
 import {
 	type ActionView,
 	type Answer,
@@ -93,11 +97,20 @@ export function setReady(root: ParentNode, ready: boolean): void {
 export function questionAnnouncement(
 	q: Pick<
 		QuestionView,
-		"app" | "tool" | "navigation" | "pairing" | "inTab" | "action" | "origin"
+		| "app"
+		| "tool"
+		| "navigation"
+		| "pairing"
+		| "inTab"
+		| "action"
+		| "origin"
+		| "access"
 	>,
 ): string {
 	if (q.pairing) return `${q.app} asks to connect.`;
 	const where = q.inTab === undefined ? "" : " in another tab";
+	if (q.access)
+		return `${accessAsk(q.access, hostOf(q.origin ?? ""))}${where === "" ? "" : ` (${where.trim()})`}${q.action ? ` ${q.app} asks to do ${q.action.target}.` : ""}`;
 	if (q.action) {
 		const what =
 			q.action.steps === undefined
@@ -118,10 +131,10 @@ export function inTabText(inTab: { title: string; pinned: boolean }): string {
 
 /** What a question nobody answered in time leaves behind (EQ 13). */
 export function expiredText(
-	q: Pick<QuestionView, "tool" | "pairing" | "action">,
+	q: Pick<QuestionView, "tool" | "pairing" | "action" | "access">,
 ): string {
 	if (q.pairing) return "Not answered in time: the code was not filled in.";
-	if (q.action) return "Not answered in time: nothing was done.";
+	if (q.action || q.access) return "Not answered in time: nothing was done.";
 	return `Not answered in time: ${q.tool} did not run.`;
 }
 
@@ -149,8 +162,13 @@ function isolated(
  * AI app wants to do and where, the site on a line of its own, why it
  * asks, the AI app's own words for the element (a mismatch is the user's
  * hint), the text to type in full, and for a batch every step in order.
+ * `title`: a batch's, where the question asks more than its steps.
  */
-function actionLines(q: QuestionView, action: ActionView): HTMLElement[] {
+function actionLines(
+	q: QuestionView,
+	action: ActionView,
+	title = actionTitle(action, hostOf(q.origin ?? "")),
+): HTMLElement[] {
 	const host = hostOf(q.origin ?? "");
 	// The page's text and the AI app's name each isolated: right-to-left
 	// letters in them cannot reorder the sentence, the host included.
@@ -172,7 +190,7 @@ function actionLines(q: QuestionView, action: ActionView): HTMLElement[] {
 					),
 				]
 			: [
-					paragraph(actionTitle(action, host), "ask"),
+					paragraph(title, "ask"),
 					isolated(
 						[{ bdi: q.app }, ` wants to do ${action.target} on ${host}:`],
 						"action-ask",
@@ -260,6 +278,19 @@ export function questionCard(
 	ask.className = "ask";
 	if (q.pairing) {
 		card.append(...pairingLines(q));
+	} else if (q.access && q.action) {
+		// A site's question with the call's steps: one answer for both.
+		card.append(
+			...actionLines(q, q.action, accessAsk(q.access, hostOf(q.origin ?? ""))),
+		);
+	} else if (q.access) {
+		// A site's question (iteration 61): what it asks, who wants what, where.
+		card.append(
+			paragraph(accessAsk(q.access, hostOf(q.origin ?? "")), "ask"),
+			isolated([{ bdi: q.app }, accessWants("", q.tool)], "action-ask"),
+		);
+		if (q.origin)
+			card.append(line("Site (verified)", q.origin, "site muted small"));
 	} else if (q.action) {
 		card.append(...actionLines(q, q.action));
 	} else if (q.navigation) {
@@ -328,12 +359,37 @@ export function questionCard(
 	// same default kind as "Don't allow": neither answer is pushed (DEC-180).
 	// A pairing question's Allow: nothing to allow for longer, unless its
 	// host may get "Always allow" (DEC-213).
+	if (q.access) {
+		const host = hostOf(q.origin ?? "");
+		buttons.append(button("Don't allow", "deny"));
+		// The access to all sites (a screenshot's) is the browser's for good:
+		// no "once" where the answer would ask for it (review of PR 348).
+		if (q.access.need !== "screenshots" && q.access.grant !== "all")
+			buttons.append(button("Allow once", "allow"));
+		buttons.append(button(accessKeeps(q.access, host), "site"));
+		const declined = paragraph(
+			`${BROWSER} did not give tab-mcp the access. Allow again, or Don't allow.`,
+			"access-declined problem",
+		);
+		declined.setAttribute("role", "alert");
+		declined.hidden = true;
+		card.append(
+			left,
+			buttons,
+			paragraph(
+				accessNote(q.access, host, q.action !== undefined),
+				"muted small",
+			),
+			declined,
+		);
+		return card;
+	}
 	buttons.append(
 		button("Don't allow", "deny"),
 		button(q.pairing && !q.site ? "Allow" : "Allow once", "allow"),
 	);
 	card.append(...details, left, buttons);
-	// "Ask before every action" on a step that does not look risky: one way
+	// level 3 ("Also click and type, with your OK") on a step that does not look risky: one way
 	// of not being asked again there. Never "Always allow" for an action.
 	if (q.action) {
 		if (q.action.stopAsking && q.origin) {

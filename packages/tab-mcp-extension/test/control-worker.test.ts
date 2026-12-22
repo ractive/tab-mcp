@@ -379,7 +379,7 @@ describe("the gate, in order", () => {
 		const f = fake();
 		f.front = 3;
 		await expect(new BrowserControl(f.deps).snapshot({})).rejects.toThrow(
-			"Browser control is off on off.example. Ask the user to turn it on for this site in the tab-mcp",
+			"AI apps may not read on off.example. Ask the user to allow it in the tab-mcp",
 		);
 		const claude = fake({
 			forCall: async () => ({
@@ -685,7 +685,7 @@ describe("the gate, in order", () => {
 				ask: {
 					index: 0,
 					verb: "do",
-					target: "3 actions",
+					target: "3 steps",
 					reasons: [],
 					steps: [
 						{ verb: "click", target: "button “A”", reasons: [] },
@@ -733,7 +733,7 @@ describe("the gate, in order", () => {
 		const question = {
 			index: 0,
 			verb: "do",
-			target: "1 action",
+			target: "1 step",
 			reasons: [],
 			steps: [{ verb: "click", target: "button “Archive”", reasons: [] }],
 		};
@@ -1052,7 +1052,8 @@ describe("the gate, in order", () => {
 			new AbortController().signal,
 		);
 		expect(away.stoppedThere).toContain(
-			"Browser control is off on off.example",
+			// A read there needs the second level (review of PR 348).
+			"AI apps may not read on off.example",
 		);
 		expect(away.snapshot).toBeUndefined();
 		tabs.set(1, { id: 1, url: `${SITE}/cart`, title: "Cart" });
@@ -1279,6 +1280,37 @@ describe("the gate, in order", () => {
 		expect(plain.steps[0]?.notes).toEqual([]);
 	});
 
+	test("an unknown page key on a site where AI apps may only read: the page as it is now, no question to click and type (review of PR 348)", async () => {
+		const asked: unknown[] = [];
+		const f = fake({
+			sites: async () => ({
+				[SITE]: { ask: "read", requested: false, since: 1 },
+			}),
+			askSite: async (question) => {
+				asked.push(question);
+				return { answer: "deny" };
+			},
+		});
+		const control = new BrowserControl(f.deps);
+		const outcome = await control.act(
+			{
+				page: "zz9999",
+				steps: [{ op: "click", ref: "e1" }],
+				client: {
+					kind: "relay",
+					grantId: "g1",
+					id: "https://claude.ai/oauth",
+					name: "Claude",
+					host: "claude.ai",
+				},
+			},
+			new AbortController().signal,
+		);
+		expect(outcome.error).toBe(UNKNOWN_PAGE);
+		expect(outcome.snapshot?.key).toBe("p1aaaa");
+		expect(asked).toEqual([]);
+	});
+
 	test("an unknown page key (another browser's, from before a restart): nothing runs, the answer is the tab's page as it is now; through a tab that cannot be read, why", async () => {
 		const f = fake();
 		const control = new BrowserControl(f.deps);
@@ -1307,7 +1339,7 @@ describe("the gate, in order", () => {
 				{ tab: "3", page: "zz9999", steps: [{ op: "click", ref: "e1" }] },
 				new AbortController().signal,
 			),
-		).rejects.toThrow(`${OTHER_PAGE} (Browser control is off on off.example.`);
+		).rejects.toThrow(`${OTHER_PAGE} (AI apps may not read on off.example.`);
 	});
 
 	test("the engine's stale answer (a reference renamed, another document's key) comes through with its outline", async () => {

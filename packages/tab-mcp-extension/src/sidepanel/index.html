@@ -144,26 +144,19 @@
 			</div>
 			<p id="host-access-note" class="muted small">This lets tab-mcp read every tab without a click. Your browser asks you first.</p>
 		</div>
-		<!-- Browser control (iteration 57): per site, off by default; the switch asks the browser for the site's access first. -->
-		<section id="control" class="control" aria-labelledby="control-label" hidden>
-			<label class="allow-switch"><input id="control-switch" type="checkbox" role="switch" aria-checked="false" aria-describedby="control-text control-prompt control-blocked"><span id="control-label">Let AI apps control this site</span></label>
+		<!-- What AI apps may do on the tab's site (iteration 61, model 1): four levels, the first by default; a level above it asks the browser for the site's access first. -->
+		<section id="control" class="control" hidden>
+			<fieldset class="levels" aria-describedby="control-blocked control-prompt">
+				<legend id="control-legend" class="levels-legend">On this site, AI apps may</legend>
+				<label class="level"><input type="radio" name="control-level" id="control-level-1" value="1" aria-describedby="control-line-1"><span class="level-text"><span class="level-name">Use this page's tools</span><span id="control-line-1" class="level-line muted small"></span></span></label>
+				<label class="level"><input type="radio" name="control-level" id="control-level-2" value="2" aria-describedby="control-line-2"><span class="level-text"><span class="level-name">Also read the page</span><span id="control-line-2" class="level-line muted small"></span></span></label>
+				<label class="level"><input type="radio" name="control-level" id="control-level-3" value="3" aria-describedby="control-line-3"><span class="level-text"><span class="level-name">Also click and type, with your OK</span><span id="control-line-3" class="level-line muted small"></span></span></label>
+				<label class="level"><input type="radio" name="control-level" id="control-level-4" value="4" aria-describedby="control-line-4"><span class="level-text"><span class="level-name">Also click and type on their own</span><span id="control-line-4" class="level-line muted small"></span></span></label>
+			</fieldset>
 			<p id="control-blocked" class="muted small" hidden></p>
-			<p id="control-prompt" class="muted small" hidden></p>
+			<p id="control-declined" class="muted small" role="status" hidden></p>
 			<p id="control-money" class="control-money small" hidden></p>
 			<p id="control-lost" class="problem" role="alert" hidden></p>
-			<div id="control-on" class="control-on" hidden>
-				<label class="allow-switch"><input id="control-every" type="checkbox" role="switch" aria-checked="false"><span>Ask before every action</span></label>
-				<div id="control-picture" class="control-picture">
-					<p id="control-picture-text" class="muted small"></p>
-					<div class="buttons"><button id="control-picture-allow" type="button" aria-describedby="control-picture-text"></button></div>
-				</div>
-			</div>
-			<p id="control-new" class="muted small" role="status" hidden></p>
-			<!-- What it allows: open until a site was switched on, closed from then on (iteration 61). -->
-			<details id="control-why" class="why">
-				<summary>What does this allow?</summary>
-				<p id="control-text" class="muted small"></p>
-			</details>
 		</section>
 		<!-- The page's tools, folded (iteration 61): the line says how many and how they run. -->
 		<p id="no-tools" class="muted small" hidden><span data-subject="start">This page</span> offers no tools of its own.</p>
@@ -178,6 +171,12 @@
 			</div>
 		</div>
 			<ul id="tools" class="tools" aria-label="The page's WebMCP tools"></ul>
+		</details>
+		<!-- Open until a site is above the first level, closed from then on (iteration 61). -->
+		<details id="control-why" class="why control-why" hidden>
+			<summary>What you should know</summary>
+			<p id="control-text" class="muted small"></p>
+			<p id="control-prompt" class="muted small" hidden></p>
 		</details>
 	</section>
 
@@ -275,9 +274,9 @@
 				tab-mcp has access to all sites. <button id="disallow-all" type="button" class="link">Remove access to all sites</button>
 			</p>
 		</section>
-		<!-- Browser control (iteration 57): the sites switched on, each with Remove; or the organisation's policy. -->
+		<!-- The sites above the first level (iteration 61), each with its level and Remove; or the organisation's policy. -->
 		<section id="control-sites" class="control-sites" aria-labelledby="control-sites-heading" hidden>
-			<h3 id="control-sites-heading">Sites AI apps can control</h3>
+			<h3 id="control-sites-heading">Sites AI apps can do more on</h3>
 			<ul id="control-sites-list" class="grants" aria-labelledby="control-sites-heading"></ul>
 		</section>
 		<p id="control-policy" class="muted small" hidden></p>

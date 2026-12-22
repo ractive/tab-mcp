@@ -30,6 +30,7 @@ import {
 	noPictures,
 	PICTURE_CHANGED,
 	PictureNotes,
+	screenshotsDeclined,
 	TOO_LARGE,
 	viewportOf,
 	wantsAccess,
@@ -243,16 +244,19 @@ describe("browser_snapshot's text", () => {
 		await snap.execute({}, options);
 		await snap.execute({ max: 20_000, find: "order", tab: "m1:12" }, options);
 		await snap.execute({ max: 1_000, ref: "e3", page: "k3f9x2" }, options);
-		// The AI app's name for the page's frame: the host the relay verified.
+		// The AI app's name for the page's frame: the host the relay verified;
+		// the AI app, which a site below the level asks for (iteration 61).
+		const client = options.client;
 		expect(asked).toEqual([
-			{ app: "claude.ai", max: 50_000 - HEADER_ROOM },
+			{ app: "claude.ai", client, max: 50_000 - HEADER_ROOM },
 			{
 				app: "claude.ai",
+				client,
 				tab: "m1:12",
 				find: "order",
 				max: 20_000 - HEADER_ROOM,
 			},
-			{ app: "claude.ai", page: "k3f9x2", ref: "e3", max: 1_000 },
+			{ app: "claude.ai", client, page: "k3f9x2", ref: "e3", max: 1_000 },
 		]);
 		expect(HEADER_ROOM).toBeLessThan(3_000);
 	});
@@ -298,7 +302,7 @@ describe("browser_snapshot's text", () => {
 		});
 		const line = picturesLine(false);
 		expect(line).toBe(
-			"Screenshots (browser_screenshot): not allowed yet; the user allows them in the tab-mcp side panel.",
+			"Screenshots (browser_screenshot): not allowed yet; a call asks the user first, in the tab-mcp side panel. Prefer this outline.",
 		);
 		expect(picturesLine(true)).toContain("in the tab-mcp sidebar.");
 		const off = ((await snap.execute({}, options)) as string).split("\n");
@@ -438,6 +442,58 @@ describe("browser_screenshot", () => {
 		).toEqual({ width: 801, height: 601 });
 	});
 
+	test("without access to all sites (iteration 61): the user is asked in the panel; given, the screenshot comes; not, the AI app hears why", async () => {
+		for (const [given, error] of [
+			[true, undefined],
+			[false, screenshotsDeclined(false)],
+			["unanswered", screenshotsDeclined(true)],
+		] as const) {
+			const questions: unknown[] = [];
+			const { shot } = deps({
+				pictureNotes: new PictureNotes(false),
+				allSites: async () => false,
+				askScreenshots: async (question) => {
+					questions.push(question);
+					return given;
+				},
+			});
+			const result = Promise.resolve(shot.execute({}, options));
+			if (error === undefined) await expect(result).resolves.toBeDefined();
+			else await expect(result).rejects.toThrow(error);
+			expect(questions).toHaveLength(1);
+			expect(questions[0]).toMatchObject({
+				origin: "https://shop.example",
+				client: options.client,
+			});
+		}
+		expect(screenshotsDeclined(false)).toBe(
+			"The user did not allow screenshots (they need tab-mcp's access to all sites). Use browser_snapshot to read the page.",
+		);
+		// With the access, or after a click on the icon there: nobody is asked.
+		const notes = new PictureNotes(false);
+		const asked: unknown[] = [];
+		const { shot } = deps({
+			pictureNotes: notes,
+			allSites: async () => true,
+			askScreenshots: async (q) => {
+				asked.push(q);
+				return false;
+			},
+		});
+		await shot.execute({}, options);
+		notes.clicked(TAB.id, TAB.url);
+		const clicked = deps({
+			pictureNotes: notes,
+			allSites: async () => false,
+			askScreenshots: async (q) => {
+				asked.push(q);
+				return false;
+			},
+		});
+		await clicked.shot.execute({}, options);
+		expect(asked).toEqual([]);
+	});
+
 	test("only of the tab in front of its window", async () => {
 		const { shot } = deps({
 			tabWindow: async () => ({ windowId: 7, active: false, url: TAB.url }),
@@ -447,7 +503,7 @@ describe("browser_screenshot", () => {
 		);
 	});
 
-	test("without access to all sites: Allow screenshots in the panel, not the icon, in Chrome and in Firefox", async () => {
+	test("without access to all sites, nobody asked: Settings in the panel, not the icon, in Chrome and in Firefox", async () => {
 		// Each browser's own refusal (iteration 60's experiment).
 		const refusals = {
 			chrome: "Either the '<all_urls>' or 'activeTab' permission is required.",
@@ -467,10 +523,10 @@ describe("browser_screenshot", () => {
 			);
 		}
 		expect(noPictures(false)).toBe(
-			"Screenshots are not allowed yet. The user can allow them in the tab-mcp side panel: Allow screenshots, which gives tab-mcp access to all sites. Use browser_snapshot to read the page meanwhile.",
+			"Screenshots are not allowed yet. The user can allow them in the tab-mcp side panel: Settings, Give access to all sites. Use browser_snapshot to read the page meanwhile.",
 		);
 		expect(noPictures(true)).toContain(
-			"in the tab-mcp sidebar: Allow screenshots",
+			"in the tab-mcp sidebar: Settings, Give access to all sites",
 		);
 		for (const text of [noPictures(false), noPictures(true)])
 			expect(text).not.toContain("icon");

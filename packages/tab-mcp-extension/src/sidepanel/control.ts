@@ -1,49 +1,74 @@
 /**
- * Browser control in the panel (iteration 57, "The panel"): in the tab part,
- * for an http(s) tab, a switch per site, off by default.
- * Switching on asks the browser for the site's access first (the click is
- * the gesture `permissions.request` needs), unless the extension has it
- * already; then "Ask before every action" and, until screenshots work, "Allow
- * screenshots", which asks for access to all sites (`<all_urls>`, DEC-244).
- * In Settings, "Sites AI apps can control", each with Remove.
+ * What AI apps may do on the tab's site, in the panel (iteration 57; the
+ * levels of iteration 61, model 1): "On <host>, AI apps may", four choices
+ * in one group of radio buttons, each holding the ones above it. Level 1,
+ * the page's own tools, is the default. A choice above it asks the browser
+ * for the site's access first (the click or the arrow key is the gesture
+ * `permissions.request` needs), unless the extension has it already.
+ * Screenshots belong to level 2 and up; the access to all sites they need
+ * is asked for when an AI app first wants one, or in Settings. In
+ * Settings, "Sites AI apps can do more on", each with its level and Remove.
  */
 
+import { LEVEL_NAMES } from "../action-text.ts";
 import { BROWSER } from "../browser.ts";
-import type { ControlView, PanelState } from "../protocol.ts";
-import { EVERYWHERE } from "../tabs.ts";
+import type { Level } from "../control/consent.ts";
+import type { ControlView, PanelState, TabView } from "../protocol.ts";
 
-/** What the section says under its heading. */
+/** What "What you should know" says (iteration 61). */
 export const CONTROL_TEXT =
-	"Let AI apps read this site's pages, take screenshots of them, click, type and scroll. What they read goes through the relay to your AI app. tab-mcp asks you before actions that look risky. It cannot recognise all of them.";
+	"What AI apps read on a page goes through the relay to your AI app. tab-mcp asks you before steps that look risky; it cannot recognise every one.";
 
-/**
- * Shown while the site is on and pictures do not work yet (DEC-244): the
- * browser lets an extension take pictures only with access to all sites.
- */
-export const PICTURE_HINT = `To take screenshots of pages, tab-mcp needs access to all sites. ${BROWSER} asks you first.`;
+/** Under each level, what it adds (the first: `toolsLine`). */
+export const LEVEL_LINES = [
+	"",
+	"Its text and controls, and screenshots.",
+	"tab-mcp asks you before every step.",
+	"tab-mcp still asks before steps that look risky.",
+] as const;
 
-/** The button under `PICTURE_HINT`. */
-export const PICTURE_BUTTON = "Allow screenshots";
+/** What the page's tools are, under level 1. */
+export function toolsLine(tab: TabView | undefined): string {
+	if (tab?.webmcp === undefined) return "Its own tools, if it offers any.";
+	const tools = (tab.tools ?? []).filter(
+		(t) => t.problem === undefined && t.offered,
+	);
+	if (tools.length === 0)
+		return "This page offers none. AI apps see only its address and title.";
+	const asks =
+		tab.siteAllowed !== true && tools.some((t) => t.consequential)
+			? " Those it marks to confirm ask you first."
+			: "";
+	return `It offers ${tools.length}.${asks}`;
+}
 
-/** After the first site was switched on. */
-export const NEW_TOOLS =
-	"Some AI apps see the new tools only in a new conversation.";
+/** Under Settings' list: a level in a few words. */
+export const LEVEL_SHORT = [
+	"tools",
+	"reads",
+	"clicks and types with your OK",
+	"clicks and types on its own",
+] as const;
 
-/** Under the dock's line while an AI app works (iteration 61): what Stop does. */
+/** Under Dock's line while an AI app works (iteration 61): what Stop does. */
 export const DOCK_NOTE = "Stop also turns off browser control for this site.";
 
-/** The switch's label. */
-export const switchLabel = (host: string) => `Let AI apps control ${host}`;
+/** The group's legend. */
+export const levelsLegend = (host: string) => `On ${host}, AI apps may`;
 
 /** Before the browser's own prompt: what the access also does. */
 export const promptLine = (host: string) =>
-	`${BROWSER} asks you to give tab-mcp access to ${host}. AI apps can then also see this site's tabs without a click.`;
+	`Above the first choice, ${BROWSER} asks you to give tab-mcp access to ${host}. AI apps can then also see this site's tabs without a click.`;
+
+/** The browser was asked for the site's access and the user said no. */
+export const declinedLine = (host: string) =>
+	`${BROWSER} did not give tab-mcp access to ${host}, so AI apps still only use its tools.`;
 
 /** Decision 1's warning, on a site that looks like a checkout or a bank. */
 export const MONEY_LINE =
 	"This looks like a shop's checkout or a bank. Your AI app could pay or transfer money here; tab-mcp asks first only where it recognises that.";
 
-/** Why the switch is off and cannot be turned on. */
+/** Why the levels above the first cannot be chosen. */
 export function blockedLine(blocked: NonNullable<ControlView["blocked"]>) {
 	const why =
 		blocked.kind === "app"
@@ -55,42 +80,35 @@ export function blockedLine(blocked: NonNullable<ControlView["blocked"]>) {
 					: blocked.kind === "sign-in"
 						? "it is where you sign in to other apps."
 						: "it is your password manager.";
-	return `AI apps cannot control this site: ${why}`;
+	return `AI apps cannot read or control this site: ${why}`;
 }
 
-/** The access went away, so browser control went off there. */
+/** The access went away, so the site went back to the first level. */
 export const lostLine = (host: string) =>
-	`tab-mcp no longer has access to ${host}, so browser control is off there.`;
+	`tab-mcp no longer has access to ${host}, so AI apps only use its tools there.`;
 
 /** What the browser would not do when asked for the site's access. */
 export const NOT_ASKED =
 	"tab-mcp could not ask for access to this site. Try again.";
 
-/** What the browser would not do when asked for access to all sites for pictures. */
-export const NOT_ASKED_PICTURES =
-	"tab-mcp could not ask for access to all sites. Try again.";
-
 /** The heading of the list in Settings. */
-export const SITES_HEADING = "Sites AI apps can control";
+export const SITES_HEADING = "Sites AI apps can do more on";
 /** In Settings, under the organization's policy. */
 export const POLICY_OFF = "Your organisation turned off browser control.";
 
 export interface ControlElements {
 	box: HTMLElement;
-	toggle: HTMLInputElement;
-	label: HTMLElement;
+	legend: HTMLElement;
+	/** The four radio buttons, level 1 first. */
+	levels: HTMLInputElement[];
+	/** The line under each level. */
+	lines: HTMLElement[];
 	text: HTMLElement;
 	blocked: HTMLElement;
 	prompt: HTMLElement;
 	money: HTMLElement;
-	on: HTMLElement;
-	every: HTMLInputElement;
-	/** `PICTURE_HINT` and `PICTURE_BUTTON`, together. */
-	picture: HTMLElement;
-	pictureText: HTMLElement;
-	pictureButton: HTMLButtonElement;
-	note: HTMLElement;
-	/** "What does this allow?", around `text` (iteration 61). */
+	declined: HTMLElement;
+	/** "What you should know", around `text` (iteration 61). */
 	why?: HTMLDetailsElement;
 	lost: HTMLElement;
 	sites: HTMLElement;
@@ -98,11 +116,17 @@ export interface ControlElements {
 	policy: HTMLElement;
 }
 
-export type ControlPermissions = Pick<typeof chrome.permissions, "request">;
+export type ControlPermissions = Pick<
+	typeof chrome.permissions,
+	"request" | "remove"
+>;
 
-export type ControlCommand =
-	| { type: "set-control"; origin: string; on: boolean; requested?: boolean }
-	| { type: "set-control-ask"; origin: string; ask: "risky" | "every" };
+export type ControlCommand = {
+	type: "set-control";
+	origin: string;
+	level: Level;
+	requested?: boolean;
+};
 
 const hostOf = (origin: string) => {
 	try {
@@ -116,18 +140,22 @@ const setText = (element: HTMLElement, text: string) => {
 	if (element.textContent !== text) element.textContent = text;
 };
 
-/** Settings' list: each site with Remove. */
+/** Settings' list: each site with its level and Remove (back to the first level). */
 export function siteItems(
 	document: Document,
-	origins: readonly string[],
+	sites: readonly { origin: string; level: Level }[],
 	remove: (origin: string) => void,
 ): HTMLElement[] {
-	return origins.map((origin) => {
+	return sites.map(({ origin, level }) => {
 		const host = hostOf(origin);
 		const item = document.createElement("li");
 		const name = document.createElement("span");
 		name.className = "always-host";
 		name.textContent = host;
+		const what = document.createElement("span");
+		what.className = "muted small";
+		what.textContent = ` · ${LEVEL_SHORT[level - 1]}`;
+		name.append(what);
 		const button = document.createElement("button");
 		button.type = "button";
 		button.className = "quiet small";
@@ -135,7 +163,7 @@ export function siteItems(
 		button.dataset["origin"] = origin;
 		button.setAttribute(
 			"aria-label",
-			`Remove ${host}: AI apps can no longer control it`,
+			`Remove ${host}: AI apps then only use its pages' tools`,
 		);
 		button.addEventListener("click", () => remove(origin));
 		item.append(name, button);
@@ -144,8 +172,8 @@ export function siteItems(
 }
 
 /**
- * Wire the section and the Settings list; returns what takes each state.
- * A click is the switch's state until the worker's state shows it (or the
+ * Wire the levels and the Settings list; returns what takes each state.
+ * A choice is the group's state until the worker's state shows it (or the
  * browser declines), so it does not flicker back meanwhile.
  */
 export function controlPanel(
@@ -155,133 +183,146 @@ export function controlPanel(
 	permissions: ControlPermissions = chrome.permissions,
 ): { show(state: PanelState): void } {
 	let view: ControlView | undefined;
-	/** `<all_urls>` is granted: no "Allow pictures". */
-	let pictures = false;
-	let sites: string[] = [];
-	/** The user's click, until the state shows it: the origin and on or off. */
-	let wanted: { origin: string; on: boolean } | undefined;
-	/** The first site was switched on in this panel: the note about new tools. */
-	let first = false;
+	let tab: TabView | undefined;
+	let sites: { origin: string; level: Level }[] = [];
+	/** The user's choice, until the state shows it. */
+	let wanted: { origin: string; level: Level } | undefined;
+	/** The browser did not give the access for this site's choice. */
+	let declinedFor: string | undefined;
+	/**
+	 * The sites whose access the browser is asking the user for now, each
+	 * with the choice made last: a state that comes meanwhile may clear
+	 * `wanted` (back at the first level, or another tab in front).
+	 */
+	const asking = new Map<string, Level>();
 	let sitesShown = "";
-	/** Whether any site was on when "What does this allow?" was last set. */
+	/** Whether any site was above level 1 when "What you should know" was last set. */
 	let whyFor: boolean | undefined;
 
 	const render = () => {
 		const v = view;
 		elements.box.hidden = v === undefined;
+		if (elements.why) elements.why.hidden = v === undefined;
 		if (v === undefined) return;
-		const on = wanted?.origin === v.origin ? wanted.on : v.on;
-		setText(elements.label, switchLabel(v.host));
-		elements.toggle.checked = on;
-		elements.toggle.setAttribute("aria-checked", String(on));
-		const blocked = v.blocked !== undefined && !v.on;
-		// `aria-disabled`, not `disabled`: it keeps its place in the keyboard's
-		// order, so the reason can be heard.
-		if (blocked) elements.toggle.setAttribute("aria-disabled", "true");
-		else elements.toggle.removeAttribute("aria-disabled");
+		const level = wanted?.origin === v.origin ? wanted.level : v.level;
+		setText(elements.legend, levelsLegend(v.host));
+		// Blocked: only the first, or back to it (a site put higher before it was blocked).
+		const blocked = v.blocked !== undefined;
+		for (const [index, input] of elements.levels.entries()) {
+			const checked = index + 1 === level;
+			input.checked = checked;
+			input.closest("label")?.toggleAttribute("data-checked", checked);
+			// `aria-disabled`, not `disabled`: it keeps its place in the
+			// keyboard's order, so the reason can be heard.
+			if (blocked && index > 0) input.setAttribute("aria-disabled", "true");
+			else input.removeAttribute("aria-disabled");
+		}
+		setText(elements.lines[0] as HTMLElement, toolsLine(tab));
 		setText(elements.blocked, v.blocked ? blockedLine(v.blocked) : "");
-		// Also while on (switched on before the site was blocked): every call
-		// is refused, and the line says why; the switch can still go off.
 		elements.blocked.hidden = v.blocked === undefined;
 		setText(elements.prompt, promptLine(v.host));
-		elements.prompt.hidden = on || blocked || v.granted;
+		elements.prompt.hidden = level > 1 || blocked || v.granted;
 		elements.money.hidden = v.money !== true || blocked;
-		elements.on.hidden = !on;
-		elements.picture.hidden = pictures;
-		elements.every.checked = v.ask === "every";
-		elements.every.setAttribute("aria-checked", String(v.ask === "every"));
-		elements.note.hidden = !(first && on);
-		// Open until the first site is on, closed from then on (iteration
-		// 61); the user's own click on it counts until the next site.
-		const anyOn = sites.length > 0;
-		if (elements.why && anyOn !== whyFor) {
-			whyFor = anyOn;
-			elements.why.open = !anyOn;
+		setText(
+			elements.declined,
+			declinedFor === v.origin ? declinedLine(v.host) : "",
+		);
+		elements.declined.hidden = declinedFor !== v.origin;
+		// Open until a site is above the first level, closed from then on
+		// (iteration 61); the user's own click on it counts until then.
+		const anyUp = sites.length > 0;
+		if (elements.why && anyUp !== whyFor) {
+			whyFor = anyUp;
+			elements.why.open = !anyUp;
 		}
 	};
 
-	elements.toggle.addEventListener("click", () => {
+	const choose = (input: HTMLInputElement, level: Level) => {
 		const v = view;
 		if (v === undefined) return;
-		if (elements.toggle.getAttribute("aria-disabled") === "true") {
+		if (input.getAttribute("aria-disabled") === "true") {
 			render();
 			return;
 		}
-		const on = elements.toggle.checked;
-		wanted = { origin: v.origin, on };
+		const from = wanted?.origin === v.origin ? wanted.level : v.level;
+		if (level === from) return;
+		wanted = { origin: v.origin, level };
+		declinedFor = undefined;
 		render();
-		if (!on) {
-			send({ type: "set-control", origin: v.origin, on: false });
+		// The browser's prompt is open: its answer sends the choice made by then.
+		if (asking.has(v.origin)) {
+			asking.set(v.origin, level);
+			// An answer put the site higher meanwhile: down again at once.
+			if (level === 1 && v.level > 1)
+				send({ type: "set-control", origin: v.origin, level });
 			return;
 		}
-		const firstSite = sites.length === 0;
-		const turnOn = (requested: boolean) => {
-			first ||= firstSite;
-			send({
-				type: "set-control",
-				origin: v.origin,
-				on: true,
-				...(requested ? { requested: true } : {}),
-			});
-			render();
-		};
-		if (v.granted) {
-			turnOn(false);
+		if (level === 1 || v.level > 1 || v.granted) {
+			send({ type: "set-control", origin: v.origin, level });
 			return;
 		}
-		// From the click, before any await: the browser asks the user.
-		permissions.request({ origins: [`${v.origin}/*`] }).then(
+		asking.set(v.origin, level);
+		const access = { origins: [`${v.origin}/*`] };
+		// From the click or the key, before any await: the browser asks the user.
+		permissions.request(access).then(
 			(given) => {
-				if (given) turnOn(true);
-				else {
-					wanted = undefined;
-					render();
+				// The choice the user made meanwhile (the arrow keys go on).
+				const now = asking.get(v.origin) ?? level;
+				asking.delete(v.origin);
+				if (given && now > 1) {
+					send({
+						type: "set-control",
+						origin: v.origin,
+						level: now,
+						requested: true,
+					});
+					return;
 				}
+				if (wanted?.origin === v.origin) wanted = undefined;
+				if (!given) declinedFor = v.origin;
+				// Back at the first level, which needs no access: what the
+				// prompt gave goes back, unless an answer put the site higher.
+				else if (!sites.some((s) => s.origin === v.origin))
+					permissions.remove(access).catch(() => false);
+				render();
 			},
 			() => {
-				wanted = undefined;
+				asking.delete(v.origin);
+				if (wanted?.origin === v.origin) wanted = undefined;
 				problem(NOT_ASKED);
 				render();
 			},
 		);
-	});
-	elements.pictureButton.addEventListener("click", () => {
-		// From the click, before any await: the browser asks the user. The
-		// worker hears of the change, and the state hides the button.
-		permissions.request(EVERYWHERE).then(
-			() => {},
-			() => problem(NOT_ASKED_PICTURES),
-		);
-	});
-	elements.every.addEventListener("change", () => {
-		if (view === undefined) return;
-		send({
-			type: "set-control-ask",
-			origin: view.origin,
-			ask: elements.every.checked ? "every" : "risky",
+	};
+	for (const [index, input] of elements.levels.entries()) {
+		input.value = String(index + 1);
+		input.addEventListener("change", () => {
+			if (input.checked) choose(input, (index + 1) as Level);
 		});
-	});
+		const name = input.closest("label")?.querySelector(".level-name");
+		if (name) name.textContent = LEVEL_NAMES[index] ?? "";
+		const line = elements.lines[index];
+		if (line && index > 0) line.textContent = LEVEL_LINES[index] ?? "";
+	}
 	setText(elements.text, CONTROL_TEXT);
-	setText(elements.pictureText, PICTURE_HINT);
-	setText(elements.pictureButton, PICTURE_BUTTON);
-	setText(elements.note, NEW_TOOLS);
 	setText(elements.money, MONEY_LINE);
 	setText(elements.policy, POLICY_OFF);
 
 	return {
 		show(state) {
 			view = state.tab?.control;
-			pictures = state.pictures === true;
+			tab = state.tab;
 			sites = state.controlSites ?? [];
 			if (
 				wanted !== undefined &&
 				(view === undefined ||
 					view.origin !== wanted.origin ||
-					view.on === wanted.on)
+					view.level === wanted.level)
 			)
 				wanted = undefined;
+			if (view !== undefined && view.level > 1) declinedFor = undefined;
 			const lost =
-				view !== undefined && !view.on
+				view !== undefined && view.level === 1
 					? state.controlLost?.includes(view.host)
 					: false;
 			setText(elements.lost, lost && view ? lostLine(view.host) : "");
@@ -297,7 +338,7 @@ export function controlPanel(
 				);
 				elements.sitesList.replaceChildren(
 					...siteItems(elements.sitesList.ownerDocument, sites, (origin) =>
-						send({ type: "set-control", origin, on: false }),
+						send({ type: "set-control", origin, level: 1 }),
 					),
 				);
 				if (focused) elements.sitesList.querySelector("button")?.focus();
