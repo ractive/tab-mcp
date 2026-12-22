@@ -881,16 +881,18 @@ what an injected instruction can reach:
   the frames in shadow roots, the page does not, so a frame's own word could name another
   one. There the worker goes from the page down by the browser's frame ids.
 - **A frame in an open shadow root (DEC-252)**: Firefox says which frame an element is. Chrome does not:
-  the extension's script in the frame says a random word to the page around it
-  (`postMessage`), whose script takes the window and the origin it came from, both the
-  browser's word. The page does not get the message, unless it listens in the capture
-  phase since before; then it can hold it back (the frame is not found) or have another
-  frame repeat it. A word heard at two places, from another origin than its frame's, or
-  beside another frame's word counts nowhere, so a repeated one leaves the frame
-  unfound. What is left: a page that holds a word back and has it repeated by a frame of the same
-  origin gives that frame's place to the other one, both of a site the page's author
-  runs, or both sandboxed (origin `null`). The page read, its address and its site's
-  permission are the found frame's own in any case. A closed shadow root's frame has no name.
+  the extension's script in the page says a random word to the frame's window
+  (`postMessage`), and its script in the frame takes it only from the page around it, with
+  the origin the browser gives. The frame's own page sees the message, once per frame; the
+  page around it does not. A word heard in two frames, from another origin than its
+  page's, or beside another word counts nowhere: the frame is not found. What is left: a
+  frame that holds its word back and has a page of the same origin as the one around it (or
+  both sandboxed, origin `null`) pass it to a frame of its own puts that frame in its place. The address,
+  the site and its permission are the found frame's own in any case; the pages around it
+  and where it is drawn are then the other's. A closed shadow root's frame has no name.
+- **The frame at a point (DEC-252)**: whether the tab shows the frame there is checked on
+  the element itself, not on its place among the page's frames, which the page can change
+  between the look and the click.
 - **Drag (iteration 59, PR 7)**: a press on the element, moves along a path and a release
   (no click is sent, so nothing it presses follows a link or submits), or HTML drag and
   drop with a new `DataTransfer` that carries only what the page's own `dragstart` puts

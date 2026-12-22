@@ -7374,12 +7374,15 @@ them out.
   roots, in the page's order; `f0` still is `window[0]`. Not one count over all: it would have
   renamed the others, and differed from the browser's.
 - **Firefox** says which frame an element is (`runtime.getFrameId`).
-- **Chrome** has nothing like it. The frame's own script says a random word to the page
-  around it, whose script knows from which window it came; the worker knows in which frame it
-  was said. Only for frames that have no path, so no message in a page without them.
+- **Chrome** has nothing like it. The extension's script in the page says a random word to
+  the frame's window, its script in the frame hears it, and the worker knows both. Once per
+  frame: the page's script marks the element, and the worker remembers which frame the mark
+  is. No message in a tab without such frames. The word goes down, not up (review): said
+  by the frame, the page around it saw it, and could have it repeated by another frame to
+  hide itself from the check of the pages around.
   **Not chosen:** `webNavigation.getAllFrames`, a new permission that names the parent, not
   the element; telling frames apart by address or size, which a page can make equal.
-- **In doubt none:** a word heard twice, or from another origin, finds no frame.
+- **In doubt none:** a word heard in two frames, or from another origin, finds no frame.
 - **Closed shadow roots** stay unread, as everywhere in browser control.
 
 ## DEC-251: Browser control works in a frame of another site, with permission for both sites (owner)

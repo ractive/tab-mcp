@@ -4,12 +4,12 @@
  * frame's index as its page's `window[i]` counts it, or, for one in an
  * open shadow root (a web component's), which `window[i]` leaves out, an
  * "s" and its place among those, in the page's order. The page that shows a
- * frame says its part; the frame itself does not know it (Firefox counts
- * the frames in shadow roots too for a page of another site, and not for
- * the page; Firefox 160), so the worker goes from the page down
- * (`worker/control-frames.ts`, whose `look` counts the same way) and tells
- * the engine in a frame which one it is in (`setOwnPath`). A frame in a
- * closed shadow root has no path.
+ * frame says its part; the frame's own count can be another one (Firefox
+ * counts the frames in shadow roots too for a page of another site, and not
+ * for the page; Firefox 160) or none (Chrome, in a shadow root). So the
+ * worker finds the path (`worker/control-frames.ts`, whose `look` counts as
+ * here) and tells the engine in a frame which one it is in (`setOwnPath`).
+ * A frame in a closed shadow root has no path.
  */
 
 import { queryFlat } from "./flat.ts";

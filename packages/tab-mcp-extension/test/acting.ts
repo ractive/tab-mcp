@@ -366,10 +366,11 @@ export async function worksInAFrame(
 			);
 			const inner = await h.call("browser_snapshot", { frame: `${name}.0` });
 			expect(textOf(inner)).toContain(`Address: ${h.site}/frame.html`);
-			// What the frames said to be found is not the page's to see.
-			expect(await h.page<unknown>("window.grid")).not.toHaveProperty(
-				"tabMcpFrame",
-			);
+			// In Chrome the page's script told the frame which it is: once, however often it was looked for; the page saw nothing.
+			expect(await h.page<unknown>("[window.words, window.strays]")).toEqual([
+				h.firefox ? 0 : 1,
+				0,
+			]);
 		}
 		const page = /^Page ([a-z0-9]{6}) · /m.exec(read)?.[1] ?? "";
 		// Cell B3 (80×20 each), in the tab's viewport.

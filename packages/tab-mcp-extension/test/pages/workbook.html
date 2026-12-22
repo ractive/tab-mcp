@@ -28,8 +28,13 @@
 	badge.style = "width: 40px; height: 20px; border: 0";
 	document.getElementById("badge").attachShadow({ mode: "open" }).append(badge);
 	window.grid = null;
+	// Messages of tab-mcp's: to the app's frame, as it says, and to this page.
+	window.words = 0;
+	window.strays = 0;
 	addEventListener("message", (event) => {
-		if (event.origin === other) window.grid = event.data;
+		if (event.origin === other && "words" in event.data) window.words = event.data.words;
+		else if (event.origin === other && "cells" in event.data) window.grid = event.data;
+		else window.strays++;
 	});
 	// Made after the badge, so that it is the second one there is.
 	const app = document.createElement("iframe");

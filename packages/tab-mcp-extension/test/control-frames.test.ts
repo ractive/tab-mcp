@@ -53,6 +53,7 @@ const child = (
 	more: Partial<FrameChild> = {},
 ): FrameChild => ({
 	part: `${part}`,
+	mark: `m${part}`,
 	x: 0,
 	y: 0,
 	scaleX: 1,
@@ -121,35 +122,29 @@ describe("a frame's path", () => {
 		]);
 	});
 
-	test("a frame's word counts at one place, from its own origin; repeated elsewhere, or beside another's, it counts nowhere", () => {
+	test("a word heard in one frame, from the page that said it, says which frame that is; repeated in another, or from another origin, it says nothing", () => {
 		const said = new Map([
-			["a", { frameId: 5, origin: GRID }],
-			["b", { frameId: 6, origin: DRIVE }],
+			["a", { page: 0, origin: DRIVE, part: "s0" }],
+			["b", { page: 0, origin: DRIVE, part: "s1" }],
 		]);
-		const word = (
-			token: string,
-			page: number,
-			part: string,
-			origin: string,
-		) => ({
+		const heard = (frameId: number, token: string, origin = DRIVE) => ({
+			frameId,
 			token,
-			page,
-			part,
 			origin,
 		});
-		const a = word("a", 0, "s0", GRID);
-		const found = (...words: ReturnType<typeof word>[]) =>
-			Object.fromEntries(placesOf(words, said));
-		expect(found(a, word("b", 0, "s1", DRIVE))).toEqual({
+		const found = (...words: ReturnType<typeof heard>[]) =>
+			Object.fromEntries(placesOf(said, words));
+		expect(found(heard(5, "a"), heard(6, "b"))).toEqual({
 			"0/s0": 5,
 			"0/s1": 6,
 		});
 		// A word the extension did not say changes nothing.
-		expect(found(a, word("x", 0, "s0", GRID))).toEqual({ "0/s0": 5 });
-		// Another site's frame says it: in place of the frame, or beside it.
-		expect(found(word("a", 0, "s1", DRIVE))).toEqual({});
-		expect(found(a, word("a", 3, "s0", GRID))).toEqual({});
-		expect(found(a, word("b", 0, "s0", DRIVE))).toEqual({});
+		expect(found(heard(5, "a"), heard(5, "x"))).toEqual({ "0/s0": 5 });
+		// Passed on to another frame, through the page around that one.
+		expect(found(heard(7, "a", GRID))).toEqual({});
+		expect(found(heard(5, "a"), heard(7, "a"))).toEqual({});
+		// Two words in one frame.
+		expect(found(heard(5, "a"), heard(5, "b"))).toEqual({});
 	});
 
 	test("an engine in a frame starts its frames' paths at its own, as the worker says it", () => {
@@ -242,11 +237,11 @@ describe("a frame as the tab a call works in", () => {
 				path: "0.1",
 				around: [TOP.url, `${GRID}/`],
 				through: [
-					{ id: 0, documentId: "doc0", part: "0" },
+					{ id: 0, documentId: "doc0", mark: "m0" },
 					{
 						id: 4,
 						documentId: "doc4",
-						part: "1",
+						mark: "m1",
 						box: {
 							x: 100,
 							y: 50,

@@ -9,7 +9,7 @@
  *
  * Which frame an element is: Firefox says it (`runtime.getFrameId`). Chrome
  * does not; there a frame finds its own path by its index in the pages
- * around it, and one in a shadow root, which has no index, says so to the
+ * around it, and one in a shadow root, which has no index, is told by the
  * page around it (`foundByWord`).
  */
 
@@ -20,6 +20,8 @@ import type { FrameBox, FrameView, TargetTab } from "../tabs.ts";
 export interface FrameChild extends FrameBox {
 	/** Its part of the path (`control/frame-path.ts`). */
 	part: string;
+	/** The page's own mark for the element and what it shows now, the same at every look. */
+	mark: string;
 	/** The browser's number for it, where that is known (`runtime.getFrameId`, `foundByWord`). */
 	frameId?: number;
 	/** Turned or skewed: where its points are is not known. */
@@ -45,24 +47,31 @@ export interface FrameSeen {
 /** Firefox's own, not in Chrome's types (nor in Chrome 156). */
 type FrameIds = { getFrameId?: (frame: Element) => number };
 
-/** What a page keeps for one look, in the extension's isolated world (`HEARD`): its frames, and what they said. */
-interface Heard {
-	frames: [part: string, frame: HTMLIFrameElement][];
-	said: Map<string, { source: unknown; origin: string }>;
+/** What the extension keeps in a page, in its isolated world (`KEPT`). */
+interface Kept {
+	/** A mark for each frame element, and the window it was given for. */
+	marks: WeakMap<Element, { window: unknown; mark: string }>;
+	/** Per look, by its name: the page's frames, and the words it heard, with the origin they came from. */
+	looks: Map<
+		string,
+		{ frames: [part: string, frame: HTMLIFrameElement][]; lost: boolean } & {
+			heard: Map<string, string>;
+		}
+	>;
 }
 
-/** The global with the `Heard` of each look, by the look's name. */
-const HEARD = "__tabMcpHeard";
-/** The property of a frame's message to the page around it that carries its word. */
+/** The global with the page's `Kept`. */
+const KEPT = "__tabMcpFrames";
+/** The property of a page's message to its frame that carries the word. */
 const WORD = "tabMcpFrame";
-/** How long a page listens and keeps it. */
-const HEARD_MS = 5_000;
+/** How long a look is kept, and a frame listens. */
+const KEPT_MS = 5_000;
 
 /** Runs in every frame, in the extension's isolated world: no closure, its arguments only. */
 function look(
 	engine: string,
 	run: string,
-	heard: string,
+	kept: string,
 	word: string,
 	keepMs: number,
 ) {
@@ -85,7 +94,7 @@ function look(
 	const children = [];
 	const own = window as unknown as Record<number, unknown>;
 	// As `partOf` counts them.
-	const frames: Heard["frames"] = [];
+	const frames: [part: string, frame: HTMLIFrameElement][] = [];
 	let inShadow = 0;
 	const visit = (scope: Document | ShadowRoot) => {
 		for (const element of scope.querySelectorAll("*")) {
@@ -103,41 +112,37 @@ function look(
 		}
 	};
 	visit(document);
-	// Chrome: the frames that cannot tell their path say which they are, next.
-	const listens =
-		ids.getFrameId === undefined &&
-		frames.length > 0 &&
-		(inShadow > 0 || !counted);
-	if (listens) {
-		const all = globalThis as unknown as Record<
-			string,
-			Map<string, Heard> | undefined
-		>;
-		const runs = all[heard] ?? new Map<string, Heard>();
-		all[heard] = runs;
-		const said: Heard["said"] = new Map();
-		runs.set(run, { frames, said });
-		const hear = (event: MessageEvent) => {
-			const { data, source, origin } = event;
+	const all = globalThis as unknown as Record<string, Kept | undefined>;
+	const page = all[kept] ?? { marks: new WeakMap(), looks: new Map() };
+	all[kept] = page;
+	const { marks, looks } = page;
+	// Chrome: a frame that cannot tell its path is told next, by its page.
+	if (ids.getFrameId === undefined && (inShadow > 0 || !counted)) {
+		const heard = new Map<string, string>();
+		looks.set(run, { frames, lost: !counted, heard });
+		const hear = ({ data, source, origin }: MessageEvent) => {
 			const token: unknown =
 				typeof data === "object" && data !== null ? data[word] : undefined;
-			// Of this look: an earlier one may still listen.
-			if (typeof token !== "string" || !token.startsWith(`${run}:`)) return;
-			if (token.length > 100) return;
-			// Not for the page, which may take every message for its own: only
-			// its listeners in the capture phase, added before, get it.
-			event.stopImmediatePropagation();
-			// The first to say it: only after that can another page know it.
-			if (said.size < 1_000 && !said.has(token))
-				said.set(token, { source, origin });
+			// From the page around it alone, whatever another one repeats.
+			if (source !== window.parent || typeof token !== "string") return;
+			if (token.startsWith(`${run}:`) && token.length <= 100 && heard.size < 9)
+				heard.set(token, origin);
 		};
-		window.addEventListener("message", hear, true);
+		if (!counted) window.addEventListener("message", hear);
 		setTimeout(() => {
-			window.removeEventListener("message", hear, true);
-			runs.delete(run);
+			window.removeEventListener("message", hear);
+			looks.delete(run);
 		}, keepMs);
 	}
 	for (const [part, frame] of frames) {
+		let marked = marks.get(frame);
+		if (marked === undefined || marked.window !== frame.contentWindow) {
+			marked = {
+				window: frame.contentWindow,
+				mark: `${crypto.getRandomValues(new Uint32Array(4)).join("-")}`,
+			};
+			marks.set(frame, marked);
+		}
 		const rect = frame.getBoundingClientRect();
 		const style = getComputedStyle(frame);
 		const scaleX =
@@ -178,6 +183,7 @@ function look(
 		}
 		children.push({
 			part,
+			mark: marked.mark,
 			frameId: ids.getFrameId?.(frame) ?? null,
 			x: rect.left + (frame.clientLeft + left) * scaleX,
 			y: rect.top + (frame.clientTop + top) * scaleY,
@@ -194,7 +200,6 @@ function look(
 	return {
 		path: counted ? path.join(".") : null,
 		origin: self.origin,
-		listens,
 		url: location.href,
 		title: document.title,
 		state: document.readyState,
@@ -235,143 +240,188 @@ export function fromThePage(
 	return [...placed.values()];
 }
 
-/** Runs in a frame: says a new word, for the look `run`, to the page around it, and to the worker. */
-function say(run: string, word: string): string | null {
-	if (window.parent === window) return null;
-	const random = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
-		n.toString(16).padStart(2, "0"),
-	).join("");
-	const token = `${run}:${random}`;
-	window.parent.postMessage({ [word]: token }, "*");
-	return token;
-}
-
-/** Runs in a page that listens: which of its frames said what. */
-function hearFrames(run: string, heard: string) {
-	const all = globalThis as unknown as Record<
-		string,
-		Map<string, Heard> | undefined
-	>;
-	const one = all[heard]?.get(run);
-	const found: { part: string; token: string; origin: string }[] = [];
-	for (const [token, { source, origin }] of one?.said ?? []) {
-		const shown = one?.frames.find(
-			([, frame]) => source !== null && frame.contentWindow === source,
-		);
-		if (shown) found.push({ part: shown[0], token, origin });
+/** Runs in a page: says a new word, for the look `run`, to each of its frames that cannot tell its path; not to those with a mark in `known`. */
+function say(run: string, kept: string, word: string, known: string) {
+	const told = new Set(known.split(" "));
+	const page = (globalThis as unknown as Record<string, Kept | undefined>)[
+		kept
+	];
+	const look = page?.looks.get(run);
+	const said: { part: string; token: string }[] = [];
+	for (const [part, frame] of look?.frames ?? []) {
+		if (look?.lost !== true && !part.startsWith("s")) continue;
+		if (told.has(page?.marks.get(frame)?.mark ?? "")) continue;
+		const random = crypto.getRandomValues(new Uint32Array(4)).join("-");
+		const token = `${run}:${random}`;
+		frame.contentWindow?.postMessage({ [word]: token }, "*");
+		said.push({ part, token });
 	}
-	return found;
+	return said;
 }
 
-/** What a page heard: its frame `part` said `token`, from a page of `origin`. */
-export interface Word {
-	/** The page's frame id. */
+/** Runs in a frame: the words it heard from the page around it, with that page's origin. */
+function heardIn(run: string, kept: string): [token: string, origin: string][] {
+	const page = (globalThis as unknown as Record<string, Kept | undefined>)[
+		kept
+	];
+	return [...(page?.looks.get(run)?.heard ?? [])];
+}
+
+/** A word a page said to its frame `part`. */
+export interface Said {
+	/** The page's frame id, and its origin. */
 	page: number;
+	origin: string;
 	part: string;
+}
+
+/** A word a frame heard from the page around it, of `origin`. */
+export interface Heard {
+	frameId: number;
 	token: string;
 	origin: string;
 }
 
 /**
- * Which frame each of `words` is, `said` being what the extension's script
- * said in each frame and the origin there: `page/part` to frame id. The
- * browser says which window and origin a message is from, so a page can only
- * repeat a word it was told; one heard at two places, or from another origin
- * than its frame's, counts nowhere, as does a place where two frames spoke.
+ * Which frame each place is, `page/part` to frame id, from the words said
+ * and heard. The browser says which window and origin a message is from, so
+ * only a frame that was told a word can pass it on, and only through the
+ * page around another frame: a word heard in two frames, or from another
+ * origin than the page's that said it, counts nowhere, nor does a frame
+ * that heard two.
  */
 export function placesOf(
-	words: readonly Word[],
-	said: ReadonlyMap<string, { frameId: number; origin: string }>,
+	said: ReadonlyMap<string, Said>,
+	heard: readonly Heard[],
 ): Map<string, number> {
-	const known = words.filter(({ token }) => said.has(token));
-	const times = (key: (word: Word) => string, of: Word) =>
-		known.filter((word) => key(word) === key(of)).length;
-	const place = (word: Word) => `${word.page}/${word.part}`;
+	const known = heard.filter(({ token }) => said.has(token));
 	const found = new Map<string, number>();
-	for (const word of known) {
-		const by = said.get(word.token);
+	for (const { frameId, token, origin } of known) {
+		const by = said.get(token);
 		if (
-			by !== undefined &&
-			by.origin === word.origin &&
-			times((one) => one.token, word) === 1 &&
-			times(place, word) === 1
+			by?.origin === origin &&
+			known.filter((one) => one.token === token).length === 1 &&
+			known.filter((one) => one.frameId === frameId).length === 1
 		)
-			found.set(place(word), by.frameId);
+			found.set(`${by.page}/${by.part}`, frameId);
 	}
 	return found;
 }
 
-/** At most this many frames are asked which they are, for at most this long. */
-const MAX_LOST = 64;
+/** The frames wait for their words this long at least, and this many looks. */
 const WORD_MS = 300;
+const WORD_POLLS = 5;
+/** A document whose page could not be found this often is not waited for again. */
+const MAX_TRIES = 3;
+/** At most this many are kept of each below; the oldest goes. */
+const MAX_KEPT = 1_000;
 
-type Listening = FrameFound & { origin: string; listens: boolean };
+/** Chrome: the frame behind a page's mark (`document/mark`). Its id stays as it goes from page to page. */
+const knownFrames = new Map<string, number>();
+/** Chrome: how often a document's place was looked for in vain (no access to the page around it, a closed shadow root). */
+const triesOf = new Map<string, number>();
 
-const inDocument = (tabId: number, { frameId, documentId }: FrameFound) =>
-	documentId === undefined
-		? { tabId, frameIds: [frameId] }
-		: { tabId, documentIds: [documentId] };
+function keep<T>(map: Map<string, T>, key: string, value: T): void {
+	map.delete(key);
+	map.set(key, value);
+	const [oldest] = map.keys();
+	if (map.size > MAX_KEPT && oldest !== undefined) map.delete(oldest);
+}
+
+type Found = FrameFound & { origin: string };
+
+const markKey = (page: FrameFound, { mark }: FrameChild) =>
+	`${page.documentId}/${mark}`;
+
+/** `frames` with the ids of the frames behind the marks known so far. */
+const withKnown = (frames: readonly Found[]): Found[] =>
+	frames.map((frame) => ({
+		...frame,
+		children: frame.children.map((child) => {
+			const frameId = knownFrames.get(markKey(frame, child));
+			return frameId === undefined ? child : { ...child, frameId };
+		}),
+	}));
 
 /**
  * Chrome: `frames` with the ids of those that have no path of their own (in
  * a shadow root, or in a frame that is), where their pages show them. The
- * extension's script in each says a random word to the page around it, whose
- * script hears from which of its frames it came; the worker knows in which
- * frame it was said. The pages themselves can hear it too (`placesOf`).
+ * extension's script in each page says a random word to each such frame,
+ * whose script hears it; the worker knows where it was said and where it
+ * was heard. Once per frame: then its page's mark for it is known. The
+ * frame's own page gets the message too, the page around it does not.
  */
 async function foundByWord(
 	tabId: number,
 	run: string,
-	frames: readonly Listening[],
-): Promise<readonly FrameFound[]> {
-	const lost = frames.filter((frame) => frame.path === null).slice(0, MAX_LOST);
-	const pages = frames.filter((frame) => frame.listens);
-	if (lost.length === 0 || pages.length === 0) return frames;
-	const said = new Map<string, { frameId: number; origin: string }>();
-	await Promise.all(
-		lost.map(async (frame) => {
-			const [result] = await chrome.scripting
-				.executeScript({
-					target: inDocument(tabId, frame),
-					func: say,
-					args: [run, WORD],
-					injectImmediately: true,
-				})
-				.catch(() => []);
-			if (result?.result) said.set(result.result, frame);
-		}),
+	frames: readonly Found[],
+): Promise<Found[]> {
+	const known = withKnown(frames);
+	const placed = new Set(fromThePage(known, true).map((one) => one.frameId));
+	const lost = new Map<number, string>();
+	for (const { frameId, documentId = "" } of frames)
+		if (!placed.has(frameId) && (triesOf.get(documentId) ?? 0) < MAX_TRIES)
+			lost.set(frameId, documentId);
+	if (lost.size === 0) return known;
+	/** `func` in every frame, its results where the document is the one looked at. */
+	const everywhere = async <A extends string[], R>(
+		func: (...args: A) => R,
+		args: A,
+	) => {
+		const results = await chrome.scripting.executeScript({
+			target: { tabId, allFrames: true },
+			func,
+			args,
+			injectImmediately: true,
+		});
+		return results.flatMap(({ frameId, documentId, result }) => {
+			const frame = frames.find((one) => one.frameId === frameId);
+			return result && frame && frame.documentId === documentId
+				? [{ frame, result: result as Awaited<R> }]
+				: [];
+		});
+	};
+	const said = new Map<string, Said>();
+	const told = known.flatMap(({ children }) =>
+		children.filter((one) => one.frameId !== undefined).map((one) => one.mark),
 	);
-	let places = new Map<string, number>();
+	for (const { frame, result } of await everywhere(say, [
+		run,
+		KEPT,
+		WORD,
+		told.join(" "),
+	]))
+		for (const { part, token } of result)
+			said.set(token, { page: frame.frameId, origin: frame.origin, part });
+	if (said.size === 0) return known;
 	const until = Date.now() + WORD_MS;
-	while (places.size < said.size) {
-		const words = await Promise.all(
-			pages.map(async (page) => {
-				const [result] = await chrome.scripting
-					.executeScript({
-						target: inDocument(tabId, page),
-						func: hearFrames,
-						args: [run, HEARD],
-						injectImmediately: true,
-					})
-					.catch(() => []);
-				return (result?.result ?? []).map((one) => ({
-					...one,
-					page: page.frameId,
-				}));
-			}),
+	let places = new Map<string, number>();
+	for (let poll = 1; ; poll++) {
+		const heard = (await everywhere(heardIn, [run, KEPT])).flatMap(
+			({ frame, result }) =>
+				result.map(([token, origin]) => ({
+					frameId: frame.frameId,
+					token,
+					origin,
+				})),
 		);
-		places = placesOf(words.flat(), said);
-		if (Date.now() >= until) break;
-		if (places.size < said.size)
-			await new Promise((resolve) => setTimeout(resolve, 20));
+		places = placesOf(said, heard);
+		const there = new Set(places.values());
+		if ([...lost.keys()].every((frameId) => there.has(frameId))) break;
+		if (poll >= WORD_POLLS && Date.now() >= until) break;
+		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
-	return frames.map((frame) => ({
-		...frame,
-		children: frame.children.map((child) => {
+	const there = new Set(places.values());
+	for (const [frameId, documentId] of lost)
+		if (!there.has(frameId))
+			keep(triesOf, documentId, (triesOf.get(documentId) ?? 0) + 1);
+	for (const frame of frames)
+		for (const child of frame.children) {
 			const frameId = places.get(`${frame.frameId}/${child.part}`);
-			return frameId === undefined ? child : { ...child, frameId };
-		}),
-	}));
+			if (frameId !== undefined)
+				keep(knownFrames, markKey(frame, child), frameId);
+		}
+	return withKnown(frames);
 }
 
 /** Every document in the tab the extension may read, the top page's too: as it is now, one still loading does not hold it up. */
@@ -380,10 +430,10 @@ export async function framesIn(tabId: number): Promise<FrameSeen[]> {
 	const results = await chrome.scripting.executeScript({
 		target: { tabId, allFrames: true },
 		func: look,
-		args: [CONTROL_GLOBAL, run, HEARD, WORD, HEARD_MS],
+		args: [CONTROL_GLOBAL, run, KEPT, WORD, KEPT_MS],
 		injectImmediately: true,
 	});
-	const frames: Listening[] = [];
+	const frames: Found[] = [];
 	let fromPage = false;
 	for (const { frameId, documentId, result } of results) {
 		if (!result) continue;
@@ -405,29 +455,18 @@ export async function framesIn(tabId: number): Promise<FrameSeen[]> {
 		: fromThePage(await foundByWord(tabId, run, frames), true);
 }
 
-/** Runs in a page: whether what it shows at each of `points` is its frame `part`, not something over it. */
+/** Runs in a page: whether what it shows at each of `points` is its frame with `mark`, not something over it. */
 function shows(
 	engine: string,
-	part: string,
+	kept: string,
+	mark: string,
 	points: { x: number; y: number }[],
 ): boolean {
-	const installed = (globalThis as unknown as Record<string, unknown>)[
-		engine
-	] as { isOwn?: (node: Node) => boolean } | undefined;
-	// The frame's window: as `partOf` counts them.
-	let frame: unknown;
-	if (part.startsWith("s")) {
-		const inShadow: HTMLIFrameElement[] = [];
-		const visit = (scope: Document | ShadowRoot) => {
-			for (const element of scope.querySelectorAll("*")) {
-				if (scope !== document && element.matches("iframe, frame"))
-					inShadow.push(element as HTMLIFrameElement);
-				if (element.shadowRoot) visit(element.shadowRoot);
-			}
-		};
-		visit(document);
-		frame = inShadow[Number(part.slice(1))]?.contentWindow;
-	} else frame = (window as unknown as Record<string, unknown>)[part];
+	const all = globalThis as unknown as Record<string, unknown>;
+	const installed = all[engine] as
+		| { isOwn?: (node: Node) => boolean }
+		| undefined;
+	const { marks } = (all[kept] ?? {}) as Partial<Kept>;
 	return points.every(({ x, y }) => {
 		let at =
 			document
@@ -438,12 +477,11 @@ function shows(
 			if (!inner || inner === at) break;
 			at = inner;
 		}
+		// The element itself, not its place: the page may have changed since.
+		const marked = at === null ? undefined : marks?.get(at);
 		return (
-			at !== null &&
-			"contentWindow" in at &&
-			frame !== undefined &&
-			frame !== null &&
-			at.contentWindow === frame
+			marked?.mark === mark &&
+			marked.window === (at as HTMLIFrameElement).contentWindow
 		);
 	});
 }
@@ -458,7 +496,7 @@ export async function frameShownAt(
 	tab: TargetTab,
 	points: readonly { x: number; y: number }[],
 ): Promise<boolean> {
-	for (const { id, documentId, part, box } of tab.frame?.through ?? []) {
+	for (const { id, documentId, mark, box } of tab.frame?.through ?? []) {
 		const own = points.map(({ x, y }) =>
 			box === undefined
 				? { x, y }
@@ -470,7 +508,7 @@ export async function frameShownAt(
 					? { tabId: tab.id, frameIds: [id] }
 					: { tabId: tab.id, documentIds: [documentId] },
 			func: shows,
-			args: [CONTROL_GLOBAL, part, own],
+			args: [CONTROL_GLOBAL, KEPT, mark, own],
 			injectImmediately: true,
 		});
 		if (result?.result !== true) return false;
@@ -534,7 +572,7 @@ export function frameTab(
 			...(outer.documentId === undefined
 				? {}
 				: { documentId: outer.documentId }),
-			part,
+			mark: outer.children.find((one) => one.part === part)?.mark ?? "",
 			...(place === undefined ? {} : { box: place }),
 		});
 	}
