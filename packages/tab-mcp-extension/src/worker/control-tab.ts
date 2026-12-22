@@ -61,12 +61,22 @@ export function watchOpened(openerTabId: number): () => Promise<WatchedTab[]> {
 	};
 }
 
-/** Open `url` in a new tab next to `openerTabId`, not in front. */
+/**
+ * Open `url` in a new tab next to `openerTabId`, not in front: in that
+ * tab's window, as the browser refuses an opener of another one, and the
+ * current window may be another (the one the user works in).
+ */
 export async function openTab(
 	url: string,
 	openerTabId: number,
 ): Promise<OpenedTab | undefined> {
-	const tab = await chrome.tabs.create({ url, openerTabId, active: false });
+	const { windowId } = await chrome.tabs.get(openerTabId);
+	const tab = await chrome.tabs.create({
+		url,
+		openerTabId,
+		windowId,
+		active: false,
+	});
 	return tab.id === undefined ? undefined : { tab: tab.id, url };
 }
 

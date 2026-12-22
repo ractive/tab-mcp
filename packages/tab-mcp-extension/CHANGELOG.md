@@ -192,6 +192,11 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Fixed
 
+- **Browser control in Firefox: a link to a new tab opens also from another window.** The
+  extension opens such a link's tab itself in Firefox. It did so in the current window, and
+  Firefox refuses that when the page is in another one (the user works elsewhere): no tab
+  came and the answer did not say so. The tab now opens in the page's window, and if the
+  browser does not open it, the answer says that.
 - **Browser control: forms built from components (iteration 59, PR 3).** On sites whose
   form fields and buttons are components with their own shadow roots (design systems),
   the risk check missed parts of the form: a submit button inside a component asked
