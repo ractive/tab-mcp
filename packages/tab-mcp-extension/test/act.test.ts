@@ -1051,7 +1051,7 @@ describe("the words of an action's question", () => {
 				"Stop asking on shop.example",
 			]);
 			expect(card.textContent).toContain(
-				"Stop asking on shop.example: turns “Ask before every action” off there. tab-mcp still asks before actions that look risky.",
+				"Stop asking on shop.example: AI apps may then click and type there on their own. tab-mcp still asks before steps that look risky.",
 			);
 			buttons[2]?.click();
 			expect(answers).toEqual([]);

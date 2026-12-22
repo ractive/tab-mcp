@@ -1823,7 +1823,7 @@ export class Engine {
 	}
 
 	/**
-	 * "Ask before every action": one question for the batch, each step with
+	 * level 3 ("Also click and type, with your OK"): one question for the batch, each step with
 	 * its reasons from the page as it is now (decision 5). A step that would
 	 * be refused, or whose reference no longer holds, ends the batch before
 	 * anything is asked. A key without ref is judged where an earlier step

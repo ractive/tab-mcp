@@ -85,7 +85,7 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 
 	test("off by default; switched on, the snapshot leaves out what is hidden and reads the frames", async () => {
 		await expect(snapshot()).rejects.toThrow(
-			"Browser control is off on localhost",
+			"AI apps may not read on localhost",
 		);
 		await inControl(`t.setSite(${JSON.stringify(stack.site)})`);
 		const text = (await snapshot()).snapshot.outline;
@@ -194,7 +194,7 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 			if (at === null) throw new Error("no frame with Stop in the page");
 			await stack.tab.clickAt(at.x, at.y);
 			expect(await acting).toContain(STOPPED);
-			await expect(snapshot()).rejects.toThrow("Browser control is off on");
+			await expect(snapshot()).rejects.toThrow("AI apps may not read on");
 		} finally {
 			await inControl(`t.setSite(${JSON.stringify(stack.site)})`);
 		}

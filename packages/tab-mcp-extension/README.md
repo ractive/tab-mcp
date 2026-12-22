@@ -51,7 +51,7 @@ Privacy policy: [PRIVACY.md](PRIVACY.md).
 | `use_tab` | Pins a tab from `list_tabs`: calls without `tab` go there from now on, wherever you are, until another tab is pinned or you unpin it in the panel (which shows the pin). Only a tab `list_tabs` would list, else it fails as an id that names no tab. Answers with the tab's `page_info`. |
 | `browser_snapshot` | Browser control (below): an outline of the page's visible elements, each with a reference (`[hover]`: a control the page shows only while the pointer is over its row, which a click reaches as it is), under a header with the page key, the tab, address and title and the page's own WebMCP tools (called with `webmcp_call`). The whole result is at most 50,000 characters; the values of the fields it recognises as password, payment card or one-time code fields are left out; a frame of another origin is one line. Its text is the page's own (untrusted). Takes `tab`. Read-only. |
 | `browser_act` | Browser control: up to 16 steps in the page in one call, each naming its element by a reference from `browser_snapshot` or by its role and name as the outline shows them (`{"role": "menuitem", "name": "Delete"}`, found when the step runs, so one call goes through a menu or a dialog an earlier step opened; no element or several: the step fails and lists them with their references), with the page key: `click`, `type` (replaces the text, or adds to it; may submit its form), `select` (a native list), `key`, `scroll`, `wait_for` (a text or a role and name, at most 5 s or its `timeout`). It stops at the first step that fails, that the page did not react to, that left the page, or that asked you. The answer says what each step did, which steps were not done and why, the tabs a step opened, the page's own WebMCP tools when they changed, and what changed in the page (over 4,000 characters, the part of the page that holds the changes, else the first of them and where the rest are; a new page's outline), at most 50,000 characters. Never types into fields it recognises as password or payment card fields, nor chooses in a card's expiry list. Takes `tab`. Marked destructive. |
-| `browser_screenshot` | Browser control: a JPEG of the visible part of the tab, in front of its window, under 640 KiB as base64. Only once you clicked "Allow screenshots" in the panel's browser control part, which gives the extension access to all sites (`<all_urls>`: the browsers take screenshots with no narrower access, DEC-244); or on a tab you clicked the extension's icon on (`activeTab`; in Firefox for that page only). Takes `tab`. Read-only. |
+| `browser_screenshot` | Browser control: a JPEG of the visible part of the tab, in front of its window, under 640 KiB as base64. Needs the extension's access to all sites (`<all_urls>`: the browsers take screenshots with no narrower access, DEC-244), which the call's question asks for ("Allow screenshots") or "Give access to all sites" in Settings; or a click on the extension's icon on that tab (`activeTab`; in Firefox for that page only). Takes `tab`. Read-only. |
 
 Every tool above that acts on a tab but `list_tabs` and `use_tab` takes an optional `tab`
 argument, a tab's id from `list_tabs` (a string): the call goes to that tab, whatever is
@@ -65,23 +65,39 @@ AI app then keep to their own tabs, while the pin is one for the browser.
 
 ### Browser control
 
-Off until you switch it on for a site: in the panel, the switch "Let AI apps control <host>"
-for the site of the tab, and under Settings the list "Sites AI apps can control", with Remove. Switching it on
+One choice per site (DEC-247), in the panel under the tab: "On <host>, AI apps may"
+
+1. **Use this page's tools** (the default): only the page's own WebMCP tools.
+2. **Also read the page**: its text and controls (`browser_snapshot`), and screenshots
+   (`browser_screenshot`).
+3. **Also click and type, with your OK** (`browser_act`): tab-mcp asks you before every step.
+4. **Also click and type on their own**: tab-mcp still asks before steps that look risky.
+
+Under Settings the list "Sites AI apps can do more on" shows each site above the first
+level with its level, and Remove (back to the first). Choosing a level above the first
 asks the browser for access to that site, unless the extension has it already; the
-site's tabs are then readable without a click. Screenshots (`browser_screenshot`) need more:
-Chrome and Firefox let an extension take a screenshot of a tab only with access to all sites
-(`<all_urls>`), or after a click on its icon on that tab. While the extension has no such
-access, the part shows "Allow screenshots", which asks the browser for it (also what "Give
-access to all sites" in Settings asks for); from then on screenshots work on every site
-browser control is on for, without a click (DEC-244). The AI app is told the same when it
-asks too early: "Screenshots are not allowed yet", and to use `browser_snapshot` meanwhile.
-The explanation of what browser control allows sits behind "What does this allow?", open
-until the first site is switched on, closed after. `browser_snapshot`, `browser_act` and
-`browser_screenshot` are announced only while browser control is on for at least one site in
-this browser (and the policy below does not turn it off). Once announced they stay until
-AI access goes off. Some AI apps read the tool list once per conversation and see them
-only in a new conversation. On a site that is not switched on a call is answered with what
-to do. Some sites cannot be switched on: the relay's own, your connected AI apps' sites
+site's tabs are then readable without a click. The explanation sits behind "What you
+should know", open until a site is above the first level.
+
+A call on a site below the level it needs asks you, in the panel or a notification:
+"Let AI apps read <host>?" or "Let AI apps click and type on <host>?", with Don't allow,
+Allow once (this call only) and "Allow on <host>" (the site moves up to that level). Don't
+allow, or no answer, refuses the call, and the AI app is told so. Where the browser has to
+give the extension the site's access first, the answer's click in the panel asks for it; a
+notification then only opens the panel. A call that clicks and types on a site at the
+first or second level asks twice: about the site, then about its steps (level 3).
+
+Screenshots need more: Chrome and Firefox let an extension take a screenshot of a tab only
+with access to all sites (`<all_urls>`), or after a click on its icon on that tab. Without
+it, a screenshot asks "Let tab-mcp take screenshots?" with Don't allow and "Allow
+screenshots", which asks the browser for that access (also what "Give access to all sites"
+in Settings asks for); from then on screenshots work on every site at the second level or
+higher, without a click (DEC-244). The AI app reads in `browser_snapshot`'s header that
+screenshots are not allowed yet, and that a call asks first.
+
+`browser_snapshot`, `browser_act` and `browser_screenshot` are offered whenever AI access is
+on and the policy below does not turn browser control off: a call is what asks. Some sites
+cannot be put above the first level: the relay's own, your connected AI apps' sites
 and AI vendors' consoles, the sign-in and consent pages of the big identity providers (Google, Microsoft, Apple, GitHub, GitLab) and OAuth sign-ins on any site, and known password manager vaults.
 
 Before a step that looks risky (for example submitting a form other than a search, a link
@@ -90,21 +106,21 @@ words such as "buy", "delete" or "send", Enter in a field, a keyboard shortcut) 
 what the AI app wants to do and on which site, why you are asked, the AI app's own words
 for the element, and the text it would type. Allow once runs that step and ends the
 call there; Don't allow, or no answer in 60 s, runs nothing more. There is no "Always
-allow" for an action. With "Ask before every action" on for a site, one question lists
-every step of the call; when none of them looks risky it offers "Stop asking on <host>",
-which turns that setting off for the site. tab-mcp cannot recognise every risky action.
+allow" for an action. At level 3 one question lists every step of the call; when none of
+them looks risky it offers "Stop asking on <host>", which puts the site at level 4. tab-mcp
+cannot recognise every risky action. Typing into a password or payment card field is
+refused at every level.
 
 While a call works in a page, the page shows a frame with "tab-mcp: <AI app> is using
-this page · Stop". Stop ends the calls on that site and switches browser control off for
-it. The side panel shows the same at its lower edge, a dock: "<AI app> is working in this
+this page · Stop". Stop ends the calls on that site and puts it back at the first level.
+The side panel shows the same at its lower edge, a dock: "<AI app> is working in this
 tab" (for another tab: "… is working on <host>"), "Stop also turns off browser control for
 this site." and a Stop button that does what Stop in the page's frame does; it stays as
 long as the frame does, between calls too. A screen reader hears it once per run, and after
-Stop: "Stopped. Browser control is off for <host>." Your own typing or clicking in the page ends a running call; browser control stays on.
+Stop: "Stopped. Browser control is off for <host>." Your own typing or clicking in the page ends a running call; the site keeps its level.
 
-When an AI app is connected to all the browsers of a group, the tools are announced per
-browser: a browser without any site switched on shows no `browser_*` tools, even when
-another browser of the group has some. A `tab` of another browser of the group is refused
+When an AI app is connected to all the browsers of a group, each browser offers the
+`browser_*` tools for its own tabs, and a call asks in the browser whose tab it is. A `tab` of another browser of the group is refused
 with a note to call `use_tab` first (a relay before 0.16 cannot send it there).
 
 ### Where calls go (DEC-230)
@@ -133,7 +149,7 @@ while one is. A sentence says which, and a button, a word with an icon, changes 
 Signed in, the browser is named: "…the one in front of this browser.", "…in this browser,
 also when you switch to another." So the state is said in words, never in an icon or a
 colour alone. Under the sentence come the tab's title as a heading and its host, then
-the browser control part, then a fold "This page's tools (N)" with the tools and their
+the levels of the site ("On <host>, AI apps may"), then a fold "This page's tools (N)" with the tools and their
 "Offer" switches (see below). So the tools and switches shown are always those of the
 tab AI apps' calls go to, never of a tab they do not work in. Pin is unavailable where the
 extension may not read the tab; the part gives the reason. A pinned tab that was closed
@@ -697,7 +713,7 @@ itself once, for "Signed in as <address> with <provider>".
 | `notifications` | Ask before a tool the page marks consequential runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session`: the pinned tab's id, for one browser session (DEC-230). `storage.managed`, read only: the relay address an organization set by policy ([For administrators](#for-administrators-the-relay-address-by-policy), DEC-238). Nothing goes into `storage.local` or `sync`. |
-| `<all_urls>` (optional) | Only after "Give access to all sites" (in Settings) or "Allow screenshots" (DEC-244): read every tab of an http(s) site without a click, and take screenshots of the tab in front where browser control is on (`browser_screenshot`; the browsers take a screenshot with no narrower host access). The extension still acts on http(s) pages only, not on `file:` pages. |
+| `<all_urls>` (optional) | Only after "Give access to all sites" (in Settings) or "Allow screenshots" in a screenshot's question (DEC-244, DEC-247): read every tab of an http(s) site without a click, and take screenshots of the tab in front on a site at the second level or higher (`browser_screenshot`; the browsers take a screenshot with no narrower host access). The extension still acts on http(s) pages only, not on `file:` pages. |
 | `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for before DEC-244 (Remove takes it away too): every tab of an http(s) site without a click, no screenshots. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. Or one site, when you turn on browser control for it. |
 
 The manifest sets `"incognito": "not_allowed"`: Incognito tabs are never offered to an AI
@@ -710,7 +726,7 @@ neither the relay's origin nor the providers' alone will do. At its static addre
 The relay address, whether AI access is on, the tools allowed per site, the secret by
 which the relay knows this installation, the connected AI apps as the relay last listed
 them, the "Fill in the code for me" setting with its hosts, where AI apps work, the sites
-switched on for browser control and, signed
+with their browser control level and, signed
 in, the provider, the e-mail address and the ids of the group's browsers it saw (the
 full list is in [PRIVACY.md](PRIVACY.md#what-it-stores)) are in IndexedDB, used by the
 service worker only, which content scripts (in the page's origin) cannot reach. The
@@ -794,9 +810,9 @@ extension through Microsoft Intune or another device management. There is one se
   (as it was before) applies again.
 
 A second optional key, `browserControl` (a string), set to `"off"`, turns browser control
-off: no switch in the panel and no `browser_*` tools; the sites a user switched on stay
+off: no levels in the panel and no `browser_*` tools; the levels users chose stay
 stored but are not used. Without it browser control is available, and each user still
-switches it on per site. `"off"` is the only value (Chrome's `chrome://policy` flags any
+chooses a level per site. `"off"` is the only value (Chrome's `chrome://policy` flags any
 other). It is set in the same places as `relay`, below, under that name.
 
 The relay must allow the extension's origin (`docs/self-hosting.md`, "Sites and allowed

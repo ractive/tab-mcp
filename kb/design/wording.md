@@ -81,6 +81,9 @@ the decision; this file is the reference for new texts.
 | 32 | A picture of the page a tab shows (`browser_screenshot`) | **screenshot**: "Take screenshots", button **Allow screenshots**, "Screenshots are not allowed yet." Never "picture" (iteration 61) |
 | 33 | Where AI apps work | the sentence "AI apps work in this tab, the one in front." (pinned: "…, also when you switch to another."), with the button **Pin** / **Unpin** (iteration 61) |
 | 34 | The browser's one permission for every site (`<all_urls>`) | **access to all sites**: "Give access to all sites" / "Remove access to all sites", said once, in Settings, "Access to all sites" (iteration 61) |
+| 35 | What AI apps may do on a site (browser control) | the **level**, under "On <host>, AI apps may": **Use this page's tools**, **Also read the page**, **Also click and type, with your OK**, **Also click and type on their own**; in Settings' list "Sites AI apps can do more on", in short: "reads", "clicks and types with your OK", "clicks and types on its own" (DEC-247). Never "switch browser control on" for a site |
+| 36 | A call on a site below the level it needs | the question **Let AI apps read <host>?** / **Let AI apps click and type on <host>?** with "Don't allow", "Allow once" and **Allow on <host>**; for screenshots without the browser's access **Let tab-mcp take screenshots?** with "Don't allow" and "Allow screenshots" (DEC-247). To the AI app: "The user did not allow AI apps to read on <host>, so nothing was done." |
+| 37 | One action of `browser_act` | a **step** ("tab-mcp asks you before every step", "steps that look risky"); "action" stays only in the engine's batch question ("Allow these 3 actions") until it is reworded |
 
 ## Differences that stay
 

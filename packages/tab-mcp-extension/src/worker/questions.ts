@@ -16,14 +16,17 @@
 import type { ConfirmRequest, RelayClient } from "@ractive-ch/tab-mcp-client";
 import { escapeInvisible } from "@ractive-ch/tab-mcp-client/visible";
 import {
+	accessAsk,
+	accessWants,
 	actionAsk,
 	actionTitle,
 	reasonsLine,
 	stepPhrase,
 } from "../action-text.ts";
-import { PRODUCT } from "../browser.ts";
+import { PANEL, PRODUCT } from "../browser.ts";
 import { cutText } from "../control/protocol.ts";
 import {
+	type AccessView,
 	type ActionStepView,
 	type ActionView,
 	type Answer,
@@ -213,6 +216,26 @@ function actionText(view: QuestionView, action: ActionView): NotificationText {
 	};
 }
 
+/**
+ * A site's question (iteration 61) as a notification: what the AI app
+ * wants and what it asks. Where the answer needs the browser's own prompt
+ * (`grant`), only the panel can ask it: no button, a click opens the panel.
+ */
+function accessText(view: QuestionView, access: AccessView): NotificationText {
+	const host = hostOf(view.origin) ?? "";
+	const other = view.inTab === undefined ? "" : " In another tab.";
+	const where =
+		access.grant === undefined
+			? ""
+			: ` Click here to answer in the tab-mcp ${PANEL}.`;
+	return {
+		title: cut(accessAsk(access, host), 100),
+		message: cut(`${accessWants(view.app, view.tool)}${other}${where}`, 300),
+		contextMessage: `On ${host} · ${CLOSE_NOTE}`,
+		buttons: access.grant === undefined ? [...NOTIFICATION_BUTTONS] : [],
+	};
+}
+
 /** A notification's message at most (Chrome shows about this much). */
 const MAX_NOTIFICATION_MESSAGE = 300;
 
@@ -241,6 +264,7 @@ export function notificationText(
 ): NotificationText {
 	if (view.pairing) return pairingText(view);
 	if (view.action) return actionText(view, view.action);
+	if (view.access) return accessText(view, view.access);
 	const what = cut(view.title ?? view.tool, MAX_NOTIFICATION_TITLE);
 	const site = hostOf(view.origin);
 	// The note stays whole, however long the rest.
@@ -483,6 +507,52 @@ export class Questions {
 	}
 
 	/**
+	 * Ask whether AI apps may do more on `origin` for the `browser_*` tool
+	 * `tool` of `client` in tab `tabId` (iteration 61, "ask on a new site"):
+	 * Don't allow, Allow once, "Allow on <host>" (answer `site`); for a
+	 * screenshot's access to all sites alone, Don't allow or "Allow
+	 * screenshots" (`site`).
+	 */
+	askAccess(
+		client: RelayClient,
+		where: {
+			tabId: number;
+			origin: string;
+			inTab?: { title: string; pinned: boolean };
+		},
+		tool: string,
+		access: AccessView,
+		signal: AbortSignal,
+	): Promise<Answer | "timeout" | "busy"> {
+		const view: QuestionView = {
+			id: crypto.randomUUID(),
+			app: appName(client),
+			host: client.host,
+			tool,
+			origin: where.origin,
+			access: { ...access },
+			...(where.inTab
+				? {
+						inTab: {
+							title: cut(visible(where.inTab.title), MAX_TAB_TITLE),
+							pinned: where.inTab.pinned,
+						},
+					}
+				: {}),
+			args: "",
+			site: false,
+			expiresAt: this.#host.now() + this.#timeoutMs,
+		};
+		return this.#open(view, {
+			key: client.grantId,
+			summary: "",
+			argsCut: false,
+			tabId: where.tabId,
+			signal,
+		});
+	}
+
+	/**
 	 * Show `view` until its first answer, `"timeout"` when nobody answered in
 	 * time, `"deny"` when `signal` aborts, `"busy"` (without asking) when
 	 * MAX_QUESTIONS_PER_APP of `key` wait already.
@@ -605,6 +675,8 @@ export class Questions {
 		const pending = this.#byNotification(id);
 		if (pending === undefined) return; // settled, or an older notification
 		if (index !== 0) return;
+		// The browser's prompt for an access comes only from the panel's click.
+		if (pending.view.access?.grant !== undefined) return;
 		const answer: Answer = "allow";
 		if (this.#host.now() - pending.shownAt < notificationGuardMs) {
 			// Too soon to be read: show it again rather than take it.

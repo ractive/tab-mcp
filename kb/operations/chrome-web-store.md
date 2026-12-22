@@ -358,7 +358,7 @@ by themselves.
 > another site asks you first. Each of these answers with the new page's address, title
 > and language.
 >
-> Browser control (off until you switch it on for a site): your AI app can read the page
+> Browser control (you choose per site what AI apps may do; a new site asks you first): your AI app can read the page
 > as a list of elements, see a screenshot of the tab, and click, type, choose and scroll. It
 > asks you before actions that look risky, such as buying, deleting or sending, and never
 > types into fields it recognises as password or card fields. Some sites, such as your AI
@@ -418,12 +418,12 @@ passing on the WebMCP tools the page registered, and opening pages in that tab."
 | Permission | Justification |
 |---|---|
 | `activeTab` | Read the tab the user clicked the icon on: its address, title, language and the WebMCP tools the page registered, also after the AI app opened another page of the same origin in it. No access to other tabs; another origin in that tab needs another click (or the optional host access). Opening pages in the tab (an address, back, forward, reload) needs no permission; to another origin it asks the user first. Also a screenshot of that tab (`browser_screenshot`) on a site the user turned browser control on for, after the user's click on the icon there, when the user did not allow screenshots (below). |
-| `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none, so that a page with the tab-mcp client library offers its tools (DEC-223); and, on sites where the user turned on browser control, the script that reads the page's elements and clicks and types in it. |
+| `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none, so that a page with the tab-mcp client library offers its tools (DEC-223); and, on sites where the user lets AI apps read or act, the script that reads the page's elements and clicks and types in it. |
 | `sidePanel` | The side panel shows the connection's state, the pairing address and code, the tab's tools and the questions before a tool runs or the tab goes to another site. |
-| `notifications` | Ask the user before a tool the page marks to confirm (`consequentialHint`) runs, or the tab goes to another site, while the side panel is not in front ("Allow once"; closing it declines). |
+| `notifications` | Ask the user before a tool the page marks to confirm (`consequentialHint`) runs, the tab goes to another site, browser control reads or acts on a site the user has not allowed it yet, or a step looks risky, while the side panel is not in front ("Allow once"; closing it declines). |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
 | `storage` | `storage.session` only: the id of the tab the user (or the AI app, with the user's setting) pinned as the one AI apps work in, for the current browser session. Nothing is stored in `storage.local` or `storage.sync`; every other setting is in the extension's IndexedDB. |
-| `<all_urls>` (optional) | Asked for only when the user clicks "Give access to all sites" or, in the panel, "Allow screenshots": read every http(s) tab's WebMCP tools without a click on the icon, and take a screenshot of the tab in front (`browser_screenshot`) on sites the user turned browser control on for, when the AI app asks. Chrome's `tabs.captureVisibleTab` takes no narrower host permission (a site's own access, or `http://*/*` with `https://*/*`, is refused), so screenshots need this or a click on the icon on each tab. The extension acts on http(s) pages only, not on `file:` pages. |
+| `<all_urls>` (optional) | Asked for only when the user clicks "Give access to all sites" or, in a screenshot's question in the panel, "Allow screenshots": read every http(s) tab's WebMCP tools without a click on the icon, and take a screenshot of the tab in front (`browser_screenshot`) on sites where the user allows reading, when the AI app asks. Chrome's `tabs.captureVisibleTab` takes no narrower host permission (a site's own access, or `http://*/*` with `https://*/*`, is refused), so screenshots need this or a click on the icon on each tab. The extension acts on http(s) pages only, not on `file:` pages. |
 | `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for up to 0.7.0; "Remove access to all sites" takes it away with `<all_urls>`. Or only the relay's site, when the user turns on the "Fill in the code for me" switch (off by default): on the relay's pairing page, read the AI app's name and host and the request's id from the form and, after the user allows it (or, for an AI app's host the user chose "Always allow" for, with a notification instead of a question), fill in the extension's pairing code and submit the form. Or one site's origin, when the user turns on browser control for that site (off by default): read the page's elements and click and type in it for the AI app. |
 
 **No `identity` permission** (DEC-233): the sign-in at the relay ("Sign in
@@ -478,8 +478,8 @@ there is no tool that runs JavaScript.
 - Stored locally only (IndexedDB): the relay address, whether AI access is on, a random
   secret per relay that identifies this installation to it, the connected AI apps as the
   relay last listed them (grant id, name, verified host), the tools allowed per site,
-  where AI apps work (the tab in front, or a pinned tab and its id), the sites switched
-  on for browser control (origin, when, whether to ask before every action, whether the
+  where AI apps work (the tab in front, or a pinned tab and its id), the sites put
+  above the first level of browser control (origin, when, the level, whether the
   extension asked for the site's access),
   with "Fill in the code for me" on its relay and the hosts chosen for "Always allow",
   and, signed in, the provider, the e-mail address to show, the relay's ids of the
@@ -524,15 +524,15 @@ Chrome Web Store's are typed in the dashboard). The Edge and AMO `notes` in both
 each workflow (AMO takes at most 3000 characters; its notes are about 2,900, with the
 build steps and `control.js`'s source):
 
-> Browser control (off by default): in the side panel, under "Browser control", turn on
-> "Let AI apps control ractive.ch" (the browser asks for access to that site). Ask the AI
+> Browser control (off by default): in the side panel, under "On ractive.ch, AI apps may", choose
+> "Also click and type on their own" (the browser asks for access to that site). Ask the AI
 > app to read the page (`browser_snapshot`, an outline of the visible elements). Then open
 > https://ractive.ch/tab-mcp/examples/todo/ and ask it to add a to-do with `browser_act`,
 > not the page's own tool (it types it and clicks Add): sending the form asks in the side
 > panel first, and a frame
-> with Stop marks the page while it acts. Click "Allow screenshots" in the panel
-> (the browser asks for access to all sites), then ask for a screenshot
-> (`browser_screenshot`). Settings lists the site, with Remove.
+> with Stop marks the page while it acts. Ask for a screenshot and click "Allow screenshots" in the question
+> (the browser asks for access to all sites)
+> (`browser_screenshot`). Settings lists the site with its level, with Remove.
 
 **Store icon (128×128):** `packages/tab-mcp-extension/assets/store/icon-128.png`, the
 extension's icon at 96×96 with 16 px transparent on each side, as the

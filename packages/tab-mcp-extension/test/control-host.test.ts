@@ -1,14 +1,20 @@
-/** Browser control's place in the worker: the sites, their access, what the panel is shown (iteration 57). */
+/** Browser control's place in the worker: the sites' levels, their access, the site's question, what the panel is shown (iterations 57, 61). */
 
 import { describe, expect, test } from "bun:test";
 import type {
 	AskAnswer,
+	AskMode,
 	RunRequest,
 	RunResult,
 	Step,
 } from "../src/control/protocol.ts";
-import type { ActionView, Answer } from "../src/protocol.ts";
-import { type ControlQuestion, POLICY_OFF } from "../src/worker/control.ts";
+import type { AccessView, ActionView, Answer } from "../src/protocol.ts";
+import {
+	type ControlQuestion,
+	declinedLevel,
+	POLICY_OFF,
+	type SiteQuestion,
+} from "../src/worker/control.ts";
 import {
 	actionView,
 	ControlHost,
@@ -39,7 +45,18 @@ function setup(
 	const changed = { count: 0 };
 	const asked: { question: ControlQuestion; action: ActionView }[] = [];
 	const runs: RunRequest[] = [];
-	const answers: (Answer | "timeout" | "busy")[] = [];
+	const answers: (
+		| Answer
+		| "timeout"
+		| "busy"
+		| Promise<Answer | "timeout" | "busy">
+	)[] = [];
+	const siteAsked: { question: SiteQuestion; access: AccessView }[] = [];
+	/** The answers to the sites' questions; what the panel's click gives the browser first. */
+	const siteAnswers: {
+		answer: Answer | "timeout" | "busy";
+		grants?: string[];
+	}[] = [];
 	const kv = memoryKv(
 		options.sites ? { browserControlSites: options.sites } : {},
 	);
@@ -67,7 +84,13 @@ function setup(
 			changed: () => void changed.count++,
 			askAction: async (question, action) => {
 				asked.push({ question, action });
-				return answers.shift() ?? "deny";
+				return await (answers.shift() ?? "deny");
+			},
+			askSite: async (question, access) => {
+				siteAsked.push({ question, access });
+				const next = siteAnswers.shift() ?? { answer: "deny" as const };
+				for (const g of next.grants ?? []) granted.add(g);
+				return next.answer;
 			},
 			permissions,
 			getTab: async (id) => ({ id, url: `${SHOP}/form`, title: "Form" }),
@@ -108,43 +131,78 @@ function setup(
 		},
 	);
 	const tab = (url: string) => ({ id: 1, url, title: "" });
-	return { host, kv, granted, removed, changed, tab, asked, answers, runs };
+	return {
+		host,
+		kv,
+		granted,
+		removed,
+		changed,
+		tab,
+		asked,
+		answers,
+		runs,
+		siteAsked,
+		siteAnswers,
+	};
 }
 
-const site = (requested: boolean, ask: "risky" | "every" = "risky") => ({
+const site = (requested: boolean, ask: AskMode = "risky") => ({
 	ask,
 	requested,
 	since: 1,
 });
 
 describe("browser control's sites", () => {
-	test("switching on stores the site, asking only before risky actions", async () => {
+	test("each level above the first is stored as its own `ask`; the first has no entry", async () => {
 		const { host, kv, changed } = setup();
-		await host.switchOn(SHOP, true);
-		expect(host.sites).toEqual([SHOP]);
 		expect(host.announced).toBe(true);
-		const stored = (await kv.get("browserControlSites")) as ControlSites;
-		expect(stored[SHOP]).toMatchObject({ ask: "risky", requested: true });
-		expect(changed.count).toBe(1);
+		expect(host.levelAt(SHOP)).toBe(1);
+		for (const [level, ask] of [
+			[2, "read"],
+			[3, "every"],
+			[4, "risky"],
+		] as const) {
+			await host.setLevel(SHOP, level, level === 2);
+			expect(host.levelAt(SHOP)).toBe(level);
+			const stored = (await kv.get("browserControlSites")) as ControlSites;
+			// Asked for once: the access goes back with the site, whatever its level later.
+			expect(stored[SHOP]).toMatchObject({ ask, requested: true });
+		}
+		expect(host.levels).toEqual([{ origin: SHOP, level: 4 }]);
+		await host.setLevel(SHOP, 1);
+		expect(host.sites).toEqual([]);
+		expect(changed.count).toBe(4);
 	});
 
-	test("switching on does nothing for a page that is no site, or by policy", async () => {
+	test("the values of 0.6 keep their meaning: `every` is level 3, `risky` level 4", () => {
+		const { host } = setup({
+			sites: {
+				[SHOP]: site(false, "every"),
+				"https://b.example": site(false, "risky"),
+			},
+		});
+		expect(host.levelAt(SHOP)).toBe(3);
+		expect(host.levelAt("https://b.example")).toBe(4);
+	});
+
+	test("a level above the first does nothing for a page that is no site, or by policy", async () => {
 		const { host, changed } = setup();
-		await host.switchOn("null", false);
+		await host.setLevel("null", 4);
 		expect(host.sites).toEqual([]);
 		const off = setup({ policyOff: true });
-		await off.host.switchOn(SHOP, false);
+		await off.host.setLevel(SHOP, 2);
 		expect(off.host.sites).toEqual([]);
 		expect(changed.count + off.changed.count).toBe(0);
 	});
 
-	test("asking before every action is kept, and only for a site that is on", async () => {
-		const { host, kv } = setup({ sites: { [SHOP]: site(false) } });
-		await host.setAsk(SHOP, "every");
-		await host.setAsk("https://other.example", "every");
-		const stored = (await kv.get("browserControlSites")) as ControlSites;
-		expect(stored[SHOP]?.ask).toBe("every");
-		expect(Object.keys(stored)).toEqual([SHOP]);
+	test("a lower level ends the calls running on the site; a higher one does not", async () => {
+		const { host } = setup({ sites: { [SHOP]: site(false, "risky") } });
+		const off: string[] = [];
+		host.control.siteOff = (origin: string) => void off.push(origin);
+		await host.setLevel(SHOP, 2);
+		expect(off).toEqual([SHOP]);
+		await host.setLevel(SHOP, 3);
+		expect(off).toEqual([SHOP]);
 	});
 
 	test("switching off gives the access back when the extension asked for it", async () => {
@@ -202,7 +260,7 @@ describe("browser control's sites", () => {
 		await host.accessChanged();
 		expect(host.lost).toEqual(["shop.example"]);
 		granted.add(patternOf(SHOP));
-		await host.switchOn(SHOP, false);
+		await host.setLevel(SHOP, 2);
 		expect(host.lost).toEqual([]);
 	});
 
@@ -215,7 +273,7 @@ describe("browser control's sites", () => {
 			await set(entries);
 		};
 		// Switched on, not yet stored: the call waits for it, not "off".
-		const on = host.switchOn(SHOP, false);
+		const on = host.setLevel(SHOP, 4);
 		const checked = host.control.check(tab(SHOP));
 		stored.resolve();
 		await on;
@@ -233,7 +291,7 @@ describe("browser control's sites", () => {
 		);
 		held.resolve();
 		await off;
-		expect(await refused).toContain("Browser control is off on shop.example");
+		expect(await refused).toContain("AI apps may not read on shop.example");
 	});
 });
 
@@ -260,17 +318,15 @@ describe("what the panel is shown for a tab", () => {
 		expect(await host.view(tab(`${SHOP}/list`))).toEqual({
 			origin: SHOP,
 			host: "shop.example",
-			on: false,
-			ask: "risky",
+			level: 1,
 			granted: true,
 		});
 	});
 
-	test("a site that is on shows how it asks, and no access if the browser has none", async () => {
+	test("a site above the first level shows it, and no access if the browser has none", async () => {
 		const { host, tab } = setup({ sites: { [SHOP]: site(true, "every") } });
 		expect(await host.view(tab(`${SHOP}/`))).toMatchObject({
-			on: true,
-			ask: "every",
+			level: 3,
 			granted: false,
 		});
 	});
@@ -448,7 +504,7 @@ describe("browser control's questions (PR 4b)", () => {
 		}
 	});
 
-	test("Ask before every action, nothing risky: Stop asking on <host> is offered, and turns the mode off", async () => {
+	test("level 3, nothing risky: Stop asking on <host> is offered, and puts the site at level 4", async () => {
 		const { host, asked, answers, kv } = setup({
 			sites: { [SHOP]: site(false, "every") },
 			granted: [patternOf(SHOP)],
@@ -464,7 +520,7 @@ describe("browser control's questions (PR 4b)", () => {
 		).toBe("risky");
 	});
 
-	test("Ask before every action with a risky step: no Stop asking, and its answer allows nothing", async () => {
+	test("level 3 with a risky step: no Stop asking, and its answer allows nothing", async () => {
 		const risky: AskAnswer = {
 			...batchAsk,
 			steps: [
@@ -519,11 +575,25 @@ describe("browser control's questions (PR 4b)", () => {
 	});
 
 	test("Stop and Stop asking at once: Stop wins, the site stays off", async () => {
-		const { host, kv } = setup({
+		const { host, kv, asked, answers } = setup({
 			sites: { [SHOP]: site(false, "every") },
 			granted: [patternOf(SHOP)],
+			run: asksOnce(batchAsk),
 		});
-		await Promise.all([host.setAsk(SHOP, "risky"), host.control.stop(1, SHOP)]);
+		const answer = Promise.withResolvers<Answer>();
+		answers.push(answer.promise);
+		const { snapshot } = await host.control.snapshot({});
+		// Stop in the page while the question waits, then "Stop asking on <host>".
+		const acting = host.control
+			.act(
+				{ page: snapshot.key, steps: STEPS, client: CLIENT },
+				new AbortController().signal,
+			)
+			.catch(() => undefined);
+		while (asked.length === 0) await Bun.sleep(1);
+		await host.control.stop(1, SHOP);
+		answer.resolve("site");
+		await acting;
 		expect(host.sites).toEqual([]);
 		expect(
 			((await kv.get("browserControlSites")) as ControlSites)[SHOP],
@@ -594,5 +664,162 @@ describe("browser control's questions (PR 4b)", () => {
 			],
 			stopAsking: false,
 		});
+	});
+});
+
+describe("ask on a new site (iteration 61)", () => {
+	const CLIENT = {
+		kind: "relay" as const,
+		grantId: "g1",
+		id: "https://claude.ai/oauth",
+		name: "Claude",
+		host: "claude.ai",
+	};
+	const read = (host: ControlHost, asks = true) =>
+		host.control.snapshot(
+			asks ? { client: CLIENT } : {},
+			new AbortController().signal,
+		);
+	const STEP: Step = { op: "scroll", direction: "down" };
+	const act = (host: ControlHost) =>
+		host.control.act(
+			{ steps: [STEP], client: CLIENT },
+			new AbortController().signal,
+		);
+
+	test("a read on a level 1 site asks; Allow once reads at level 2 and gives back the access asked for it", async () => {
+		const { host, siteAsked, siteAnswers, runs, granted, removed } = setup();
+		siteAnswers.push({ answer: "allow", grants: [patternOf(SHOP)] });
+		const outcome = await read(host);
+		expect(outcome.snapshot.key).toBe("k3f9x2");
+		expect(siteAsked).toHaveLength(1);
+		expect(siteAsked[0]?.access).toEqual({ need: 2, grant: "site" });
+		expect(siteAsked[0]?.question).toMatchObject({
+			origin: SHOP,
+			need: 2,
+			level: 1,
+			tool: "browser_snapshot",
+			client: CLIENT,
+		});
+		expect(runs.at(-1)?.ask).toBe("read");
+		// The call ended: the access asked for it goes; the site stays at level 1.
+		await Bun.sleep(0);
+		expect(removed).toEqual([patternOf(SHOP)]);
+		expect(granted.size).toBe(0);
+		expect(host.levelAt(SHOP)).toBe(1);
+	});
+
+	test("Allow on <host> puts the site at the level the call needs, with the access as its own", async () => {
+		const { host, siteAnswers, kv, removed, changed } = setup();
+		siteAnswers.push({ answer: "site", grants: [patternOf(SHOP)] });
+		await read(host);
+		expect(host.levelAt(SHOP)).toBe(2);
+		const stored = (await kv.get("browserControlSites")) as ControlSites;
+		expect(stored[SHOP]).toMatchObject({ ask: "read", requested: true });
+		expect(removed).toEqual([]);
+		expect(changed.count).toBe(1);
+	});
+
+	test("Don't allow and no answer: refused with what the AI app reads; nothing ran", async () => {
+		for (const [answer, unanswered] of [
+			["deny", false],
+			["timeout", true],
+		] as const) {
+			const { host, siteAnswers, runs } = setup();
+			siteAnswers.push({ answer });
+			await expect(read(host)).rejects.toThrow(
+				declinedLevel("shop.example", 2, 1, unanswered),
+			);
+			expect(runs).toEqual([]);
+		}
+	});
+
+	test("the browser did not give the access: as Don't allow", async () => {
+		const { host, siteAnswers, runs } = setup();
+		siteAnswers.push({ answer: "allow" });
+		await expect(read(host)).rejects.toThrow(
+			declinedLevel("shop.example", 2, 1, false),
+		);
+		expect(runs).toEqual([]);
+	});
+
+	test("a click on a level 2 site asks to click and type; Allow on <host> puts it at level 3, whose question comes next", async () => {
+		const { host, siteAsked, siteAnswers, asked, answers, runs } = setup({
+			sites: { [SHOP]: site(true, "read") },
+			granted: [patternOf(SHOP)],
+			run: (request) =>
+				request.allowed === undefined
+					? {
+							key: "k3f9x2",
+							url: `${SHOP}/form`,
+							steps: [],
+							ask: {
+								index: 0,
+								verb: "do",
+								target: "1 step",
+								reasons: [],
+								steps: [{ verb: "scroll", target: "the page", reasons: [] }],
+								token: "t1",
+							},
+						}
+					: {
+							key: "k3f9x2",
+							url: `${SHOP}/form`,
+							steps: [{ notes: [] }],
+						},
+		});
+		siteAnswers.push({ answer: "site" });
+		answers.push("allow");
+		const outcome = await act(host);
+		// The access is the site's already: nothing for the browser to ask.
+		expect(siteAsked[0]?.access).toEqual({ need: 3 });
+		expect(host.levelAt(SHOP)).toBe(3);
+		expect(runs[0]?.ask).toBe("every");
+		expect(asked).toHaveLength(1);
+		expect(outcome.steps).toHaveLength(1);
+	});
+
+	test("declined at level 2: the AI app hears that reading still works", async () => {
+		const { host, siteAnswers } = setup({
+			sites: { [SHOP]: site(true, "read") },
+			granted: [patternOf(SHOP)],
+		});
+		siteAnswers.push({ answer: "deny" });
+		await expect(act(host)).rejects.toThrow(
+			"AI apps may still read its pages (browser_snapshot, browser_screenshot).",
+		);
+	});
+
+	test("no AI app to ask for: refused as before, nobody asked", async () => {
+		const { host, siteAsked } = setup();
+		await expect(read(host, false)).rejects.toThrow(
+			"AI apps may not read on shop.example. Ask the user to allow it in the tab-mcp",
+		);
+		expect(siteAsked).toEqual([]);
+	});
+
+	test("a level high enough asks nothing; level 4 runs at its own level", async () => {
+		const { host, siteAsked, runs } = setup({
+			sites: { [SHOP]: site(false, "risky") },
+			granted: [patternOf(SHOP)],
+		});
+		await act(host);
+		expect(siteAsked).toEqual([]);
+		expect(runs[0]?.ask).toBe("risky");
+	});
+
+	test("a screenshot without the access to all sites: the question asks the browser for it", async () => {
+		const { host, siteAsked, siteAnswers } = setup();
+		siteAnswers.push({
+			answer: "allow",
+			grants: ["<all_urls>", patternOf(SHOP)],
+		});
+		const origin = await host.control.inTab(undefined, async (_tab, o) => o, {
+			tool: "browser_screenshot",
+			client: CLIENT,
+			call: new AbortController().signal,
+		});
+		expect(origin).toBe(SHOP);
+		expect(siteAsked[0]?.access).toEqual({ need: 2, grant: "all" });
 	});
 });

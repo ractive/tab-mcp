@@ -105,7 +105,7 @@ export const pageLine = (
  * About 20 tokens, against a turn spent on a refused browser_screenshot.
  */
 export const picturesLine = (firefox: boolean) =>
-	`Screenshots (browser_screenshot): not allowed yet; the user allows them in the tab-mcp ${firefox ? "sidebar" : "side panel"}.`;
+	`Screenshots (browser_screenshot): not allowed yet; a call asks the user first, in the tab-mcp ${firefox ? "sidebar" : "side panel"}. Prefer this outline.`;
 
 /** Why a stale page key or reference was read anew (`SnapshotOutcome.stale`), at most. */
 export const MAX_STALE_LINE = 400;

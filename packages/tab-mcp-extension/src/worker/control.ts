@@ -1,14 +1,16 @@
 /**
  * Browser control's gate in the worker (iteration 57, "What every call
  * checks, in order"): which tab and document a call acts on, whether
- * browser control may work there, the question for a risky step, and the
- * run in the page (`control.js`, `control/engine.ts`). The `browser_*`
- * tools (`control-tools.ts`) call `snapshot`, `act` and `inTab`.
+ * browser control may work there and at which level (iteration 61: a call
+ * on a site below the level it needs asks the user first, once per call),
+ * the question for a risky step, and the run in the page (`control.js`,
+ * `control/engine.ts`). The `browser_*` tools (`control-tools.ts`) call
+ * `snapshot`, `act` and `inTab`.
  *
  * One `act` runs up to 16 steps and may end with a snapshot, so an AI
  * app's several actions cost one call; a step that asks stops the run
- * there, and after an Allow it runs and the batch ends (decision 5); with
- * "Ask before every action" one question covers the batch. The
+ * there, and after an Allow it runs and the batch ends (decision 5); at
+ * level 3 ("with your OK") one question covers the batch. The
  * calls on one tab run one after the other, and a call that comes while
  * the user is asked about one is refused. Snapshots go through the same
  * run: the page refuses when its address is not the one checked here, and
@@ -19,8 +21,16 @@ import type { RelayClient } from "@ractive-ch/tab-mcp-client";
 import { PANEL } from "../browser.ts";
 import { originOf } from "../control/address.ts";
 import {
+	askOf,
+	gate,
+	type Level,
+	levelOf,
+	type Need,
+} from "../control/consent.ts";
+import {
 	ACT_BUDGET_MS,
 	type AskAnswer,
+	type AskMode,
 	isNamed,
 	MAX_STEPS,
 	PAGE_KEY_PATTERN,
@@ -37,7 +47,7 @@ import {
 import { glowAfterMs } from "../sidepanel/glow.ts";
 import type { TargetTab } from "../tabs.ts";
 import { type BlockedContext, blockedReason } from "./blocked.ts";
-import { type ControlSites, controlOn } from "./control-sites.ts";
+import type { ControlSites } from "./control-sites.ts";
 
 /** An answer for the AI app: the call did nothing (more). */
 export class ControlError extends Error {}
@@ -60,7 +70,7 @@ export const UNKNOWN_PAGE =
 export const DOCUMENT_GONE =
 	"The page changed since the snapshot (it reloaded or went to another page), so nothing more was done; the page as it is now is below, with its new page key and references.";
 export const BEING_ASKED =
-	"The user is being asked about an action in this tab; wait for the answer.";
+	"The user is being asked about a step in this tab; wait for the answer.";
 export const POLICY_OFF =
 	"Browser control is turned off in this browser by its administrator.";
 export const KEEPS_MOVING =
@@ -74,6 +84,38 @@ export const NO_ANSWER =
 /** Browser control switched off for the site (the panel, the policy, its access gone) while a call ran there. */
 export const SWITCHED_OFF =
 	"Browser control was switched off on this site while the call ran, so nothing more was done.";
+
+/** What a level lets AI apps do, as the answers say it. */
+const doing = (need: Need) => (need === 2 ? "read" : "click and type");
+
+/**
+ * A call on a site below the level it needs, where nobody can be asked
+ * (no AI app through the relay, or a read after a navigation): what the
+ * user can do (iteration 61).
+ */
+export const belowLevel = (host: string, need: Need) =>
+	`AI apps may not ${doing(need)} on ${host}. Ask the user to allow it in the tab-mcp ${PANEL} (“${need === 2 ? "Also read the page" : "Also click and type"}”).`;
+
+/**
+ * The user said no to the site's question, or did not answer it in time
+ * (`unanswered`); at level 2 a call that wanted to click and type is told
+ * what still works.
+ */
+export function declinedLevel(
+	host: string,
+	need: Need,
+	level: Level,
+	unanswered: boolean,
+): string {
+	const asked = unanswered
+		? `The user was asked whether AI apps may ${doing(need)} on ${host} and did not answer in time`
+		: `The user did not allow AI apps to ${doing(need)} on ${host}`;
+	const still =
+		need === 3 && level >= 2
+			? " AI apps may still read its pages (browser_snapshot, browser_screenshot)."
+			: "";
+	return `${asked}, so nothing was done.${still}`;
+}
 
 /** A step whose page fired `beforeunload` and stayed (a download, a cancelled navigation). */
 export const STAYED =
@@ -154,6 +196,12 @@ export interface ControlDeps {
 	documentGone?(page: PageTarget): Promise<boolean | undefined>;
 	/** The user pressed Stop in a page of `origin`: browser control goes off there. */
 	switchOff?(origin: string): Promise<void>;
+	/**
+	 * Ask the user to let AI apps do more on a site (iteration 61, "ask on
+	 * a new site"): once, for the site from now on, or not. Without it,
+	 * a call below its site's level is refused.
+	 */
+	askSite?(question: SiteQuestion, signal: AbortSignal): Promise<SiteAnswer>;
 	/** A call began or ended its turn in a tab, or its frame went (`working` changed): the panel's dock follows. */
 	working?(): void;
 }
@@ -164,6 +212,54 @@ export interface Working {
 	/** Its AI app's name, if the call named one. */
 	app?: string;
 	origin: string;
+}
+
+/** The question of a call on a site below the level it needs (iteration 61). */
+export interface SiteQuestion {
+	tab: TargetTab;
+	origin: string;
+	/** The level the call needs. */
+	need: Need;
+	/** The site's level now. */
+	level: Level;
+	/** The tool that asks. */
+	tool: SiteTool;
+	/** The AI app that called. */
+	client?: RelayClient;
+	/** The signal the tool was called with: the AI app's call ("Recent activity" knows it by it). */
+	call: AbortSignal;
+}
+
+export type SiteTool =
+	"browser_snapshot" | "browser_act" | "browser_screenshot";
+
+/**
+ * The user's answer to a `SiteQuestion`: this call only (`release`, run
+ * at the call's end: the site's access the answer asked the browser for
+ * goes back), the site moved up to the level asked for, or no.
+ */
+export type SiteAnswer =
+	| { answer: "once"; release?: () => Promise<void> }
+	| { answer: "site" }
+	| { answer: "deny" | "unanswered" };
+
+/** Who may be asked to let a call do more on its site: the call's first check only. */
+export interface Asker {
+	tool: SiteTool;
+	client?: RelayClient;
+	call: AbortSignal;
+}
+
+/** A call in its turn in a tab: what it may ask, what the user allowed for it alone. */
+interface Turn {
+	/** Until the call's first check. */
+	asker?: Asker;
+	/** The level it needs at every check. */
+	need: Need;
+	/** Allowed for this call only: origin → the level and when. */
+	once: Map<string, { level: Level; since: number }>;
+	/** Run when the call ends (`SiteAnswer.release`). */
+	releases: (() => Promise<void>)[];
 }
 
 /** A tab a call's step opened. */
@@ -357,33 +453,78 @@ export class BrowserControl {
 	readonly #hides = new Map<number, ReturnType<typeof setTimeout>>();
 	/** Tabs whose page may show the frame, its site and AI app: a call named its AI app there, and it has not been taken away. */
 	readonly #framed = new Map<number, { origin: string; app: string }>();
+	/** Per tab, the call in its turn there: its asker and what was allowed for it alone. */
+	readonly #turns = new Map<number, Turn>();
 
 	constructor(deps: ControlDeps) {
 		this.#deps = deps;
 	}
 
-	/** Steps 2-4: may browser control work on the page in `tab`; how does it ask there. */
+	/**
+	 * Steps 2-4: may browser control work on the page in `tab`, and at
+	 * which level. The call in the tab's turn needs its level (reading 2,
+	 * clicking and typing 3; without a call, 2); below it, its first check
+	 * asks the user (`askSite`), and later ones are refused: a call that
+	 * moved to another site does not ask there.
+	 */
 	async check(
 		tab: TargetTab,
-	): Promise<{ origin: string; ask: "risky" | "every"; since: number }> {
+	): Promise<{ origin: string; ask: AskMode; since: number }> {
 		const deps = this.#deps;
+		const turn = this.#turns.get(tab.id);
+		const asker = turn?.asker;
+		if (turn) delete turn.asker;
 		if (deps.policyOff()) throw new ControlError(POLICY_OFF);
 		const blocked = blockedReason(tab.url, deps.blocked());
 		if (blocked) throw new ControlError(blocked);
 		const origin = originOf(tab.url);
-		const sites = await deps.sites();
-		if (!controlOn(sites, origin))
-			throw new ControlError(
-				`Browser control is off on ${hostOf(tab.url)}. Ask the user to turn it on for this site in the tab-mcp ${PANEL}.`,
-			);
+		const host = hostOf(tab.url);
+		const need = turn?.need ?? 2;
+		const site = (await deps.sites())[origin];
+		const stored = levelOf(site?.ask);
+		const once = turn?.once.get(origin);
+		const level = Math.max(stored, once?.level ?? 1) as Level;
+		if (gate(level, need, false) === "ask") {
+			if (asker === undefined || deps.askSite === undefined || !turn)
+				throw new ControlError(belowLevel(host, need));
+			this.#asking.add(tab.id);
+			let answer: SiteAnswer;
+			try {
+				answer = await deps.askSite(
+					{
+						tab,
+						origin,
+						need,
+						level,
+						tool: asker.tool,
+						...(asker.client === undefined ? {} : { client: asker.client }),
+						call: asker.call,
+					},
+					asker.call,
+				);
+			} finally {
+				this.#asking.delete(tab.id);
+			}
+			if (answer.answer === "deny" || answer.answer === "unanswered")
+				throw new ControlError(
+					declinedLevel(host, need, level, answer.answer === "unanswered"),
+				);
+			if (answer.answer === "once") {
+				turn.once.set(origin, { level: need, since: Date.now() });
+				if (answer.release) turn.releases.push(answer.release);
+			}
+			// The site (or the call) at its new level: checked again.
+			return this.check(tab);
+		}
 		if (!(await deps.granted(origin)))
 			throw new ControlError(
-				`tab-mcp no longer has access to ${hostOf(tab.url)}, so browser control is off there. Ask the user to turn it on again in the tab-mcp ${PANEL}.`,
+				`tab-mcp no longer has access to ${host}, so browser control is off there. Ask the user to turn it on again in the tab-mcp ${PANEL}.`,
 			);
+		const allowedOnce = once !== undefined && once.level > stored;
 		return {
 			origin,
-			ask: sites[origin]?.ask ?? "risky",
-			since: sites[origin]?.since ?? 0,
+			ask: askOf(level as 2 | 3 | 4),
+			since: allowedOnce ? once.since : (site?.since ?? 0),
 		};
 	}
 
@@ -450,12 +591,21 @@ export class BrowserControl {
 		tabId: number,
 		app: string | undefined,
 		work: (tab: TargetTab, stopped: AbortSignal) => Promise<T>,
+		need: Need = 2,
+		asker?: Asker,
 	): Promise<T> {
 		if (this.#asking.has(tabId)) throw new ControlError(BEING_ASKED);
 		const before = this.#queues.get(tabId) ?? Promise.resolve();
 		const mine = before.then(async () => {
 			const stop = new AbortController();
 			const call = { app, stop, origin: "" };
+			const turn: Turn = {
+				need,
+				once: new Map(),
+				releases: [],
+				...(asker === undefined ? {} : { asker }),
+			};
+			this.#turns.set(tabId, turn);
 			this.#running.set(tabId, call);
 			clearTimeout(this.#hides.get(tabId));
 			this.#hides.delete(tabId);
@@ -468,6 +618,8 @@ export class BrowserControl {
 				stop.signal.throwIfAborted();
 				return value;
 			} finally {
+				if (this.#turns.get(tabId) === turn) this.#turns.delete(tabId);
+				for (const release of turn.releases) void release().catch(() => {});
 				if (this.#running.get(tabId)?.stop === stop) {
 					this.#running.delete(tabId);
 					if (call.origin !== "") this.#deps.working?.();
@@ -649,19 +801,27 @@ export class BrowserControl {
 	}
 
 	/**
-	 * A call that reads the tab without the engine (a picture): steps 1-4
+	 * A call that reads the tab without the engine (a screenshot): steps 1-4
 	 * for the tab `tab` names (the member form included) or the tab calls go
 	 * to, refused while the user is asked there, `work` in the tab's turn.
+	 * `asker`: the AI app's call, which may ask to read the site.
 	 */
 	async inTab<T>(
 		tab: string | undefined,
 		work: (tab: TargetTab, origin: string) => Promise<T>,
+		asker?: Asker,
 	): Promise<T> {
 		const target = await this.#target(undefined, [], tab);
-		return this.#inTurn(target.tab.id, undefined, async (now) => {
-			const { origin } = await this.check(now);
-			return work(now, origin);
-		});
+		return this.#inTurn(
+			target.tab.id,
+			undefined,
+			async (now) => {
+				const { origin } = await this.check(now);
+				return work(now, origin);
+			},
+			2,
+			asker,
+		);
 	}
 
 	/**
@@ -674,12 +834,25 @@ export class BrowserControl {
 			tab?: string;
 			page?: string;
 			app?: string;
+			/** The AI app that called: it may be asked to read the site (`browser_snapshot`). */
+			client?: RelayClient;
 			/** Right after a navigation: the page may still be drawing, so the read waits until it is quiet. */
 			quiet?: boolean;
 		} & SnapshotOptions,
 		signal?: AbortSignal,
 	): Promise<SnapshotOutcome> {
-		const { tab: tabArgument, page: key, app, quiet, ...what } = options;
+		const {
+			tab: tabArgument,
+			page: key,
+			app,
+			client,
+			quiet,
+			...what
+		} = options;
+		const asker: Asker | undefined =
+			signal === undefined || client === undefined
+				? undefined
+				: { tool: "browser_snapshot", client, call: signal };
 		const refs = what.ref === undefined ? [] : [what.ref];
 		const target = await this.#known(key, refs, tabArgument);
 		if (target === undefined) {
@@ -688,13 +861,24 @@ export class BrowserControl {
 			const tab = await this.#deps.forCall(
 				localTab(tabArgument, this.#deps.ownMember()),
 			);
-			return this.#inTurn(tab.id, app, async (now) => {
-				const read = await this.#unknownRead(now, whole, signal);
-				return { ...read, stale: UNKNOWN_PAGE };
-			});
+			return this.#inTurn(
+				tab.id,
+				app,
+				async (now) => {
+					const read = await this.#unknownRead(now, whole, signal);
+					return { ...read, stale: UNKNOWN_PAGE };
+				},
+				2,
+				asker,
+			);
 		}
-		return this.#inTurn(target.tab.id, app, async (tab) =>
-			this.#read(tab, target.page, target.key, what, signal, quiet === true),
+		return this.#inTurn(
+			target.tab.id,
+			app,
+			async (tab) =>
+				this.#read(tab, target.page, target.key, what, signal, quiet === true),
+			2,
+			asker,
 		);
 	}
 
@@ -815,112 +999,128 @@ export class BrowserControl {
 			options.steps.some((step) => "ref" in step && isNamed(step.ref))
 		)
 			throw new ControlError(NAMED_NEEDS_PAGE);
+		const asker: Asker | undefined =
+			options.client === undefined
+				? undefined
+				: { tool: "browser_act", client: options.client, call: signal };
 		const target = await this.#known(options.page, refs, options.tab);
 		if (target === undefined) {
 			// A page key not known here: nothing runs, the tab's page as it is now (finding 2).
 			const tab = await this.#deps.forCall(
 				localTab(options.tab, this.#deps.ownMember()),
 			);
-			return this.#inTurn(tab.id, options.app, async (now, stopped) => {
-				const read = await this.#unknownRead(
-					now,
-					{},
-					AbortSignal.any([signal, stopped]),
-				);
-				return {
-					tab: read.tab,
-					origin: originOf(now.url),
-					steps: [],
-					error: UNKNOWN_PAGE,
-					failed: 0,
-					stale: "page",
-					snapshot: read.snapshot,
-					key: read.snapshot.key,
-				};
-			});
+			return this.#inTurn(
+				tab.id,
+				options.app,
+				async (now, stopped) => {
+					const read = await this.#unknownRead(
+						now,
+						{},
+						AbortSignal.any([signal, stopped]),
+					);
+					return {
+						tab: read.tab,
+						origin: originOf(now.url),
+						steps: [],
+						error: UNKNOWN_PAGE,
+						failed: 0,
+						stale: "page",
+						snapshot: read.snapshot,
+						key: read.snapshot.key,
+					};
+				},
+				3,
+				asker,
+			);
 		}
-		return this.#inTurn(target.tab.id, options.app, async (tab, stopped) => {
-			const deps = this.#deps;
-			const origin = originOf(tab.url);
-			const before = await this.#pageTools(tab);
-			const stop = deps.watchOpened?.(tab.id);
-			let outcome: ActOutcome;
-			try {
-				outcome = await this.#act(
-					tab,
-					target.page,
-					target.key,
-					options,
-					AbortSignal.any([signal, stopped]),
-					signal,
+		return this.#inTurn(
+			target.tab.id,
+			options.app,
+			async (tab, stopped) => {
+				const deps = this.#deps;
+				const origin = originOf(tab.url);
+				const before = await this.#pageTools(tab);
+				const stop = deps.watchOpened?.(tab.id);
+				let outcome: ActOutcome;
+				try {
+					outcome = await this.#act(
+						tab,
+						target.page,
+						target.key,
+						options,
+						AbortSignal.any([signal, stopped]),
+						signal,
+					);
+				} catch (error) {
+					await stop?.();
+					throw error;
+				}
+				const links = outcome.steps.flatMap((step) =>
+					step.opens === undefined ? [] : [step.opens],
 				);
-			} catch (error) {
-				await stop?.();
-				throw error;
-			}
-			const links = outcome.steps.flatMap((step) =>
-				step.opens === undefined ? [] : [step.opens],
-			);
-			const checkedLinks = new Set(
-				outcome.steps.flatMap((step) =>
-					step.opens !== undefined && !step.opensChanged ? [step.opens] : [],
-				),
-			);
-			/** Why the worker would not open `url`: not the address checked, or a blocked site. */
-			const refused = (url: string) =>
-				checkedLinks.has(url)
-					? blockedReason(url, deps.blocked())
-					: OPENS_CHANGED;
-			// A tab the browser opens comes a moment after the click.
-			if (links.length > 0)
-				await new Promise((r) => setTimeout(r, OPEN_WAIT_MS));
-			const watched = (await stop?.()) ?? [];
-			// Only the links' tabs are this call's (not one the user opened meanwhile);
-			// a link whose tab the browser did not open (Firefox) is opened here,
-			// only where a click on it would have been: the address the step's risk
-			// check saw, and not a blocked site.
-			const opened: OpenedTab[] = [];
-			const notOpened: { url: string; why: string }[] = [];
-			for (const url of new Set(links)) {
-				const tab = watched.find((t) => t.created === url || t.url === url);
-				if (tab) {
-					if (!opened.some((o) => o.tab === tab.tab)) {
-						const unchecked = refused(url);
-						opened.push({
-							tab: tab.tab,
-							...(tab.url === undefined ? {} : { url: tab.url }),
-							...(unchecked === undefined ? {} : { unchecked }),
-						});
+				const checkedLinks = new Set(
+					outcome.steps.flatMap((step) =>
+						step.opens !== undefined && !step.opensChanged ? [step.opens] : [],
+					),
+				);
+				/** Why the worker would not open `url`: not the address checked, or a blocked site. */
+				const refused = (url: string) =>
+					checkedLinks.has(url)
+						? blockedReason(url, deps.blocked())
+						: OPENS_CHANGED;
+				// A tab the browser opens comes a moment after the click.
+				if (links.length > 0)
+					await new Promise((r) => setTimeout(r, OPEN_WAIT_MS));
+				const watched = (await stop?.()) ?? [];
+				// Only the links' tabs are this call's (not one the user opened meanwhile);
+				// a link whose tab the browser did not open (Firefox) is opened here,
+				// only where a click on it would have been: the address the step's risk
+				// check saw, and not a blocked site.
+				const opened: OpenedTab[] = [];
+				const notOpened: { url: string; why: string }[] = [];
+				for (const url of new Set(links)) {
+					const tab = watched.find((t) => t.created === url || t.url === url);
+					if (tab) {
+						if (!opened.some((o) => o.tab === tab.tab)) {
+							const unchecked = refused(url);
+							opened.push({
+								tab: tab.tab,
+								...(tab.url === undefined ? {} : { url: tab.url }),
+								...(unchecked === undefined ? {} : { unchecked }),
+							});
+						}
+						continue;
 					}
-					continue;
+					if (deps.openTab === undefined) continue;
+					const why = refused(url);
+					if (why !== undefined) {
+						notOpened.push({ url, why });
+						continue;
+					}
+					const made = await deps
+						.openTab(url, outcome.tab.id)
+						.catch(() => undefined);
+					if (made) opened.push(made);
 				}
-				if (deps.openTab === undefined) continue;
-				const why = refused(url);
-				if (why !== undefined) {
-					notOpened.push({ url, why });
-					continue;
+				outcome.origin = origin;
+				if (opened.length > 0) outcome.opened = opened;
+				if (notOpened.length > 0) outcome.notOpened = notOpened;
+				// A new document's tools are its own, not a change of the page's.
+				const left =
+					outcome.lost !== undefined || outcome.steps.some((step) => step.left);
+				if (before !== undefined && !left) {
+					const after = await this.#pageTools(outcome.tab);
+					if (after !== undefined) {
+						const gone = before.filter((name) => !after.includes(name));
+						const added = after.some((name) => !before.includes(name));
+						if (added || gone.length > 0) outcome.tools = { now: after, gone };
+					}
 				}
-				const made = await deps
-					.openTab(url, outcome.tab.id)
-					.catch(() => undefined);
-				if (made) opened.push(made);
-			}
-			outcome.origin = origin;
-			if (opened.length > 0) outcome.opened = opened;
-			if (notOpened.length > 0) outcome.notOpened = notOpened;
-			// A new document's tools are its own, not a change of the page's.
-			const left =
-				outcome.lost !== undefined || outcome.steps.some((step) => step.left);
-			if (before !== undefined && !left) {
-				const after = await this.#pageTools(outcome.tab);
-				if (after !== undefined) {
-					const gone = before.filter((name) => !after.includes(name));
-					const added = after.some((name) => !before.includes(name));
-					if (added || gone.length > 0) outcome.tools = { now: after, gone };
-				}
-			}
-			return outcome;
-		});
+				return outcome;
+			},
+			3,
+			asker,
+		);
 	}
 
 	/** The page's WebMCP tool names, sorted; undefined when not known or the read fails. */
@@ -951,7 +1151,7 @@ export class BrowserControl {
 		const read = options.snapshot || options.changes;
 		let pending = options.steps;
 		let allowed: RunRequest["allowed"];
-		/** `allowed` is the user's Allow for the whole batch ("Ask before every action"). */
+		/** `allowed` is the user's Allow for the whole batch (level 3 ("Also click and type, with your OK")). */
 		let allowedBatch = false;
 		/** Address moves in a row with no step done. */
 		let moves = 0;

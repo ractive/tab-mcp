@@ -1,9 +1,12 @@
 /**
- * The sites the user switched browser control on for (iteration 57), in
- * the worker's IndexedDB under one new key, `browserControlSites`: origin →
- * how it asks, whether the extension asked the browser for the origin's
- * access, since when. No other key changes; an older version ignores this
- * one, and fields it does not know are kept as they are.
+ * The sites the user let AI apps do more than use their pages' tools
+ * (iteration 57; levels, iteration 61), in the worker's IndexedDB under one
+ * key, `browserControlSites`: origin → its level as `ask` (`read` 2, `every`
+ * 3, `risky` 4; no entry: level 1), whether the extension asked the browser
+ * for the origin's access, since when. The values of 0.6 keep their meaning
+ * (`every` was "Ask before every action", `risky` the switch on alone):
+ * nothing is migrated. An older version drops a `read` entry (its check
+ * fails), which turns such a site down to level 1: the safe side.
  */
 
 import type { AskMode } from "../control/protocol.ts";
@@ -13,7 +16,7 @@ import type { Kv } from "./kv.ts";
 export const CONTROL_SITES_KEY = "browserControlSites";
 
 export interface ControlSite {
-	/** Ask before risky actions only, or before every action. */
+	/** Its level: `read` 2, `every` 3, `risky` 4. */
 	ask: AskMode;
 	/** The extension asked the browser for this origin's access at switch-on. */
 	requested: boolean;
@@ -31,7 +34,7 @@ function valid(origin: string, value: unknown): value is ControlSite {
 		return false;
 	const site = value as Partial<ControlSite>;
 	return (
-		(site.ask === "risky" || site.ask === "every") &&
+		(site.ask === "read" || site.ask === "every" || site.ask === "risky") &&
 		typeof site.requested === "boolean" &&
 		typeof site.since === "number"
 	);
@@ -48,14 +51,14 @@ export async function loadControlSites(kv: Kv): Promise<ControlSites> {
 	return sites;
 }
 
-/** Whether browser control is on for exactly `origin`. */
+/** Whether `origin` is above level 1. */
 export function controlOn(sites: ControlSites, origin: string): boolean {
 	return allowable(origin) && Object.hasOwn(sites, origin);
 }
 
 /**
- * Switch browser control on for `origin` (or change how it asks); returns
- * the new state. An origin that cannot be one site changes nothing.
+ * Put `origin` above level 1 (or at another level above it); returns the
+ * new state. An origin that cannot be one site changes nothing.
  */
 export async function setControlSite(
 	kv: Kv,
@@ -76,7 +79,7 @@ export async function setControlSite(
 	return sites;
 }
 
-/** Switch browser control off for `origin`; returns the new state and what it was. */
+/** Put `origin` back to level 1; returns the new state and what it was. */
 export async function removeControlSite(
 	kv: Kv,
 	origin: string,

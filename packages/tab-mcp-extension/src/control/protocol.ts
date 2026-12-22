@@ -197,8 +197,13 @@ export type StepKind = Step["op"];
 /** The step of one kind. */
 export type StepOf<K extends StepKind> = Extract<Step, { op: K }>;
 
-/** How a site asks: before risky actions, or before every one. */
-export type AskMode = "risky" | "every";
+/**
+ * What AI apps may do on a site (iteration 61), as stored and sent to the
+ * page: `read` level 2 (no step runs), `every` level 3 (a question before
+ * every step), `risky` level 4 (a question before risky steps only). A
+ * site at level 1 has no entry, and the page is not run there.
+ */
+export type AskMode = "read" | "every" | "risky";
 
 export interface RunRequest {
 	/** The page key the worker expects; another document refuses. Needed for any reference. */
@@ -315,7 +320,7 @@ export interface AskAnswer {
 	/** For typing: the text. */
 	text?: string;
 	/**
-	 * "Ask before every action": one question for the whole batch from
+	 * level 3 ("Also click and type, with your OK"): one question for the whole batch from
 	 * `index` (decision 5), each step with its verb, target and reasons.
 	 * `verb` and `target` then say "do" and how many actions.
 	 */

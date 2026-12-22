@@ -5,7 +5,8 @@
  * text to type) come already through `visible()`.
  */
 
-import type { ActionStepView, ActionView } from "./protocol.ts";
+import { BROWSER } from "./browser.ts";
+import type { AccessView, ActionStepView, ActionView } from "./protocol.ts";
 
 /** "click" as "clicking", "type into" as "typing into", "add text to" as "adding text to". */
 export function gerund(verb: string): string {
@@ -54,7 +55,56 @@ export const stopsAfterLine = (stopsAfter: number) =>
 
 /** What "Stop asking on <host>" does. */
 export const stopAskingNote = (host: string) =>
-	`Stop asking on ${host}: turns “Ask before every action” off there. tab-mcp still asks before actions that look risky.`;
+	`Stop asking on ${host}: AI apps may then click and type there on their own. tab-mcp still asks before steps that look risky.`;
+
+/** The levels' words in the panel (iteration 61, model 1), from 1 to 4. */
+export const LEVEL_NAMES = [
+	"Use this page's tools",
+	"Also read the page",
+	"Also click and type, with your OK",
+	"Also click and type on their own",
+] as const;
+
+/**
+ * A question to let AI apps do more on a site (iteration 61, "ask on a new
+ * site"): what it asks.
+ */
+export function accessAsk(access: AccessView, host: string): string {
+	if (access.need === "screenshots") return "Let tab-mcp take screenshots?";
+	return access.need === 2
+		? `Let AI apps read ${host}?`
+		: `Let AI apps click and type on ${host}?`;
+}
+
+/** Who wants what, for such a question: the tool that asks. */
+export function accessWants(app: string, tool: string): string {
+	if (tool === "browser_screenshot")
+		return `${app} wants a screenshot of the tab.`;
+	if (tool === "browser_act")
+		return `${app} wants to click and type in the page.`;
+	return `${app} wants to read the page in the tab.`;
+}
+
+/** What the answer that keeps does (`Allow on <host>`), and what the browser asks next. */
+export function accessNote(access: AccessView, host: string): string {
+	const browser =
+		access.grant === "all"
+			? `${BROWSER} then asks you to give tab-mcp access to all sites, which screenshots need.`
+			: access.grant === "site"
+				? `${BROWSER} then asks you to give tab-mcp access to ${host}.`
+				: "";
+	if (access.need === "screenshots")
+		return `${BROWSER} asks you next to give tab-mcp access to all sites, which screenshots need. You can remove it in Settings.`;
+	const keeps =
+		access.need === 2
+			? `Allow on ${host}: from now on AI apps may also read its pages there (“${LEVEL_NAMES[1]}”).`
+			: `Allow on ${host}: from now on AI apps may also click and type there, and tab-mcp asks you before every step (“${LEVEL_NAMES[2]}”).`;
+	return browser === "" ? keeps : `${keeps} ${browser}`;
+}
+
+/** The answer that keeps: `Allow on <host>`, or for screenshots "Allow screenshots". */
+export const accessKeeps = (access: AccessView, host: string): string =>
+	access.need === "screenshots" ? "Allow screenshots" : `Allow on ${host}`;
 
 /**
  * A step of a batch question, its line in the list: "type into textbox

@@ -434,13 +434,14 @@ async function giveAccess(panel: Page, arm: Arm): Promise<void> {
 		await switchOn(panel, "#allow-site");
 		return;
 	}
+	// The fourth level, "Also click and type on their own" (iteration 61).
 	if (
-		!(await panel.eval<boolean>(`!!document.getElementById("control-switch")`))
+		!(await panel.eval<boolean>(`!!document.getElementById("control-level-4")`))
 	)
 		throw new Error(
-			"this build has no browser control switch (#control-switch): the control arm needs browser control (iteration 57)",
+			"this build has no levels per site (#control-level-4): the control arm needs browser control with levels (iteration 61)",
 		);
-	await switchOn(panel, "#control-switch");
+	await switchOn(panel, "#control-level-4");
 }
 
 /**

@@ -112,7 +112,7 @@ step, as the level says). "Refused" is final for that call.
 | Browser control turned off by the organisation's policy | refused | refused | refused | refused | YOLO cannot be turned on |
 
 `decide()` (`control/consent.ts`) holds the `browser_act` rows; the worker the rows
-before it (site question, access, navigation); `test/control-consent.test.ts` holds the
+before it (site question, access, navigation); `test/decision-table.test.ts` holds the
 table row for row.
 
 ## Pull requests
@@ -164,6 +164,24 @@ table row for row.
 - `decide()` takes level 1 to 4 for real; table test rows follow the table above.
 - Settings' "Sites AI apps can control" lists each site with its level.
 
+**As built (DEC-247).** The question is asked once per call, at its first check;
+a call that then moves to a site below its level is refused there. Answers: Don't allow
+(and no answer in time) refuses; Allow once lifts the site for that call alone (a site
+access the browser gave just for it goes back at the call's end); "Allow on <host>" moves
+the site up to the level the call needs. The question also comes as a notification when
+the panel is not in front; with a browser access to ask for, the notification has no
+buttons and a click on it opens the panel. Settings' list is "Sites AI apps can do more
+on". `test/decision-table.test.ts` holds the pull request's table row for row, each cell
+computed from `gate()`, `decide()` and the risk check.
+
+Open for the owner (PR 2's review):
+
+- A `browser_act` call on a level 1 or 2 site asks twice: the site's question ("Let AI
+  apps click and type on <host>?"), then, at level 3, the step question.
+- Allow once on a screenshot is not offered: the browser's access to all sites stays
+  until removed in Settings.
+- The `browser_*` tools are offered at level 1 too, so an AI app sees them on every site.
+
 ### PR 3: "Never ask (YOLO)"
 
 - The switch in Settings; a click opens the warning, "Turn on" (no click for its first
@@ -185,7 +203,7 @@ table row for row.
   reader as before; every browser test green.
 - [x] PR 1: no "picture" left in a user or AI-app text.
 - [ ] PR 2: the owner approved the decision table; the table test holds it row for row.
-- [ ] PR 2: a call on a level 1 site asks, and the site is at the level asked for after
+- [x] PR 2: a call on a level 1 site asks, and the site is at the level asked for after
   Allow; Don't allow refuses with the answer the AI app reads.
 - [ ] PR 3: YOLO is off after a browser restart, after AI access off, after Stop.
 - [ ] PR 3: typing into a password field is refused with YOLO on.

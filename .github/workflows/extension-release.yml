@@ -288,13 +288,13 @@ jobs:
         claude mcp add --transport http tab-mcp-browser-extension https://tab-mcp.ractive.ch/s/tab-mcp-extension/mcp
         then run /mcp in Claude Code, choose to authenticate, and type the pairing code on
         the sign-in page that opens. No account is needed.
-        Browser control (off by default): in the side panel, under "Browser control", turn on
-        "Let AI apps control ractive.ch" (the browser asks for access to that site). Ask the AI
+        Browser control (off by default): in the side panel, under "On ractive.ch, AI apps may",
+        choose "Also click and type on their own" (the browser asks for access to that site). Ask the AI
         app to read the page (browser_snapshot, an outline of the visible elements). Then open
         https://ractive.ch/tab-mcp/examples/todo/ and ask it to add a to-do with browser_act,
         not the page's own tool (it types it and clicks Add): sending the form asks in the side
         panel first, and a frame with
-        Stop marks the page while it acts. Click the icon on the tab, then ask for a picture
+        Stop marks the page while it acts. Click the icon on the tab, then ask for a screenshot
         (browser_screenshot). Settings lists the site, with Remove.
         Source: https://github.com/ractive/tab-mcp (packages/tab-mcp-extension); the package
         is the release zip of tag ${{ github.ref_name }}, with GitHub build provenance
@@ -346,12 +346,12 @@ jobs:
         tools), click the toolbar icon, the sidebar shows its tools. Connecting an AI app
         needs an MCP client such as Claude Code: claude mcp add --transport http
         tab-mcp-browser-extension-firefox <address shown in the sidebar>.
-        Browser control (off by default): in the sidebar, under "Browser control", turn on
-        "Let AI apps control ractive.ch" (Firefox asks for access to that site); the AI app
+        Browser control (off by default): in the sidebar, under "On ractive.ch, AI apps may",
+        choose "Also click and type on their own" (Firefox asks for access to that site); the AI app
         can then read the page (browser_snapshot), and click and type in it (browser_act; on
         https://ractive.ch/tab-mcp/examples/todo/ a to-do added with browser_act, not the
         page's own tool, sends a form, which asks in the sidebar first) and, after a click on the toolbar icon,
-        take a picture of the tab (browser_screenshot). This runs in control.js, bundled
+        take a screenshot of the tab (browser_screenshot). This runs in control.js, bundled
         from src/control.ts and src/control/; it runs no code the AI app sends.
         Privacy policy: https://ractive.ch/tab-mcp/privacy/. Source and issues:
         https://github.com/ractive/tab-mcp; this is the release of tag ${{ github.ref_name }},

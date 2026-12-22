@@ -370,7 +370,7 @@ describe("the gate, in order", () => {
 		const f = fake();
 		f.front = 3;
 		await expect(new BrowserControl(f.deps).snapshot({})).rejects.toThrow(
-			"Browser control is off on off.example. Ask the user to turn it on for this site in the tab-mcp",
+			"AI apps may not read on off.example. Ask the user to allow it in the tab-mcp",
 		);
 		const claude = fake({
 			forCall: async () => ({
@@ -1043,7 +1043,7 @@ describe("the gate, in order", () => {
 			new AbortController().signal,
 		);
 		expect(away.stoppedThere).toContain(
-			"Browser control is off on off.example",
+			"AI apps may not click and type on off.example",
 		);
 		expect(away.snapshot).toBeUndefined();
 		tabs.set(1, { id: 1, url: `${SITE}/cart`, title: "Cart" });
@@ -1298,7 +1298,9 @@ describe("the gate, in order", () => {
 				{ tab: "3", page: "zz9999", steps: [{ op: "click", ref: "e1" }] },
 				new AbortController().signal,
 			),
-		).rejects.toThrow(`${OTHER_PAGE} (Browser control is off on off.example.`);
+		).rejects.toThrow(
+			`${OTHER_PAGE} (AI apps may not click and type on off.example.`,
+		);
 	});
 
 	test("the engine's stale answer (a reference renamed, another document's key) comes through with its outline", async () => {

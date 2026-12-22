@@ -36,6 +36,7 @@ import { alwaysAllowable, fillAccess } from "../fill.ts";
 import { BADGE_LOOK } from "../look.ts";
 import type { ContentRequest, ExtensionState } from "../messages.ts";
 import {
+	type AccessView,
 	type ActionView,
 	type Answer,
 	APP_ID,
@@ -82,7 +83,7 @@ import {
 } from "./allowed.ts";
 import { type LookedUp, PageToolBridge } from "./bridge.ts";
 import { RunningCalls } from "./calls.ts";
-import type { ControlQuestion } from "./control.ts";
+import type { ControlQuestion, SiteQuestion } from "./control.ts";
 import { ControlHost } from "./control-host.ts";
 import { type ControlSites, loadControlSites } from "./control-sites.ts";
 import { type OwnTools, resultLimit } from "./control-text.ts";
@@ -580,6 +581,8 @@ export class Connection {
 			},
 			askAction: (question, action, signal) =>
 				this.#askAction(question, action, signal),
+			askSite: (question, access, signal) =>
+				this.#askSite(question, access, signal),
 			pageTools: async (tab) => pageToolNames(this.#bridge, tab),
 			working: () => this.#tellPanels(),
 		});
@@ -848,6 +851,33 @@ export class Connection {
 			client,
 			{ tabId: tab.id, origin, ...(inTab !== undefined ? { inTab } : {}) },
 			action,
+			signal,
+		);
+		const fact = actionAnswerFact(answer, signal.aborted);
+		if (fact) this.#recent.note(call, fact);
+		return answer;
+	}
+
+	/**
+	 * A `browser_*` call on a site below the level it needs, or a
+	 * screenshot without the access to all sites (iteration 61): asked as
+	 * a page tool's question is, "Recent activity" showing it waiting, then
+	 * the answer.
+	 */
+	async #askSite(
+		question: Pick<SiteQuestion, "client" | "call" | "tab" | "origin" | "tool">,
+		access: AccessView,
+		signal: AbortSignal,
+	): Promise<Answer | "timeout" | "busy"> {
+		const { client, call, tab, origin, tool } = question;
+		if (client === undefined) return "deny";
+		this.#recent.note(call, { waiting: true });
+		const inTab = await this.#otherTab(tab.id);
+		const answer = await this.#questions.askAccess(
+			client,
+			{ tabId: tab.id, origin, ...(inTab !== undefined ? { inTab } : {}) },
+			tool,
+			access,
 			signal,
 		);
 		const fact = actionAnswerFact(answer, signal.aborted);
@@ -1392,10 +1422,7 @@ export class Connection {
 			// on the relay). The panel shows the click at once, so a call
 			// that comes after it must find the site on, and the gate waits
 			// for the sites' changes already begun (`ControlHost`).
-			if (
-				command.type === "set-control" ||
-				command.type === "set-control-ask"
-			) {
+			if (command.type === "set-control") {
 				this.#setControl(command).catch((error: unknown) => {
 					this.#problem = message(error);
 					this.#changed();
@@ -1421,21 +1448,18 @@ export class Connection {
 	}
 
 	/**
-	 * The panel's switch or Remove, and "Ask before every action": each
-	 * goes into the control host's order before this returns (no await
-	 * before it), so a call after it waits for it.
+	 * The panel's levels or Remove: each goes into the control host's order
+	 * before this returns (no await before it), so a call after it waits
+	 * for it.
 	 */
 	#setControl(
-		command: Extract<
-			PanelCommand,
-			{ type: "set-control" } | { type: "set-control-ask" }
-		>,
+		command: Extract<PanelCommand, { type: "set-control" }>,
 	): Promise<void> {
-		if (command.type === "set-control-ask")
-			return this.#control.setAsk(command.origin, command.ask);
-		return command.on
-			? this.#control.switchOn(command.origin, command.requested === true)
-			: this.#control.switchOff(command.origin);
+		return this.#control.setLevel(
+			command.origin,
+			command.level,
+			command.requested === true,
+		);
 	}
 
 	async #command(panel: Panel, command: PanelCommand): Promise<void> {
@@ -1615,7 +1639,7 @@ export class Connection {
 			case "dismiss-sign-in-notice":
 				this.#signIn.dismissNotice();
 				return;
-			// "set-control" and "set-control-ask" do not come here (`addPanel`).
+			// "set-control" does not come here (`addPanel`).
 			case "show-pinned":
 				await this.#showPinned();
 				return;
@@ -2277,7 +2301,7 @@ export class Connection {
 			...this.#working(),
 			...(this.#control.policyOff
 				? { controlOff: true as const }
-				: { controlSites: this.#control.sites }),
+				: { controlSites: this.#control.levels }),
 			...(this.#control.lost.length > 0
 				? { controlLost: this.#control.lost }
 				: {}),
@@ -2416,6 +2440,17 @@ export class Connection {
 			},
 			allSites: () => chrome.permissions.contains(EVERYWHERE),
 			pictureNotes: this.#pictureNotes,
+			// The panel asks the browser for the access from the answer's click.
+			askScreenshots: async (question, signal) => {
+				const answer = await this.#askSite(
+					{ ...question, tool: "browser_screenshot" },
+					{ need: "screenshots", grant: "all" },
+					signal,
+				);
+				if (answer === "timeout") return "unanswered";
+				if (answer === "deny" || answer === "busy") return false;
+				return chrome.permissions.contains(EVERYWHERE).catch(() => false);
+			},
 		};
 	}
 
@@ -2427,7 +2462,7 @@ export class Connection {
 	#navigationOutline(bridge: PageToolBridge): NavigationOutline {
 		return {
 			on: async (origin) =>
-				this.#control.announced && this.#control.sites.includes(origin),
+				this.#control.announced && this.#control.levelAt(origin) >= 2,
 			read: async (tabId, signal) => {
 				if (!this.#control.announced) return undefined;
 				const deps = this.#controlToolsDeps(bridge);

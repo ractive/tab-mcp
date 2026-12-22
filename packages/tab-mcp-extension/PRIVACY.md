@@ -2,7 +2,7 @@
 
 The tab-mcp browser extension passes the WebMCP tools of the page in front (or of a tab the user
 or the AI app pinned) on to an AI app the user connects, through a tab-mcp relay, and lets
-that AI app open pages in that tab and, on sites the user switches on, read and operate
+that AI app open pages in that tab and, on sites the user lets it, read and operate
 them (browser control, below). This page
 says what the extension reads, stores and sends. It is published by Jean-Pierre Bergamin,
 Zurich, Switzerland (james@ractive.ch), and online at
@@ -93,23 +93,30 @@ browser's settings, for which relay, so that the panel can say why it is off.
 
 ## Browser control
 
-Off until the user switches it on for a site in the side panel. On a site where it is
-on, and only while AI access is on, the extension reads the page when the AI app asks:
+The user chooses per site, in the side panel, what AI apps may do there: only use the
+page's own tools (the default), also read the page, also click and type with a question
+before every step, or also click and type with a question only before steps that look
+risky. A call on a site below the level it needs asks the user first, in the side panel
+or a notification ("Allow once" for that call, or "Allow on <host>"); without the user's
+yes nothing of the page is read. On a site at the second level or higher (or allowed
+once), and only while AI access is on, the extension reads the page when the AI app asks:
 the text and elements you can see (buttons, links, form fields and what is in them; the
 values of the fields it recognises as password, payment card or one-time code fields
 left out, as are, in the tab addresses it reports, the values of query parameters named
-as passwords or card numbers) and, once the user clicked "Allow screenshots" in the side
-panel (or on a tab the user clicked the extension's icon on), a screenshot of the part of
-the page the tab shows, which shows everything visible there, card fields included.
-"Allow screenshots" gives the extension access to all sites, as "Give access to all sites"
-does: the browsers let an extension take screenshots with no narrower access. Screenshots are
-still taken only on sites where browser control is on, when the AI app asks.
+as passwords or card numbers) and, once the user clicked "Allow screenshots" in a
+screenshot's question in the side panel or "Give access to all sites" in Settings (or on a
+tab the user clicked the extension's icon on), a screenshot of the part of the page the tab
+shows, which shows everything visible there, card fields included. "Allow screenshots"
+gives the extension access to all sites, as "Give access to all sites" does: the browsers
+let an extension take screenshots with no narrower access. Screenshots are still taken
+only on sites at the second level or higher, when the AI app asks.
 That is whatever the page shows, personal or not.
 
-It also clicks, types, chooses, presses keys and scrolls in the page as the AI app asks,
-signed in as the user is there, and after each action reads what changed in the page
-for the AI app. It asks the user first before actions that look risky (or before every
-action, if the user chooses that for the site), and never types into or chooses in the fields
+On a site at the third or fourth level (or allowed once) it also clicks, types, chooses,
+presses keys and scrolls in the page as the AI app asks, signed in as the user is there,
+and after each action reads what changed in the page for the AI app. It asks the user
+first before every action at the third level, and before actions that look risky at the
+fourth, and never types into or chooses in the fields
 it recognises as password or payment card fields (a one-time code only after asking). When
 one of its actions would send a form with GET that puts such a field's value into the
 address, it stops the submission or refuses the action; a page's own script can still
@@ -118,8 +125,10 @@ While it acts, a frame with a Stop button marks the page; the page can tell that
 something acts in it (from the frame and the actions' events), not which AI app.
 
 What it reads goes only through the relay the user chose to the AI app; nothing of it
-is stored. The extension stores the sites the user switched on and asks the browser for
-access to each, which also lets AI apps see that site's tabs without a click. It does
+is stored. The extension stores the sites the user put above the first level, with their
+level, and asks the browser for access to each, which also lets AI apps see that site's
+tabs without a click. An access asked for a call the user allowed once is given back when
+the call ends. It does
 not work on the relay's site, the connected AI apps' own sites, AI vendors' consoles, the sign-in
 and consent pages of the big identity providers (Google, Microsoft, Apple, GitHub,
 GitLab) and OAuth sign-ins on any site, and known password manager vaults. An organization can turn browser control off by policy.
@@ -146,8 +155,9 @@ pinned tab's id alone in the browser's session storage, as said below):
 - the tools the user left out, per site ("Offer" off): the site's origin and the tool
   names; and the sites all of whose tools the user allowed to run without asking, those
   the site marks to confirm included ("Always allow all tools on <host>"): their origins;
-- the sites the user switched browser control on for: each site's origin, when it was
-  switched on, whether it asks before every action, and whether the extension asked the
+- the sites the user put above the first level of browser control: each site's origin,
+  when it was set, its level (read; click and type with a question before every step;
+  click and type with a question before risky steps), and whether the extension asked the
   browser for its access;
 - while a tab is pinned (where AI apps' calls go), the browser's id of that tab (a
   number, nothing of its page), kept in the browser's session storage
@@ -195,7 +205,7 @@ To the relay the user chose, and only while AI access is on:
   browser's normal windows), which one is in front and which one is pinned, and of the
   other tabs only how many there are. The browser gives the extension nothing else of
   a tab it may not read, and nothing of such a tab is sent;
-- on a site with browser control on (above): what the AI app asks to read there (the
+- on a site above the first level of browser control, or allowed once (above): what the AI app asks to read there (the
   page's elements and, after "Allow screenshots" or a click on the icon, a screenshot of the tab), and after an
   action what each step did and what changed in the page.
 
@@ -296,7 +306,7 @@ browser of the group.
   the tab-mcp library, which learns what the handshake tells it (above).
 - No use of the data for anything but passing a page's tools to the user's AI app,
   opening pages in the tab for it, reading and operating pages on the sites the user
-  switched browser control on for, and telling a page that uses the tab-mcp library which
+  lets AI apps read or operate, and telling a page that uses the tab-mcp library which
   AI apps reach its tools, and none to determine creditworthiness or for lending.
 - No remote code: all the extension's code is in its package, and no tool runs code an
   AI app sends.

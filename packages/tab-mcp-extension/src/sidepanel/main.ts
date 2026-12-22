@@ -17,6 +17,7 @@ import {
 	type RequestDataCollection,
 } from "../browser.ts";
 import {
+	type Answer,
 	PANEL_PORT,
 	type PanelCommand,
 	type PanelState,
@@ -583,7 +584,7 @@ function showQuestions(questions: QuestionSummary[], expired: string[]): void {
 		if (!cards.has(q.id)) {
 			const card = questionCard(
 				{ ...q, args: args.get(q.id) ?? "" },
-				(answer) => send({ type: "answer", id: q.id, answer }),
+				(answer) => answerQuestion(q, answer, card),
 			);
 			// Above the focus hint, which then comes and goes under the
 			// questions and moves none of their buttons.
@@ -604,6 +605,33 @@ function showQuestions(questions: QuestionSummary[], expired: string[]): void {
 		}
 	showDialog(cards.size > 0);
 	arm();
+}
+
+/**
+ * Send a question's answer. A site's question (iteration 61) whose answer
+ * needs the browser's access asks the browser first, from the click: the
+ * answer goes once it is given; declined, the card says so and waits on.
+ */
+function answerQuestion(
+	q: QuestionSummary,
+	answer: Answer,
+	card: HTMLElement,
+): void {
+	const grant = q.access?.grant;
+	if (grant === undefined || answer === "deny" || q.origin === undefined) {
+		send({ type: "answer", id: q.id, answer });
+		return;
+	}
+	const declined = card.querySelector<HTMLElement>(".access-declined");
+	chrome.permissions
+		.request(grant === "all" ? EVERYWHERE : { origins: [`${q.origin}/*`] })
+		.then(
+			(given) => {
+				if (given) send({ type: "answer", id: q.id, answer });
+				else if (declined) declined.hidden = false;
+			},
+			(error: unknown) => problem(String(error)),
+		);
 }
 
 /** A notice over the panel's top, wherever it is scrolled to. */
@@ -1015,7 +1043,8 @@ function showTab(s: PanelState): void {
 	// on the AI app's own website: that tab is not the one to work in, and
 	// its notice is enough to read.
 	const note = shown.ownSite ? undefined : webmcpNote(tab);
-	$("no-tools").hidden = note !== "no-tools";
+	// The first level's line says it where the levels show (iteration 61).
+	$("no-tools").hidden = note !== "no-tools" || tab?.control !== undefined;
 	$("no-webmcp").hidden = note !== "no-webmcp";
 	$("late-webmcp").hidden = note !== "late-webmcp";
 	// "Give access to all sites" in the card only where it is the way out:
@@ -1245,18 +1274,14 @@ const fill = fillPanel(
 const browserControl = controlPanel(
 	{
 		box: $("control"),
-		toggle: $("control-switch") as HTMLInputElement,
-		label: $("control-label"),
+		legend: $("control-legend"),
+		levels: [1, 2, 3, 4].map((n) => $<HTMLInputElement>(`control-level-${n}`)),
+		lines: [1, 2, 3, 4].map((n) => $(`control-line-${n}`)),
 		text: $("control-text"),
 		blocked: $("control-blocked"),
 		prompt: $("control-prompt"),
 		money: $("control-money"),
-		on: $("control-on"),
-		every: $("control-every") as HTMLInputElement,
-		picture: $("control-picture"),
-		pictureText: $("control-picture-text"),
-		pictureButton: $("control-picture-allow") as HTMLButtonElement,
-		note: $("control-new"),
+		declined: $("control-declined"),
 		why: $<HTMLDetailsElement>("control-why"),
 		lost: $("control-lost"),
 		sites: $("control-sites"),
@@ -1390,7 +1415,10 @@ function showDock(s: PanelState): void {
 	const stop = $("dock-stop");
 	if (call === undefined && !dock.hidden && document.activeElement === stop) {
 		// Stop pressed from the keyboard: the focus stays in the tab part.
-		const control = $("control-switch");
+		const control =
+			document.querySelector<HTMLElement>(
+				'input[name="control-level"]:checked',
+			) ?? $("control-level-1");
 		(control.offsetParent === null ? $("ai-switch") : control).focus();
 	}
 	dock.hidden = call === undefined;

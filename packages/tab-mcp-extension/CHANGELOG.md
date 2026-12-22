@@ -27,10 +27,29 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   call can use one; the first is never taken. The risk check and the question are on
   the element found, and an Allow is for that element: another one with the same name
   asks again. `wait_for` takes a role and name too (until one shows, or with `gone`
-  none does). The page key stays required, as for a reference. With every site off
-  nothing changes (`tools/list` as in 0.5.1).
+  none does). The page key stays required, as for a reference.
 
 ### Changed
+
+- **Four levels per site, and a new site asks (iteration 61, DEC-247).** The switch "Let
+  AI apps control <host>", "Ask before every action" and the screenshot row are replaced
+  by one choice per site, "On <host>, AI apps may": *Use this page's tools* (the
+  default), *Also read the page* (`browser_snapshot` and `browser_screenshot`, new: no
+  clicking or typing), *Also click and type, with your OK* (a question before every
+  step, the former "Ask before every action") and *Also click and type on their own* (a
+  question only before steps that look risky, the former switch on). A call on a site
+  below the level it needs is no longer refused with what to do: it asks, in the panel
+  or a notification, "Let AI apps read <host>?" or "Let AI apps click and type on
+  <host>?", with Don't allow, Allow once and "Allow on <host>"; where the browser has to
+  give the site's access (or, for a screenshot, the access to all sites: "Let tab-mcp
+  take screenshots?", "Allow screenshots"), the answer's click in the panel asks for it.
+  A clicking call on a site at the first or second level asks twice: about the site,
+  then about its steps. The `browser_*` tools are offered whenever AI access is on and
+  the policy allows browser control, not only once a site is on. Settings' list is "Sites
+  AI apps can do more on", each site with its level. Stored settings keep their meaning:
+  a site switched on in 0.6 is at the fourth level, one with "Ask before every action"
+  at the third; nothing is migrated. Going back to an older version drops sites at the
+  second level.
 
 - **The side panel in the order of use (iteration 61).** A sticky bar "AI access" with its
   switch and the connection's sentence ("Connected · Claude, ChatGPT") is always on top.
@@ -39,8 +58,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   front." (pinned: "…, also when you switch to another."), with a button "Pin" or "Unpin"
   that replaces the icon-only pin and the lines "Follows the tab in front." and "Stays
   when you switch tabs."; then the tab's title and host, and browser control without its
-  heading, its explanation behind "What does this allow?" (open until the first site is
-  switched on). The page's tools are a fold "This page's tools (N)" whose line says what
+  heading, its explanation behind "What you should know" (open until a site is above
+  the first level). The page's tools are a fold "This page's tools (N)" whose line says what
   is in it ("1 asks first · 1 left out", "all run without asking"); a page without tools
   shows one muted line. "Recent activity" shows the last three calls, one line each, and
   "All N" the whole list of up to 100; the panel asks for it as soon as it opens. At the

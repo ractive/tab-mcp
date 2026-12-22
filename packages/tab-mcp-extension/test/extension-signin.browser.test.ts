@@ -573,7 +573,7 @@ describe.skipIf(chrome === undefined)(
 			});
 		}, 90_000);
 
-		test("browser control in a group (iteration 57): the tools per browser; another browser's tab through the relay; a browser without a site on has no such tool", async () => {
+		test("browser control in a group (iteration 57): the tools per browser; another browser's tab through the relay; a browser whose site is at the first level asks", async () => {
 			const second = b;
 			if (second === undefined) throw new Error("no second Chrome");
 			const app = await groupClient(relay, "tab-mcp-extension");
@@ -583,13 +583,13 @@ describe.skipIf(chrome === undefined)(
 				const listed = await listTabs(app);
 				const tabOf = (member: string) =>
 					listed.tabs.find((t) => t.tab.startsWith(`${member}:`))?.tab ?? "";
-				await step("switched on in the second only", async () => {
+				await step("the second site at the second level", async () => {
 					await second.panel.waitFor(
 						`!document.getElementById("control").hidden`,
 					);
-					await second.panel.click("#control-switch");
+					await second.panel.click("#control-level-2");
 					await second.panel.waitFor(
-						`document.getElementById("control-switch").checked`,
+						`document.getElementById("control-level-2").checked`,
 					);
 				});
 				await step(
@@ -623,12 +623,28 @@ describe.skipIf(chrome === undefined)(
 					},
 				);
 				await step(
-					"the first's tab: the first has no site on and no such tool",
+					"the first's tab: its site at the first level, the call asks in the first's panel; Don't allow refuses it",
 					async () => {
-						// The first's MCP server answers as for any unknown tool.
-						await expect(
-							callTool(app, "browser_snapshot", { tab: tabOf(self) }),
-						).rejects.toThrow("Tool browser_snapshot not found");
+						// Every browser offers the tools (iteration 61); the first's
+						// site lets AI apps only use its pages' tools, so it asks.
+						const pending = callTool(app, "browser_snapshot", {
+							tab: tabOf(self),
+						});
+						await a.panel.send("Emulation.setFocusEmulationEnabled", {
+							enabled: true,
+						});
+						const deny = `[...document.querySelectorAll('[data-question] button[data-answer="deny"]')].at(-1)`;
+						await a.panel.waitFor(
+							`${deny} && ${deny}.getAttribute("aria-disabled") !== "true"`,
+							10_000,
+						);
+						await a.panel.eval(`${deny}.id = "e2e-deny"`);
+						await a.panel.click("#e2e-deny");
+						const result = await pending;
+						expect(result.isError).toBe(true);
+						expect(result.content[0]?.text).toContain(
+							"The user did not allow AI apps to read on",
+						);
 					},
 				);
 			} finally {

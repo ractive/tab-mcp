@@ -7210,3 +7210,39 @@ fold of the AI access card) **and DEC-230** (how the panel says where AI apps wo
 - **"Screenshot", not "picture"** (owner): "Allow screenshots", the tool's title
   "Screenshot of the tab", its description and refusals, the docs. Names in the code
   (`picture.ts`, `pictures` in the state) stay.
+
+## DEC-247: four levels per site, and a call asks on a site below its level (owner)
+
+2026-12-22, [iteration 61](/iterations/iteration-61-side-panel-redesign.md), PR 2. The
+owner's model 1 (2026-12-21). **Supersedes** the switch "Let AI apps control <host>" and
+"Ask before every action" of [iteration 57](/iterations/iteration-57-browser-control.md)
+and the panel's screenshot row of DEC-244; **amends DEC-244** (screenshots are asked for in
+the call's question) **and DEC-246** (the levels replace browser control's section).
+
+- **One setting per site (origin):** "On <host>, AI apps may" 1 *Use this page's tools*
+  (the default), 2 *Also read the page* (`browser_snapshot`, `browser_screenshot`), 3 *Also
+  click and type, with your OK* (a question before every step), 4 *Also click and type on
+  their own* (a question only before steps that look risky). Radio buttons in the panel;
+  Settings lists the sites above level 1 with Remove (back to level 1).
+- **Stored without a migration:** `browserControlSites` keeps its entries' `ask`, with a
+  new value `"read"` for level 2; `"every"` stays level 3, `"risky"` level 4, no entry is
+  level 1. What 0.6 stored keeps its meaning. An older version drops a `"read"` entry, the
+  safe side.
+- **Ask on a new site:** a `browser_*` call on a site below the level it needs (2 to
+  read, 3 to click and type) asks at its first check, in the panel and, when the panel is
+  not in front, as a notification: "Let AI apps read / click and type on <host>?" with
+  Don't allow, Allow once (this call only) and "Allow on <host>" (the site moves up to that
+  level). Don't allow and no answer refuse with what the AI app is told. A call that moves
+  to another site below its level is refused there, not asked again.
+- **The browser's access in the moment:** where the extension lacks the site's access, or
+  for a screenshot the access to all sites (`<all_urls>`), the panel asks the browser from
+  the answer's click (a user gesture). A notification cannot, so it then has no buttons and
+  a click opens the panel. An access asked for Allow once goes back when the call ends.
+  "Allow screenshots" stays only in that question and in Settings.
+- **The `browser_*` tools are offered whenever AI access is on and the policy allows
+  browser control**, not only once a site is on: a call is what asks.
+- **`decide()`** takes the real level; "Never ask (YOLO)" (PR 3) lifts every level, 1 and
+  2 too, and keeps the hard rules; until PR 3 it is always off.
+- **The owner reviews the decision table** in the pull request before merge;
+  `test/decision-table.test.ts` holds it row for row, each cell computed from `gate()`,
+  `decide()` and the risk check.
