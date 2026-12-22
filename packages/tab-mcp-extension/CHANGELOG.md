@@ -109,9 +109,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   the first level). The page's tools are a fold "This page's tools (N)" whose line says what
   is in it ("1 asks first · 1 left out", "all run without asking"); a page without tools
   shows one muted line. "Recent activity" shows the last three calls, one line each, and
-  "All N" the whole list of up to 100; the panel asks for it as soon as it opens. At the
-  end, folds that each say what they hold: "AI apps", "Your browsers" and "Settings". A
-  fold with a notice or a problem opens by itself.
+  "All N" the whole list of up to 100; the panel asks for it as soon as it opens. It is
+  the first of the folds under the tab, open until you close it, and stays as you left it.
+  The others are "AI apps", "Your browsers" and "Settings"; each says in its title bar
+  what it holds, and one with a notice or a problem opens by itself.
 - **A dock with Stop (iteration 61).** While an AI app runs browser control in a page (as
   long as the page's frame shows, between its calls too), the panel's lower edge says
   "<AI app> is working in this tab" (or "… on <host>") and has a Stop button that does
@@ -202,8 +203,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 - **The folds open downwards.** "AI apps", "Your browsers" and "Settings" sat at the
   window's lower edge, so opening one pushed its title, just clicked, and those above it
-  up. They now follow "Recent activity", and an opened or closed fold keeps its title
-  where it is, also with the panel scrolled down.
+  up. The panel is now built from top to bottom, each part as high as what is in it, and
+  an opened or closed fold keeps its title where it is, also with the panel scrolled down.
 - **"+ Connect another AI app" goes to what it opens.** The link is near the panel's end
   and the address and code at its top, out of sight: a click seemed to do nothing but
   remove the link. The panel now scrolls to them, and "Done" goes back to the link.

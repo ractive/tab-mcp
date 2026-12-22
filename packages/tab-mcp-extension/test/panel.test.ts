@@ -604,7 +604,6 @@ describe("the tab card's texts", () => {
 				"Only this browser",
 				// The tab's title heads its card (iteration 61).
 				"–",
-				"Recent activity",
 				// In Settings, signed in where the relay offers it (iteration 55).
 				"Auto-connect",
 				// In Settings, the browser's one permission (iteration 61).
@@ -615,12 +614,12 @@ describe("the tab card's texts", () => {
 				"Never ask (YOLO)",
 				"Turn on Never ask (YOLO)?",
 			]);
-			// The folds at the end: their titles in their lines.
+			// The folds after the tab: their titles in their lines.
 			expect(
 				[...doc.querySelectorAll(".fold > summary .fold-title")].map(
 					(e) => e.textContent,
 				),
-			).toEqual(["AI apps", "Your browsers", "Settings"]);
+			).toEqual(["Recent activity", "AI apps", "Your browsers", "Settings"]);
 			// The AI access switch is named by the card's heading: no second
 			// "AI access" beside it.
 			expect(

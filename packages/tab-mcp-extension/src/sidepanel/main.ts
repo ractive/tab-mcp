@@ -265,12 +265,25 @@ function showCallCount(): void {
 	button.setAttribute("aria-expanded", String(allCalls));
 	$("calls-list").toggleAttribute("data-short", !allCalls);
 	$("calls-note").hidden = !allCalls;
+	setText($("calls-value"), count === 0 ? "None yet" : String(count));
 }
 
 $("calls-all").addEventListener("click", () => {
 	allCalls = !allCalls;
 	showCallCount();
 });
+
+// Open until the user closes it, and then closed also the next time the panel
+// opens. Only that is kept, nothing of the calls.
+const CALLS_CLOSED = "recent-activity-closed";
+$<HTMLDetailsElement>("calls").open =
+	localStorage.getItem(CALLS_CLOSED) === null;
+$("calls").addEventListener("toggle", () => {
+	if ($<HTMLDetailsElement>("calls").open)
+		localStorage.removeItem(CALLS_CLOSED);
+	else localStorage.setItem(CALLS_CLOSED, "1");
+});
+showCallCount();
 
 // --- The AI app ---
 
@@ -1611,14 +1624,14 @@ document.addEventListener("toggle", settlePositions, true);
  * Scrolled down, a click that makes the panel shorter (a fold closed) would
  * have the browser scroll back, and the title just clicked jump down: the
  * panel keeps the height it is scrolled to, and gives it up as the user
- * scrolls up.
+ * scrolls up. At the top it is as high as what is in it, no more.
  */
 let heldHeight = 0;
 function holdHeight(): void {
 	const main = document.querySelector("main");
 	if (!main) return;
 	heldHeight = Math.ceil(scrollY + innerHeight);
-	main.style.minHeight = `max(100vh, ${heldHeight}px)`;
+	main.style.minHeight = scrollY > 0 ? `${heldHeight}px` : "";
 }
 document.addEventListener("click", holdHeight, true);
 addEventListener(
