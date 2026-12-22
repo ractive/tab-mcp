@@ -1,7 +1,7 @@
 ---
 type: iteration
 title: "Iteration 62: browser control in frames of other sites"
-status: in-progress
+status: completed
 description: >-
   Browser control reads and acts in a frame of another site, one frame at a time by its
   name, with permission for the page's site and the frame's (DEC-251). `type` at a point
@@ -66,4 +66,4 @@ tab").
   question about the page's site did not name the frame's, "Stop asking" that changed
   nothing, the page moving under the overlay, Stop during a question, points where the
   page covers its frame, Control+Z sent with Shift; all fixed, each with a test
-- [ ] The sum in the owner's workbook, entered through browser control
+- [x] The sum in the owner's workbook, entered through browser control
