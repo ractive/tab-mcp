@@ -288,11 +288,13 @@ export interface Heard {
  * only a frame that was told a word can pass it on, and only through the
  * page around another frame: a word heard in two frames, or from another
  * origin than the page's that said it, counts nowhere, nor does a frame
- * that heard two.
+ * that heard two, or that has a place already (`placed`): it was not told
+ * its own word this time.
  */
 export function placesOf(
 	said: ReadonlyMap<string, Said>,
 	heard: readonly Heard[],
+	placed: ReadonlySet<number>,
 ): Map<string, number> {
 	const known = heard.filter(({ token }) => said.has(token));
 	const found = new Map<string, number>();
@@ -300,6 +302,7 @@ export function placesOf(
 		const by = said.get(token);
 		if (
 			by?.origin === origin &&
+			!placed.has(frameId) &&
 			known.filter((one) => one.token === token).length === 1 &&
 			known.filter((one) => one.frameId === frameId).length === 1
 		)
@@ -311,15 +314,20 @@ export function placesOf(
 /** The frames wait for their words this long at least, and this many looks. */
 const WORD_MS = 300;
 const WORD_POLLS = 5;
-/** A document whose page could not be found this often is not waited for again. */
+/**
+ * A document whose page could not be found this often is not looked for
+ * again for a while, or until other documents in the tab answer (the user
+ * gave access to a site).
+ */
 const MAX_TRIES = 3;
+const TRY_AGAIN_MS = 30_000;
 /** At most this many are kept of each below; the oldest goes. */
 const MAX_KEPT = 1_000;
 
 /** Chrome: the frame behind a page's mark (`document/mark`). Its id stays as it goes from page to page. */
 const knownFrames = new Map<string, number>();
 /** Chrome: how often a document's place was looked for in vain (no access to the page around it, a closed shadow root). */
-const triesOf = new Map<string, number>();
+const triesOf = new Map<string, { times: number; among: string; at: number }>();
 
 function keep<T>(map: Map<string, T>, key: string, value: T): void {
 	map.delete(key);
@@ -348,8 +356,9 @@ const withKnown = (frames: readonly Found[]): Found[] =>
  * a shadow root, or in a frame that is), where their pages show them. The
  * extension's script in each page says a random word to each such frame,
  * whose script hears it; the worker knows where it was said and where it
- * was heard. Once per frame: then its page's mark for it is known. The
- * frame's own page gets the message too, the page around it does not.
+ * was heard. A frame found once is not told again: its page's mark for it
+ * is known. The frame's own page gets the message too, the page around it
+ * does not.
  */
 async function foundByWord(
 	tabId: number,
@@ -358,9 +367,16 @@ async function foundByWord(
 ): Promise<Found[]> {
 	const known = withKnown(frames);
 	const placed = new Set(fromThePage(known, true).map((one) => one.frameId));
+	const among = frames.map((frame) => frame.documentId).join(" ");
+	const tries = (documentId: string) => {
+		const last = triesOf.get(documentId);
+		return last?.among === among && Date.now() - last.at < TRY_AGAIN_MS
+			? last.times
+			: 0;
+	};
 	const lost = new Map<number, string>();
 	for (const { frameId, documentId = "" } of frames)
-		if (!placed.has(frameId) && (triesOf.get(documentId) ?? 0) < MAX_TRIES)
+		if (!placed.has(frameId) && tries(documentId) < MAX_TRIES)
 			lost.set(frameId, documentId);
 	if (lost.size === 0) return known;
 	/** `func` in every frame, its results where the document is the one looked at. */
@@ -405,7 +421,7 @@ async function foundByWord(
 					origin,
 				})),
 		);
-		places = placesOf(said, heard);
+		places = placesOf(said, heard, placed);
 		const there = new Set(places.values());
 		if ([...lost.keys()].every((frameId) => there.has(frameId))) break;
 		if (poll >= WORD_POLLS && Date.now() >= until) break;
@@ -414,7 +430,11 @@ async function foundByWord(
 	const there = new Set(places.values());
 	for (const [frameId, documentId] of lost)
 		if (!there.has(frameId))
-			keep(triesOf, documentId, (triesOf.get(documentId) ?? 0) + 1);
+			keep(triesOf, documentId, {
+				times: tries(documentId) + 1,
+				among,
+				at: Date.now(),
+			});
 	for (const frame of frames)
 		for (const child of frame.children) {
 			const frameId = places.get(`${frame.frameId}/${child.part}`);

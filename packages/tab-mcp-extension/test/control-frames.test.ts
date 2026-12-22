@@ -133,7 +133,7 @@ describe("a frame's path", () => {
 			origin,
 		});
 		const found = (...words: ReturnType<typeof heard>[]) =>
-			Object.fromEntries(placesOf(said, words));
+			Object.fromEntries(placesOf(said, words, new Set([9])));
 		expect(found(heard(5, "a"), heard(6, "b"))).toEqual({
 			"0/s0": 5,
 			"0/s1": 6,
@@ -143,6 +143,8 @@ describe("a frame's path", () => {
 		// Passed on to another frame, through the page around that one.
 		expect(found(heard(7, "a", GRID))).toEqual({});
 		expect(found(heard(5, "a"), heard(7, "a"))).toEqual({});
+		// Passed on to a frame that is known, so was not told its own.
+		expect(found(heard(9, "a"))).toEqual({});
 		// Two words in one frame.
 		expect(found(heard(5, "a"), heard(5, "b"))).toEqual({});
 	});
