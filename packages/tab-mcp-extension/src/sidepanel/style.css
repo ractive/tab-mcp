@@ -659,9 +659,11 @@ main.signin-page {
 /*
  * Direction A, "the tab first" (iteration 61): the bar, what comes first
  * until it is done, the tab, the last calls, and the folds of what is set
- * up once, at the end, so that opening one moves nothing above it. On
+ * up once, after them, so that opening one moves nothing above it. On
  * paper: space, and a rule between them. The panel is at least as high as
- * its window, so the folds sit at the lower edge (`.folds`' auto margin).
+ * its window for the dock alone, which sits at the lower edge. The folds do
+ * not: there they grew upwards, and the title just clicked jumped away
+ * (owner, 2026-12-22).
  */
 main:not(.signin-page) {
 	display: flex;
@@ -1734,10 +1736,9 @@ button.pin[data-pinned="true"] .pin-head {
 	color: var(--ink-2);
 }
 
-/* At the end: what is set up once, one fold under the other. */
+/* After the rest: what is set up once, one fold under the other. */
 .folds {
-	margin-top: auto;
-	border-top: 1px solid var(--rule);
+	border-block: 1px solid var(--rule);
 }
 
 .fold {
@@ -1840,6 +1841,7 @@ button.pin[data-pinned="true"] .pin-head {
 	position: sticky;
 	bottom: 0;
 	z-index: 2;
+	margin-top: auto;
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;

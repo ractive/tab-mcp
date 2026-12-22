@@ -2464,6 +2464,8 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		panel.$<HTMLButtonElement>("#add-app")?.click();
 		expect(panel.$("#pairing")?.hidden).toBe(false);
 		expect(panel.$("#sign-in-box")?.hidden).toBe(false);
+		// The first box it opened has the focus: the link that had it is gone.
+		expect(panel.$("#sign-in-box h3")?.matches(":focus")).toBe(true);
 		expect(texts(panel, "#sign-in button").length).toBe(3);
 		// Removed by another browser: the notice in Your browsers, the buttons by the code.
 		panel.show(
