@@ -149,6 +149,9 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 	test("a frame of another site that draws its grid: read, typed into key by key, its own site asked for; Stop ends both", () =>
 		worksInAFrame(h()));
 
+	test("the same frame in a web component's shadow root, and a frame in it", () =>
+		worksInAFrame(h(), true));
+
 	test("a slider that captures the pointer: dragged with the pointer beside it", () =>
 		dragsACapturingSlider(h()));
 

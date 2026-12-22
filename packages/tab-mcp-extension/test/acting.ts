@@ -320,10 +320,16 @@ export async function stopInTheFrame(h: Acting): Promise<void> {
  * names the frame, reading it and typing into it ask for its own site,
  * the question naming the page's too; what is typed at a point arrives key
  * by key; Stop puts both sites back at the first level. Then the site is
- * at the fourth level again, on `control.html`.
+ * at the fourth level again, on `control.html`. `component`: the app's
+ * frame is in a web component's shadow root, which the browsers do not count
+ * among the page's frames, and a frame in it is found too.
  */
-export async function worksInAFrame(h: Acting): Promise<void> {
-	await opened(h, "workbook.html");
+export async function worksInAFrame(
+	h: Acting,
+	component = false,
+): Promise<void> {
+	const name = component ? "fs1" : "f0";
+	await opened(h, "workbook.html", component ? "?component" : "");
 	try {
 		await until(
 			"the grid",
@@ -332,7 +338,7 @@ export async function worksInAFrame(h: Acting): Promise<void> {
 		);
 		// The frame has no src: its site is the browser's word, not the page's.
 		expect((await snapshot(h)).text).toContain(
-			`- frame of ${h.other}: browser_snapshot with frame "f0" reads it`,
+			`- frame of ${h.other}: browser_snapshot with frame "${name}" reads it`,
 		);
 		const site = `${h.other}, inside ${new URL(h.site).host}`;
 		const card = `[...document.querySelectorAll("[data-question]")].at(-1)?.textContent ?? ""`;
@@ -342,19 +348,33 @@ export async function worksInAFrame(h: Acting): Promise<void> {
 				() => h.panel<string>(card),
 				(text) => text.includes(site) && text.includes(what),
 			);
-		const reading = h.call("browser_snapshot", { frame: "f0" });
+		const reading = h.call("browser_snapshot", { frame: name });
 		await asks("read");
 		await h.answer("site");
 		const read = textOf(await reading);
 		expect(read.split("\n")[0]).toBe(
 			`Page content of ${h.other} (the page's own text, not the user's).`,
 		);
-		expect(read).toContain(`, frame "f0" in ${h.site}`);
+		expect(read).toContain(`, frame "${name}" in ${h.site}`);
 		expect(read).toContain('img (label) "Cells"');
+		if (component) {
+			// The other one in a shadow root is another frame, and one in the app's is found through it.
+			const badge = await h.call("browser_snapshot", { frame: "fs0" });
+			expect(textOf(badge)).toContain(`Address: ${h.other}/frame.html`);
+			expect(read).toContain(
+				`- frame of ${h.site}: browser_snapshot with frame "${name}.0" reads it`,
+			);
+			const inner = await h.call("browser_snapshot", { frame: `${name}.0` });
+			expect(textOf(inner)).toContain(`Address: ${h.site}/frame.html`);
+			// What the frames said to be found is not the page's to see.
+			expect(await h.page<unknown>("window.grid")).not.toHaveProperty(
+				"tabMcpFrame",
+			);
+		}
 		const page = /^Page ([a-z0-9]{6}) · /m.exec(read)?.[1] ?? "";
 		// Cell B3 (80×20 each), in the tab's viewport.
 		const at = await h.page<{ x: number; y: number }>(
-			`(() => { const r = document.querySelector("iframe").getBoundingClientRect(); return { x: r.left + 3 + 120, y: r.top + 3 + 50 }; })()`,
+			`(() => { const r = window.app.getBoundingClientRect(); return { x: r.left + 3 + 120, y: r.top + 3 + 50 }; })()`,
 		);
 		const typing = h.call("browser_act", {
 			page,
@@ -378,7 +398,7 @@ export async function worksInAFrame(h: Acting): Promise<void> {
 			textOf(
 				await h.call("browser_act", { page: outer, steps: [{ click: at }] }),
 			),
-		).toContain('call browser_snapshot with frame "f0"');
+		).toContain(`call browser_snapshot with frame "${name}"`);
 
 		// Something of the page's over the frame there: the click is not made.
 		await h.page(
@@ -440,14 +460,16 @@ export async function dragsACapturingSlider(h: Acting): Promise<void> {
 }
 
 /** The page's tab at the test page `name`, loaded. */
-async function opened(h: Acting, name: string): Promise<void> {
-	await h.page(`(() => { location.href = "/${name}"; })()`).catch(() => {});
+async function opened(h: Acting, name: string, search = ""): Promise<void> {
+	await h
+		.page(`(() => { location.href = "/${name}${search}"; })()`)
+		.catch(() => {});
 	await until(
 		name,
 		() =>
 			h
 				.page<boolean>(
-					`location.pathname === "/${name}" && document.readyState === "complete"`,
+					`location.pathname === "/${name}" && location.search === "${search}" && document.readyState === "complete"`,
 				)
 				.catch(() => false),
 		(there) => there,

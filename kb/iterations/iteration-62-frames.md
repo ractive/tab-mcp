@@ -47,8 +47,8 @@ nothing sent.
 | stripe-payments-demo.appspot.com | card fields in a frame | the frame is named; typing not tried |
 | view.officeapps.live.com | Excel's viewer | takes no address of a public file tried; not tested |
 
-Open: frames in shadow roots (MDN's examples, and probably ServiceNow and Salesforce); a
-page that failed to load answers with Firefox's own words ("Missing host permission for the
+Frames in shadow roots (MDN's examples, and probably ServiceNow and Salesforce) are found
+since DEC-252 (open ones). Open: a page that failed to load answers with Firefox's own words ("Missing host permission for the
 tab").
 
 ## Tasks

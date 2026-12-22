@@ -52,7 +52,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   page key is for `browser_act` in it. Both sites have to be allowed: the lower level of
   the two holds, and each one below it is asked about by itself, the frame's as
   "excel.officeapps.live.com, inside onedrive.live.com". Stop puts both back at the first
-  level.
+  level. Frames inside web components (open shadow roots) are found too, as `"fs0"`
+  (DEC-252).
 - **Browser control: `type` at a point (iteration 62).** `{"type": {"x": 412, "y": 230},
   "text": "=A1+A2\t"}` clicks there and types key by key where the page puts the focus,
   for an app that draws its page itself and takes only keys (a spreadsheet's grid): a tab

@@ -879,8 +879,18 @@ what an injected instruction can reach:
   can see that, and call them; they only say which of its own elements gets the moves.
 - **Which frame a name means (iteration 62)**: in Firefox a frame of another site counts
   the frames in shadow roots, the page does not, so a frame's own word could name another
-  one. There the worker goes from the page down by the browser's frame ids. A frame in a
-  shadow root has no name and is not reached, in both browsers.
+  one. There the worker goes from the page down by the browser's frame ids.
+- **A frame in an open shadow root (DEC-252)**: Firefox says which frame an element is. Chrome does not:
+  the extension's script in the frame says a random word to the page around it
+  (`postMessage`), whose script takes the window and the origin it came from, both the
+  browser's word. The page does not get the message, unless it listens in the capture
+  phase since before; then it can hold it back (the frame is not found) or have another
+  frame repeat it. A word heard at two places, from another origin than its frame's, or
+  beside another frame's word counts nowhere, so a repeated one leaves the frame
+  unfound. What is left: a page that holds a word back and has it repeated by a frame of the same
+  origin gives that frame's place to the other one, both of a site the page's author
+  runs, or both sandboxed (origin `null`). The page read, its address and its site's
+  permission are the found frame's own in any case. A closed shadow root's frame has no name.
 - **Drag (iteration 59, PR 7)**: a press on the element, moves along a path and a release
   (no click is sent, so nothing it presses follows a link or submits), or HTML drag and
   drop with a new `DataTransfer` that carries only what the page's own `dragstart` puts
