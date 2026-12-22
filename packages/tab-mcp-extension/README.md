@@ -1098,7 +1098,7 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
   see what it is about.
   1. **happy-dom, no layout** (`test/control-*.test.ts`, `hover.test.ts`,
      `pointer.test.ts`): the words, fields, outline, risk reasons, steps, diff and waits,
-     one file per module or matter, their pages from `test/control-dom.ts`; and the worker's
+     one file per module or matter, most with their pages from `test/control-dom.ts`; and the worker's
      side with a page of the test's own (`control-worker`, `-host`, `-tools`, `-panel`).
      `decision-table.test.ts` is the approved table of what asks and what is refused.
   2. **The engine in a real page, no extension** (`test/engine-cases.ts`, on

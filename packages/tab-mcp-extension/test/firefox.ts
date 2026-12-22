@@ -331,7 +331,7 @@ export class Tab {
 	 * Evaluate `expression` in the page (awaited if a promise) and return its
 	 * value through JSON: `undefined` comes back as `undefined`. With
 	 * `sandbox`, in the page's sandbox of that name: globals of its own, the
-	 * page seen through Firefox's wrappers, as a content script has it.
+	 * page seen through Firefox's wrappers (not a content script's own rights).
 	 */
 	async eval<T = unknown>(expression: string, sandbox?: string): Promise<T> {
 		const wrapped = `(async () => { const value = await (${expression}); return value === undefined ? "__undefined__" : JSON.stringify(value); })()`;

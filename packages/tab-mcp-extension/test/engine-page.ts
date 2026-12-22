@@ -2,8 +2,9 @@
  * The middle test tier (finding 9 of iteration 59): browser control's
  * engine in a real page, without the extension. `control.js` is built from
  * `src/control.ts` as the extension has it and put into a world of its own
- * in the page (Chrome's isolated world, Firefox's sandbox with the same
- * wrappers a content script has), and a test calls its `run` there, as the
+ * in the page (Chrome's isolated world; in Firefox a WebDriver sandbox,
+ * which sees the page through Firefox's wrappers but is not a content
+ * script), and a test calls its `run` there, as the
  * worker does through `scripting.executeScript`. So a test sees layout,
  * shadow roots, frames, the browser's own focus and the page's own
  * handlers, and none of the worker, the relay or the panel: those are in

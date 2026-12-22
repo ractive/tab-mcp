@@ -327,7 +327,7 @@ Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
   cases are in (a), and what needs the worker or the panel goes through the tools
   (`test/acting.ts`). That found a bug the gate hid: in Firefox a link to a new tab was not
   opened when another window was the current one, and the answer did not say so. (c)
-  `control.test.ts` (3,753 lines by now) is ten files, its `describe` blocks unchanged.
+  `control.test.ts` (3,753 lines by now) is nine files, its `describe` blocks unchanged.
   (e) `firefox-control-full.browser.test.ts`: the frame, a reload, M10, M11.
 - **Effort.** M. **Risk.** Low.
 - **Saves.** Closes the bug class "works in happy-dom, not in a browser" (the arch 2

@@ -3,8 +3,10 @@
  * (iteration 59, PR 6), in the full run only (browser-full.yml): the
  * frame's coming and going, a run ended by the panel or the AI app's
  * cancel (M10), Stop behind a modal dialog (M11), and references from
- * before a reload. Chrome runs the same on every pull request
- * (extension.browser.test.ts, acting.ts); Firefox's pull request files are
+ * before a reload, which Chrome runs on every pull request
+ * (extension.browser.test.ts, acting.ts); and a hover and a drag in the
+ * add-on's own content script, which the engine's cases do not have in
+ * Firefox (engine-page.ts). Firefox's pull request files are
  * firefox-reading-smoke and firefox-engine-smoke.
  *
  * Runs with `bun run test:browser` only (test/browser-gate.ts).
@@ -21,6 +23,7 @@ import { browserTests } from "../../../test/browser-gate.ts";
 import {
 	endsARunInThePage,
 	frameComesAndGoes,
+	hoversAndDrags,
 	refusesOldReferences,
 	stopBehindADialog,
 } from "./acting.ts";
@@ -53,6 +56,9 @@ describe.skipIf(!firefoxOk)("browser control, the rest (Firefox)", () => {
 
 	test("after a reload the page key and references from before are refused, and the answer is the new page", () =>
 		refusesOldReferences(h()));
+
+	test("a hover's menu and a drag and drop, in the add-on's own content script", () =>
+		hoversAndDrags(h()));
 
 	test("M10: the first level chosen in the panel, or the AI app's cancel, ends a run already in the page within a step", () =>
 		endsARunInThePage(h()));

@@ -281,6 +281,7 @@ export async function stopInTheFrame(h: Acting): Promise<void> {
 	// Up again, after Remove in Settings (the access is still there: no prompt).
 	if ((await checkedLevel(h)) !== 4) await chooseLevel(h, 4);
 	const { page } = await snapshot(h);
+	await frameGone(h);
 	const acting = h
 		.call("browser_act", {
 			page,
@@ -306,6 +307,19 @@ export async function stopInTheFrame(h: Acting): Promise<void> {
 
 const frameShows = (h: Acting) =>
 	h.page<boolean>('document.querySelector("[data-tab-mcp-frame]") !== null');
+
+/**
+ * No frame any more. After a snapshot, whose call shows the frame too, and
+ * before an act: a frame seen after this is the act's, whose run is in the
+ * page then.
+ */
+const frameGone = (h: Acting) =>
+	until(
+		"the frame gone",
+		() => frameShows(h),
+		(shows) => !shows,
+		5_000,
+	);
 
 /** Where the frame's Stop is, once a call shows the frame (its root is closed: found by hit tests). */
 async function stopButton(h: Acting): Promise<{ x: number; y: number }> {
@@ -335,6 +349,11 @@ export async function opensANewTab(h: Acting): Promise<void> {
 			`chrome.tabs.query({}).then((all) => all.filter((t) => t.url === ${JSON.stringify(address)}).map((t) => t.id))`,
 		);
 	const before = await tabs();
+	// The panel's window is the current one, not the page's (Firefox: the
+	// panel is a tab in a window of its own): the tab must open in the page's.
+	await h.panel(
+		"chrome.windows.getCurrent().then((w) => chrome.windows.update(w.id, { focused: true })).then(() => true)",
+	);
 	const linked = textOf(
 		await h.call("browser_act", {
 			page,
@@ -352,8 +371,9 @@ export async function opensANewTab(h: Acting): Promise<void> {
 		`chrome.tabs.remove(${JSON.stringify(opened)}).then(() => chrome.tabs.update(${tab}, { active: true })).then(() => true)`,
 	);
 	expect(opened).toHaveLength(1);
-	expect(linked).toContain("Done: 1 of 1 step.");
-	expect(linked).toContain(
+	const lines = linked.split("\n").map((line) => line.trim());
+	// Nothing between the two, such as "The page did not react".
+	expect(lines[lines.indexOf("Done: 1 of 1 step.") + 1]).toEndWith(
 		`It opened a new tab: ${address} (tab ${opened[0]}).`,
 	);
 	const popup = textOf(
@@ -363,6 +383,7 @@ export async function opensANewTab(h: Acting): Promise<void> {
 			steps: [{ click: refOf(text, "Open a window") }],
 		}),
 	);
+	expect(popup).toContain("Done: 1 of 1 step.");
 	expect(popup).not.toContain("It opened a new tab");
 	expect((await state(h)).popups).toBe(0);
 	expect(await tabs()).toEqual(before);
@@ -370,15 +391,8 @@ export async function opensANewTab(h: Acting): Promise<void> {
 
 /** The frame: there once a call acted, not in the snapshot, gone after the hold (1.5 s in the test build). */
 export async function frameComesAndGoes(h: Acting): Promise<void> {
-	const gone = () =>
-		until(
-			"the frame gone",
-			() => frameShows(h),
-			(shows) => !shows,
-			5_000,
-		);
-	await gone();
 	const { page } = await snapshot(h);
+	await frameGone(h);
 	const done = await h.call("browser_act", {
 		page,
 		steps: [{ scroll: "down" }],
@@ -390,7 +404,8 @@ export async function frameComesAndGoes(h: Acting): Promise<void> {
 	expect(text).toContain('button "Add one"');
 	// Its label and its button are the extension's, not the page's.
 	expect(text).not.toContain("Stop");
-	await gone();
+	expect(text).not.toContain("is using this page");
+	await frameGone(h);
 }
 
 /**
@@ -401,6 +416,7 @@ export async function frameComesAndGoes(h: Acting): Promise<void> {
 export async function stopBehindADialog(h: Acting): Promise<void> {
 	if ((await checkedLevel(h)) !== 4) await chooseLevel(h, 4);
 	const { page } = await snapshot(h);
+	await frameGone(h);
 	try {
 		const acting = h
 			.call("browser_act", {
@@ -439,20 +455,13 @@ export async function stopBehindADialog(h: Acting): Promise<void> {
  */
 export async function endsARunInThePage(h: Acting): Promise<void> {
 	if ((await checkedLevel(h)) !== 4) await chooseLevel(h, 4);
-	const gone = () =>
-		until(
-			"the frame gone",
-			() => frameShows(h),
-			(shows) => !shows,
-			5_000,
-		);
 	/** A run in its `wait_for`: the frame is there. */
 	const start = async (signal?: AbortSignal) => {
-		await gone();
 		await h.page(
 			'(() => { scrollTo(0, 0); document.getElementById("m10")?.remove(); const tall = document.createElement("div"); tall.id = "m10"; tall.style.height = "4000px"; document.body.append(tall); })()',
 		);
 		const { page } = await snapshot(h);
+		await frameGone(h);
 		const acting = h
 			.call(
 				"browser_act",
@@ -490,7 +499,7 @@ export async function endsARunInThePage(h: Acting): Promise<void> {
 		const cancel = new AbortController();
 		const cancelled = await start(cancel.signal);
 		cancel.abort(new Error("The AI app cancelled the call."));
-		await cancelled.acting;
+		expect(await cancelled.acting).toContain("The AI app cancelled the call.");
 		// The cancel is on its way through the relay to the page.
 		await Bun.sleep(700);
 		await doesNotScroll();
@@ -543,4 +552,54 @@ export async function refusesOldReferences(h: Acting): Promise<void> {
 	const done = textOf(await click({ page: now, text: stale }));
 	expect(done).toContain("Done: 1 of 1 step.");
 	expect((await state(h)).count).toBe(1);
+}
+
+/**
+ * A hover's menu and an HTML drag and drop on `pages/pointer.html` through
+ * the tools: in the extension's own content script, whose wrappers of the
+ * page's objects (a `DataTransfer`, events) are Firefox's strictest. The
+ * engine's cases (engine-cases.ts) run in a sandbox there, not in a content
+ * script. Leaves the tab on `control.html`.
+ */
+export async function hoversAndDrags(h: Acting): Promise<void> {
+	const open = async (name: string) => {
+		await h.page(`(() => { location.href = "/${name}"; })()`).catch(() => {});
+		await until(
+			name,
+			() =>
+				h
+					.page<boolean>(
+						`location.pathname === "/${name}" && document.readyState === "complete"`,
+					)
+					.catch(() => false),
+			(there) => there,
+		);
+	};
+	await open("pointer.html");
+	try {
+		const { page, text } = await snapshot(h);
+		const card =
+			/clickable \[draggable\] \[(e\d+)\]:\n\s+- heading "Fix login bug"/.exec(
+				text,
+			)?.[1];
+		expect(card).toBeDefined();
+		const done = textOf(
+			await h.call("browser_act", {
+				page,
+				steps: [
+					{ hover: refOf(text, "File") },
+					{ click: { role: "menuitem", name: "Save as" } },
+					{ drag: card, to: { role: "heading", name: "Done" } },
+				],
+			}),
+		);
+		expect(done).toContain("Done: 3 of 3 steps.");
+		expect(await h.page<unknown>("window.pointerState")).toMatchObject({
+			hovered: 1,
+			saved: 1,
+			moved: [["bug", "done"]],
+		});
+	} finally {
+		await open("control.html");
+	}
 }

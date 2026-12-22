@@ -60,6 +60,7 @@ import {
 	endsARunInThePage,
 	frameComesAndGoes,
 	opensANewTab,
+	refusesOldReferences,
 	stopBehindADialog,
 	stopInTheFrame,
 	until,
@@ -3876,6 +3877,9 @@ describe.skipIf(chrome === undefined)(
 
 		test("the frame: there while an AI app's call acts, not in the snapshot, gone after the hold", () =>
 			frameComesAndGoes(h()));
+
+		test("after a reload the page key and references from before are refused, and the answer is the new page", () =>
+			refusesOldReferences(h()));
 
 		test("M10: the first level chosen in the panel, or the AI app's cancel, ends a run already in the page within a step", () =>
 			endsARunInThePage(h()));

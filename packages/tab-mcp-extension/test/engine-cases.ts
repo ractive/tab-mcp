@@ -9,7 +9,6 @@
  */
 
 import { expect, test } from "bun:test";
-import { USER_ACTED } from "../src/control/engine.ts";
 import type { Step } from "../src/control/protocol.ts";
 import { checkBoxes } from "./checkboxes.ts";
 import { dogfood } from "./dogfood.ts";
@@ -130,7 +129,9 @@ export function engineCases(h: () => EnginePage): void {
 		await p.click("#name");
 		const result = await acting;
 		expect(result.steps).toHaveLength(1);
-		expect(result.ended?.message).toBe(USER_ACTED);
+		expect(result.ended?.message).toBe(
+			"The user is using the page; nothing more was done.",
+		);
 		expect((await state(p)).locked).toBe(0);
 	});
 
