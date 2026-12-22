@@ -3041,6 +3041,9 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		const list = panel.$("#tools");
 		if (list === null) throw new Error("no tool list");
 		Object.defineProperty(list, "offsetTop", { get: () => top });
+		const fold = panel.$<HTMLDetailsElement>("#tools-fold");
+		if (fold === null) throw new Error("no fold");
+		fold.open = true;
 		const tools = [tool("place_order")];
 		const state = { ...signedIn(), tab: stateWith(tools).tab } as PanelState;
 		panel.show(state);
@@ -3066,6 +3069,40 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.take()).toEqual([
 			{ type: "set-offered", origin: SITE, name: "place_order", on: true },
 		]);
+	});
+
+	test("a fold the user opened is no move: neither the next state nor the next click greys the tools' switches or Sign out (owner, 2026-12-22)", async () => {
+		const panel = await openPanel();
+		// happy-dom lays nothing out: no place while folded, as in Firefox.
+		const fold = panel.$<HTMLDetailsElement>("#tools-fold");
+		const list = panel.$("#tools");
+		const signOut = panel.$<HTMLButtonElement>("#sign-out");
+		if (fold === null || list === null || signOut === null)
+			throw new Error("no panel");
+		Object.defineProperty(list, "offsetTop", {
+			get: () => (fold.open ? 400 : 0),
+		});
+		Object.defineProperty(signOut, "offsetTop", {
+			get: () => (fold.open ? 900 : 500),
+		});
+		const state = {
+			...signedIn(),
+			tab: { ...stateWith([tool("search"), tool("add")]).tab, tabId: 5 },
+		} as PanelState;
+		panel.show(state);
+		panel.later(WAIT_MS);
+		const greyed = () =>
+			["search", "add"].filter((n) => disabled(panel.$(switchOf(n))) === "true")
+				.length + (disabled(signOut) === "true" ? 1 : 0);
+		expect(greyed()).toBe(0);
+		for (const open of [true, false, true]) {
+			fold.open = open;
+			fold.dispatchEvent(new (g["Event"] as typeof Event)("toggle"));
+			panel.show(state);
+			expect(greyed()).toBe(0);
+		}
+		panel.$<HTMLButtonElement>('button.info[data-details="search"]')?.click();
+		expect(greyed()).toBe(0);
 	});
 
 	test("an armed Remove stays with its browser when the list changes, and a new row is not armed", async () => {

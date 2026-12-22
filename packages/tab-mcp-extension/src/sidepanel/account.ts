@@ -462,7 +462,7 @@ export function accountPanel(
 		// One click signs out: after it came or moved under the pointer (a
 		// browser joined or left above it, the notice came or went), it waits
 		// as the other buttons that act at once (ES 5).
-		const signOutIs = JSON.stringify([el.signOut.hidden, el.signOut.offsetTop]);
+		const signOutIs = signOutPlace();
 		if (signOutIs !== signOutAt) {
 			signOutAt = signOutIs;
 			if (!el.signOut.hidden) signOutUntil = Date.now() + options.waitMs;
@@ -506,17 +506,33 @@ export function accountPanel(
 		el.wayThis.focus();
 	});
 
+	/** Whether "Sign out" shows, and where. */
+	function signOutPlace(): string {
+		return JSON.stringify([el.signOut.hidden, el.signOut.offsetTop]);
+	}
+
+	/** Which sign-in buttons show, and where. */
+	function signInPlace(): string {
+		return JSON.stringify([
+			el.signIn.hidden ? "" : el.signIn.dataset["shown"],
+			el.signIn.offsetTop,
+			el.signInAgain.hidden,
+			el.signInAgain.offsetTop,
+		]);
+	}
+
 	return {
+		/** The user moved the buttons themselves (a fold): no wait for that. */
+		settle(): void {
+			if (view === undefined) return;
+			signOutAt = signOutPlace();
+			shownAs = signInPlace();
+		},
 		show(s: PanelState): void {
 			view = s.signIn;
 			draw();
 			// The buttons came, went or moved: they wait again (ES 5).
-			const at = JSON.stringify([
-				el.signIn.hidden ? "" : el.signIn.dataset["shown"],
-				el.signIn.offsetTop,
-				el.signInAgain.hidden,
-				el.signInAgain.offsetTop,
-			]);
+			const at = signInPlace();
 			if (at !== shownAs) {
 				shownAs = at;
 				if (!el.signIn.hidden || !el.signInAgain.hidden)
