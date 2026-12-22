@@ -212,7 +212,7 @@ describe("what a page may not gain by a slider", () => {
 			form.setAttribute("action", "https://other.example/pay");
 		});
 		expect((await submit(engineOf(changed), "1")).error?.message).toStartWith(
-			"The slider was moved, but the page changed its form meanwhile",
+			"The slider was moved, but the page changed the form meanwhile",
 		);
 		const stopped = page(html);
 		const sentToo = submissions(stopped);
@@ -222,6 +222,49 @@ describe("what a page may not gain by a slider", () => {
 			"The user pressed Stop",
 		);
 		expect([...sent, ...sentToo]).toEqual([]);
+	});
+
+	test("nor one its page changes as the slider or a text field takes the focus", async () => {
+		for (const field of [
+			`<input type="range" aria-label="Pages">`,
+			`<input type="search" aria-label="Pages">`,
+		]) {
+			const document = page(
+				`<form role="search">${field}<button>Go</button></form>`,
+			);
+			const sent = submissions(document);
+			$(document, "input").addEventListener("focus", () => {
+				$(document, "form").setAttribute("method", "post");
+				$(document, "form").setAttribute("action", "https://other.example/");
+			});
+			expect((await submit(engineOf(document), "5")).error?.message).toContain(
+				"but the page changed the form meanwhile, so it was not submitted",
+			);
+			expect(sent).toEqual([]);
+		}
+	});
+
+	test("a form's own handler that submits counts; a text field's that only names its button does not", async () => {
+		const own = engineOf(
+			page(
+				`<form method="post" action="/pay" onchange="this.submit()"><input type="range" aria-label="Amount"></form>`,
+			),
+		);
+		expect((await type(own, "70")).ask?.reasons).toEqual([
+			"it submits a form sent with POST",
+		]);
+		const named = page(
+			`<form method="post"><input aria-label="User" oninput="toggleSubmit()"><input type="password"></form>`,
+		);
+		const done = await type(engineOf(named), "ann");
+		expect([done.ask, done.error]).toEqual([undefined, undefined]);
+		const sends = engineOf(
+			page(
+				`<form method="post"><input aria-label="Term" oninput="this.form.submit()"></form>`,
+			),
+		);
+		const key = await run(sends, { op: "key", key: "a", ref: refIn(sends) });
+		expect(key.ask?.reasons).toEqual(["it submits a form sent with POST"]);
 	});
 
 	test("a range whose onchange submits its form asks, typed into or moved by a key", async () => {
@@ -262,6 +305,26 @@ describe("a page that redraws, eases or counts in floats", () => {
 		}, 10);
 		const done = await type(engineOf(document), "30");
 		await Bun.sleep(100);
+		clearInterval(easing);
+		expect(done.error).toBeUndefined();
+		expect([now, goal]).toEqual([30, 30]);
+	});
+
+	test("one that eases slowly and only passes the value is brought back to it", async () => {
+		const document = page(SLIDER("0"));
+		const slider = $(document, "[role=slider]");
+		let goal = 0;
+		let now = 0;
+		slider.addEventListener("keydown", (event) => {
+			goal += (event as KeyboardEvent).key === "ArrowUp" ? 10 : -10;
+		});
+		const easing = setInterval(() => {
+			if (now === goal) return;
+			now += Math.sign(goal - now) * 5;
+			slider.setAttribute("aria-valuenow", String(now));
+		}, 60);
+		const done = await type(engineOf(document), "30");
+		await Bun.sleep(200);
 		clearInterval(easing);
 		expect(done.error).toBeUndefined();
 		expect([now, goal]).toEqual([30, 30]);

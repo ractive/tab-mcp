@@ -32,7 +32,7 @@ export function pageNumber(
 
 /** `value` without what adding steps of 0.1 leaves, for an answer. */
 export const shownNumber = (value: number): number =>
-	Number(value.toPrecision(12));
+	Number(value.toPrecision(15));
 
 /** The slider a step names: `element` itself, or the range input in it. */
 export function sliderOf(element: Element, role: string): Element | undefined {

@@ -66,6 +66,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   arrow and page keys until it says so. Where its steps do not meet the number it goes to
   the nearest and the answer says which; a number beyond its ends is refused with the range.
   The arrow, page, Home and End keys now move a range input too, as a browser's own do.
+- **Browser control: a form that its page changes is not submitted.** `submit: true` weighs
+  the form again after the text or the slider's value, and submits nothing where it weighs
+  more than when it was asked about. A field whose own or whose form's `onchange` or
+  `oninput` submits asks too.
 - **Browser control: a custom list box says what it shows.** Its label and choice
   (`combobox [e160]: "Year of birth 1985"`), where the outline gave neither; and
   `only: "controls"` keeps the lines of frames of other sites, as the way into them.

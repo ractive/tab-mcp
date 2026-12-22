@@ -119,6 +119,8 @@ const SLIDER_MOVES_MS = 300;
 /** It is where the key put it once this many reads in a row say the same; not waited for longer than this. */
 const SLIDER_STEADY_READS = 3;
 const SLIDER_STEADY_MS = 2_000;
+/** At the value asked for, this many. */
+const SLIDER_STAYS_READS = 15;
 /** From this many arrow keys on, Page Up or Page Down is tried first. */
 const SLIDER_PAGES_FROM = 15;
 const AFTER_MOVE_KEY_MS = 60;
@@ -2630,6 +2632,10 @@ export class Engine {
 			throw new StepError(
 				`It does not take text now (read-only or disabled): ${describe(resolved.role, resolved.name)}.`,
 			);
+		/** What the step weighed when it was asked about: the page may change the form from here on (its handlers of the focus, of the text). */
+		const weighed = submit
+			? typeRisk(field, this.#context(), true).reasons
+			: [];
 		const document = field.ownerDocument;
 		const html = field as HTMLElement;
 		html.focus({ preventScroll: true });
@@ -2654,22 +2660,9 @@ export class Engine {
 		const input = field.localName === "input" || field.localName === "textarea";
 		const format = dateFormat(field);
 		if (slider !== undefined) {
-			/** What submitting weighed when it was asked about: the page may change its form as the slider moves. */
-			const weighed = typeRisk(slider, this.#context(), submit).reasons;
 			notes.push(...(await this.#slide(slider, resolved, text, run)));
 			if (this.#left) return { notes, left: true };
 			if (this.#leaving) return { notes, leaving: true };
-			if (submit) {
-				const risk = typeRisk(slider, this.#context(), true);
-				if (
-					!slider.isConnected ||
-					risk.refuse !== undefined ||
-					risk.reasons.some((reason) => !weighed.includes(reason))
-				)
-					throw new StepError(
-						"The slider was moved, but the page changed its form meanwhile, so it was not submitted: submit it in a step of its own.",
-					);
-			}
 		} else if (format !== undefined) {
 			// No insertText in a date field: its value, which the browser empties unless well formed.
 			const control = field as HTMLInputElement;
@@ -2761,6 +2754,15 @@ export class Engine {
 		if (submit) {
 			const form = (field as HTMLInputElement).form;
 			if (form) {
+				const risk = typeRisk(field, this.#context(), true);
+				if (
+					!field.isConnected ||
+					risk.refuse !== undefined ||
+					risk.reasons.some((reason) => !weighed.includes(reason))
+				)
+					throw new StepError(
+						`${slider === undefined ? "The text was typed" : "The slider was moved"}, but the page changed the form meanwhile, so it was not submitted: submit it in a step of its own.`,
+					);
 				const none = this.#submitImplicitly(form);
 				if (none) notes.push(`Nothing was submitted: ${none}.`);
 			} else notes.push("The field is in no form, so nothing was submitted.");
@@ -2827,6 +2829,8 @@ export class Engine {
 		/** What an arrow key and a page key move it by, once seen; 0: a page key is of no use here. */
 		let arrow: number | undefined;
 		let page: number | undefined;
+		/** This many reads in a row have to say the same; more once the page proved slow. */
+		let reads = SLIDER_STEADY_READS;
 		/** Press `key`; how far it moved once it stays there (a page may ease it to its place), 0 if it did not. */
 		const press = async (key: string): Promise<number> => {
 			const before = now;
@@ -2836,19 +2840,29 @@ export class Engine {
 				const next = value() ?? now;
 				steady = next === now ? steady + 1 : 0;
 				now = next;
-				if (
-					now === before
-						? waited >= SLIDER_MOVES_MS
-						: steady >= SLIDER_STEADY_READS
-				)
-					break;
+				if (now === before ? waited >= SLIDER_MOVES_MS : steady >= reads) break;
 				if (over()) break;
 				await this.#tick(BETWEEN_KEYS_MS);
 				waited += BETWEEN_KEYS_MS;
 			}
 			return now - before;
 		};
-		for (let keys = 0; !sameValue(now, wanted); keys++) {
+		/** Whether it stays at the value: one that eases there slowly may only pass it, and is then waited for, now and after each key. */
+		const stays = async (): Promise<boolean> => {
+			let same = 0;
+			for (let waited = 0; waited < SLIDER_STEADY_MS; ) {
+				await this.#tick(BETWEEN_KEYS_MS);
+				waited += BETWEEN_KEYS_MS;
+				if (over()) return true;
+				const next = value() ?? now;
+				same = next === now ? same + 1 : 0;
+				if (same === 0) reads = SLIDER_STAYS_READS;
+				now = next;
+				if (same >= SLIDER_STAYS_READS) break;
+			}
+			return sameValue(now, wanted);
+		};
+		for (let keys = 0; !sameValue(now, wanted) || !(await stays()); keys++) {
 			if (over()) return [];
 			if (keys >= MAX_SLIDER_KEYS)
 				throw ended(

@@ -535,11 +535,26 @@ export function typeRisk(
 	return { reasons: [...new Set(reasons)] };
 }
 
-/** A field whose form its own `onchange` or `oninput` submits: a change of it is a submission (`form.submit()` fires no event the engine's guard hears). */
-function changeRisk(field: Element, context: PageContext): Risk {
+/** A handler that submits: a call of `submit`, not a name with the word in it (`toggleSubmit()`). */
+const SUBMITS = /(^|[^\w$])(request)?submit\s*\(/i;
+
+/**
+ * A change of `field` where its or its form's handler of one of `events`
+ * submits the form: a submission (`form.submit()` fires no event the
+ * engine's guard hears). In a list or a slider any handler that says so
+ * counts; one on a text field is often only about its button.
+ */
+function changeRisk(
+	field: Element,
+	context: PageContext,
+	events: readonly string[] = ["onchange", "oninput"],
+): Risk {
 	const form = (field as HTMLInputElement).form;
-	const handlers = `${field.getAttribute("onchange") ?? ""} ${field.getAttribute("oninput") ?? ""}`;
-	return form && /submit/i.test(handlers)
+	if (!form) return { reasons: [] };
+	const submits = isTextField(field) ? SUBMITS : /submit/i;
+	return [field, form].some((on) =>
+		events.some((event) => submits.test(on.getAttribute(event) ?? "")),
+	)
 		? submissionRisk(form, undefined, context.href, true)
 		: { reasons: [] };
 }
@@ -584,17 +599,9 @@ export function selectRisk(
 		select,
 	);
 	// A form that submits when the choice changes counts as a submission.
-	const onchange = select.getAttribute("onchange") ?? "";
-	if (select.form && /submit/i.test(onchange)) {
-		const submission = submissionRisk(
-			select.form,
-			undefined,
-			context.href,
-			true,
-		);
-		if (submission.refuse) return submission;
-		reasons.push(...submission.reasons);
-	}
+	const changed = changeRisk(select, context);
+	if (changed.refuse) return changed;
+	reasons.push(...changed.reasons);
 	return { reasons: [...new Set(reasons)] };
 }
 
@@ -846,7 +853,8 @@ function fieldKeyRisk(
 	if (field && !modified) {
 		if (secret === "code")
 			return { reasons: ["it types into a one-time code field"] };
-		return { reasons: [] };
+		// A key fires no `change`, only `input`.
+		return changeRisk(field, context, ["oninput"]);
 	}
 	if (field && modified) return { reasons: [] };
 	if (
