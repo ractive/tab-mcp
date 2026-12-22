@@ -8,7 +8,9 @@
  * icon on the page; and the actions (PR 4b): `browser_act`, a
  * risky step's question in the panel, a tab not in front, Stop in the
  * page's frame. The scenarios are Chrome's (extension.browser.test.ts):
- * test/reading.ts and test/acting.ts.
+ * test/reading.ts and test/acting.ts; the rest of them in Firefox is in
+ * firefox-control-full.browser.test.ts, and what the engine does in the
+ * page in firefox-engine-smoke.browser.test.ts.
  *
  * Runs with `bun run test:browser` only (test/browser-gate.ts).
  */
@@ -24,24 +26,22 @@ import {
 import { browserTests } from "../../../test/browser-gate.ts";
 import { FIREFOX_ID } from "../scripts/build.ts";
 import {
-	type Acting,
 	actsInAHiddenTab,
 	actsInThePage,
 	asksInThePanel,
 	asksOnceForSiteAndSteps,
+	opensANewTab,
 	stopInTheFrame,
 	until,
 } from "./acting.ts";
 import { findFirefox } from "./firefox.ts";
+import { firefoxActing } from "./firefox-acting.ts";
 import {
-	answerInPanel,
-	call,
 	clickIcon,
 	findPanel,
 	SharedFirefox,
 	type Stack,
 	start,
-	toolNames,
 	useFirefox,
 } from "./firefox-e2e.ts";
 import {
@@ -76,32 +76,7 @@ afterAll(() => firefox.close());
 
 describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 	let stack: Stack;
-	const h = (): Acting => {
-		const port = new URL(stack.site).port;
-		return {
-			site: stack.site,
-			// Firefox's pages are on localhost; 127.0.0.1 is the other origin.
-			other: `http://127.0.0.1:${port}`,
-			firefox: true,
-			call: (name, args) => call(stack, name, args),
-			toolNames: () => toolNames(stack),
-			panel: (expression) => stack.panel.eval(expression),
-			click: (selector) => stack.panel.click(selector),
-			page: (expression) => stack.tab.eval(expression),
-			answer: (answer) => answerInPanel(stack, answer),
-			hide: async () => {
-				const tabs = await stack.panel.eval<{ site: number; other: number }>(
-					`browser.tabs.query({}).then(async (all) => { const site = all.find((t) => t.url?.startsWith(${JSON.stringify(stack.site)})); const other = await browser.tabs.create({ windowId: site.windowId, url: "about:blank", active: true }); return { site: site.id, other: other.id }; })`,
-				);
-				return async () => {
-					await stack.panel.eval(
-						`browser.tabs.remove(${tabs.other}).then(() => browser.tabs.update(${tabs.site}, { active: true })).then(() => true)`,
-					);
-				};
-			},
-			clickPageAt: (x, y) => stack.tab.clickAt(x, y),
-		};
-	};
+	const h = () => firefoxActing(stack);
 
 	beforeAll(async () => {
 		stack = await start("control.html", {}, firefox);
@@ -156,6 +131,9 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 
 	test("in a tab not in front: a submit, Enter, a choice, a click and its settle wait", () =>
 		actsInAHiddenTab(h()));
+
+	test("a link to a new tab: Firefox blocks the click's tab, the background opens it once; a page's own pop-up opens nothing", () =>
+		opensANewTab(h()));
 
 	test("Remove in Settings: back at the first level; a call asks again", () =>
 		removeInSettings(h()));

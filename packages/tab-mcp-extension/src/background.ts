@@ -33,10 +33,6 @@ import {
 import { ALL_SITES, injectInto, isSitePage, SITE_MATCHES } from "./tabs.ts";
 import { ALARM, Connection } from "./worker/connection.ts";
 import {
-	type ControlForTests,
-	controlForTests,
-} from "./worker/control-test.ts";
-import {
 	notificationRecorder,
 	useNotificationApi,
 } from "./worker/notifications.ts";
@@ -250,8 +246,7 @@ chrome.runtime.onMessage.addListener(
 			);
 			return true; // answers asynchronously
 		}
-		// The user pressed Stop in browser control's frame (iteration 57): the
-		// connection's browser control, and the test build's gate.
+		// The user pressed Stop in browser control's frame (iteration 57).
 		if (
 			isControlStopMessage(message) &&
 			sender.id === chrome.runtime.id &&
@@ -262,10 +257,6 @@ chrome.runtime.onMessage.addListener(
 			const tabId = sender.tab.id;
 			const origin = new URL(sender.url).origin;
 			withConnection((c) => c.controlStop(tabId, origin));
-			const { control } =
-				(globalThis as { tabMcpControlTest?: ControlForTests })
-					.tabMcpControlTest ?? {};
-			void control?.stop(tabId, origin).catch(() => {});
 			return false;
 		}
 		const signInTab = signInPageTab(
@@ -411,7 +402,3 @@ if (TAB_MCP_TEST)
 		tabMcpNotificationButton: notificationButton,
 		...(FIREFOX ? { tabMcpNotificationClicked: notificationClicked } : {}),
 	});
-// Browser control's gate with the real browser (iteration 57), until its
-// tools exist: the browser tests switch sites on and answer through it.
-if (TAB_MCP_TEST)
-	Object.assign(globalThis, { tabMcpControlTest: controlForTests() });

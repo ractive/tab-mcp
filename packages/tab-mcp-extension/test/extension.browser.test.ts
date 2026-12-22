@@ -57,6 +57,10 @@ import {
 	actsInThePage,
 	asksInThePanel,
 	asksOnceForSiteAndSteps,
+	endsARunInThePage,
+	frameComesAndGoes,
+	opensANewTab,
+	stopBehindADialog,
 	stopInTheFrame,
 	until,
 } from "./acting.ts";
@@ -3745,7 +3749,7 @@ describe.skipIf(chrome === undefined)(
 			site: SITE,
 			other: CONTROL_OTHER,
 			firefox: false,
-			call: (name, args) => call(stack, name, args),
+			call: (name, args, options) => call(stack, name, args, options),
 			toolNames: () => toolNames(stack),
 			panel: (expression) => stack.panel.eval(expression),
 			click: (selector) => stack.panel.click(selector),
@@ -3761,7 +3765,9 @@ describe.skipIf(chrome === undefined)(
 					await stack.tab.activate();
 				};
 			},
+			// Held as a person holds it: the press is not the user using the page.
 			clickPageAt: (x, y) => stack.tab.clickAt(x, y, 150),
+			ticks: () => stack.worker.eval("globalThis.tabMcpTicks ?? 0"),
 		});
 		/** The tab id the snapshot's header names. */
 		const tabIdOf = async (args: Record<string, unknown> = {}) =>
@@ -3865,6 +3871,15 @@ describe.skipIf(chrome === undefined)(
 		test("in a tab not in front: a submit, Enter, a choice, a click and its settle wait", () =>
 			actsInAHiddenTab(h()));
 
+		test("a link to a new tab opens it once and names the tab; a page's own pop-up opens nothing", () =>
+			opensANewTab(h()));
+
+		test("the frame: there while an AI app's call acts, not in the snapshot, gone after the hold", () =>
+			frameComesAndGoes(h()));
+
+		test("M10: the first level chosen in the panel, or the AI app's cancel, ends a run already in the page within a step", () =>
+			endsARunInThePage(h()));
+
 		test("Remove in Settings: back at the first level; a call asks again", async () => {
 			await stack.panel.waitFor(
 				`document.getElementById("control-level-4").checked`,
@@ -3874,6 +3889,9 @@ describe.skipIf(chrome === undefined)(
 
 		test("Stop in the page's frame (a real click) ends the call and puts the site back at the first level", () =>
 			stopInTheFrame(h()));
+
+		test("M11: Stop (a real click) works while the page shows a modal dialog and swallows clicks in the capture phase; the page gets no click", () =>
+			stopBehindADialog(h()));
 
 		// "Never ask (YOLO)" (iteration 61, PR 3), on from here on. Chrome's
 		// test build holds the access to all sites: no question of Chrome's
@@ -3931,7 +3949,7 @@ describe.skipIf(chrome === undefined)(
 			site: SITE,
 			other: CONTROL_OTHER,
 			firefox: false,
-			call: (name, args) => call(stack, name, args),
+			call: (name, args, options) => call(stack, name, args, options),
 			toolNames: () => toolNames(stack),
 			panel: (expression) => stack.panel.eval(expression),
 			click: (selector) => stack.panel.click(selector),

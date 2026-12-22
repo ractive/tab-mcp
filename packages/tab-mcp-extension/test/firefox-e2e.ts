@@ -26,6 +26,7 @@ import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { build, FIREFOX_ID } from "../scripts/build.ts";
 import { Firefox, firefoxMajor, Tab } from "./firefox.ts";
+import { serve } from "./serve-pages.ts";
 
 let binary: string | undefined;
 
@@ -66,54 +67,6 @@ export interface Stack {
 	/** The test build, installed from here. */
 	outdir: string;
 	stop(): Promise<void>;
-}
-
-/** `pages/library.ts` bundled, the client library in it (DEC-207), once. */
-let libraryScript: Promise<string> | undefined;
-export function libraryBundle(): Promise<string> {
-	libraryScript ??= Bun.build({
-		entrypoints: [join(import.meta.dir, "pages", "library.ts")],
-		target: "browser",
-		format: "esm",
-	}).then((result) => {
-		const [output] = result.outputs;
-		if (!result.success || output === undefined)
-			throw new Error(`the library page did not build: ${result.logs}`);
-		return output.text();
-	});
-	return libraryScript;
-}
-
-/** The test pages (and hover.html's stylesheet), on http://localhost (a secure context). */
-export function serve() {
-	return Bun.serve({
-		port: 0,
-		hostname: "127.0.0.1",
-		async fetch(request) {
-			const { pathname, searchParams } = new URL(request.url);
-			const name = pathname.slice(1);
-			// A web page's redirect, as the relay's at the end of a sign-in (DEC-233).
-			if (name === "redirect")
-				return new Response(null, {
-					status: 302,
-					headers: { location: searchParams.get("to") ?? "" },
-				});
-			if (name === "library.js")
-				return new Response(await libraryBundle(), {
-					headers: { "content-type": "text/javascript; charset=utf-8" },
-				});
-			const file = Bun.file(join(import.meta.dir, "pages", name));
-			if (!/^[a-z]+\.(html|css)$/.test(name) || !(await file.exists()))
-				return new Response("not found", { status: 404 });
-			return new Response(file, {
-				headers: {
-					"content-type": name.endsWith(".css")
-						? "text/css; charset=utf-8"
-						: "text/html; charset=utf-8",
-				},
-			});
-		},
-	});
 }
 
 /** The panel's tab, once the build has opened it. */

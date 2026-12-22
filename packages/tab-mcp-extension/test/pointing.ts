@@ -1,8 +1,6 @@
 /**
  * Hover, a click at a point and drag (iteration 59, PR 7) in a real page,
- * `pages/pointer.html`: the same checks in Chrome
- * (extension-control.browser.test.ts) and Firefox
- * (firefox-control-smoke.browser.test.ts).
+ * `pages/pointer.html`; one of engine-cases.ts's cases.
  *
  * - A hover opens a menu the page opens on mouseenter, and its item is
  *   clicked by role and name in the same call (the event is synthetic:
@@ -18,21 +16,7 @@
  */
 
 import { expect } from "bun:test";
-import type {
-	Snapshot,
-	SnapshotOptions,
-	Step,
-} from "../src/control/protocol.ts";
-import type { ActOutcome } from "../src/worker/control.ts";
-
-/** What the scenario needs of a browser's harness, on `pages/pointer.html`. */
-export interface Pointing {
-	snapshot(options?: SnapshotOptions): Promise<Snapshot>;
-	/** The steps, the answer with the change list. */
-	act(steps: Step[]): Promise<ActOutcome>;
-	/** Evaluate in the page. */
-	page<T>(expression: string): Promise<T>;
-}
+import { type EnginePage, refOf } from "./engine-page.ts";
 
 interface PointerState {
 	hovered: number;
@@ -43,21 +27,13 @@ interface PointerState {
 	trusted: boolean[];
 }
 
-/** The reference of the line naming `name`. */
-function refOf(outline: string, name: string): string {
-	const line = outline.split("\n").find((l) => l.includes(`"${name}"`));
-	const ref = /\[(e\d+)\]/.exec(line ?? "")?.[1];
-	if (!ref) throw new Error(`no ref for ${name} in\n${outline}`);
-	return ref;
-}
-
 /** The viewport point at `x`, `y` within the element `selector` names (CSS pixels). */
-const pointIn = (h: Pointing, selector: string, x: number, y: number) =>
+const pointIn = (h: EnginePage, selector: string, x: number, y: number) =>
 	h.page<{ x: number; y: number }>(
 		`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + ${x}, y: r.top + ${y} }; })()`,
 	);
 
-export async function pointing(h: Pointing): Promise<void> {
+export async function pointing(h: EnginePage): Promise<void> {
 	const state = () => h.page<PointerState>("window.pointerState");
 	const text = (await h.snapshot()).outline;
 
@@ -125,11 +101,11 @@ export async function pointing(h: Pointing): Promise<void> {
 	// A frame of another site: refused, a drag into it too.
 	const inCross = await pointIn(h, "#cross", 20, 12);
 	const cross = await h.act([{ op: "click", ref: inCross }]);
-	expect(cross.error).toMatch(
+	expect(cross.error?.message).toMatch(
 		/^The point \(\d+, \d+\) is in a frame of another site \(.+\): browser control does not act in it, so nothing was done\.$/,
 	);
 	const into = await h.act([
 		{ op: "drag", ref: refOf(text, "Volume"), to: inCross },
 	]);
-	expect(into.error).toMatch(/is in a frame of another site/);
+	expect(into.error?.message).toMatch(/is in a frame of another site/);
 }

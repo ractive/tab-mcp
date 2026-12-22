@@ -32,7 +32,11 @@ export interface Reading {
 	/** The origin of the page's cross-origin frame. */
 	other: string;
 	firefox: boolean;
-	call(name: string, args?: Record<string, unknown>): Promise<ReadingResult>;
+	call(
+		name: string,
+		args?: Record<string, unknown>,
+		options?: { signal?: AbortSignal },
+	): Promise<ReadingResult>;
 	toolNames(): Promise<string[]>;
 	/** Evaluate in the panel; `click` there, as the user would. */
 	panel<T = unknown>(expression: string): Promise<T>;

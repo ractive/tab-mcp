@@ -15,7 +15,8 @@ import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { build, FIREFOX_ID } from "../scripts/build.ts";
 import { SIGN_IN_DATA } from "../src/browser.ts";
 import { Firefox, Tab } from "./firefox.ts";
-import { findPanel, serve, setRelay, UUID } from "./firefox-e2e.ts";
+import { findPanel, setRelay, UUID } from "./firefox-e2e.ts";
+import { serve } from "./serve-pages.ts";
 import {
 	ACCOUNT_VIEW,
 	type AccountView,

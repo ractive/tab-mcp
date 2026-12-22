@@ -542,6 +542,7 @@ test("each Firefox browser file is the pull requests' smoke or the full run's, b
 	// The full run's files are the ones --no-full leaves out.
 	expect((await browserTestFiles(ROOT)).filter(fullOnly).sort()).toEqual([
 		"packages/tab-mcp-extension/test/extension-managed-full.browser.test.ts",
+		"packages/tab-mcp-extension/test/firefox-control-full.browser.test.ts",
 		"packages/tab-mcp-extension/test/firefox-fill-full.browser.test.ts",
 		"packages/tab-mcp-extension/test/firefox-full.browser.test.ts",
 		"packages/tab-mcp-extension/test/firefox-managed-full.browser.test.ts",
@@ -645,7 +646,6 @@ test("a filter narrows test:browser to the files whose name contains it", async 
 		"packages/tab-mcp-extension/test/firefox-fill-smoke.browser.test.ts",
 	]);
 	expect(await browserTestFiles(ROOT, ["extension"])).toEqual([
-		"packages/tab-mcp-extension/test/extension-control.browser.test.ts",
 		"packages/tab-mcp-extension/test/extension-managed-full.browser.test.ts",
 		"packages/tab-mcp-extension/test/extension-managed.browser.test.ts",
 		"packages/tab-mcp-extension/test/extension-signin.browser.test.ts",
@@ -743,6 +743,12 @@ test("--changed picks the browser files whose imports reach a change, and says w
 			!f.endsWith("/harness.browser.test.ts") &&
 			!f.endsWith("/notifications.browser.test.ts"),
 	);
+	// The engine in a page alone: neither the extension's build nor a relay.
+	const ENGINE = [
+		`${X}/engine.browser.test.ts`,
+		`${X}/firefox-engine-smoke.browser.test.ts`,
+	];
+	const WITH_BUILD = EXTENSION.filter((f) => !ENGINE.includes(f));
 	const proofs = Object.keys(PROOFS);
 	// Knowledge, docs, unit tests, workflows: nothing.
 	const none = chooseChanged(
@@ -783,7 +789,12 @@ test("--changed picks the browser files whose imports reach a change, and says w
 	// The extension's build bundles its source, which imports the client.
 	expect(
 		pick("packages/tab-mcp-extension/src/worker/bridge.ts").sort(),
-	).toEqual(EXTENSION);
+	).toEqual(WITH_BUILD);
+	// The content script's own code: the engine's files too.
+	for (const file of ["control.ts", "control/engine.ts", "control/frame.ts"])
+		expect(pick(`packages/tab-mcp-extension/src/${file}`).sort()).toEqual(
+			EXTENSION,
+		);
 	expect(pick("packages/tab-mcp-client/src/connection.ts")).toEqual(
 		expect.arrayContaining([
 			`${X}/extension.browser.test.ts`,

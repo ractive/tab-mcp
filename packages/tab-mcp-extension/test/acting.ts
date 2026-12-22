@@ -5,8 +5,12 @@
  * to the AI app, its answer with what changed, a risky step's question in
  * the panel (Don't allow, then Allow once), a tab not in front (Enter, a
  * submit, a choice, a click and its settle wait), and Stop in the
- * page's frame, which puts the site back at the first level. On
- * `pages/control.html`, after `reading.ts`'s `chooseLevel(h, 4)`.
+ * page's frame, which puts the site back at the first level. Then what
+ * the test build's gate held until iteration 59's PR 6: a link to a new
+ * tab, the frame's coming and going, Stop behind a modal dialog, a run
+ * ended by the panel or the AI app, a reference from before a reload. On
+ * `pages/control.html`, after `reading.ts`'s `chooseLevel(h, 4)`. What
+ * the engine does in the page alone is in engine-cases.ts.
  */
 
 import { expect } from "bun:test";
@@ -25,6 +29,8 @@ export interface Acting extends Reading {
 	hide(): Promise<() => Promise<void>>;
 	/** A real click at a point of the page's viewport. */
 	clickPageAt(x: number, y: number): Promise<void>;
+	/** How many ticks the worker gave pages for their waits (the test build counts them). */
+	ticks(): Promise<number>;
 }
 
 interface PageState {
@@ -33,6 +39,7 @@ interface PageState {
 	size: string;
 	searches: number;
 	orders: number;
+	popups: number;
 }
 
 export const textOf = (result: ReadingResult) =>
@@ -223,6 +230,7 @@ export async function actsInAHiddenTab(h: Acting): Promise<void> {
 			() => h.page<boolean>("document.hidden"),
 			(hidden) => hidden,
 		);
+		const ticked = await h.ticks();
 		const result = await h.call("browser_act", {
 			page,
 			tab,
@@ -242,6 +250,8 @@ export async function actsInAHiddenTab(h: Acting): Promise<void> {
 		expect(after.count).toBe(before.count + 1);
 		// Each reaction settled within its wait: no step says otherwise.
 		expect(answer.split("\n")[3]).toBe("Changes:");
+		// By the worker's clock, not the page's slowed timers.
+		expect(await h.ticks()).toBeGreaterThan(ticked);
 		expect(await h.page<boolean>("document.hidden")).toBe(true);
 	} finally {
 		await show();
@@ -277,16 +287,7 @@ export async function stopInTheFrame(h: Acting): Promise<void> {
 			steps: [{ wait_for: "A text this page never shows" }],
 		})
 		.then(textOf, (error: unknown) => String(error));
-	const at = await until(
-		"the frame's Stop",
-		() =>
-			h.page<{ x: number; y: number } | null>(
-				'(() => { const host = document.querySelector("[data-tab-mcp-frame]"); if (!host) return null; const xs = [], ys = []; for (let y = innerHeight - 2; y > innerHeight - 90; y -= 2) for (let x = innerWidth - 2; x > innerWidth - 260; x -= 2) if (document.elementFromPoint(x, y) === host) { xs.push(x); ys.push(y); } if (xs.length === 0) return null; return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }; })()',
-			),
-		(point) => point !== null,
-		4_000,
-	);
-	if (at === null) throw new Error("no frame");
+	const at = await stopButton(h);
 	await h.clickPageAt(at.x, at.y);
 	expect(await acting).toContain(STOPPED);
 	await until(
@@ -301,4 +302,245 @@ export async function stopInTheFrame(h: Acting): Promise<void> {
 	expect(textOf(after)).toContain(
 		declinedLevel(new URL(h.site).host, 2, 1, false),
 	);
+}
+
+const frameShows = (h: Acting) =>
+	h.page<boolean>('document.querySelector("[data-tab-mcp-frame]") !== null');
+
+/** Where the frame's Stop is, once a call shows the frame (its root is closed: found by hit tests). */
+async function stopButton(h: Acting): Promise<{ x: number; y: number }> {
+	const at = await until(
+		"the frame's Stop",
+		() =>
+			h.page<{ x: number; y: number } | null>(
+				'(() => { const host = document.querySelector("[data-tab-mcp-frame]"); if (!host) return null; const xs = [], ys = []; for (let y = innerHeight - 2; y > innerHeight - 90; y -= 2) for (let x = innerWidth - 2; x > innerWidth - 260; x -= 2) if (document.elementFromPoint(x, y) === host) { xs.push(x); ys.push(y); } if (xs.length === 0) return null; return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }; })()',
+			),
+		(point) => point !== null,
+		4_000,
+	);
+	if (at === null) throw new Error("no frame");
+	return at;
+}
+
+/**
+ * A link to a new tab opens it, once, and the answer names the tab (Chrome
+ * opens it from the engine's click; Firefox blocks that, and the worker
+ * opens it). A page's own pop-up opens nothing.
+ */
+export async function opensANewTab(h: Acting): Promise<void> {
+	const { page, tab, text } = await snapshot(h);
+	const address = `${h.site}/frame.html`;
+	const tabs = () =>
+		h.panel<number[]>(
+			`chrome.tabs.query({}).then((all) => all.filter((t) => t.url === ${JSON.stringify(address)}).map((t) => t.id))`,
+		);
+	const before = await tabs();
+	const linked = textOf(
+		await h.call("browser_act", {
+			page,
+			tab,
+			steps: [{ click: refOf(text, "Help in a new tab") }],
+		}),
+	);
+	// Firefox makes the tab at about:blank first.
+	const opened = await until(
+		"the new tab",
+		async () => (await tabs()).filter((id) => !before.includes(id)),
+		(ids) => ids.length > 0,
+	);
+	await h.panel(
+		`chrome.tabs.remove(${JSON.stringify(opened)}).then(() => chrome.tabs.update(${tab}, { active: true })).then(() => true)`,
+	);
+	expect(opened).toHaveLength(1);
+	expect(linked).toContain("Done: 1 of 1 step.");
+	expect(linked).toContain(
+		`It opened a new tab: ${address} (tab ${opened[0]}).`,
+	);
+	const popup = textOf(
+		await h.call("browser_act", {
+			page,
+			tab,
+			steps: [{ click: refOf(text, "Open a window") }],
+		}),
+	);
+	expect(popup).not.toContain("It opened a new tab");
+	expect((await state(h)).popups).toBe(0);
+	expect(await tabs()).toEqual(before);
+}
+
+/** The frame: there once a call acted, not in the snapshot, gone after the hold (1.5 s in the test build). */
+export async function frameComesAndGoes(h: Acting): Promise<void> {
+	const gone = () =>
+		until(
+			"the frame gone",
+			() => frameShows(h),
+			(shows) => !shows,
+			5_000,
+		);
+	await gone();
+	const { page } = await snapshot(h);
+	const done = await h.call("browser_act", {
+		page,
+		steps: [{ scroll: "down" }],
+	});
+	expect(done.isError).toBeFalsy();
+	expect(await frameShows(h)).toBe(true);
+	const { text } = await snapshot(h);
+	expect(await frameShows(h)).toBe(true);
+	expect(text).toContain('button "Add one"');
+	// Its label and its button are the extension's, not the page's.
+	expect(text).not.toContain("Stop");
+	await gone();
+}
+
+/**
+ * M11 of the code review of 0.6.0: Stop takes a real click while the page
+ * shows a modal dialog (the frame is inert) and swallows clicks in the
+ * capture phase; the page gets no click. The site ends at the first level.
+ */
+export async function stopBehindADialog(h: Acting): Promise<void> {
+	if ((await checkedLevel(h)) !== 4) await chooseLevel(h, 4);
+	const { page } = await snapshot(h);
+	try {
+		const acting = h
+			.call("browser_act", {
+				page,
+				steps: [{ wait_for: "A text this page never shows" }],
+			})
+			.then(textOf, (error: unknown) => String(error));
+		// Stop's place, found before the dialog makes the frame inert (no hit test there).
+		const at = await stopButton(h);
+		expect(
+			await h.page<boolean>(
+				'(() => { const d = document.createElement("dialog"); d.id = "m11"; d.textContent = "A modal dialog"; document.body.append(d); d.showModal(); window.m11Clicks = 0; window.m11Stopper = (e) => { window.m11Clicks++; e.stopPropagation(); }; document.addEventListener("click", window.m11Stopper, true); return d.open && document.querySelector("[data-tab-mcp-frame]").matches(":popover-open"); })()',
+			),
+		).toBe(true);
+		await h.clickPageAt(at.x, at.y);
+		expect(await acting).toContain(STOPPED);
+		expect(await frameShows(h)).toBe(false);
+		expect(await h.page<number>("window.m11Clicks")).toBe(0);
+	} finally {
+		await h.page(
+			'(() => { document.removeEventListener("click", window.m11Stopper, true); const d = document.getElementById("m11"); d?.close(); d?.remove(); return true; })()',
+		);
+	}
+	await until(
+		"the first level in the panel",
+		() => checkedLevel(h),
+		(level) => level === 1,
+	);
+}
+
+/**
+ * M10 of the code review of 0.6.0: the site put at the first level in the
+ * panel, or the AI app's cancel, ends a run already in the page within a
+ * step: it waits for a text, which shows only after the end, and its
+ * scroll does not happen. After a cancel the page takes the next call.
+ */
+export async function endsARunInThePage(h: Acting): Promise<void> {
+	if ((await checkedLevel(h)) !== 4) await chooseLevel(h, 4);
+	const gone = () =>
+		until(
+			"the frame gone",
+			() => frameShows(h),
+			(shows) => !shows,
+			5_000,
+		);
+	/** A run in its `wait_for`: the frame is there. */
+	const start = async (signal?: AbortSignal) => {
+		await gone();
+		await h.page(
+			'(() => { scrollTo(0, 0); document.getElementById("m10")?.remove(); const tall = document.createElement("div"); tall.id = "m10"; tall.style.height = "4000px"; document.body.append(tall); })()',
+		);
+		const { page } = await snapshot(h);
+		const acting = h
+			.call(
+				"browser_act",
+				{
+					page,
+					steps: [{ wait_for: "M10 later text" }, { scroll: "down" }],
+				},
+				signal === undefined ? {} : { signal },
+			)
+			.then(textOf, (error: unknown) => String(error));
+		await until(
+			"the frame",
+			() => frameShows(h),
+			(shows) => shows,
+			5_000,
+		);
+		return { acting };
+	};
+	/** The text shows now: a run still in the page would scroll. */
+	const doesNotScroll = async () => {
+		await h.page(
+			'(() => { document.getElementById("m10").textContent = "M10 later text"; })()',
+		);
+		await Bun.sleep(600);
+		expect(await h.page<number>("scrollY")).toBe(0);
+	};
+	try {
+		const off = await start();
+		await h.click("#control-level-1");
+		expect(await off.acting).toContain(
+			"Browser control was switched off on this site",
+		);
+		await doesNotScroll();
+		await chooseLevel(h, 4);
+		const cancel = new AbortController();
+		const cancelled = await start(cancel.signal);
+		cancel.abort(new Error("The AI app cancelled the call."));
+		await cancelled.acting;
+		// The cancel is on its way through the relay to the page.
+		await Bun.sleep(700);
+		await doesNotScroll();
+		// Unlike Stop, a cancel leaves the page usable: the next call acts.
+		const { page } = await snapshot(h);
+		const next = await h.call("browser_act", {
+			page,
+			steps: [{ scroll: "down" }],
+		});
+		expect(textOf(next)).toContain("Done: 1 of 1 step.");
+	} finally {
+		await h.page(
+			'(() => { document.getElementById("m10")?.remove(); scrollTo(0, 0); })()',
+		);
+	}
+}
+
+/**
+ * After a reload the page key and references from before are refused, and
+ * the answer is the new page with its own (finding 2 of iteration 59): in
+ * Chrome the browser says that the document is gone, in Firefox the engine
+ * finds another key.
+ */
+export async function refusesOldReferences(h: Acting): Promise<void> {
+	const before = await snapshot(h);
+	await h
+		.page("(() => { window.beforeReload = true; location.reload(); })()")
+		.catch(() => {});
+	await until(
+		"the page loaded anew",
+		() =>
+			h
+				.page<boolean>(
+					'window.beforeReload !== true && document.readyState === "complete"',
+				)
+				.catch(() => false),
+		(fresh) => fresh,
+	);
+	const click = (from: { page: string; text: string }) =>
+		h.call("browser_act", {
+			page: from.page,
+			steps: [{ click: refOf(from.text, "Add one") }],
+		});
+	const stale = textOf(await click(before));
+	expect(stale).toContain("The page now:");
+	const now = /^Page ([a-z0-9]{6}) · /m.exec(stale)?.[1] ?? "";
+	expect(now).not.toBe("");
+	expect(now).not.toBe(before.page);
+	expect((await state(h)).count).toBe(0);
+	const done = textOf(await click({ page: now, text: stale }));
+	expect(done).toContain("Done: 1 of 1 step.");
+	expect((await state(h)).count).toBe(1);
 }

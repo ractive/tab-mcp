@@ -5,7 +5,7 @@
  * in other shadow roots and same-origin frames and a retry never refused
  * (M7), a reference bound to its row (M8), a run the worker cancels or a
  * newer run ends (M10), and answers that quote the page's names (M4). On
- * happy-dom, as `control.test.ts`.
+ * happy-dom, as the other `control-*.test.ts` files.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";

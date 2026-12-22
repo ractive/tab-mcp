@@ -2,7 +2,7 @@
  * Controls the page shows only on hover (src/control/hover.ts, after the
  * benchmark's TodoMVC runs): listed with `[hover]` and clicked while
  * hidden, on happy-dom (styles from `<style>`, no layout; the browser test
- * in extension-control.browser.test.ts covers the layout, the hit test and
+ * in engine-cases.ts covers the layout, the hit test and
  * a stylesheet of another site).
  */
 

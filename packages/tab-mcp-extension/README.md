@@ -1094,6 +1094,22 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
   `decision-table.test.ts` its column of the table, and `test/never-asking.ts` the
   scenarios run in both browsers (`extension.browser.test.ts`,
   `firefox-reading-smoke.browser.test.ts`).
+- Browser control is tested in three tiers; a new case goes into the lowest one that can
+  see what it is about.
+  1. **happy-dom, no layout** (`test/control-*.test.ts`, `hover.test.ts`,
+     `pointer.test.ts`): the words, fields, outline, risk reasons, steps, diff and waits,
+     one file per module or matter, their pages from `test/control-dom.ts`; and the worker's
+     side with a page of the test's own (`control-worker`, `-host`, `-tools`, `-panel`).
+     `decision-table.test.ts` is the approved table of what asks and what is refused.
+  2. **The engine in a real page, no extension** (`test/engine-cases.ts`, on
+     `engine-page.ts`): `control.js` in a world of its own in the page, called as the worker
+     calls it. What needs layout, shadow roots, frames, the browser's focus or a real click.
+     The same cases run in Chrome (`engine.browser.test.ts`) and Firefox
+     (`firefox-engine-smoke.browser.test.ts`), on every pull request.
+  3. **Through the tools** (`test/reading.ts`, `acting.ts`, `never-asking.ts`): the AI app,
+     the relay, the worker, the panel's questions, the frame and its Stop. In Chrome all in
+     `extension.browser.test.ts`, in Firefox in `firefox-reading-smoke.browser.test.ts` and,
+     in the full run, `firefox-control-full.browser.test.ts`.
 - `test/bridge.test.ts`: the bridge's names (also one that becomes the extension's own),
   descriptions, schemas (a parameter called `pattern`), results (the image budget, a
   tool that navigates), the origin checked against Chrome's, why a call did not run, and
