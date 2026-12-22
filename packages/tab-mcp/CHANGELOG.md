@@ -9,7 +9,7 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
-## Unreleased
+## [0.17.0-rc.1][relay-0.17.0-rc.1] - 2026-12-22
 
 ### Changed
 
@@ -23,7 +23,7 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
   so after a change of browsers the AI app kept the other one's tool list until it
   connected again. The relay now holds the stream itself and follows the browser that
   answers; it also stays open while no browser is online, until the AI app or its grant
-  ends. At most 64 such streams per group and `maxSessions` in all; one more gets 429.
+  ends. At most 32 such streams per group and `maxSessions` in all; one more gets 429.
   Extensions need no update (DEC-250).
 
 ## [0.16.0][relay-0.16.0] - 2026-12-19
@@ -940,6 +940,7 @@ CI-signed tarball (no GitHub release, no Docker image). It runs on Bun 1.4.3 or 
 - `/healthz` with the version, and JSON-line logs that never contain request or response
   bodies.
 
+[relay-0.17.0-rc.1]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.17.0-rc.1
 [relay-0.16.0]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.16.0
 [relay-0.15.0]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.15.0
 [relay-0.14.0]: https://github.com/ractive/tab-mcp/releases/tag/relay-v0.14.0
