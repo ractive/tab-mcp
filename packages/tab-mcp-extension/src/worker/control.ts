@@ -12,7 +12,7 @@
  * there, and after an Allow it runs and the batch ends (decision 5); at
  * level 3 ("with your OK") one question covers the batch. The
  * calls on one tab run one after the other, and a call that comes while
- * the user is asked about one is refused. Snapshots go through the same
+ * the user is asked about one, or waits then, is refused. Snapshots go through the same
  * run: the page refuses when its address is not the one checked here, and
  * the address it moved to is checked before anything more is read or done.
  */
@@ -31,6 +31,7 @@ import {
 	ACT_BUDGET_MS,
 	type AskAnswer,
 	type AskMode,
+	cutText,
 	isNamed,
 	isPoint,
 	MAX_STEPS,
@@ -48,6 +49,7 @@ import {
 import { glowAfterMs } from "../sidepanel/glow.ts";
 import type { TargetTab } from "../tabs.ts";
 import { type BlockedContext, blockedReason } from "./blocked.ts";
+import { documentIsGone } from "./browser-errors.ts";
 import type { ControlSites } from "./control-sites.ts";
 import { NEVER_ASK_OFF, type NeverAskNow } from "./never-ask.ts";
 
@@ -415,7 +417,7 @@ export interface ActOptions {
 	tab?: string;
 	page?: string;
 	steps: Step[];
-	snapshot?: boolean;
+	/** The answer says what changed, or has the outline of a new page. */
 	changes?: boolean;
 	/** The AI app's name, for the page's frame. */
 	app?: string;
@@ -476,6 +478,8 @@ export class BrowserControl {
 	readonly #pages = new Map<string, PageTarget>();
 	/** Tabs with a question open. */
 	readonly #asking = new Set<number>();
+	/** By tab: refuses the calls queued there, whose turn has not come. */
+	readonly #queued = new Map<number, Set<() => void>>();
 	/** Per tab, the end of the calls queued there. */
 	readonly #queues = new Map<number, Promise<unknown>>();
 	/**
@@ -572,7 +576,7 @@ export class BrowserControl {
 			const stop = this.#running.get(tab.id)?.stop.signal;
 			const ends = stop ? AbortSignal.any([asker.call, stop]) : asker.call;
 			ends.throwIfAborted();
-			this.#asking.add(tab.id);
+			this.#asks(tab.id);
 			let answer: SiteAnswer;
 			try {
 				answer = await deps.askSite(
@@ -657,7 +661,7 @@ export class BrowserControl {
 		for (const ref of refs)
 			if (!REF_PATTERN.test(ref))
 				throw new ControlError(
-					`Not a ref from browser_snapshot: ${JSON.stringify(ref.slice(0, 40))}.`,
+					`Not a ref from browser_snapshot: ${JSON.stringify(cutText(ref, 40))}.`,
 				);
 		if (refs.length > 0 && key === undefined)
 			throw new ControlError(NEEDS_PAGE);
@@ -665,7 +669,7 @@ export class BrowserControl {
 		if (key === undefined) return { tab: await deps.forCall(named) };
 		if (!PAGE_KEY_PATTERN.test(key))
 			throw new ControlError(
-				`Not a page key from browser_snapshot: ${JSON.stringify(key.slice(0, 40))}.`,
+				`Not a page key from browser_snapshot: ${JSON.stringify(cutText(key, 40))}.`,
 			);
 		const page = this.#pages.get(key);
 		if (!page) throw new ControlError(OTHER_PAGE);
@@ -681,10 +685,19 @@ export class BrowserControl {
 		return { tab: found, page, key };
 	}
 
+	/** The user is asked in the tab from now on: the calls queued there are refused at once, as a new one is. */
+	#asks(tabId: number): void {
+		this.#asking.add(tabId);
+		for (const refuse of this.#queued.get(tabId) ?? []) refuse();
+	}
+
 	/**
 	 * Run `work` after the calls queued on the tab before it; refused while
 	 * the user is asked there (plan step 6: nothing may change a form under
-	 * its question). The tab is read again once it is this call's turn.
+	 * its question), also when the question opens while it is queued: an
+	 * answer can take minutes, and the AI app would wait without a word. A
+	 * refused call never runs. The tab is read again once it is this call's
+	 * turn.
 	 */
 	async #inTurn<T>(
 		tabId: number,
@@ -695,7 +708,20 @@ export class BrowserControl {
 	): Promise<T> {
 		if (this.#asking.has(tabId)) throw new ControlError(BEING_ASKED);
 		const before = this.#queues.get(tabId) ?? Promise.resolve();
+		const refused = Promise.withResolvers<never>();
+		let over = false;
+		const refuse = () => {
+			over = true;
+			refused.reject(new ControlError(BEING_ASKED));
+		};
+		const queued = this.#queued.get(tabId) ?? new Set();
+		this.#queued.set(tabId, queued.add(refuse));
 		const mine = before.then(async () => {
+			queued.delete(refuse);
+			if (queued.size === 0 && this.#queued.get(tabId) === queued)
+				this.#queued.delete(tabId);
+			// Also where the question was answered before its turn came.
+			if (over) return refused.promise;
 			const stop = new AbortController();
 			const call = { app, stop, origin: "" };
 			const turn: Turn = {
@@ -733,11 +759,11 @@ export class BrowserControl {
 			() => undefined,
 		);
 		this.#queues.set(tabId, end);
-		try {
-			return await mine;
-		} finally {
+		// Not when this returns: a refused call returns while the one asking runs on.
+		void end.then(() => {
 			if (this.#queues.get(tabId) === end) this.#queues.delete(tabId);
-		}
+		});
+		return Promise.race([mine, refused.promise]);
 	}
 
 	/** The frame goes `FRAME_HOLD_MS` after the last call in the tab, unless another call comes. */
@@ -1092,8 +1118,7 @@ export class BrowserControl {
 	#documentGone(page: PageTarget | undefined, error: unknown): boolean {
 		if (page?.documentId === undefined || error instanceof ControlError)
 			return false;
-		const message = error instanceof Error ? error.message : String(error);
-		return /no document with id/i.test(message);
+		return documentIsGone(error);
 	}
 
 	/**
@@ -1278,7 +1303,7 @@ export class BrowserControl {
 		/** The first run of the batch in the page (a question or an address move makes more). */
 		let first = true;
 		/** What the end of the batch reads: the outline of a new page, also for its changes. */
-		const read = options.snapshot || options.changes;
+		const read = options.changes;
 		let pending = options.steps;
 		let allowed: RunRequest["allowed"];
 		/** `allowed` is the user's Allow for the whole batch (level 3 ("Also click and type, with your OK")). */
@@ -1321,7 +1346,6 @@ export class BrowserControl {
 				steps: pending,
 				...(allowed ? { allowed } : {}),
 				budget: Math.max(0, ACT_BUDGET_MS - spent),
-				...(options.snapshot ? { snapshot: {} } : {}),
 				...(batch === undefined ? {} : { changes: { batch, first } }),
 			};
 			let ran: { result: RunResult; page: PageTarget };
@@ -1373,7 +1397,7 @@ export class BrowserControl {
 					return this.#after(outcome, tab.id, signal, read, key);
 				}
 				throw new ControlError(
-					`The page stopped answering while ${pending.length === 0 ? "it was read" : `steps ${from + 1} to ${to + 1} ran`} (it may have reloaded or gone to another page), so what ran is not known. Call browser_snapshot to see the page. (${message.slice(0, 200)})`,
+					`The page stopped answering while ${pending.length === 0 ? "it was read" : `steps ${from + 1} to ${to + 1} ran`} (it may have reloaded or gone to another page), so what ran is not known. Call browser_snapshot to see the page. (${cutText(message, 200)})`,
 				);
 			}
 			const result = ran.result;
@@ -1436,7 +1460,7 @@ export class BrowserControl {
 					index + (result.ask.steps?.length ?? 1),
 				);
 				const said = asked.map((s) => options.element?.(s));
-				this.#asking.add(tab.id);
+				this.#asks(tab.id);
 				let yes: boolean | "unanswered";
 				try {
 					yes = await deps.ask(

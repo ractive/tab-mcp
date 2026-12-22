@@ -15,6 +15,11 @@
 
 import { expect } from "bun:test";
 import { STOPPED } from "../src/control/protocol.ts";
+import {
+	documentIsGone,
+	noAccessToPage,
+	wantsAccess,
+} from "../src/worker/browser-errors.ts";
 import { declinedLevel, NEVER_DONE } from "../src/worker/control.ts";
 import {
 	checkedLevel,
@@ -525,19 +530,7 @@ export async function endsARunInThePage(h: Acting): Promise<void> {
  */
 export async function refusesOldReferences(h: Acting): Promise<void> {
 	const before = await snapshot(h);
-	await h
-		.page("(() => { window.beforeReload = true; location.reload(); })()")
-		.catch(() => {});
-	await until(
-		"the page loaded anew",
-		() =>
-			h
-				.page<boolean>(
-					'window.beforeReload !== true && document.readyState === "complete"',
-				)
-				.catch(() => false),
-		(fresh) => fresh,
-	);
+	await reloaded(h);
 	const click = (from: { page: string; text: string }) =>
 		h.call("browser_act", {
 			page: from.page,
@@ -602,4 +595,71 @@ export async function hoversAndDrags(h: Acting): Promise<void> {
 	} finally {
 		await open("control.html");
 	}
+}
+
+/** The error `call` (an expression of a promise) ends with in the panel; "": none. */
+const errorOf = (h: Pick<Reading, "panel">, call: string) =>
+	h.panel<string>(`${call}.then(() => "", (error) => error.message)`);
+
+/**
+ * The browser's errors the worker reads by their text (browser-errors.ts),
+ * from the browser itself: a page without access (`url`: one the
+ * extension may not read), a picture without access to all sites.
+ */
+export async function browserErrors(
+	h: Pick<Reading, "panel">,
+	url: string,
+): Promise<void> {
+	const tab = await h.panel<number>(
+		`chrome.tabs.create({ url: ${JSON.stringify(url)}, active: false }).then((t) => t.id)`,
+	);
+	try {
+		await until(
+			"the page loaded",
+			() => h.panel<string>(`chrome.tabs.get(${tab}).then((t) => t.status)`),
+			(status) => status === "complete",
+		);
+		const page = await errorOf(
+			h,
+			`chrome.scripting.executeScript({ target: { tabId: ${tab}, frameIds: [0] }, func: () => 1 })`,
+		);
+		expect(noAccessToPage(page), `no access: "${page}"`).toBe(true);
+	} finally {
+		await h.panel(`chrome.tabs.remove(${tab}).then(() => true)`);
+	}
+	const picture = await errorOf(h, "chrome.tabs.captureVisibleTab()");
+	expect(wantsAccess(picture), `a picture: "${picture}"`).toBe(true);
+}
+
+/** The error for a document gone from its tab (Chrome, whose scripting names documents). */
+export async function documentErrors(h: Acting): Promise<void> {
+	const run = (target: string) =>
+		`chrome.scripting.executeScript({ target: ${target}, func: () => 1 })`;
+	const tab = Number((await snapshot(h)).tab);
+	const id = await h.panel<string>(
+		`${run(`{ tabId: ${tab} }`)}.then(([r]) => r.documentId)`,
+	);
+	await reloaded(h);
+	const gone = await errorOf(
+		h,
+		run(`{ tabId: ${tab}, documentIds: [${JSON.stringify(id)}] }`),
+	);
+	expect(documentIsGone(gone), `a document gone: "${gone}"`).toBe(true);
+}
+
+/** The page, loaded anew. */
+async function reloaded(h: Acting): Promise<void> {
+	await h
+		.page("(() => { window.beforeReload = true; location.reload(); })()")
+		.catch(() => {});
+	await until(
+		"the page loaded anew",
+		() =>
+			h
+				.page<boolean>(
+					'window.beforeReload !== true && document.readyState === "complete"',
+				)
+				.catch(() => false),
+		(fresh) => fresh,
+	);
 }

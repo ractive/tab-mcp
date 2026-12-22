@@ -160,7 +160,7 @@ export function capped(text: string, limit = MAX_RESULT_CHARS): string {
 		"(cut: the rest did not fit; call browser_snapshot with ref or find for a part)";
 	const room = Math.max(0, limit - note.length - 1);
 	const end = text.lastIndexOf("\n", room);
-	return `${text.slice(0, end > 0 ? end : room)}\n${note}`;
+	return `${end > 0 ? text.slice(0, end) : cutText(text, room)}\n${note}`;
 }
 
 /**

@@ -8,7 +8,14 @@
  */
 
 import { isTextField } from "./fields.ts";
-import { elementAt, type Point, type Pointer } from "./pointer.ts";
+import { inFlat } from "./flat.ts";
+import {
+	elementAt,
+	focusOfPress,
+	type Point,
+	type Pointer,
+	unfocused,
+} from "./pointer.ts";
 import type {
 	Named,
 	Spot,
@@ -30,6 +37,8 @@ import {
 	selectRisk,
 	typeRisk,
 } from "./risk.ts";
+
+import { nextFocus } from "./tab-order.ts";
 
 /** An error the AI app reads; the run stops at its step. */
 export class StepError extends Error {}
@@ -88,8 +97,6 @@ export interface StepPage {
 	key(text: string): Key;
 	/** The options `values` name in `select`, or a step error. */
 	chosen(select: HTMLSelectElement, values: string[]): HTMLOptionElement[];
-	/** The element Tab (`back`: Shift+Tab) moves the focus to from `from`. */
-	nextFocus(from: Element, back: boolean): HTMLElement | undefined;
 	/** A click on `element`, at `point` where the step gave one (else where `reach` puts it). */
 	click(element: Element, double: boolean, point?: Point): StepResult;
 	type(
@@ -255,8 +262,11 @@ const click: PageKind<"click"> = {
 	verb: () => "click",
 	focusAfter(step, page, focus) {
 		const element = page.target(step);
-		const target = element ? activated(element) : undefined;
-		return target && (target as HTMLElement).tabIndex >= 0 ? target : focus;
+		if (!element) return focus;
+		// A label's control gets the focus with the click; else as the press moves it.
+		const target = activated(element);
+		if (target !== element && !inFlat(element, target)) return target;
+		return focusOfPress(element) ?? unfocused(element);
 	},
 	fills: false,
 	acts: true,
@@ -344,7 +354,7 @@ const key: PageKind<"key"> = {
 			: (focus ?? page.focused() ?? undefined);
 		const key = parseKey(step.key);
 		if (at && key?.key === "Tab" && !key.control && !key.alt && !key.meta)
-			return page.nextFocus(at, key.shift) ?? at;
+			return nextFocus(at, key.shift) ?? at;
 		return at ?? focus;
 	},
 	fills: false,
@@ -469,11 +479,12 @@ const drag: PageKind<"drag"> = {
 			...atPoint(from, "It began on"),
 			...atPoint(to, "It ended on"),
 		];
-		if (dragged.native && !dragged.dropped)
+		const refused = dragged.native && !dragged.dropped;
+		if (refused)
 			notes.push(
 				"The page did not take the drop there (no dragover handler accepted it).",
 			);
-		return { notes };
+		return { notes, ...(refused ? { explained: true } : {}) };
 	},
 	wait: () => "reaction",
 	unanswered: () => "the drag",
@@ -482,7 +493,7 @@ const drag: PageKind<"drag"> = {
 	also: { spot: (step) => step.to, word: "onto" },
 	focusAfter(step, page, focus) {
 		const element = page.target(step);
-		return element && (element as HTMLElement).tabIndex >= 0 ? element : focus;
+		return element ? (focusOfPress(element) ?? unfocused(element)) : focus;
 	},
 	fills: false,
 	acts: true,

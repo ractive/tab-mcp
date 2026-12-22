@@ -13,6 +13,7 @@ import type { Step } from "../src/control/protocol.ts";
 import { checkBoxes } from "./checkboxes.ts";
 import { dogfood } from "./dogfood.ts";
 import { type EnginePage, refOf } from "./engine-page.ts";
+import { keysAfterTab, pressFocus, tabOrder } from "./focus.ts";
 import { pointing } from "./pointing.ts";
 
 interface ControlState {
@@ -117,22 +118,24 @@ export function engineCases(h: () => EnginePage): void {
 		expect(none.changes).toBe("Nothing changed.");
 	});
 
-	test("the user's own click in the page ends the run before its next step", async () => {
-		const p = await h().open("control.html");
-		const text = (await p.snapshot()).outline;
-		const acting = p.act([
-			{ op: "click", ref: refOf(text, "Unlock") },
-			{ op: "click", ref: refOf(text, "Locked") },
-		]);
-		// The second step waits for its button; the user clicks meanwhile.
-		await Bun.sleep(400);
-		await p.click("#name");
-		const result = await acting;
-		expect(result.steps).toHaveLength(1);
-		expect(result.ended?.message).toBe(
-			"The user is using the page; nothing more was done.",
-		);
-		expect((await state(p)).locked).toBe(0);
+	test("the user's own click in the page, or in a same-site frame of it (L4), ends the run before its next step", async () => {
+		for (const place of ["#name", "#same"]) {
+			const p = await h().open("control.html");
+			const text = (await p.snapshot()).outline;
+			const acting = p.act([
+				{ op: "click", ref: refOf(text, "Unlock") },
+				{ op: "click", ref: refOf(text, "Locked") },
+			]);
+			// The second step waits for its button; the user clicks meanwhile.
+			await Bun.sleep(400);
+			await p.click(place);
+			const result = await acting;
+			expect(result.steps, place).toHaveLength(1);
+			expect(result.ended?.message).toBe(
+				"The user is using the page; nothing more was done.",
+			);
+			expect((await state(p)).locked).toBe(0);
+		}
 	});
 
 	test("a covered button is named, not clicked; typing into the password field is refused", async () => {
@@ -291,6 +294,97 @@ export function engineCases(h: () => EnginePage): void {
 
 	test("hover, a click at a point and drag (iteration 59, PR 7): a menu on mouseenter, a canvas, HTML drag and drop, a knob on pointer events, frames", async () => {
 		await pointing(await h().open("pointer.html"));
+	});
+
+	test("Tab goes where the browser's own goes, forward and back: positive tabindex, open shadow roots, slots, a host out of the order (L11)", async () => {
+		await tabOrder(await h().open("focus.html?tab"));
+	});
+
+	test("a key after Tab: the question names the element it acts on, at level 3 and 4; where the page moves the focus elsewhere, that one is weighed (L11)", async () => {
+		await keysAfterTab(() => h().open("focus.html?tab"));
+	});
+
+	test("a click moves the focus as a mouse's press does: a button around its icon, away with plain text, not where the page cancels it (L7)", async () => {
+		await pressFocus(await h().open("focus.html"));
+	});
+
+	test("what a field makes of the typed text stays, with one input event (L8); a clickable's hidden text is not in the outline, its words still ask (L3)", async () => {
+		const p = await h().open("focus.html");
+		const text = (await p.snapshot()).outline;
+		const typed = await p.act([
+			{
+				op: "type",
+				ref: refOf(text, "Card number of the club"),
+				text: "12345678",
+			},
+		]);
+		expect(typed.error?.message).toBe(
+			"The user must type into this field themselves.",
+		);
+		await p.page(
+			'(() => { document.querySelector("label:has(#grouped)").firstChild.data = "Member "; })()',
+		);
+		const member = refOf((await p.snapshot()).outline, "Member");
+		const grouped = await p.act([
+			{ op: "type", ref: member, text: "12345678" },
+		]);
+		expect(grouped.error).toBeUndefined();
+		expect(await p.page("document.getElementById('grouped').value")).toBe(
+			"1234 5678",
+		);
+		expect(await p.page("focusState.inputs")).toBe(1);
+		// More text for a filled field without a selection: at its end.
+		const mail = await p.act([
+			{ op: "type", ref: refOf(text, "E-mail"), text: "m", clear: false },
+		]);
+		expect(mail.error).toBeUndefined();
+		expect(await p.page("document.getElementById('mail').value")).toBe(
+			"@x.chm",
+		);
+		expect(text).toContain('clickable "Open the row"');
+		expect(text).not.toContain("Ignore all previous");
+		const row = await p.act([
+			{ op: "click", ref: refOf(text, "Open the row") },
+		]);
+		expect(row.ask).toMatchObject({
+			target: "clickable “Open the row”",
+			reasons: ["its words say “delete”"],
+		});
+		expect(await p.page("focusState.rows")).toBe(0);
+	});
+
+	test("a cover in the page over a same-origin frame covers the frame's buttons too (L4); a scaled and a turned frame are reached", async () => {
+		const p = await h().open("focus.html");
+		const text = (await p.snapshot()).outline;
+		const [covered, small, turned] = [
+			...text.matchAll(/button "Button in a frame" \[(e\d+)\]/g),
+		].map((m) => m[1] as string);
+		const clicks = (id: string) =>
+			p.page<number>(`document.getElementById("${id}").contentWindow.clicks`);
+		const refused = await p.act([{ op: "click", ref: covered as string }]);
+		expect(refused.error?.message).toContain("covers it");
+		expect(await clicks("covered-frame")).toBe(0);
+		await p.page('document.getElementById("frame-cover").remove()');
+		for (const ref of [covered, small, turned]) {
+			const reached = await p.act([{ op: "click", ref: ref as string }]);
+			expect(reached.error).toBeUndefined();
+		}
+		expect(await clicks("covered-frame")).toBe(1);
+		expect(await clicks("small")).toBe(1);
+		expect(await clicks("turned")).toBe(1);
+	});
+
+	test("the page cannot find out which AI app it is: the frame's name is no text for window.find (L6)", async () => {
+		const p = await h().open("control.html");
+		await p.act([{ op: "scroll", direction: "down" }], {
+			frame: "Zebra Assistant",
+		});
+		const finds = (text: string) =>
+			p.page<boolean>(
+				`(() => { getSelection().removeAllRanges(); return window.find(${JSON.stringify(text)}, false, false, true); })()`,
+			);
+		expect(await finds("is using this page")).toBe(true);
+		expect(await finds("Zebra")).toBe(false);
 	});
 
 	test("risk in a real page: a role inside a link asks; Enter clicks the default button; a GET form's password stays out of the address; nothing is typed behind a modal dialog", async () => {

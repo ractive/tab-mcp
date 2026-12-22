@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import type { ToolExecuteCallbackOptions } from "@ractive-ch/tab-mcp-client";
 import { answeredText } from "../../tab-mcp/src/signin/route.ts";
 import { MAX_OUTLINE, type Snapshot } from "../src/control/protocol.ts";
+import { wantsAccess } from "../src/worker/browser-errors.ts";
 import { ControlError } from "../src/worker/control.ts";
 import {
 	capped,
@@ -33,7 +34,6 @@ import {
 	screenshotsDeclined,
 	TOO_LARGE,
 	viewportOf,
-	wantsAccess,
 } from "../src/worker/control-tools.ts";
 import {
 	base64Length,

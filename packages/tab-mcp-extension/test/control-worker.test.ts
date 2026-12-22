@@ -429,7 +429,7 @@ describe("the gate, in order", () => {
 			{ op: "scroll", direction: "down" },
 		] as const;
 		const acting = control.act(
-			{ page: "p1aaaa", steps: [...steps], snapshot: true },
+			{ page: "p1aaaa", steps: [...steps], changes: true },
 			signal,
 		);
 		await Bun.sleep(1);
@@ -451,7 +451,7 @@ describe("the gate, in order", () => {
 		const second = f.runs.at(-1)?.request;
 		expect(second?.steps).toEqual([steps[1], steps[2]]);
 		expect(second?.allowed).toEqual({ index: 0, token: "t1" });
-		expect(second?.snapshot).toEqual({});
+		expect(second?.changes?.first).toBe(false);
 		expect(outcome.steps).toHaveLength(3);
 		// The tab is free again.
 		await control.snapshot({});
@@ -1057,7 +1057,7 @@ describe("the gate, in order", () => {
 			steps: [{ notes: [], left: true }],
 		});
 		const outcome = await control.act(
-			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], snapshot: true },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
 			new AbortController().signal,
 		);
 		expect(loaded).toBe(1);
@@ -1073,7 +1073,7 @@ describe("the gate, in order", () => {
 			steps: [{ notes: [], left: true }],
 		});
 		const away = await control.act(
-			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], snapshot: true },
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
 			new AbortController().signal,
 		);
 		expect(away.stoppedThere).toContain(
@@ -1100,7 +1100,7 @@ describe("the gate, in order", () => {
 			{ op: "click", ref: "e2" },
 		];
 		const outcome = await control.act(
-			{ page: "p1aaaa", steps, snapshot: true },
+			{ page: "p1aaaa", steps, changes: true },
 			new AbortController().signal,
 		);
 		expect(f.runs).toHaveLength(2);
@@ -1108,7 +1108,7 @@ describe("the gate, in order", () => {
 		expect(f.runs[1]?.request.steps).toEqual(steps.slice(1));
 		expect(outcome.steps).toHaveLength(2);
 		expect(outcome.wentTo).toBe(`${SITE}/cart/2`);
-		expect(outcome.snapshot?.url).toBe(`${SITE}/cart/2`);
+		expect(f.runs[1]?.request.changes?.first).toBe(false);
 	});
 
 	test("the address moves to a blocked page: nothing more is done or read there", async () => {
@@ -1137,7 +1137,7 @@ describe("the gate, in order", () => {
 					{ op: "click", ref: "e1" },
 					{ op: "click", ref: "e2" },
 				],
-				snapshot: true,
+				changes: true,
 			},
 			new AbortController().signal,
 		);
@@ -1157,14 +1157,11 @@ describe("the gate, in order", () => {
 		);
 	});
 
-	test("a second call that comes before the first one's question waits for it to end; its steps never run under the question", async () => {
-		const f = fake();
-		const control = new BrowserControl(f.deps);
-		await control.snapshot({});
-		f.runs.length = 0;
-		let release!: (yes: boolean) => void;
-		f.answer = () => new Promise<boolean>((resolve) => (release = resolve));
-		f.answers.push({
+	describe("a call queued on the tab when a question opens there (finding 16 of iteration 59)", () => {
+		const click = (ref: string): Step => ({ op: "click", ref });
+		const signal = new AbortController().signal;
+		/** The page's answer to a run whose first step asks. */
+		const asks: RunResult = {
 			key: "p1aaaa",
 			url: `${SITE}/cart`,
 			steps: [],
@@ -1175,28 +1172,106 @@ describe("the gate, in order", () => {
 				reasons: ["it submits a form"],
 				token: "t",
 			},
+		};
+		const start = async (more: Partial<ControlDeps> = {}) => {
+			const f = fake(more);
+			const control = new BrowserControl(f.deps);
+			await control.snapshot({});
+			f.runs.length = 0;
+			const act = (ref: string) =>
+				control.act({ page: "p1aaaa", steps: [click(ref)] }, signal);
+			const ran = () => f.runs.map((run) => run.request.steps[0]);
+			return { f, control, act, ran };
+		};
+
+		test("refused at once, before the answer, and never runs; a call after the answer waits for the one asked about", async () => {
+			const { f, control, act, ran } = await start();
+			let release!: (yes: boolean) => void;
+			f.answer = () => new Promise<boolean>((resolve) => (release = resolve));
+			f.answers.push(asks);
+			const first = act("e1");
+			// Both before the first call's run has answered with its question.
+			const second = act("e2");
+			const third = control.snapshot({});
+			await expect(second).rejects.toThrow(BEING_ASKED);
+			await expect(third).rejects.toThrow(BEING_ASKED);
+			expect(f.questions).toHaveLength(1);
+			expect(ran()).toEqual([click("e1")]);
+			// One that comes while it is open: refused too.
+			await expect(act("e3")).rejects.toThrow(BEING_ASKED);
+			// The allowed step takes its time; a call that comes then waits for it.
+			const held = Promise.withResolvers<void>();
+			const run = f.deps.run;
+			f.deps.run = async (...args) => {
+				if (args[1].allowed) await held.promise;
+				return run(...args);
+			};
+			release(true);
+			await Bun.sleep(1);
+			const fourth = act("e4");
+			await Bun.sleep(1);
+			expect(ran()).toEqual([click("e1")]);
+			held.resolve();
+			await first;
+			await fourth;
+			expect(ran()).toEqual([click("e1"), click("e1"), click("e4")]);
 		});
-		const signal = new AbortController().signal;
-		const first = control.act(
-			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
-			signal,
-		);
-		// Started before the first call's run has answered with its question.
-		const second = control.act(
-			{ page: "p1aaaa", steps: [{ op: "click", ref: "e2" }] },
-			signal,
-		);
-		await Bun.sleep(5);
-		expect(f.questions).toHaveLength(1);
-		expect(f.runs).toHaveLength(1);
-		release(true);
-		await first;
-		await second;
-		expect(f.runs.map((run) => run.request.steps[0])).toEqual([
-			{ op: "click", ref: "e1" },
-			{ op: "click", ref: "e1" },
-			{ op: "click", ref: "e2" },
-		]);
+
+		test("the question answered while the queued call is refused: it still never runs", async () => {
+			const { f, act, ran } = await start();
+			f.answer = true;
+			f.answers.push(asks);
+			const first = act("e1");
+			const second = act("e2");
+			await expect(second).rejects.toThrow(BEING_ASKED);
+			await first;
+			await Bun.sleep(1);
+			expect(ran()).toEqual([click("e1"), click("e1")]);
+			// The tab is free again.
+			await act("e3");
+			expect(ran().at(-1)).toEqual(click("e3"));
+		});
+
+		test("the question about the site refuses it too; another tab's calls go on", async () => {
+			const answer = Promise.withResolvers<void>();
+			const { control, act, ran } = await start({
+				sites: async () => ({
+					[SITE]: { ask: "read", requested: false, since: 1 },
+				}),
+				askSite: async () => {
+					await answer.promise;
+					return { answer: "deny" };
+				},
+			});
+			const first = control.act(
+				{
+					page: "p1aaaa",
+					steps: [click("e1")],
+					client: {
+						kind: "relay",
+						grantId: "g1",
+						id: "https://claude.ai/oauth",
+						name: "Claude",
+						host: "claude.ai",
+					},
+				},
+				signal,
+			);
+			const second = act("e2");
+			await expect(second).rejects.toThrow(BEING_ASKED);
+			await control.snapshot({ tab: "2" });
+			answer.resolve();
+			await expect(first).rejects.toThrow("The user did not allow");
+			expect(ran().filter((step) => step !== undefined)).not.toContainEqual(
+				click("e2"),
+			);
+		});
+
+		test("behind a call that asks nothing it waits and runs", async () => {
+			const { act, ran } = await start();
+			await Promise.all([act("e1"), act("e2")]);
+			expect(ran()).toEqual([click("e1"), click("e2")]);
+		});
 	});
 
 	test("Chrome: the document the refs name is gone (a reload): nothing ran, and the answer is the page there now (finding 2)", async () => {

@@ -328,7 +328,15 @@ Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
   (`test/acting.ts`). That found a bug the gate hid: in Firefox a link to a new tab was not
   opened when another window was the current one, and the answer did not say so. (c)
   `control.test.ts` (3,753 lines by now) is nine files, its `describe` blocks unchanged.
-  (e) `firefox-control-full.browser.test.ts`: the frame, a reload, M10, M11.
+  (e) `firefox-control-full.browser.test.ts`: the frame, a reload, M10, M11, a hover and a
+  drag in the add-on's own content script.
+- **Built (PR 6, second pull request).** (d) `test/bench/tasks.ts`: eight tasks played as
+  an ideal AI app would, which knows the page only from the answers it got and calls
+  browser_snapshot where an answer lacks what the next step needs. The Chrome run fails
+  when one needs more calls than recorded, or fewer. Recorded: a ten-field form 3 (two
+  questions: "I accept the terms" and the submit), a wizard's two steps 2, a dialog filled
+  in by role and name 2, by its answer's references 3, a single-page app's view 3, a click
+  after a reload 2, after navigate 2, a text that takes 7 s 1.
 - **Effort.** M. **Risk.** Low.
 - **Saves.** Closes the bug class "works in happy-dom, not in a browser" (the arch 2
   and M7 frame cases were in that gap) and guards the turn count.
@@ -346,21 +354,40 @@ agents. Here are the ones for what this iteration touches and the lows not taken
       the page (M10), and with `deps.run` rejecting after a navigation with several
       steps pending, also to the same address (M12). (Done before PR 6, in
       `control-worker.test.ts` and `control-flow.test.ts`; PR 6 runs M10 through the tools.)
-- [ ] L1 lone surrogates (cut by code point), L2 an unanswered question reported as
-      declined, L3 a `clickable`'s name from hidden text, L4 and L9 same-origin
-      frames (user input, blocked-address check, cover), L5 stop marks the origin
-      synchronously, L6 `window.find("Claude")` (test it; if it holds, draw the name so
-      find-in-page misses it or drop the promise in PRIVACY.md), L7 blur on click, L8
-      the `insertText` fallback setting the value twice, L10 Enter on
-      `input[type=submit]` and a `target=_blank` link by key, L11 `#nextFocus` with
-      shadow roots and positive `tabindex`, L12 style sheets re-read for every walk
-      (cache per walk), L13 `pageState()` every 25 ms copying large textareas, L14 two
-      runs at once in one engine after a worker restart.
-      Strike each that 0.6.1 already took.
+- [x] The lows (PR 6, second pull request; "0.6.1" where it had it already):
+  - L1 lone surrogates: 0.6.1 cut the outline and the questions right; the rest (a wrong
+    step quoted, a result without a line to cut at, page tools' and tabs' titles) now uses
+    the same `cutText`.
+  - L2 an unanswered question reported as declined: 0.6.1 (`act.test.ts`).
+  - L3 hidden text in a `clickable`'s name: left out of the outline; the risk check still
+    reads it (`namesForRisk`), so nothing asks less.
+  - L4, L9 same-origin frames: the user's input is heard there since 0.6.1 (now with a real
+    click in both browsers); a cover in the page over the frame is now noticed (`reach`).
+    **Not built: the blocked-address check of a same-origin frame's own address, and the
+    checkout rule on it.** Both would change what is refused or asked: the owner decides.
+  - L5 Stop marks the origin at once: 0.6.1 (`siteOff`, `control-worker.test.ts`).
+  - L6 `window.find`: it holds, in Chrome and Firefox: it finds text in the frame's closed
+    shadow root, so a page could try the AI apps' names. The name is now generated content,
+    which it does not find; PRIVACY.md's sentence stands.
+  - L7 blur on click: a press moves the focus as a mouse's (`focusOfPress`). That move is
+    not the page's reaction, and neither is the note naming what was at a point: a click
+    at a point that does nothing ends the batch too, except on a canvas, whose drawing
+    no mutation shows.
+  - L8 the second value: what a field makes of the typed text stays, one `input` event.
+  - L10 Enter on `input[type=submit]` and a `target=_blank` link: 0.6.1 did it; a test now.
+  - L11 Tab: `tab-order.ts`, one function for the question, the risk check and the key:
+    positive `tabindex`, open shadow roots, slots, `tabindex="-1"` hosts, inert parts, a
+    modal dialog; checked against the browser's own Tab in both browsers. Not followed: a
+    closed shadow root (cannot be seen into), a radio group as one stop, an area that
+    scrolls. At level 3 an Allow covers a key only on the element the question named
+    (`#bound`): if the page put the focus elsewhere, it is asked about again.
+  - L12 style sheets once per walk: 0.6.1 (`HoverRules`).
+  - L13 `pageState()` builds no long string any more, it compares item by item.
+  - L14 two runs at once: 0.6.1 (`control-flow.test.ts`, "a newer run ends an older one").
 - [ ] Hash-routed checkout (`/#/checkout`) never triggers the checkout rule, because
-      the rule reads `pathname` (`risk.ts:266-279`, `blocked.ts:125-127`,
-      `engine.ts:117`, `491`): match the fragment's path too, or name it in the threat
-      model.
+      the rule reads `pathname` (`checkoutPage`, `control/address.ts`): match the
+      fragment's path too, or name it in the threat model. **Not built in PR 6:** it
+      changes what is asked, and the approved decision table stays. The owner decides.
 - **Effort.** M in all, each item S. **Risk.** Low.
 - **Saves.** Bug classes closed; a few turns where L7 and L10 make a step do nothing.
 
@@ -447,23 +474,30 @@ agents. Here are the ones for what this iteration touches and the lows not taken
   that rewords one fails a test and not a user's call. One table in the README for the
   difference that is by design (a link to a new tab whose address the page rewrote:
   Chrome opens and reports it, Firefox does not open it).
+- **Built (PR 6, second pull request).** The three messages (a third was in
+  `navigation.ts`: no access to the page) are in `worker/browser-errors.ts`; Chrome's and
+  Firefox's own errors are provoked and checked on every pull request (Firefox names no
+  documents, so "no document with id" is Chrome's alone). The table is in the extension's
+  README, "In Firefox".
 - **Effort.** S. **Risk.** None.
 
 ### 16. Small (arch 19)
 
-- [ ] A second call that arrives before a question opens waits behind it up to 60 s;
+- [x] A second call that arrives before a question opens waits behind it up to 60 s;
       one that arrives after is refused at once (`control.ts:368`): check `#asking`
-      again when the call's turn comes, or refuse both.
-- [ ] `RunRequest.settle` (`protocol.ts:140`) and `ActOptions.snapshot`
+      again when the call's turn comes, or refuse both. (Both refused, at once: when a
+      question opens in the tab, the calls queued there end with the same answer and never
+      run; behind a call that asks nothing they wait as before.)
+- [x] `RunRequest.settle` (`protocol.ts:140`) and `ActOptions.snapshot`
       (`control.ts:197`) are set by tests only: remove them or make the tests use what
-      production sends.
-- [ ] `ownToolsOf`, `pageToolNames` and `actionAnswerFact` leave `connection.ts`
+      production sends. (Both removed.)
+- [x] `ownToolsOf`, `pageToolNames` and `actionAnswerFact` leave `connection.ts`
       (`321-372`) for `control-host.ts`; `test/act.test.ts:34` no longer imports the
       2,462-line module.
 - Risk rules, word lists and field words are three lists in three files, plus the
   panel's bank warning as a fourth (`control-host.ts:136-147`). A new language has to be
   added in three places: say so in one comment, or merge the lists when finding 11 is
-  done.
+  done. (The comment is in `control/words.ts`, PR 6.)
 
 ### 17. `window.toolManager` (arch, "Extensibility")
 
@@ -611,9 +645,10 @@ referenced line whose marks change is a `~` line), as `[selected]` does for a ta
 - [x] The middle tier in a real page; the first moved cases (visibility, covering,
       typing, frames, shadow roots, `wait_for`).
 - [x] The test gate retired; `control.test.ts` split by module.
-- [ ] `firefox-control-full.browser.test.ts`; the message-pinning tests per browser.
-- [ ] The missing tests and lows of finding 10; the small items of finding 16.
-- [ ] The scripted benchmark records and guards the ideal call count per task.
+- [x] `firefox-control-full.browser.test.ts`; the message-pinning tests per browser.
+- [x] The missing tests and lows of finding 10; the small items of finding 16. (Open, for
+      the owner: hash-routed checkout, and a same-origin frame's own address.)
+- [x] The scripted benchmark records and guards the ideal call count per task.
 
 ### PR 7: hover, click at a point, drag (only after decision A)
 

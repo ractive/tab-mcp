@@ -36,6 +36,7 @@ import {
 	roleOf,
 	sameName,
 	WALK_BUDGET_MS,
+	wholeText,
 } from "./outline.ts";
 import { isOwn } from "./own.ts";
 import { hitAt, inViewport, type Point, Pointer, reach } from "./pointer.ts";
@@ -83,6 +84,7 @@ import {
 	type StepPage,
 	type Use,
 } from "./steps.ts";
+import { nextFocus } from "./tab-order.ts";
 import { Mutations, type Tick, timerTick, WAITS, type Waits } from "./wait.ts";
 
 /** How long typing into an editor waits for its `selectionchange`. */
@@ -221,6 +223,21 @@ function quietState(element: Element): string {
 	]);
 }
 
+/**
+ * Whether `step` acts on a canvas (the target, one in it, or one under the
+ * point): what it draws shows in no mutation, so no reaction says nothing.
+ */
+function onCanvas(step: Step, target: Element | undefined): boolean {
+	if (!target) return false;
+	if (target.localName === "canvas" || target.querySelector("canvas"))
+		return true;
+	const at = "ref" in step ? step.ref : undefined;
+	if (at === undefined || !isPoint(at)) return false;
+	return target.ownerDocument
+		.elementsFromPoint(at.x, at.y)
+		.some((element) => element.localName === "canvas");
+}
+
 /** The focused element, through open shadow roots and same-origin frames. */
 function deepActive(document: Document): Element | null {
 	let element = document.activeElement;
@@ -332,26 +349,29 @@ export interface EngineOptions extends Partial<OutlineOptions> {
 	onRun?: (request: RunRequest) => void;
 }
 
+type PageState = (string | number | boolean | undefined)[];
+
 /**
  * What a click can change that no mutation shows: the fields' values and
  * states, the page's scroll position, open popovers, in the document and
  * in `roots` (open shadow roots, same-origin frames). `own` is the field a
- * typing step fills: its new value is the engine's doing.
+ * typing step fills: its new value is the engine's doing. A list compared
+ * item by item (`sameState`): a wait reads it every `POLL_MS`, and a
+ * page's long texts are not copied into one string each time.
  */
 function pageState(
 	document: Document,
 	own?: Element,
 	roots: readonly (Document | ShadowRoot)[] = [],
-): string {
-	const fields: unknown[] = [];
+): PageState {
+	const state: PageState = [];
 	let popovers = 0;
-	const scrolls: unknown[] = [];
 	for (const root of [document, ...roots]) {
 		try {
 			for (const field of root.querySelectorAll("input, select, textarea")) {
 				if (field === own) continue;
 				const f = field as HTMLInputElement & HTMLSelectElement;
-				fields.push(f.value, f.checked, f.selectedIndex);
+				state.push(f.value, f.checked, f.selectedIndex);
 			}
 			if (root.nodeType !== 9) continue;
 			popovers += Array.from(root.querySelectorAll(":popover-open")).filter(
@@ -361,10 +381,22 @@ function pageState(
 			// No `:popover-open` in this browser, or a frame gone meanwhile.
 		}
 		const view = (root as Document).defaultView;
-		if (root.nodeType === 9) scrolls.push(view?.scrollX, view?.scrollY);
+		if (root.nodeType === 9) state.push(view?.scrollX, view?.scrollY);
 	}
-	return JSON.stringify([fields, scrolls, popovers]);
+	state.push(popovers);
+	return state;
 }
+
+/** Whether `text` has the words of `other` in their order, with others between them or none. */
+function hasWordsOf(text: string, other: string): boolean {
+	const words = other.split(" ");
+	let next = 0;
+	for (const word of text.split(" ")) if (word === words[next]) next++;
+	return next === words.length;
+}
+
+const sameState = (a: PageState, b: PageState): boolean =>
+	a.length === b.length && a.every((value, index) => value === b[index]);
 
 /** A link's address as the browser resolves it (`<base>` included); undefined: not a link. */
 function addressOf(target: Element): string | undefined {
@@ -505,7 +537,7 @@ export class Engine {
 		| {
 				step: string;
 				at: number;
-				state: string;
+				state: PageState;
 				roots: (Document | ShadowRoot)[];
 				watch: Mutations;
 		  }
@@ -571,7 +603,6 @@ export class Engine {
 		describe: (element) => this.#describe(element),
 		key: (text) => this.#key(text),
 		chosen: (select, values) => this.#chosen(select, values),
-		nextFocus: (from, back) => this.#nextFocus(from, back),
 		click: (element, double, point) => this.#click(element, double, point),
 		type: (resolved, text, clear, submit) =>
 			this.#type(resolved, text, clear, submit),
@@ -1048,6 +1079,7 @@ export class Engine {
 				};
 				// Watched from before the step: a handler may change the page at once.
 				const mutations = new Mutations(document, target, roots);
+				this.#pointer.focused = undefined;
 				let done: StepResult;
 				let reacted: boolean | undefined;
 				try {
@@ -1060,7 +1092,7 @@ export class Engine {
 							: started + request.budget,
 					);
 					result.steps.push(done);
-					if (!done.left && !this.#going() && request.settle !== false) {
+					if (!done.left && !this.#going()) {
 						const waited = await this.#wait(
 							real,
 							request.steps[index + 1],
@@ -1072,7 +1104,7 @@ export class Engine {
 						reacted =
 							waited.reacted === undefined
 								? undefined
-								: waited.reacted || done.notes.length > 0;
+								: waited.reacted || done.explained === true;
 					}
 				} finally {
 					mutations.stop();
@@ -1257,7 +1289,7 @@ export class Engine {
 			before: string | undefined;
 			focused: Element | null;
 			href: string;
-			state: string;
+			state: PageState;
 			roots: (Document | ShadowRoot)[];
 			started: number;
 			/** The busy indicators shown before the step (`busyCount`). */
@@ -1293,11 +1325,13 @@ export class Engine {
 				document.location.href !== at.href ||
 				(focused !== at.focused &&
 					focused !== null &&
+					// Where the step's own press put it is no reaction.
+					focused !== this.#pointer.focused &&
 					(at.target === undefined || !inFlat(focused, at.target))) ||
 				(at.target !== undefined &&
 					at.before !== undefined &&
 					quietState(at.target) !== at.before) ||
-				pageState(document, at.own, at.roots) !== at.state
+				!sameState(pageState(document, at.own, at.roots), at.state)
 			);
 		};
 		const quiet = async () => {
@@ -1322,8 +1356,9 @@ export class Engine {
 				await this.#tick(waits.poll);
 				reacted = reaction();
 			}
-			// The user's input came first: no verdict on the page.
-			if (!reacted && user()) reacted = undefined;
+			// The user's input came first, or a canvas may have drawn: no verdict on the page.
+			if (!reacted && (user() || onCanvas(step, at.target)))
+				reacted = undefined;
 			if (reacted && next === undefined) {
 				await quiet();
 				// The answer reads the last step's result: a dialog a click
@@ -1618,9 +1653,14 @@ export class Engine {
 	 * The elements a step's JSON leaves open, as it names them now: for an
 	 * element by role and name or a point (PR 7), ` @<id>` of the element
 	 * (` @?` where none), and so for a drop target (`also`; review of PR
-	 * 347). Empty where the JSON names its elements by reference.
+	 * 347), and for a key without one of the element with the focus
+	 * (`focus`: where the batch's steps before it put it, as the question
+	 * foresees it; now, when the step runs). So a key whose focus the page
+	 * put elsewhere is asked about again, with the element it would act on.
+	 * Tab and Escape act on none. Empty where the JSON names its elements by
+	 * reference.
 	 */
-	#bound(step: Step, real: Step): string {
+	#bound(step: Step, real: Step, focus?: Element): string {
 		const open = (spot: Spot | undefined) =>
 			spot !== undefined && (isNamed(spot) || isPoint(spot));
 		const at = (element: Element | undefined) =>
@@ -1628,6 +1668,12 @@ export class Engine {
 		let bound = "";
 		if (open("ref" in step ? step.ref : undefined))
 			bound += at(this.#target(real));
+		if (
+			step.op === "key" &&
+			step.ref === undefined &&
+			!["Tab", "Escape"].includes(parseKey(step.key)?.key ?? "")
+		)
+			bound += at(focus ?? deepActive(this.#document) ?? this.#document.body);
 		const also = kindOf(step).also;
 		if (also && open(also.spot(step))) bound += at(this.#second(real));
 		return bound;
@@ -1651,9 +1697,13 @@ export class Engine {
 	 * show yet, so where the focus will be is not known; a step that acts
 	 * where the focus is (a key without `in`) is then unseen too (review of
 	 * PR 345: else it would be judged, and its Allow kept, for the field
-	 * focused before).
+	 * focused before). `focus`: where the steps before it put it.
 	 */
-	#asAsked(step: Step, lost = false): { real: Step | undefined; json: string } {
+	#asAsked(
+		step: Step,
+		lost = false,
+		focus?: Element,
+	): { real: Step | undefined; json: string } {
 		const json = JSON.stringify(step);
 		const ref = "ref" in step ? step.ref : undefined;
 		if (lost && ref === undefined && kindOf(step).atFocus)
@@ -1663,7 +1713,7 @@ export class Engine {
 			return { real: undefined, json: `${json} @?` };
 		// A reference or a point (bound to the element there now, which the run's step must still hit).
 		if (!isNamed(ref))
-			return { real: step, json: json + this.#bound(step, step) };
+			return { real: step, json: json + this.#bound(step, step, focus) };
 		try {
 			const real = this.#concrete(step);
 			return { real, json: json + this.#bound(step, real) };
@@ -1709,7 +1759,16 @@ export class Engine {
 		// The row it is in too: a list drawn again on the same nodes moves a "Delete" to another row.
 		const sameRow = contextOf(resolved.element) === resolved.context;
 		if (role !== resolved.role || !sameRow) throw new StaleRef(ref);
-		if (nameOf(resolved.element, role) !== resolved.name)
+		const name = nameOf(resolved.element, role);
+		if (
+			name !== resolved.name &&
+			// A part of a clickable shown only while the pointer is over it.
+			!(
+				resolved.text !== undefined &&
+				wholeText(resolved.element, role) === resolved.text &&
+				(hasWordsOf(name, resolved.name) || hasWordsOf(resolved.name, name))
+			)
+		)
 			throw new StaleRef(ref, resolved.element);
 		return resolved;
 	}
@@ -1870,7 +1929,7 @@ export class Engine {
 		if (
 			Date.now() - dead.at >= DEAD_MS ||
 			dead.watch.count > 0 ||
-			pageState(this.#document, undefined, dead.roots) !== dead.state
+			!sameState(pageState(this.#document, undefined, dead.roots), dead.state)
 		) {
 			dead.watch.stop();
 			this.#dead = undefined;
@@ -1969,7 +2028,7 @@ export class Engine {
 		let lost = false;
 		try {
 			for (const [index, step] of steps.entries()) {
-				const { real, json } = this.#asAsked(step, lost);
+				const { real, json } = this.#asAsked(step, lost, focus);
 				if (batch.steps[index] !== json) return false;
 				if (real === undefined) {
 					if (movesFocus(step)) lost = true;
@@ -2125,7 +2184,7 @@ export class Engine {
 			let risk: Risk;
 			let found: { real: Step | undefined; json: string };
 			try {
-				found = this.#asAsked(step, lost);
+				found = this.#asAsked(step, lost, focus);
 				// None shows so yet: listed by its role and name, weighed when it runs.
 				risk = found.real ? this.#risk(found.real, focus) : { reasons: [] };
 			} catch (error) {
@@ -2516,24 +2575,27 @@ export class Engine {
 		} else if (input) {
 			const control = field as HTMLInputElement;
 			if (clear) control.select();
-			else {
-				const end = control.value.length;
-				try {
-					control.setSelectionRange(end, end);
-				} catch {
-					// Not every input type has a selection (email, number).
-				}
-			}
 			const before = control.value;
+			/** The caret is where the text goes. */
+			let placed = clear || before === "";
+			if (!placed)
+				try {
+					control.setSelectionRange(before.length, before.length);
+					placed = true;
+				} catch {
+					// An email or number field has no selection, and the caret of a
+					// filled one is at its start: its value is set.
+				}
 			const inserted =
 				text === ""
 					? clear && before !== ""
 						? exec(document, "delete")
 						: true
-					: exec(document, "insertText", false, text);
-			const wanted = clear ? text : before + text;
-			if (!inserted || control.value !== wanted) {
-				setValue(control, wanted);
+					: placed && exec(document, "insertText", false, text);
+			// Inserted, the value is the page's: its handler may have formatted it
+			// (a card number's spaces) or the field cut it (`maxlength`).
+			if (!inserted) {
+				setValue(control, clear ? text : before + text);
 				const view = document.defaultView;
 				if (view)
 					control.dispatchEvent(
@@ -2545,6 +2607,12 @@ export class Engine {
 						}),
 					);
 			}
+			if (
+				text !== "" &&
+				control.value === before &&
+				!(clear && before === text)
+			)
+				notes.push("The field's value is as before: it did not take the text.");
 			const view = document.defaultView;
 			if (view)
 				control.dispatchEvent(new view.Event("change", { bubbles: true }));
@@ -2573,6 +2641,7 @@ export class Engine {
 					: exec(document, "insertText", false, text);
 			if (!inserted) notes.push("The editor did not take the text.");
 		}
+		const said = notes.length;
 		if (submit) {
 			const form = (field as HTMLInputElement).form;
 			if (form) {
@@ -2580,7 +2649,7 @@ export class Engine {
 				if (none) notes.push(`Nothing was submitted: ${none}.`);
 			} else notes.push("The field is in no form, so nothing was submitted.");
 		}
-		return { notes };
+		return { notes, ...(notes.length > said ? { explained: true } : {}) };
 	}
 
 	/**
@@ -2654,9 +2723,11 @@ export class Engine {
 		if (notCancelled && (printable || key.key === "Enter"))
 			target.dispatchEvent(new view.KeyboardEvent("keypress", init));
 		const notes: string[] = [];
+		let explained = false;
 		let clicked: StepResult | undefined;
 		if (notCancelled) {
 			const did = await this.#defaultAction(key, target, href);
+			explained = typeof did === "string" || did === false;
 			if (typeof did === "string") notes.push(did);
 			else if (did === false)
 				notes.push(
@@ -2668,7 +2739,7 @@ export class Engine {
 		// A link the key clicked that opens a new tab: the worker opens it, as for a click.
 		return clicked
 			? { ...clicked, notes: [...notes, ...clicked.notes] }
-			: { notes };
+			: { notes, ...(explained ? { explained: true } : {}) };
 	}
 
 	/**
@@ -2736,7 +2807,7 @@ export class Engine {
 			}
 		}
 		if (key.key === "Tab" && !modified) {
-			this.#moveFocus(target, key.shift);
+			nextFocus(target, key.shift)?.focus();
 			return true;
 		}
 		if (field && !modified && (key.key === "Backspace" || key.key === "Delete"))
@@ -2788,34 +2859,6 @@ export class Engine {
 		}
 		void href;
 		return false;
-	}
-
-	#moveFocus(from: Element, back: boolean): void {
-		this.#nextFocus(from, back)?.focus();
-	}
-
-	/** The element Tab (`back`: Shift+Tab) moves the focus to from `from`. */
-	#nextFocus(from: Element, back: boolean): HTMLElement | undefined {
-		const document = from.ownerDocument;
-		const focusable = Array.from(
-			document.querySelectorAll<HTMLElement>(
-				"a[href], area[href], button, input:not([type=hidden]), select, textarea, summary, iframe, [tabindex], [contenteditable]:not([contenteditable=false])",
-			),
-		).filter(
-			(element) =>
-				element.tabIndex >= 0 &&
-				!(element as HTMLButtonElement).disabled &&
-				element.getClientRects().length > 0,
-		);
-		if (focusable.length === 0) return undefined;
-		const index = focusable.indexOf(from as HTMLElement);
-		const next =
-			index < 0
-				? back
-					? focusable.length - 1
-					: 0
-				: (index + (back ? -1 : 1) + focusable.length) % focusable.length;
-		return focusable[next];
 	}
 
 	#scroll(step: Extract<Step, { op: "scroll" }>): StepResult {

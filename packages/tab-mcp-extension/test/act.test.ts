@@ -40,12 +40,12 @@ import {
 	stepSchema,
 	WORKER_KINDS,
 } from "../src/worker/act.ts";
-import { actionAnswerFact, pageToolNames } from "../src/worker/connection.ts";
 import {
 	type ActOptions,
 	type ActOutcome,
 	ControlError,
 } from "../src/worker/control.ts";
+import { actionAnswerFact, pageToolNames } from "../src/worker/control-host.ts";
 import {
 	actText,
 	MAX_RESULT_CHARS,

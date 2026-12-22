@@ -58,6 +58,7 @@ export function linkAddress(
 	return url;
 }
 
+/** A new language: every list words.ts names. */
 const CHECKOUT_WORDS = new Set([
 	"cart",
 	"checkout",

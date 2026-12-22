@@ -46,6 +46,7 @@ describe.skipIf(binary === undefined)(
 					page: (expression) => tab.eval(expression),
 					world: (expression) => tab.eval(expression, "tab-mcp-engine"),
 					click: (selector) => tab.click(selector),
+					tab: (back) => tab.pressTab(back),
 				},
 				script,
 			);

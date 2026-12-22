@@ -57,6 +57,8 @@ import {
 	actsInThePage,
 	asksInThePanel,
 	asksOnceForSiteAndSteps,
+	browserErrors,
+	documentErrors,
 	endsARunInThePage,
 	frameComesAndGoes,
 	opensANewTab,
@@ -73,6 +75,12 @@ import {
 	sizeOf,
 	table,
 } from "./bench/bench.ts";
+import {
+	IDEAL_TASKS,
+	type IdealTask,
+	Player,
+	taskTable,
+} from "./bench/tasks.ts";
 import {
 	Browser,
 	chromeMajor,
@@ -2677,6 +2685,11 @@ describe.skipIf(chrome === undefined)(
 					expect(refused.content[0]?.text).toContain(
 						"may not read this tab yet",
 					);
+					// Chrome's own errors there are those the worker reads.
+					await browserErrors(
+						{ panel: (expression) => stack.panel.eval(expression) },
+						`${SUBDOMAIN}/plain.html`,
+					);
 					// The panel in its own words: the toolbar icon, or host access,
 					// whose button is explained before Chrome's prompt (EQ 6, EQ 9).
 					await stack.panel.waitFor(
@@ -3881,6 +3894,9 @@ describe.skipIf(chrome === undefined)(
 		test("after a reload the page key and references from before are refused, and the answer is the new page", () =>
 			refusesOldReferences(h()));
 
+		test("Chrome's error for a document gone is the one the worker reads", () =>
+			documentErrors(h()));
+
 		test("M10: the first level chosen in the panel, or the AI app's cancel, ends a run already in the page within a step", () =>
 			endsARunInThePage(h()));
 
@@ -3985,7 +4001,8 @@ describe.skipIf(chrome === undefined)(
 	"browser control: the scripted benchmark, reading (iteration 57, layer 1)",
 	() => {
 		let stack: Stack;
-		const RUNS = 5;
+		// More for a steadier time to read; CI checks the sizes only.
+		const RUNS = process.env["CI"] ? 1 : 5;
 
 		beforeAll(async () => {
 			stack = await start({ store: false }, `${SITE}/control.html`);
@@ -4064,90 +4081,29 @@ describe.skipIf(chrome === undefined)(
 			if (file) await Bun.write(file, `${out}\n`);
 		}, 120_000);
 
-		test("calls per task (iteration 59, PR 1): a click after a reload, a click after navigate, a text that takes 7 s", async () => {
-			const text = (result: { content: { text?: string }[] }, block = 0) =>
-				result.content[block]?.text ?? "";
-			const keyOf = (answer: string) =>
-				/^Page ([a-z0-9]{6}) · /m.exec(answer)?.[1] ?? "";
-			const refOf = (answer: string, name: string) =>
-				new RegExp(`"${name}" \\[(e\\d+)\\]`).exec(answer)?.[1] ?? "";
-			const rows: string[] = [];
-			const tab = await stack.browser.newPage(`${SITE}/control.html`);
-			try {
-				await tab.activate();
-				// A click after a reload, with the key and reference from before it.
-				const before = text(await call(stack, "browser_snapshot"));
-				await tab
-					.eval("window.beforeReload = true; location.reload()")
-					.catch(() => {});
-				for (let i = 0; ; i++) {
-					const fresh = await tab
-						.eval<boolean>(
-							'window.beforeReload !== true && document.readyState === "complete"',
-						)
-						.catch(() => false);
-					if (fresh) break;
-					if (i > 100) throw new Error("the page did not reload");
-					await Bun.sleep(50);
+		test("calls per task: no more than recorded, and the record follows (iteration 59, finding 9)", async () => {
+			const rows: (IdealTask & { needed: number })[] = [];
+			for (const ideal of IDEAL_TASKS) {
+				const tab = await stack.browser.newPage(`${SITE}/${ideal.page}`);
+				try {
+					await tab.activate();
+					const player = new Player({
+						call: (name, args) => call(stack, name, args),
+						allow: () => answerInPanel(stack, "allow"),
+						page: (expression) => tab.eval(expression),
+					});
+					await ideal.play(player);
+					rows.push({ ...ideal, needed: player.calls });
+				} finally {
+					await tab.close();
 				}
-				let calls = 0;
-				const stale = text(
-					await call(stack, "browser_act", {
-						page: keyOf(before),
-						steps: [{ click: refOf(before, "Add one") }],
-					}),
-				);
-				calls++;
-				expect(stale).toContain("The page now:");
-				const done = text(
-					await call(stack, "browser_act", {
-						page: keyOf(stale),
-						steps: [{ click: refOf(stale, "Add one") }],
-					}),
-				);
-				calls++;
-				expect(done).toContain("Done: 1 of 1 step.");
-				expect(calls).toBe(2);
-				rows.push(
-					`a click after a reload: ${calls} calls (3 before: refused, browser_snapshot, browser_act)`,
-				);
-				// navigate, then a click on the new page.
-				calls = 0;
-				const went = await call(stack, "navigate", {
-					url: "/control.html?again",
-				});
-				calls++;
-				const outline = text(went, 1);
-				expect(outline).toContain('button "Add one"');
-				const clicked = text(
-					await call(stack, "browser_act", {
-						page: keyOf(outline),
-						steps: [{ click: refOf(outline, "Add one") }],
-					}),
-				);
-				calls++;
-				expect(clicked).toContain("Done: 1 of 1 step.");
-				expect(calls).toBe(2);
-				rows.push(
-					`a click after navigate: ${calls} calls (3 before: navigate, browser_snapshot, browser_act)`,
-				);
-				// A text that shows after 7 s.
-				await tab.eval(
-					'setTimeout(() => { const p = document.createElement("p"); p.textContent = "Report ready"; document.body.append(p); }, 7000); true',
-				);
-				const waited = text(
-					await call(stack, "browser_act", {
-						steps: [{ wait_for: "Report ready", timeout: 15 }],
-					}),
-				);
-				expect(waited).toContain("Done: 1 of 1 step.");
-				rows.push(
-					"a text that takes 7 s: 1 call (2 before: wait_for at most 5 s, then again)",
-				);
-			} finally {
-				await tab.close();
 			}
-			console.log(`\nCalls per task:\n${rows.join("\n")}\n`);
-		}, 60_000);
+			const out = taskTable(rows);
+			console.log(`\nCalls per task:\n${out}\n`);
+			// More: an answer says less than it did. Fewer: record it in bench/tasks.ts.
+			expect(rows.map((r) => [r.task, r.needed])).toEqual(
+				IDEAL_TASKS.map((r) => [r.task, r.calls]),
+			);
+		}, 90_000);
 	},
 );

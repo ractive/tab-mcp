@@ -118,6 +118,12 @@ them looks risky it offers "Stop asking on <host>", which puts the site at level
 cannot recognise every risky action. Typing into a password or payment card field is
 refused at every level.
 
+A Tab in a step moves the focus where the browser's own Tab would: elements with a
+positive `tabindex` first, then in the page's order, through open shadow roots and slots.
+The question names the element a key after it would act on; if the page puts the focus
+elsewhere, tab-mcp asks again, about the element that has it. A closed shadow root cannot
+be seen into: Tab passes over what is in it, and `browser_snapshot` shows nothing of it.
+
 While a call works in a page, the page shows a frame with "tab-mcp: <AI app> is using
 this page · Stop". Stop ends the calls on that site and puts it back at the first level.
 The side panel shows the same at its lower edge, a dock: "<AI app> is working in this
@@ -1008,6 +1014,13 @@ for a relay of your own.
    small window of its own: Firefox opens the sidebar only from the toolbar button or a
    click in the extension's pages).
 
+Browser control works the same in both but for this, by design:
+
+| | Chrome | Firefox |
+| --- | --- | --- |
+| A click on a link to a new tab | Chrome opens the tab, and the answer names it. | Firefox blocks a tab opened without the user's own click; the extension opens the link's address itself, and the answer names the tab. |
+| The same, where the page changes the link's address during the click | The tab is there already: the answer names it and says that its address was not the one checked. | It is not opened: the address is not the one checked. The answer says so. |
+
 **While developing**, `bun scripts/firefox-dev.ts [URL] [--headless] [--port N]` does steps 1,
 2 and the host access in one: it builds `dist-firefox-dev/` with host access granted at
 install (`--all-sites`), and starts Firefox through [ff-rdp](https://github.com/ractive/ff-rdp)
@@ -1110,6 +1123,13 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
      the relay, the worker, the panel's questions, the frame and its Stop. In Chrome all in
      `extension.browser.test.ts`, in Firefox in `firefox-reading-smoke.browser.test.ts` and,
      in the full run, `firefox-control-full.browser.test.ts`.
+- The scripted benchmark of browser control (in `extension.browser.test.ts`, Chrome):
+  `test/bench/bench.ts` has a budget in characters per answer, `test/bench/tasks.ts` the
+  calls an ideal AI app needs per task. The test fails when a task needs more calls than
+  recorded, and when it needs fewer, so that the record follows.
+- The browsers' error messages the worker reads by their text (`src/worker/browser-errors.ts`)
+  are provoked in Chrome and Firefox (`browserErrors` and `documentErrors` in
+  `test/acting.ts`): a browser update that words one anew fails there.
 - `test/bridge.test.ts`: the bridge's names (also one that becomes the extension's own),
   descriptions, schemas (a parameter called `pattern`), results (the image budget, a
   tool that navigates), the origin checked against Chrome's, why a call did not run, and

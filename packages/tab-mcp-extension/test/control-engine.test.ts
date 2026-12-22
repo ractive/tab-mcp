@@ -275,6 +275,34 @@ describe("runs of steps", () => {
 		]);
 	});
 
+	test("L10: Enter on a submit input sends its form; Enter on a link to a new tab opens it, as a click does", async () => {
+		const document = page(
+			`<form id="f"><input id="s" type="submit" value="Send"></form><a id="a" href="/help" target="_blank">Help</a>`,
+		);
+		let submits = 0;
+		$(document, "#f").addEventListener("submit", (e) => {
+			e.preventDefault();
+			submits++;
+		});
+		const engine = new Engine(document, fast);
+		engine.snapshot();
+		for (const id of ["s", "a"]) {
+			($(document, `#${id}`) as HTMLElement).focus();
+			const enter: Step[] = [{ op: "key", key: "Enter" }];
+			const asked = await engine.run(request(engine, enter));
+			const done = await engine.run(
+				request(engine, enter, {
+					allowed: { index: 0, token: asked.ask?.token ?? "" },
+				}),
+			);
+			expect(done.error).toBeUndefined();
+			expect(done.steps[0]?.opens).toBe(
+				id === "a" ? new URL("/help", PAGE).href : undefined,
+			);
+		}
+		expect(submits).toBe(1);
+	});
+
 	test("keys: Enter in a field submits its form after the question; Tab moves the focus", async () => {
 		const document = page(
 			`<form id="f"><input id="a" aria-label="A"><input id="b" aria-label="B"><button>Go</button></form>`,

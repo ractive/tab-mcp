@@ -3,6 +3,12 @@
  * words and phrases that say an action buys, deletes, sends, makes an
  * account or consents, in English, German, French and Italian. Matched as
  * whole words and phrases, case and accents ignored.
+ *
+ * Another language goes into every one of the lists: these, the words of a
+ * link's address (`ADDRESS_WORDS`, below), the fields' (`fields.ts`:
+ * password, code, card), the checkout's address (`CHECKOUT_WORDS`,
+ * `address.ts`) and the panel's warning for a shop or bank
+ * (`looksLikeMoney`, `worker/control-host.ts`).
  */
 
 /** What a word says an action does. */

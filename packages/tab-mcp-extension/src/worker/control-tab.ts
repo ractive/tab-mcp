@@ -17,6 +17,7 @@ import {
 	type RunRequest,
 	type RunResult,
 } from "../control/protocol.ts";
+import { documentIsGone } from "./browser-errors.ts";
 import {
 	ControlError,
 	type OpenedTab,
@@ -163,8 +164,7 @@ export async function documentGone(
 		});
 		return false;
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		return /no document with id/i.test(message) ? true : undefined;
+		return documentIsGone(error) ? true : undefined;
 	}
 }
 

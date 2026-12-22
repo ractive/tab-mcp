@@ -14,6 +14,7 @@
 import type { ModelContextTool } from "@ractive-ch/tab-mcp-client";
 import { PANEL, PRODUCT } from "../browser.ts";
 import { hideSecretParameters } from "../control/fields.ts";
+import { cutText } from "../control/protocol.ts";
 import type { PageInfo } from "../messages.ts";
 import { mayList, type TargetTab } from "../tabs.ts";
 import { type Targets, tabArgument } from "./targets.ts";
@@ -57,9 +58,6 @@ export interface TabList {
 	notReadable?: number;
 	note: string;
 }
-
-const cut = (text: string, max: number) =>
-	text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
 /** Where a call without `tab` goes, as `list_tabs` says it. */
 function whereCallsGo(
@@ -109,8 +107,8 @@ export function tabTools(
 				const listed = readable.slice(0, MAX_LISTED_TABS).map(
 					(tab): ListedTab => ({
 						tab: tabArgument(tab.id),
-						title: cut(tab.title, MAX_TAB_TITLE),
-						url: cut(hideSecretParameters(tab.url), MAX_TAB_URL),
+						title: cutText(tab.title, MAX_TAB_TITLE),
+						url: cutText(hideSecretParameters(tab.url), MAX_TAB_URL),
 						...(tab.id === front?.id ? { inFront: true as const } : {}),
 						...(tab.id === pin ? { pinned: true as const } : {}),
 					}),

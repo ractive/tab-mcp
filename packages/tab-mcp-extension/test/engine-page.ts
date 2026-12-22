@@ -35,6 +35,8 @@ export interface Browsing {
 	world<T = unknown>(expression: string): Promise<T>;
 	/** A real click (trusted) in the middle of the element `selector` names. */
 	click(selector: string): Promise<void>;
+	/** The browser's own Tab (`back`: Shift+Tab), a real key press. */
+	tab(back: boolean): Promise<void>;
 }
 
 /** `control.js`, built once per test file. */
@@ -93,6 +95,10 @@ export class EnginePage {
 
 	click(selector: string): Promise<void> {
 		return this.#in.click(selector);
+	}
+
+	tab(back = false): Promise<void> {
+		return this.#in.tab(back);
 	}
 
 	/** One run in the page, checked for the address the page has now (level 4 unless said otherwise). */

@@ -19,7 +19,7 @@ import {
 	flatParentElement,
 	formFields,
 } from "./flat.ts";
-import { nameOf, roleOf } from "./outline.ts";
+import { nameOf, namesForRisk, roleOf } from "./outline.ts";
 import {
 	addressMatches,
 	type WordMatch,
@@ -340,8 +340,22 @@ function wordReasons(matches: WordMatch[], element: Element): string[] {
 	);
 }
 
-/** The words that count for `target` (rule 3); `name` is its accessible name. */
-function targetWords(target: Element, name: string, page: string): WordMatch[] {
+/** The names of `element` whose words count; `known`: the one the step was given with, if known. */
+function wordNames(element: Element, known = ""): string[] {
+	const view = element.ownerDocument.defaultView;
+	const names = namesForRisk(
+		element,
+		roleOf(element, view ? view.getComputedStyle(element) : undefined),
+	);
+	return known === "" ? names : [known, ...names.slice(1)];
+}
+
+/** The words that count for `target` (rule 3); `names`: `wordNames`. */
+function targetWords(
+	target: Element,
+	names: readonly string[],
+	page: string,
+): WordMatch[] {
 	const texts: string[] = [];
 	const seen = new Map<string, WordMatch>();
 	// An address counts by its acting words only (PR 2: a slug's words are titles).
@@ -349,9 +363,9 @@ function targetWords(target: Element, name: string, page: string): WordMatch[] {
 	if (address)
 		for (const match of addressMatches(address)) seen.set(match.kind, match);
 	if (navigatingLink(target, page)) {
-		if (wordCount(name) <= 3) texts.push(name);
+		texts.push(...names.filter((name) => wordCount(name) <= 3));
 	} else {
-		texts.push(name);
+		texts.push(...names);
 		const value = (target as HTMLInputElement).value;
 		if (
 			typeof value === "string" &&
@@ -409,17 +423,11 @@ export function clickRisk(
 	const origin = parseAddress(page, page)?.origin;
 	if (address && address.origin !== origin)
 		reasons.push(`it goes to another site: ${address.origin}`);
-	const nameOfElement = (named: Element) => {
-		if (named === element && name !== "") return name;
-		const view = named.ownerDocument.defaultView;
-		return nameOf(
-			named,
-			roleOf(named, view ? view.getComputedStyle(named) : undefined),
-		);
-	};
-	const words = targetWords(target, nameOfElement(target), page);
+	const namesOf = (named: Element) =>
+		wordNames(named, named === element ? name : "");
+	const words = targetWords(target, namesOf(target), page);
 	if (own !== target)
-		for (const match of targetWords(own, nameOfElement(own), page))
+		for (const match of targetWords(own, namesOf(own), page))
 			if (!words.some((known) => known.kind === match.kind)) words.push(match);
 	reasons.push(...wordReasons(words, target));
 	// A plain link to this site, or within this page, is not a checkout action.
@@ -468,18 +476,12 @@ export function dragRisk(
 	}
 	const page = context.href;
 	const drop = activated(target);
-	const nameOfElement = (element: Element) => {
-		if (element === target && names.target) return names.target;
-		const view = element.ownerDocument.defaultView;
-		return nameOf(
-			element,
-			roleOf(element, view ? view.getComputedStyle(element) : undefined),
-		);
-	};
-	const words = targetWords(drop, nameOfElement(drop), page);
+	const namesOf = (named: Element) =>
+		wordNames(named, named === target ? names.target : "");
+	const words = targetWords(drop, namesOf(drop), page);
 	const own = speaking(target);
 	if (own !== drop)
-		for (const match of targetWords(own, nameOfElement(own), page))
+		for (const match of targetWords(own, namesOf(own), page))
 			if (!words.some((known) => known.kind === match.kind)) words.push(match);
 	const reasons = wordReasons(words, drop).map(
 		(reason) => `the drop target's ${reason.slice("its ".length)}`,
@@ -489,27 +491,17 @@ export function dragRisk(
 	const pressed = closestFlat(source, ACTIVATES);
 	if (pressed)
 		for (const reason of wordReasons(
-			targetWords(pressed, nameOfSource(pressed, source, names.source), page),
+			targetWords(
+				pressed,
+				wordNames(pressed, pressed === source ? names.source : ""),
+				page,
+			),
 			pressed,
 		))
 			reasons.push(`the dragged control's ${reason.slice("its ".length)}`);
 	if (checkoutPage(page))
 		reasons.push("the page is a checkout or an account's settings");
 	return { reasons };
-}
-
-/** The accessible name of `element`: `name` where it is `source` and the name is known. */
-function nameOfSource(
-	element: Element,
-	source: Element,
-	name?: string,
-): string {
-	if (element === source && name) return name;
-	const view = element.ownerDocument.defaultView;
-	return nameOf(
-		element,
-		roleOf(element, view ? view.getComputedStyle(element) : undefined),
-	);
 }
 
 /** Typing `text` into `field`; `submit`: its form is submitted afterwards. */
@@ -549,12 +541,10 @@ function enterSubmission(field: Element, context: PageContext): Risk {
 	const button = how.submitter;
 	if (risk.refuse || !button) return risk;
 	// The default button is clicked: its words count as a click's do.
-	const view = button.ownerDocument.defaultView;
-	const name = nameOf(
+	const words = wordReasons(
+		targetWords(button, wordNames(button), context.href),
 		button,
-		roleOf(button, view ? view.getComputedStyle(button) : undefined),
 	);
-	const words = wordReasons(targetWords(button, name, context.href), button);
 	return { reasons: [...risk.reasons, ...words] };
 }
 

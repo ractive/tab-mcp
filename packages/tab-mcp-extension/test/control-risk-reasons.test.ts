@@ -134,6 +134,13 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(
 			reasons(`<div onclick="x()">Delete this conversation now</div>`, "div"),
 		).toEqual(["its words say “delete”"]);
+		// Hidden words count too, though the outline leaves them out (L3).
+		expect(
+			reasons(
+				`<div onclick="x()">Open <span hidden>and delete</span></div>`,
+				"div",
+			),
+		).toEqual(["its words say “delete”"]);
 	});
 
 	test("words in four languages; a cookie banner is named", () => {

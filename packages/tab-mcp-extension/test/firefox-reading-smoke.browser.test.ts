@@ -30,6 +30,7 @@ import {
 	actsInThePage,
 	asksInThePanel,
 	asksOnceForSiteAndSteps,
+	browserErrors,
 	opensANewTab,
 	stopInTheFrame,
 	until,
@@ -99,6 +100,14 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 
 	test("the whole text result is at most 50,000 characters on a page that reaches the limit", () =>
 		atMostTheLimit(h()));
+
+	test("Firefox's errors without access to a page, and to all sites, are those the worker reads", async () => {
+		// The test add-on may read every http page: one of its own files.
+		const own = await h().panel<string>(
+			"chrome.runtime.getURL('manifest.json')",
+		);
+		await browserErrors(h(), own);
+	});
 
 	test("browser_screenshot: asked without access (Don't allow), the icon's click for one page; Allow screenshots in the question and Firefox's prompt, then no question, on a new page too", async () => {
 		const page = `${stack.site}/control.html`;

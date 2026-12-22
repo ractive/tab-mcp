@@ -257,8 +257,19 @@ interface RefEntry {
 	/** The row it is in (`contextOf`), when it was given. */
 	context: string | undefined;
 	kind: RefKind;
+	/** A clickable's whole text, what is hidden in it too (`wholeText`). */
+	text: string | undefined;
 	element: WeakRef<Element>;
 }
+
+/**
+ * All the text in a clickable, whose shown text is its name: a part that
+ * shows only while the pointer is over it changes the name, not this.
+ */
+export const wholeText = (element: Element, role: string) =>
+	role === "clickable"
+		? (element.textContent ?? "").slice(0, 2_000)
+		: undefined;
 
 /** What a reference resolves to. */
 export type Resolved =
@@ -268,6 +279,7 @@ export type Resolved =
 			name: string;
 			context: string | undefined;
 			kind: RefKind;
+			text: string | undefined;
 	  }
 	| {
 			problem: "unknown" | "gone";
@@ -349,6 +361,7 @@ export class Refs {
 			name,
 			context,
 			kind,
+			text: wholeText(element, role),
 			element: new WeakRef(element),
 		};
 		this.#byElement.set(element, entry);
@@ -376,6 +389,7 @@ export class Refs {
 			name: entry.name,
 			context: entry.context,
 			kind: entry.kind,
+			text: entry.text,
 		};
 	}
 
@@ -526,9 +540,12 @@ const FIELDSET_DISABLES = new Set([
  * `legend`), which `disabled` does not show. One rule for the outline's
  * mark and the action's check.
  */
-export function isDisabled(element: Element): boolean {
+export const isDisabled = (element: Element): boolean =>
+	element.getAttribute("aria-disabled") === "true" || takesNoInput(element);
+
+/** Disabled for the browser itself: it takes no focus and no click (`aria-disabled` is the page's word only). */
+export function takesNoInput(element: Element): boolean {
 	if ((element as HTMLButtonElement).disabled === true) return true;
-	if (element.getAttribute("aria-disabled") === "true") return true;
 	if (!FIELDSET_DISABLES.has(element.localName)) return false;
 	for (
 		let fieldset = element.parentElement?.closest("fieldset[disabled]");
@@ -646,18 +663,27 @@ const boxName = (box: Element) =>
 /**
  * The text in `element`, with a space where a block starts or ends
  * ("Title" and "For example" in two `div`s read "Title For example", where
- * `textContent` runs them together); scripts and styles left out, and with
- * `parts`, what is `aria-hidden` or hidden (a box's check mark, an icon
- * font's glyph).
+ * `textContent` runs them together); scripts and styles left out. What is
+ * hidden: left out with `shown` (a name the outline shows), and with
+ * `parts` what is `aria-hidden` too (a box's check mark, an icon font's
+ * glyph); `all` has it (the risk check's words). Text only a screen reader
+ * gets (clipped to a pixel) stays.
  */
-function spacedText(element: Element, parts = false): string {
+function spacedText(
+	element: Element,
+	what: "all" | "shown" | "parts" = "all",
+): string {
 	const view = element.ownerDocument.defaultView;
 	const pieces: string[] = [];
 	let elements = 0;
-	const walk = (node: Element) => {
+	// One shown only while the pointer is over it is hidden itself: its text counts.
+	const onHover =
+		what === "shown" &&
+		hidesVisibility(view?.getComputedStyle(element).visibility ?? "");
+	const walk = (node: Element, shown: boolean) => {
 		for (const child of childrenOf(node)) {
 			if (child.nodeType === 3) {
-				pieces.push(child.textContent ?? "");
+				if (shown) pieces.push(child.textContent ?? "");
 				continue;
 			}
 			if (child.nodeType !== 1) continue;
@@ -665,28 +691,36 @@ function spacedText(element: Element, parts = false): string {
 			if (SKIP.has(inner.localName)) continue;
 			// A big clickable (a panel, a backdrop): the rest without a style read each.
 			if (++elements > SPACED_MAX) {
-				pieces.push(" ", inner.textContent ?? "", " ");
+				// What of it is hidden is not known then.
+				if (what !== "shown") pieces.push(" ", inner.textContent ?? "", " ");
 				continue;
 			}
-			const display = view?.getComputedStyle(inner).display ?? "";
+			const style = view?.getComputedStyle(inner);
+			const display = style?.display ?? "";
 			if (
-				parts &&
-				(inner.getAttribute("aria-hidden") === "true" ||
+				what !== "all" &&
+				((what === "parts" && inner.getAttribute("aria-hidden") === "true") ||
 					(inner as HTMLElement).hidden ||
 					display === "none")
 			)
 				continue;
+			if (what === "shown" && style?.opacity === "0") continue;
+			// Its own text only: a part in it may be visible again.
+			const visible =
+				what !== "shown" ||
+				onHover ||
+				!hidesVisibility(style?.visibility ?? "");
 			const block =
 				BLOCK.has(inner.localName) ||
 				(display !== "" &&
 					!display.startsWith("inline") &&
 					display !== "contents");
 			if (block) pieces.push(" ");
-			walk(inner);
+			walk(inner, visible);
 			if (block) pieces.push(" ");
 		}
 	};
-	walk(element);
+	walk(element, true);
 	return collapse(pieces.join(""));
 }
 
@@ -734,7 +768,7 @@ function boxOf(host: Element): Element | undefined {
 	if (!onlyParts(host) || !box) return undefined;
 	const name = boxName(box);
 	if (name === "") return concealed(box) ? box : undefined;
-	const text = spacedText(host, true);
+	const text = spacedText(host, "parts");
 	return text === "" ||
 		normalize(name).includes(normalize(text)) ||
 		squash(name) === squash(text)
@@ -882,14 +916,14 @@ function nameOptions(
 	};
 }
 
-function fullName(element: Element, role: string): string {
+function fullName(element: Element, role: string, hidden = false): string {
 	// A drawn box's parts are named as the box, or by their text.
 	const box = drawnBox(element, role);
 	let name = box
 		? boxName(box)
 		: collapse(computeAccessibleName(element, nameOptions(element)));
 	if (name === "" && (role === "clickable" || box))
-		name = spacedText(element, box !== undefined);
+		name = spacedText(element, box ? "parts" : hidden ? "all" : "shown");
 	if (name !== "")
 		for (const value of secretValues(box ?? element))
 			name = name.replaceAll(value, "(hidden)");
@@ -902,6 +936,18 @@ function fullName(element: Element, role: string): string {
  */
 export function nameOf(element: Element, role: string): string {
 	return cut(fullName(element, role), MAX_NAME);
+}
+
+/**
+ * The names whose words the risk check reads: the one shown, and for a
+ * clickable without a role, whose text is its name, its text with what
+ * is hidden in it, which the outline leaves out.
+ */
+export function namesForRisk(element: Element, role: string): string[] {
+	const shown = nameOf(element, role);
+	if (role !== "clickable") return [shown];
+	const all = cut(fullName(element, role, true), MAX_NAME);
+	return all === shown ? [shown] : [shown, all];
 }
 
 /** A row's context is cut here. */
@@ -1441,12 +1487,12 @@ class Walker {
 		};
 		// A host with no words (a switch's track): its label with words has the line.
 		if (
-			spacedText(host, true) === "" &&
+			spacedText(host, "parts") === "" &&
 			labels.some(
 				(one) =>
 					!inFlat(one, host) &&
 					inFlat(one, this.#root) &&
-					spacedText(one, true) !== "" &&
+					spacedText(one, "parts") !== "" &&
 					line(one),
 			)
 		)

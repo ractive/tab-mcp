@@ -44,6 +44,7 @@ import type {
 	ToolExecuteCallbackOptions,
 } from "@ractive-ch/tab-mcp-client";
 import { canonicalJson } from "../canonical.ts";
+import { cutText } from "../control/protocol.ts";
 import { consequentialOf, readOnlyOf } from "../hints.ts";
 import type {
 	CallResult,
@@ -110,8 +111,8 @@ export function bridgedName(name: string): string | undefined {
 	return name !== "" && API_NAME.test(bridged) ? bridged : undefined;
 }
 
-const cut = (text: string, max: number) =>
-	text.length > max ? `${text.slice(0, max - 1)}…` : text;
+/** Never between the halves of a surrogate pair. */
+const cut = cutText;
 
 const message = (error: unknown) =>
 	error instanceof Error ? error.message : String(error);

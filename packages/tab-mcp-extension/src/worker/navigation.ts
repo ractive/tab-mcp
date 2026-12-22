@@ -17,10 +17,11 @@ import type {
 	ToolExecuteCallbackOptions,
 } from "@ractive-ch/tab-mcp-client";
 import { FIREFOX, PANEL } from "../browser.ts";
-import { CONTROL_GLOBAL } from "../control/protocol.ts";
+import { CONTROL_GLOBAL, cutText } from "../control/protocol.ts";
 import type { PageHistory, PageInfo } from "../messages.ts";
 import type { Answer } from "../protocol.ts";
 import type { TargetTab } from "../tabs.ts";
+import { noAccessToPage } from "./browser-errors.ts";
 import {
 	type AppRequest,
 	MAX_QUESTIONS_PER_APP,
@@ -251,9 +252,6 @@ export function httpOrigin(url: string): string | undefined {
 	}
 }
 
-const cut = (text: string, max: number) =>
-	text.length > max ? `${text.slice(0, max - 1)}…` : text;
-
 /**
  * The address `navigate` opens: `raw` resolved against the page in front
  * (`base`), http(s) only, without a user name or password (in
@@ -270,11 +268,13 @@ export function addressFor(raw: string, base: string): URL {
 			httpOrigin(base) === undefined ? undefined : base,
 		);
 	} catch {
-		throw new TypeError(`Not an address: ${JSON.stringify(cut(raw, 200))}.`);
+		throw new TypeError(
+			`Not an address: ${JSON.stringify(cutText(raw, 200))}.`,
+		);
 	}
 	if (url.protocol !== "http:" && url.protocol !== "https:")
 		throw new TypeError(
-			`Only http and https addresses can be opened, not ${cut(url.protocol, 40)} ones.`,
+			`Only http and https addresses can be opened, not ${cutText(url.protocol, 40)} ones.`,
 		);
 	if (url.username !== "" || url.password !== "")
 		throw new TypeError(
@@ -746,9 +746,8 @@ export function readableAfter(
 		try {
 			found = await now(tabId);
 		} catch (error) {
-			const text = error instanceof Error ? error.message : String(error);
 			// No access to the page (another site, a browser page): ask no more.
-			if (/permission|cannot access|missing host/i.test(text)) return undefined;
+			if (noAccessToPage(error)) return undefined;
 			// The document is being replaced: ask again.
 			return false;
 		}
