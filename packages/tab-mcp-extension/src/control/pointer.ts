@@ -18,7 +18,9 @@
  * `[hover]` marks stand for that).
  */
 
+import { type Capture, POINTER_ID, watchCapture } from "./capture.ts";
 import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
+import { frameSite } from "./frame-path.ts";
 import { hoverRow } from "./hover.ts";
 import { isOwn } from "./own.ts";
 import type { Point } from "./protocol.ts";
@@ -137,15 +139,7 @@ export function hitAt(document: Document, point: Point): Hit {
 				const type = element.getAttribute("type") ?? "";
 				if (type.startsWith("image/")) return { element, point: at };
 			}
-			const raw =
-				element.getAttribute("src") ?? element.getAttribute("data") ?? "";
-			let address: string | undefined;
-			try {
-				address = raw ? new URL(raw, doc.baseURI).origin : undefined;
-			} catch {
-				address = undefined;
-			}
-			return { frame: element, address };
+			return { frame: element, address: frameSite(element) };
 		}
 		const box = viewportOf(element);
 		at = { x: (at.x - box.x) / box.scaleX, y: (at.y - box.y) / box.scaleY };
@@ -329,6 +323,16 @@ function chain(element: Element): Element[] {
 	return out;
 }
 
+/**
+ * The page's microtasks, a few deep: between a real mouse's events a
+ * browser runs them, so an app that draws its state in one (React, Vue)
+ * has seen the press before the release. No timer: no other event, the
+ * user's own neither, comes between.
+ */
+async function pageTurn(): Promise<void> {
+	for (let i = 0; i < 4; i++) await null;
+}
+
 /** The pointer of one document's engine. */
 export class Pointer {
 	readonly #tick: Tick;
@@ -340,6 +344,10 @@ export class Pointer {
 	focused: Element | undefined;
 	/** The element it is over (its last hover or move), for the out and leave events when it moves on. */
 	#over: Element | undefined;
+	/** Who captured the pointer since the last press, while it is held down. */
+	#capture: Capture | undefined;
+	/** The element told that it has it (`gotpointercapture`). */
+	#captured: Element | undefined;
 
 	constructor(tick: Tick) {
 		this.#tick = tick;
@@ -378,7 +386,7 @@ export class Pointer {
 		return element.dispatchEvent(
 			new view.PointerEvent(type, {
 				...this.#init(element, point, buttons, related, bubbles),
-				pointerId: 1,
+				pointerId: POINTER_ID,
 				pointerType: "mouse",
 				isPrimary: true,
 			}),
@@ -458,9 +466,44 @@ export class Pointer {
 
 	/** The pointer moves to `point`, over `element`: crossing into it, then a move. */
 	#moveTo(element: Element, point: Point, buttons: number): void {
+		const held = this.#held(point);
+		if (held) {
+			this.#pointer(held, "pointermove", point, buttons);
+			this.#mouse(held, "mousemove", point, 0, buttons);
+			return;
+		}
 		this.#cross(element, point, buttons);
 		this.#pointer(element, "pointermove", point, buttons);
 		this.#mouse(element, "mousemove", point, 0, buttons);
+	}
+
+	/** The element that captured the pointer since the press; it hears of it first, as from a browser. */
+	#held(point: Point): Element | undefined {
+		const held = this.#capture?.held();
+		if (held === this.#captured) return held;
+		if (this.#captured)
+			this.#pointer(this.#captured, "lostpointercapture", point, 1);
+		if (held) this.#pointer(held, "gotpointercapture", point, 1);
+		this.#captured = held;
+		return held;
+	}
+
+	/** The button goes up over `element`, or at the element that captured the pointer. */
+	#up(element: Element, point: Point, detail: number): void {
+		const at = this.#held(point) ?? element;
+		this.#pointer(at, "pointerup", point, 0);
+		this.#mouse(at, "mouseup", point, detail, 0);
+		this.#letGo(point);
+	}
+
+	/** The press is over: a capture ends with it. */
+	#letGo(point: Point): void {
+		const capture = this.#capture;
+		const held = this.#captured;
+		this.#capture = undefined;
+		this.#captured = undefined;
+		capture?.end();
+		if (held) this.#pointer(held, "lostpointercapture", point, 0);
 	}
 
 	/**
@@ -478,6 +521,9 @@ export class Pointer {
 	 * for a double click's second press).
 	 */
 	press(element: Element, point: Point = centre(element), detail = 1): void {
+		this.#capture?.end();
+		this.#capture = watchCapture(element);
+		this.#captured = undefined;
 		this.#pointer(element, "pointerdown", point, 1);
 		const cancelled = !this.#mouse(element, "mousedown", point, detail, 1);
 		this.#down = { element, point, detail, cancelled };
@@ -511,16 +557,18 @@ export class Pointer {
 	}
 
 	/**
-	 * Release where it was pressed: pointerup, mouseup and click. Returns
+	 * Release where it was pressed: pointerup, mouseup and click, the page's
+	 * own microtasks before the first and the last (`pageTurn`). Returns
 	 * whether the page let the click's default happen (not cancelled);
 	 * false when it was not pressed.
 	 */
-	release(): boolean {
+	async release(): Promise<boolean> {
 		const down = this.#down;
 		this.#down = undefined;
 		if (!down) return false;
-		this.#pointer(down.element, "pointerup", down.point, 0);
-		this.#mouse(down.element, "mouseup", down.point, down.detail, 0);
+		await pageTurn();
+		this.#up(down.element, down.point, down.detail);
+		await pageTurn();
 		return this.#mouse(down.element, "click", down.point, down.detail, 0);
 	}
 
@@ -529,12 +577,16 @@ export class Pointer {
 	 * `dblclick` for `double`. Returns whether the page let the last
 	 * click's default happen.
 	 */
-	click(element: Element, point: Point, double = false): boolean {
+	async click(
+		element: Element,
+		point: Point,
+		double = false,
+	): Promise<boolean> {
 		this.press(element, point, 1);
-		let followed = this.release();
+		let followed = await this.release();
 		if (double) {
 			this.press(element, point, 2);
-			followed = this.release();
+			followed = await this.release();
 			this.#mouse(element, "dblclick", point, 2, 0);
 		}
 		return followed;
@@ -555,6 +607,17 @@ export class Pointer {
 	 * at the end.
 	 */
 	async drag(from: Grip, to: Grip, ms = MOVE_MS): Promise<Dragged> {
+		try {
+			return await this.#dragged(from, to, ms);
+		} finally {
+			// Ended by an error: the page has its own functions again all the same.
+			this.#capture?.end();
+			this.#capture = undefined;
+			this.#captured = undefined;
+		}
+	}
+
+	async #dragged(from: Grip, to: Grip, ms: number): Promise<Dragged> {
 		const document = from.element.ownerDocument;
 		const points = path(from.point, to.point);
 		this.#cross(from.element, from.point, 0);
@@ -576,6 +639,7 @@ export class Pointer {
 			const effects = data.effectAllowed === "uninitialized";
 			if (this.#drag(source, "dragstart", first, data)) {
 				this.#pointer(from.element, "pointercancel", first, 0);
+				this.#letGo(first);
 				this.#down = undefined;
 				let over: Element | undefined;
 				let accepted = false;
@@ -615,8 +679,7 @@ export class Pointer {
 		const at = elementAt(document, end) ?? to.element;
 		const down = this.#down;
 		this.#down = undefined;
-		this.#pointer(at, "pointerup", end, 0);
-		this.#mouse(at, "mouseup", end, down?.detail ?? 1, 0);
+		this.#up(at, end, down?.detail ?? 1);
 		return { native: false };
 	}
 }

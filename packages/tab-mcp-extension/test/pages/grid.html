@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Grid</title>
+<style>
+	body { font: 14px sans-serif; margin: 0; }
+	canvas { display: block; }
+	#keys { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0.01; }
+	#editor { position: absolute; left: 400px; top: 0; width: 180px; height: 24px; border: 1px solid #888; }
+</style>
+</head>
+<body>
+<!--
+	Iteration 62: a grid drawn on a canvas, which takes keys only, as Excel
+	for the web does. A click chooses a cell and puts the focus in a hidden
+	field; a character's keydown opens the cell's editor, into which the
+	character goes; Enter and Tab end it and move on. It reads the keys'
+	numbers: one that is not the key's is an arrow key's, or dropped. What a
+	paste brings is dropped. The page around it gets its state.
+-->
+<canvas id="grid" width="400" height="280" role="img" aria-label="Cells"></canvas>
+<div id="keys" contenteditable="true"></div>
+<div id="editor" contenteditable="true"></div>
+<script>
+	const cells = {};
+	const at = { column: 0, row: 0 };
+	const keys = document.getElementById("keys");
+	const editor = document.getElementById("editor");
+	const name = () => `${String.fromCharCode(65 + at.column)}${at.row + 1}`;
+	const tell = () => parent.postMessage({ cells: { ...cells }, at: name() }, "*");
+	const move = (columns, rows) => {
+		at.column = Math.max(0, at.column + columns);
+		at.row = Math.max(0, at.row + rows);
+	};
+	const commit = () => {
+		if (editor.textContent !== "") cells[name()] = editor.textContent;
+		editor.textContent = "";
+	};
+	document.getElementById("grid").addEventListener("mousedown", (event) => {
+		event.preventDefault();
+		commit();
+		at.column = Math.floor(event.offsetX / 80);
+		at.row = Math.floor(event.offsetY / 20);
+		keys.focus();
+		tell();
+	});
+	const NUMBERS = { "(": [57], ")": [48], "=": [187, 61], "+": [187, 61], ":": [186, 59], ".": [190] };
+	const right = (event) =>
+		(NUMBERS[event.key] ?? [event.key.toUpperCase().charCodeAt(0)]).includes(event.keyCode);
+	const onKey = (event) => {
+		const { keyCode } = event;
+		if (keyCode === 13 || keyCode === 9) {
+			event.preventDefault();
+			commit();
+			move(keyCode === 9 ? 1 : 0, keyCode === 13 ? 1 : 0);
+			keys.focus();
+			tell();
+		} else if (keyCode >= 37 && keyCode <= 40) {
+			event.preventDefault();
+			commit();
+			move((keyCode === 39) - (keyCode === 37), (keyCode === 40) - (keyCode === 38));
+			tell();
+		} else if (event.key.length !== 1 || !right(event)) event.preventDefault();
+		else if (document.activeElement !== editor) editor.focus();
+	};
+	for (const field of [keys, editor]) {
+		field.addEventListener("keydown", onKey);
+		field.addEventListener("paste", (event) => event.preventDefault());
+	}
+	tell();
+</script>
+</body>
+</html>

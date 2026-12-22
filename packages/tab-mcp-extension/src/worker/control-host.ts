@@ -11,7 +11,7 @@
  * puts the site back to level 1 here and tells the panel why.
  */
 
-import { checkoutPage } from "../control/address.ts";
+import { checkoutPage, originOf } from "../control/address.ts";
 import { askOf, type Level, levelOf } from "../control/consent.ts";
 import type {
 	AccessView,
@@ -34,6 +34,7 @@ import {
 	type SiteAnswer,
 	type SiteQuestion,
 } from "./control.ts";
+import { frameShownAt, framesIn } from "./control-frames.ts";
 import {
 	type ControlSites,
 	removeControlSite,
@@ -114,6 +115,8 @@ export interface ControlHostDeps {
 			| "hideFrame"
 			| "cancelRun"
 			| "documentGone"
+			| "frames"
+			| "frameShownAt"
 		>
 	>;
 }
@@ -177,6 +180,22 @@ const hostOf = (origin: string) => {
 	}
 };
 
+/**
+ * For a question about `origin` whose call works in a frame of `tab`: the
+ * host of the page the frame is in, or, where the question is about that
+ * page's site, the frame's host. Neither where both are one site.
+ */
+export function insidePage(
+	tab: TargetTab,
+	origin: string,
+): { inside?: string; frameOf?: string } {
+	const around = tab.frame?.around[0];
+	if (around === undefined || originOf(around) === originOf(tab.url)) return {};
+	return originOf(around) === origin
+		? { frameOf: hostOf(tab.url) }
+		: { inside: hostOf(around) };
+}
+
 /** An address or page that looks like a shop's checkout or a bank (decision 1); a new language: see words.ts. */
 export function looksLikeMoney(url: string): boolean {
 	try {
@@ -225,6 +244,8 @@ export function ownToolsOf(
 	bridge: Pick<PageToolBridge, "state">,
 	tab: TargetTab,
 ): OwnTools | undefined {
+	// Its page's tools are not a frame's.
+	if (tab.frame !== undefined) return undefined;
 	let origin: string;
 	try {
 		origin = new URL(tab.url).origin;
@@ -338,6 +359,8 @@ export class ControlHost {
 			hideFrame: browser.hideFrame ?? hideFrame,
 			cancelRun: browser.cancelRun ?? cancelRun,
 			documentGone: browser.documentGone ?? documentGone,
+			frames: browser.frames ?? framesIn,
+			frameShownAt: browser.frameShownAt ?? frameShownAt,
 			...(deps.pageTools ? { pageTools: deps.pageTools } : {}),
 			// Stop, in a page's frame or the panel's dock: "Never ask" goes off
 			// at once, the site to level 1, and the panel told (the gate ended
@@ -446,8 +469,17 @@ export class ControlHost {
 	): Promise<boolean | "unanswered"> {
 		// Nobody to name in the question: no answer to get (not the user's no).
 		if (question.client === undefined) throw new ControlError(NEEDS_APP);
+		// In a frame the lower of the two sites' levels holds: only where this
+		// one going up ends the questions.
+		const around = question.tab.frame?.around[0];
+		const alone =
+			around === undefined ||
+			originOf(around) === question.origin ||
+			this.levelAt(originOf(around)) === 4;
 		const stopAsking =
-			this.#sites[question.origin]?.ask === "every" && !risky(question);
+			alone &&
+			this.#sites[question.origin]?.ask === "every" &&
+			!risky(question);
 		const answer = await this.#deps.askAction(
 			question,
 			actionView(question, stopAsking),

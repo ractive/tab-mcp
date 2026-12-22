@@ -91,6 +91,7 @@ import type { ControlQuestion, SiteQuestion } from "./control.ts";
 import {
 	actionAnswerFact,
 	ControlHost,
+	insidePage,
 	ownToolsOf,
 	pageToolNames,
 } from "./control-host.ts";
@@ -848,7 +849,12 @@ export class Connection {
 		const inTab = await this.#otherTab(tab.id);
 		const answer = await this.#questions.askAction(
 			client,
-			{ tabId: tab.id, origin, ...(inTab !== undefined ? { inTab } : {}) },
+			{
+				tabId: tab.id,
+				origin,
+				...insidePage(tab, origin),
+				...(inTab !== undefined ? { inTab } : {}),
+			},
 			action,
 			signal,
 		);
@@ -875,7 +881,12 @@ export class Connection {
 		const inTab = await this.#otherTab(tab.id);
 		const answer = await this.#questions.askAccess(
 			client,
-			{ tabId: tab.id, origin, ...(inTab !== undefined ? { inTab } : {}) },
+			{
+				tabId: tab.id,
+				origin,
+				...insidePage(tab, origin),
+				...(inTab !== undefined ? { inTab } : {}),
+			},
 			tool,
 			access,
 			signal,

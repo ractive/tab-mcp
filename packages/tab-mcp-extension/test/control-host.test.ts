@@ -21,6 +21,7 @@ import {
 	type SiteQuestion,
 	SWITCHED_OFF,
 } from "../src/worker/control.ts";
+import type { FrameSeen } from "../src/worker/control-frames.ts";
 import {
 	actionView,
 	ControlHost,
@@ -46,6 +47,8 @@ function setup(
 		policyOff?: boolean;
 		uses?: (pattern: string) => boolean;
 		appHosts?: string[];
+		/** The documents in the tab (`control-frames.ts`). */
+		frames?: FrameSeen[];
 		run?: (request: RunRequest) => RunResult;
 		/** The page's own engine answers every run (`${SHOP}/form`). */
 		engine?: () => Engine;
@@ -155,6 +158,7 @@ function setup(
 					};
 				},
 				waitForLoad: async () => {},
+				frames: async () => options.frames ?? [],
 				watchOpened: () => async () => [],
 				openTab: async (url) => void opened.push(url),
 				hideFrame: async (tabId) =>
@@ -558,6 +562,43 @@ describe("browser control's questions (PR 4b)", () => {
 		expect(
 			((await kv.get("browserControlSites")) as ControlSites)[SHOP]?.ask,
 		).toBe("risky");
+	});
+
+	test("in a frame of another site: Stop asking on its host only where the page's site is at level 4, as the lower level holds", async () => {
+		const GRID = "https://grid.example";
+		const document = (frameId: number, path: string, url: string) => ({
+			frameId,
+			path,
+			url,
+			title: "",
+			state: "complete",
+			children: [],
+		});
+		for (const [shop, offered] of [
+			["every", false],
+			["risky", true],
+		] as const) {
+			const { host, asked, answers } = setup({
+				sites: {
+					[SHOP]: site(false, shop),
+					[GRID]: site(false, "every"),
+				},
+				granted: [patternOf(SHOP), patternOf(GRID)],
+				frames: [
+					document(0, "", `${SHOP}/form`),
+					document(4, "0", `${GRID}/sheet`),
+				],
+				run: asksOnce(batchAsk),
+			});
+			answers.push("deny");
+			const { snapshot } = await host.control.snapshot({ frame: "0" });
+			await host.control.act(
+				{ page: snapshot.key, steps: STEPS, client: CLIENT },
+				new AbortController().signal,
+			);
+			expect(asked[0]?.question.origin).toBe(GRID);
+			expect(asked[0]?.action.stopAsking).toBe(offered);
+		}
 	});
 
 	test("level 3 with a risky step: no Stop asking, and its answer allows nothing", async () => {

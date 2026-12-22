@@ -9,6 +9,7 @@
 
 import { shownOrigin } from "../control/address.ts";
 import { hideSecretParameters } from "../control/fields.ts";
+import { frameNameOf } from "../control/frame-path.ts";
 import {
 	cutText,
 	MAX_OUTLINE,
@@ -96,8 +97,15 @@ export const pageLine = (
 	url: string,
 	title: string,
 	short = false,
+	frame = "",
 ) =>
-	`Page ${key} · Tab ${tabArgument(tabId)} · Address: ${cut(hideSecretParameters(url), short ? 200 : MAX_HEADER_URL)} · Title: ${cut(title, short ? 100 : MAX_HEADER_TITLE)}`;
+	`Page ${key} · Tab ${tabArgument(tabId)}${frame} · Address: ${cut(hideSecretParameters(url), short ? 200 : MAX_HEADER_URL)} · Title: ${cut(title, short ? 100 : MAX_HEADER_TITLE)}`;
+
+/** Where a page in a frame is, in the header's second line: its path and the site of the tab's page. */
+export const inFrameText = (tab: TargetTab): string =>
+	tab.frame === undefined
+		? ""
+		: `, frame ${JSON.stringify(frameNameOf(tab.frame.path))} in ${shownOrigin(tab.frame.around[0] ?? "")}`;
 
 /**
  * The header's line when pictures cannot be taken (finding 5 of iteration
@@ -126,6 +134,11 @@ export const HEADER_ROOM =
 	MAX_OWN_TOOLS_LINE +
 	Math.max(picturesLine(true).length, picturesLine(false).length) +
 	MAX_STALE_LINE +
+	// `inFrameText`, its path and origin the longest.
+	`, frame "" in https://`.length +
+	40 +
+	253 +
+	6 +
 	5;
 
 /** The page's viewport in CSS pixels. */
@@ -185,6 +198,7 @@ export function snapshotText(
 				snapshot.url,
 				snapshot.title || tab.title,
 				short,
+				inFrameText(tab),
 			),
 			...(tools === undefined ? [] : [tools]),
 			...(more.pictures === undefined ? [] : [more.pictures]),
@@ -304,8 +318,8 @@ export function actText(
 		(left || outcome.stoppedThere !== undefined ? undefined : outcome.key);
 	const where =
 		key === undefined
-			? `Tab ${tabArgument(tab.id)} · Address: ${cutText(hideSecretParameters(url), MAX_HEADER_URL)} · Title: ${cutText(title, MAX_HEADER_TITLE)}`
-			: pageLine(key, tab.id, url, title);
+			? `Tab ${tabArgument(tab.id)}${inFrameText(tab)} · Address: ${cutText(hideSecretParameters(url), MAX_HEADER_URL)} · Title: ${cutText(title, MAX_HEADER_TITLE)}`
+			: pageLine(key, tab.id, url, title, false, inFrameText(tab));
 	const lost = outcome.lost;
 	const lines = [
 		contentLine(start),

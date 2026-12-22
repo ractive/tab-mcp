@@ -652,7 +652,7 @@ On a site the user lets it, the extension reads the page for the
 AI app (`browser_snapshot`, an outline of the visible elements; `browser_screenshot`, a
 screenshot of the tab once the browser gave access to all sites, or after a click on the icon)
 and acts in it (`browser_act`: click, type, select, key, scroll, wait, hover, drag, up to
-16 steps a call; click, hover and drag also at a point of the viewport), signed in as the
+16 steps a call; click, type, hover and drag also at a point of the viewport), signed in as the
 user is there
 ([plan](/iterations/iteration-57-browser-control.md)). Off by default; no new permission
 at install (the site's optional host access, `scripting`; for the screenshot `<all_urls>`,
@@ -836,11 +836,51 @@ what an injected instruction can reach:
   the step runs, through open shadow roots and same-origin frames; the risk check, the
   question and the Allow are on that element (its role and name, also in the answer),
   so an Allow is for the element the user was asked about: another element at the point
-  by then is refused ("changed while asked"). A point in a frame of another site (or a
-  plugin), out of the viewport or on nothing is refused, and nothing is done. What a
+  by then is refused ("changed while asked"). With the page's own key a point in a frame
+  of another site (or a plugin), out of the viewport or on nothing is refused, and nothing
+  is done; the frame's own key reaches it (next item). What a
   point loses against a reference is "the element the model saw": it hits what is there
   now, which a page can move under it between the picture and the step, so it relies on
   the risk check of the element hit (as a click by reference relies on the re-check).
+- **Frames of another site (iteration 62, DEC-251)**: a page such as OneDrive shows its
+  app in a frame of another site. `browser_snapshot` names it, and with `frame` reads it;
+  the answer's page key is the frame's own, and `browser_act` with it acts there only.
+  The frame is part of what the user sees as one page, so both sites count: the rules for
+  blocked sites hold for every page around the frame and for the frame, what is allowed is
+  the lower level of the tab's site and the frame's, and each site below the level is
+  asked about by itself, naming the other too ("a, inside b"; "b, for its frame of a").
+  "Stop asking" is offered only where it ends the questions, the page's site being at
+  level 4. Allowing a site for its own tab is
+  so enough for it as a frame only where the page around it is allowed too. The site is
+  the browser's word (the frame's address as the extension reads it), not the page's
+  `src`. A frame whose pages around cannot be read is refused, as whether they are blocked
+  is not known. A frame in a checkout page is weighed as a checkout. The overlay and its
+  Stop are in the tab's own page, not in the frame, which could cover them; Stop puts both
+  sites back at the first level, also while a question is open. If the page around moved
+  as the overlay came, nothing is done. Points are given in the tab's viewport; each page
+  around has to show the frame there (a hit test), so a point is refused where the page
+  has something over its frame; they are placed anew in each run. The hit test sees what
+  takes clicks, not what is seen: a cover that lets clicks through (`pointer-events:
+  none`), or a transparent frame over the page's own picture, passes, as it does for the
+  user's own click; the risk check then weighs the element that is hit. A tab whose frames do not answer (one behind a dialog) refuses after 5 s and
+  holds up no other call.
+- **Typing at a point (iteration 62)**: a click there, then the text key by key where the
+  page put the focus, for an app that draws its page itself. Each key is checked where it
+  goes: into a text field only, never one recognised as for a password, a card or a code,
+  also when the page moves the focus between two keys or between a key's events; a line
+  break is Enter and asks as one; a key that weighs more than the question said ends the
+  typing. A page that has no field after the click gets no key: only the same step again,
+  which asks because each character may be a shortcut (not while "Never ask" is on), and
+  then each one has to bring up a field, and Enter, Tab and Space without one need a step
+  of their own, so at most one key goes astray.
+- **Pointer capture (iteration 62, Firefox)**: from the press to the release the page's
+  `setPointerCapture`, `releasePointerCapture` and `hasPointerCapture` are stood in for
+  (`exportFunction`), for the engine's pointer id only, and put back after it. The page
+  can see that, and call them; they only say which of its own elements gets the moves.
+- **Which frame a name means (iteration 62)**: in Firefox a frame of another site counts
+  the frames in shadow roots, the page does not, so a frame's own word could name another
+  one. There the worker goes from the page down by the browser's frame ids. A frame in a
+  shadow root has no name and is not reached, in both browsers.
 - **Drag (iteration 59, PR 7)**: a press on the element, moves along a path and a release
   (no click is sent, so nothing it presses follows a link or submits), or HTML drag and
   drop with a new `DataTransfer` that carries only what the page's own `dragstart` puts
@@ -898,6 +938,12 @@ What remains (also under "Residual risks"):
   point on a canvas "Delete" runs without a question, and a page can move what is under
   a point between the picture and the step. A drag weighs only the drop target's words;
   what a page's own drop handler does with a drop is not seen.
+- Text typed at a point into an app that draws its page itself is weighed by nothing but
+  the field: a formula that fetches an address (a spreadsheet's `WEBSERVICE`) sends data
+  away without a question at level 4. Tab, which moves to the next cell, does not ask.
+- A frame of a site the user allowed can be framed by any other site the user allowed: at
+  level 4 on both, an injection in the outer page can have the AI app act in it as in its
+  own tab.
 - A link that navigates with a name of more than three words is matched by its address
   only: a long-named same-origin link that acts through GET without a risky word in its
   address runs without a question, as `navigate` to it would (DEC-121).

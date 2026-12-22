@@ -268,12 +268,12 @@ describe("browser_act's steps", () => {
 			required: ["role", "name"],
 			additionalProperties: false,
 		};
-		for (const key of ["type", "select", "in", "ref"])
+		for (const key of ["select", "in", "ref"])
 			expect(properties[key]?.["anyOf"]).toEqual([
 				{ type: "string", maxLength: 16 },
 				named,
 			]);
-		// The pointer steps take a point too (PR 7).
+		// The pointer steps take a point too (PR 7), and type (iteration 62).
 		const point = {
 			type: "object",
 			properties: {
@@ -283,7 +283,7 @@ describe("browser_act's steps", () => {
 			required: ["x", "y"],
 			additionalProperties: false,
 		};
-		for (const key of ["click", "hover", "drag", "to"])
+		for (const key of ["click", "type", "hover", "drag", "to"])
 			expect(properties[key]?.["anyOf"]).toEqual([
 				{ type: "string", maxLength: 16 },
 				named,

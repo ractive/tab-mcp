@@ -69,6 +69,19 @@ export const LEVEL_NAMES = [
 ] as const;
 
 /**
+ * A site as a question names it: for a call in a frame also the other site,
+ * "a.example, inside b.example" for the frame's, "b.example, for its frame
+ * of a.example" for the page's.
+ */
+export const insideText = (
+	host: string,
+	{ inside, frameOf }: { inside?: string; frameOf?: string },
+): string => {
+	if (inside !== undefined) return `${host}, inside ${inside}`;
+	return frameOf === undefined ? host : `${host}, for its frame of ${frameOf}`;
+};
+
+/**
  * A question to let AI apps do more on a site (iteration 61, "ask on a new
  * site"): what it asks.
  */

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workbook</title>
+<style>
+	body { font: 14px sans-serif; margin: 0; }
+	header { height: 40px; }
+	iframe { display: block; border: 3px solid #888; width: 600px; height: 300px; margin-left: 20px; }
+</style>
+</head>
+<body>
+<!--
+	Iteration 62: a page whose app is a frame of another site, as OneDrive
+	shows a workbook: the frame has no src, a form is sent into it. Before
+	it a frame in a shadow root, which Firefox counts for a frame of another
+	site but not for the page: "f0" is the workbook all the same.
+-->
+<header>Workbook <span id="badge"></span></header>
+<main></main>
+<form id="open" target="app"></form>
+<script>
+	const other = location.hostname === "localhost" ? `${location.protocol}//127.0.0.1:${location.port}` : "https://other.example";
+	const badge = document.createElement("iframe");
+	badge.src = `${other}/frame.html`;
+	badge.style = "width: 40px; height: 20px; border: 0";
+	document.getElementById("badge").attachShadow({ mode: "open" }).append(badge);
+	window.grid = null;
+	addEventListener("message", (event) => {
+		if (event.origin === other) window.grid = event.data;
+	});
+	// Made after the badge, so that it is the second one there is.
+	const app = document.createElement("iframe");
+	app.name = "app";
+	app.title = "Workbook";
+	document.querySelector("main").append(app);
+	const form = document.getElementById("open");
+	form.action = `${other}/grid.html`;
+	form.submit();
+</script>
+</body>
+</html>

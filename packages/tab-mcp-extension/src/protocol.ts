@@ -263,6 +263,10 @@ export interface QuestionView {
 	title?: string;
 	/** The site the tool acts on (a navigation: the one the tab is on). */
 	origin?: string;
+	/** Browser control in a frame of another site's page (iteration 62): the host of the page the tab shows. */
+	inside?: string;
+	/** The question is about the page's site, and the call works in its frame of this other host. */
+	frameOf?: string;
 	/**
 	 * A navigation to another site (iteration 27): the address the tab would
 	 * go to, or what is known of it (back or forward).

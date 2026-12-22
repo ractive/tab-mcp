@@ -31,9 +31,11 @@ import {
 	asksInThePanel,
 	asksOnceForSiteAndSteps,
 	browserErrors,
+	dragsACapturingSlider,
 	opensANewTab,
 	stopInTheFrame,
 	until,
+	worksInAFrame,
 } from "./acting.ts";
 import { findFirefox } from "./firefox.ts";
 import { firefoxActing } from "./firefox-acting.ts";
@@ -143,6 +145,12 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 
 	test("a link to a new tab: Firefox blocks the click's tab, the background opens it once; a page's own pop-up opens nothing", () =>
 		opensANewTab(h()));
+
+	test("a frame of another site that draws its grid: read, typed into key by key, its own site asked for; Stop ends both", () =>
+		worksInAFrame(h()));
+
+	test("a slider that captures the pointer: dragged with the pointer beside it", () =>
+		dragsACapturingSlider(h()));
 
 	test("Remove in Settings: back at the first level; a call asks again", () =>
 		removeInSettings(h()));

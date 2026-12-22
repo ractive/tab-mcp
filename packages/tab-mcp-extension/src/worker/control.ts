@@ -19,7 +19,7 @@
 
 import type { RelayClient } from "@ractive-ch/tab-mcp-client";
 import { PANEL } from "../browser.ts";
-import { originOf } from "../control/address.ts";
+import { checkoutPage, originOf } from "../control/address.ts";
 import {
 	askOf,
 	gate,
@@ -27,6 +27,11 @@ import {
 	levelOf,
 	type Need,
 } from "../control/consent.ts";
+import {
+	frameNameOf,
+	hasUnnamedFrames,
+	nameFrames,
+} from "../control/frame-path.ts";
 import {
 	ACT_BUDGET_MS,
 	type AskAnswer,
@@ -36,6 +41,8 @@ import {
 	isPoint,
 	MAX_STEPS,
 	PAGE_KEY_PATTERN,
+	type Point,
+	pointName,
 	REF_PATTERN,
 	type RunRequest,
 	type RunResult,
@@ -47,9 +54,10 @@ import {
 	TIME_UP,
 } from "../control/protocol.ts";
 import { glowAfterMs } from "../sidepanel/glow.ts";
-import type { TargetTab } from "../tabs.ts";
+import type { FrameView, TargetTab } from "../tabs.ts";
 import { type BlockedContext, blockedReason } from "./blocked.ts";
 import { documentIsGone } from "./browser-errors.ts";
+import { type FrameSeen, frameTab } from "./control-frames.ts";
 import type { ControlSites } from "./control-sites.ts";
 import { NEVER_ASK_OFF, type NeverAskNow } from "./never-ask.ts";
 
@@ -85,6 +93,30 @@ export const KEEPS_MOVING =
 export const KEY_CLASH =
 	"This page's references clash with another page's. Reload the page, then call browser_snapshot again.";
 export const TAB_CLOSED = "The tab was closed.";
+/** The frame a page key is of is no longer in its tab's page. */
+export const FRAME_GONE =
+	"The frame this page key is of is no longer in the page, or tab-mcp has no access to its site any more. Call browser_snapshot of the tab again.";
+/** After a step in a frame: the frame went, or the page around it. */
+export const FRAME_LEFT =
+	"The frame the steps ran in is gone from the page. Call browser_snapshot of the tab to see it.";
+/** `ref` is of a frame's own snapshot, which its page key names. */
+export const FRAME_WITH_REF =
+	"Give frame without ref: a reference in a frame goes with that frame's own page key.";
+/** A point for a frame whose place in the tab is not known (turned, or in a page without access). */
+export const FRAME_PLACE_UNKNOWN =
+	"Where this frame is in the tab's viewport is not known (it is drawn turned, say), so it takes no points; use references. Nothing was done.";
+/** Something of the page around the frame is over it at a point, or it is scrolled out of sight there. */
+export const FRAME_COVERED =
+	"The page does not show this frame at that point: something is over it, or it is scrolled out of sight. Nothing was done. Call browser_screenshot to see the page.";
+/** A tab's frames did not answer in time (`FRAMES_DEADLINE_MS`). */
+export const FRAMES_SILENT =
+	"The page's frames did not answer in time, so the call ended there. One may show a dialog (alert, confirm) that the user has to close, or the tab is frozen in the background. Call browser_snapshot to see the page.";
+/** The page around the frame went to another address since it was checked. */
+export const AROUND_MOVED =
+	"The page around this frame went to another address meanwhile, so nothing was done. Call browser_snapshot of the tab again.";
+/** `frame` names no frame the extension can read. */
+export const noFrame = (path: string) =>
+	`No frame ${JSON.stringify(frameNameOf(path))} that tab-mcp can read is in the page now. Give a name as the outline of the tab has it; if it does, tab-mcp has no access to that frame's site: the user can give it access to all sites in the tab-mcp ${PANEL}, Settings.`;
 /** A run the page did not answer within its deadline (`RUN_MARGIN_MS`). */
 export const NO_ANSWER =
 	"The page did not answer in time, so the worker stopped waiting; steps may have run. It may show a dialog (alert, confirm) that the user has to close, or the tab is frozen in the background. Call browser_snapshot to see the page.";
@@ -210,7 +242,11 @@ export interface ControlDeps {
 	 * End the run `run` in the tab's page, if it is still going (the AI app
 	 * cancelled its call, or the page did not answer in time); later runs go on.
 	 */
-	cancelRun?(tabId: number, run: string): Promise<void>;
+	cancelRun?(tabId: number, run: string, frameId?: number): Promise<void>;
+	/** The documents in the tab the extension may read (`control-frames.ts`); without it, no call works in a frame. */
+	frames?(tabId: number): Promise<FrameSeen[]>;
+	/** Whether the tab shows the frame `tab` names at each of `points`, in the tab's viewport; without it, a frame takes no points. */
+	frameShownAt?(tab: TargetTab, points: readonly Point[]): Promise<boolean>;
 	/**
 	 * Whether the document `page` names is gone from its tab (Chrome, which
 	 * names documents); undefined: not known (Firefox).
@@ -294,6 +330,8 @@ export interface Asker {
 interface Turn {
 	/** Until the call's first check. */
 	asker?: Asker;
+	/** The AI app's call: its cancel ends what the turn waits for. */
+	call?: AbortSignal;
 	/** The level it needs at every check. */
 	need: Need;
 	/** Allowed for this call only: origin → the level and when. */
@@ -319,9 +357,10 @@ export interface WatchedTab extends OpenedTab {
 	created?: string;
 }
 
-/** The document a call goes to: the tab, and in Chrome the document's id. */
+/** The document a call goes to: the tab, its frame if not the top one, and in Chrome the document's id. */
 export interface PageTarget {
 	tabId: number;
+	frameId?: number;
 	documentId?: string;
 }
 
@@ -448,8 +487,77 @@ const hostOf = (url: string) => {
 	}
 };
 
-const pageOf = (tabId: number, documentId: string | undefined): PageTarget =>
-	documentId === undefined ? { tabId } : { tabId, documentId };
+/** The document in `tab` (its frame, where a call works in one) as a run's target. */
+const pageOf = (
+	tab: TargetTab,
+	documentId = tab.frame?.documentId,
+): PageTarget => ({
+	tabId: tab.id,
+	...(tab.frame === undefined ? {} : { frameId: tab.frame.id }),
+	...(documentId === undefined ? {} : { documentId }),
+});
+
+/** The address of the page the tab shows: the top one, where a call works in a frame. */
+const topUrl = (tab: TargetTab): string => tab.frame?.around[0] ?? tab.url;
+
+/** The sites a call in `tab` works on: the page's, and before it the page's a frame is in. */
+const sitesOf = (tab: TargetTab): string[] => [
+	...new Set([originOf(topUrl(tab)), originOf(tab.url)]),
+];
+
+/** The points in `steps`, in the tab's viewport as the AI app gives them (a screenshot's). */
+const pointsOf = (steps: readonly Step[]): Point[] =>
+	steps.flatMap((step) => [
+		...("ref" in step && isPoint(step.ref) ? [step.ref] : []),
+		...("to" in step && isPoint(step.to) ? [step.to] : []),
+	]);
+
+/** `steps` with their points in the viewport of the frame the call works in. */
+function inFrame(steps: readonly Step[], { box }: FrameView): Step[] {
+	const point = ({ x, y }: Point): Point => {
+		if (box === undefined) throw new ControlError(FRAME_PLACE_UNKNOWN);
+		if (
+			x < box.x ||
+			y < box.y ||
+			x >= box.x + box.width ||
+			y >= box.y + box.height
+		)
+			throw new ControlError(
+				`The point ${pointName({ x, y })} is outside the frame this page key is of, which is at ${pointName({ x: box.x, y: box.y })} to ${pointName({ x: box.x + box.width, y: box.y + box.height })} in the tab's viewport; nothing was done. For what is around it, give the page key of browser_snapshot without frame.`,
+			);
+		return {
+			x: (x - box.x) / box.scaleX,
+			y: (y - box.y) / box.scaleY,
+			inTab: { x, y },
+		};
+	};
+	return steps.map((step) => {
+		let now = step;
+		if ("ref" in now && isPoint(now.ref))
+			now = { ...now, ref: point(now.ref) } as Step;
+		if ("to" in now && isPoint(now.to)) now = { ...now, to: point(now.to) };
+		return now;
+	});
+}
+
+/** `work`'s value, or its end with `ends` or after `ms` (`late`). */
+async function withDeadline<T>(
+	work: Promise<T>,
+	ms: number,
+	ends: AbortSignal,
+	late = NO_ANSWER,
+): Promise<T> {
+	const { promise, reject } = Promise.withResolvers<never>();
+	const onEnd = () => reject(ends.reason);
+	ends.addEventListener("abort", onEnd, { once: true });
+	const timer = setTimeout(() => reject(new ControlError(late)), ms);
+	try {
+		return await Promise.race([work, promise]);
+	} finally {
+		clearTimeout(timer);
+		ends.removeEventListener("abort", onEnd);
+	}
+}
 
 /** What a call goes to: the tab, and with a page key its document. */
 interface CallTarget {
@@ -464,6 +572,16 @@ const MAX_PAGES = 500;
 const MAX_MOVES = 3;
 /** After a click on a link to another tab: how long the browser has to open it. */
 const OPEN_WAIT_MS = 300;
+/** A tab's frames, or what is over one, are looked up for this long: a page behind a dialog does not answer. */
+const FRAMES_DEADLINE_MS = 5_000;
+/** For the sites of an outline's frames, which it can do without, this long. */
+const NAMES_DEADLINE_MS = 1_000;
+/** After a step in a frame that went to another page: looked at this often, */
+const FRAME_POLL_MS = 100;
+/** at most this long, */
+const FRAME_LOAD_MS = 10_000;
+/** and a frame that is not there, or stayed, is waited for this long. */
+const FRAME_STAYS_MS = 1_500;
 /** The page's frame stays this long after the last call in its tab, as the switch's glow does. */
 export const FRAME_HOLD_MS = glowAfterMs;
 /** Why the worker did not open a link whose address the page changed during the click. */
@@ -495,6 +613,8 @@ export class BrowserControl {
 			app: string | undefined;
 			stop: AbortController;
 			origin: string;
+			/** The site of the frame it works in, where it does. */
+			inner: string | undefined;
 			/** It passed a check under "Never ask": it ends when that goes off. */
 			neverAsk?: true;
 		}
@@ -504,7 +624,7 @@ export class BrowserControl {
 	/** Tabs whose page may show the frame, its site and AI app: a call named its AI app there, and it has not been taken away. */
 	readonly #framed = new Map<
 		number,
-		{ origin: string; app: string; neverAsk?: true }
+		{ origin: string; inner: string | undefined; app: string; neverAsk?: true }
 	>();
 	/** Per tab, the call in its turn there: its asker and what was allowed for it alone. */
 	readonly #turns = new Map<number, Turn>();
@@ -534,6 +654,8 @@ export class BrowserControl {
 		ask: AskMode;
 		since: number;
 		neverAsk?: true;
+		inCheckout?: true;
+		path?: string;
 		allowed?: string;
 	}> {
 		const deps = this.#deps;
@@ -541,26 +663,49 @@ export class BrowserControl {
 		const asker = turn?.asker;
 		if (turn) delete turn.asker;
 		if (deps.policyOff()) throw new ControlError(POLICY_OFF);
-		const blocked = blockedReason(tab.url, deps.blocked());
-		if (blocked) throw new ControlError(blocked);
-		const origin = originOf(tab.url);
-		const host = hostOf(tab.url);
+		// In a frame: the rules of every page it is in hold too.
+		const around = tab.frame?.around ?? [];
+		for (const url of [...around, tab.url]) {
+			const blocked = blockedReason(url, deps.blocked());
+			if (blocked) throw new ControlError(blocked);
+		}
 		const need = only ?? turn?.need ?? 2;
-		const site = (await deps.sites())[origin];
+		const stores = await deps.sites();
+		/**
+		 * The page's site, and for a frame the tab's: what is allowed is the
+		 * lower of the two, as the frame is shown and used as part of the page.
+		 */
+		const sites = sitesOf(tab).map((origin) => {
+			const site = stores[origin];
+			const once = turn?.once.get(origin);
+			const stored = levelOf(site?.ask);
+			const allowedOnce = once !== undefined && once.level > stored;
+			return {
+				origin,
+				level: Math.max(stored, once?.level ?? 1) as Level,
+				since: allowedOnce ? once.since : (site?.since ?? 0),
+			};
+		});
 		// "Never ask": no question whatever the site's level, which stays as it is.
 		const neverAsk = await deps.neverAsk?.active();
 		const running = this.#running.get(tab.id);
 		if (neverAsk !== undefined && running) running.neverAsk = true;
-		const stored = levelOf(site?.ask);
-		const once = turn?.once.get(origin);
-		const level = Math.max(stored, once?.level ?? 1) as Level;
-		if (gate(level, need, neverAsk !== undefined) === "ask") {
+		const below = sites.filter(
+			({ level }) => gate(level, need, neverAsk !== undefined) === "ask",
+		);
+		const [first] = below;
+		if (first !== undefined) {
+			const { origin, level } = first;
+			const host = hostOf(origin);
 			if (asker === undefined || deps.askSite === undefined || !turn)
 				throw new ControlError(belowLevel(host, need));
 			// Without the browser's access to the site the page cannot be read yet.
+			// The steps go with the last site asked about: one Allow for them.
 			const found =
-				describe !== undefined && (await deps.granted(origin))
-					? await describe(origin)
+				describe !== undefined &&
+				below.length === 1 &&
+				(await deps.granted(originOf(tab.url)))
+					? await describe(originOf(tab.url))
 					: undefined;
 			// Only where AI apps may read the page: which rule, so what is on it;
 			// and that the focus is in such a field, which any AI app could
@@ -607,22 +752,32 @@ export class BrowserControl {
 				turn.once.set(origin, { level: need, since: Date.now() });
 				if (answer.release) turn.releases.push(answer.release);
 			}
-			// The site (or the call) at its new level: checked again.
+			// The site (or the call) at its new level: checked again; a frame's
+			// other site is asked about next.
+			if (below.length > 1) {
+				turn.asker = asker;
+				return this.check(tab, only, describe);
+			}
 			return {
 				...(await this.check(tab, only)),
 				...(described === undefined ? {} : { allowed: described.token }),
 			};
 		}
+		const level = Math.min(...sites.map((site) => site.level)) as Level;
 		if (asker !== undefined && gate(level, need, false) === "ask")
 			deps.unasked?.(asker.call);
-		if (!(await deps.granted(origin)))
-			throw new ControlError(
-				`tab-mcp no longer has access to ${host}, so browser control is off there. Ask the user to turn it on again in the tab-mcp ${PANEL}.`,
-			);
-		const allowedOnce = once !== undefined && once.level > stored;
-		const since = allowedOnce ? once.since : (site?.since ?? 0);
+		for (const { origin } of sites)
+			if (!(await deps.granted(origin)))
+				throw new ControlError(
+					`tab-mcp no longer has access to ${hostOf(origin)}, so browser control is off there. Ask the user to turn it on again in the tab-mcp ${PANEL}.`,
+				);
+		const since = Math.max(...sites.map((site) => site.since));
 		return {
-			origin,
+			origin: originOf(tab.url),
+			...(around.some((url) => checkoutPage(url))
+				? { inCheckout: true as const }
+				: {}),
+			...(tab.frame === undefined ? {} : { path: tab.frame.path }),
 			// Level 1 under "Never ask" has none: the least there is.
 			ask: level === 1 ? "read" : askOf(level),
 			// Turned on after Stop in the page: the user wants it to work again.
@@ -637,6 +792,7 @@ export class BrowserControl {
 		if (
 			known &&
 			(known.tabId !== target.tabId ||
+				known.frameId !== target.frameId ||
 				(known.documentId !== undefined &&
 					target.documentId !== undefined &&
 					known.documentId !== target.documentId))
@@ -705,6 +861,7 @@ export class BrowserControl {
 		work: (tab: TargetTab, stopped: AbortSignal) => Promise<T>,
 		need: Need = 2,
 		asker?: Asker,
+		page?: PageTarget,
 	): Promise<T> {
 		if (this.#asking.has(tabId)) throw new ControlError(BEING_ASKED);
 		const before = this.#queues.get(tabId) ?? Promise.resolve();
@@ -723,22 +880,29 @@ export class BrowserControl {
 			// Also where the question was answered before its turn came.
 			if (over) return refused.promise;
 			const stop = new AbortController();
-			const call = { app, stop, origin: "" };
+			const call = { app, stop, origin: "", inner: undefined };
 			const turn: Turn = {
 				need,
 				once: new Map(),
 				releases: [],
-				...(asker === undefined ? {} : { asker }),
+				...(asker === undefined ? {} : { asker, call: asker.call }),
 			};
 			this.#turns.set(tabId, turn);
 			this.#running.set(tabId, call);
 			clearTimeout(this.#hides.get(tabId));
 			this.#hides.delete(tabId);
 			try {
-				const tab = await this.#deps.getTab(tabId);
-				if (!tab) throw new ControlError(TAB_CLOSED);
-				call.origin = originOf(tab.url);
+				const top = await this.#deps.getTab(tabId);
+				if (!top) throw new ControlError(TAB_CLOSED);
+				call.origin = originOf(top.url);
 				this.#deps.working?.();
+				const frameId = page?.frameId;
+				const tab =
+					frameId === undefined
+						? top
+						: await this.#frame(top, (frame) => frame.frameId === frameId);
+				if (!tab) throw new ControlError(FRAME_GONE);
+				this.#worksIn(tab);
 				const value = await work(tab, stop.signal);
 				stop.signal.throwIfAborted();
 				return value;
@@ -764,6 +928,69 @@ export class BrowserControl {
 			if (this.#queues.get(tabId) === end) this.#queues.delete(tabId);
 		});
 		return Promise.race([mine, refused.promise]);
+	}
+
+	/** The call going on in the tab works in the frame `tab` names: Stop, and a site put lower, reach it from here on, a question of its too. */
+	#worksIn(tab: TargetTab): void {
+		const call = this.#running.get(tab.id);
+		if (call && tab.frame !== undefined) call.inner = originOf(tab.url);
+	}
+
+	/** `work` on the pages of a tab, ended with the call there, Stop, or after `ms` (`FRAMES_SILENT`). */
+	#look<T>(
+		tabId: number,
+		work: Promise<T>,
+		signal?: AbortSignal,
+		ms = FRAMES_DEADLINE_MS,
+	): Promise<T> {
+		const running = this.#running.get(tabId)?.stop.signal;
+		const turn = this.#turns.get(tabId)?.call;
+		const ends = [running, turn, signal].filter((one) => one !== undefined);
+		return withDeadline(work, ms, AbortSignal.any(ends), FRAMES_SILENT);
+	}
+
+	/** The documents in the tab; undefined: they cannot be read. Rejects at the deadline and with the call. */
+	async #frames(
+		tabId: number,
+		signal?: AbortSignal,
+		ms?: number,
+	): Promise<FrameSeen[] | undefined> {
+		const read = this.#deps.frames?.(tabId).catch(() => undefined);
+		return read && this.#look(tabId, read, signal, ms);
+	}
+
+	/** The frame of `top`'s page that `wanted` finds, as the tab a call works in. */
+	async #frame(
+		top: TargetTab,
+		wanted: (frame: FrameSeen) => boolean,
+	): Promise<TargetTab | undefined> {
+		const frames = await this.#frames(top.id);
+		return frames && frameTab(top, frames, wanted);
+	}
+
+	/** `steps` for a run in `tab`: in a frame with its own points, where the tab shows it at them. */
+	async #stepsIn(tab: TargetTab, steps: readonly Step[]): Promise<Step[]> {
+		if (tab.frame === undefined) return [...steps];
+		const points = pointsOf(steps);
+		if (points.length === 0) return [...steps];
+		// Where the frame is by now: the user may have been asked meanwhile.
+		const now = await this.#now(tab);
+		if (!now?.frame) throw new ControlError(FRAME_GONE);
+		const own = inFrame(steps, now.frame);
+		const shown = this.#deps.frameShownAt?.(now, points).catch(() => false);
+		if (shown === undefined) throw new ControlError(FRAME_PLACE_UNKNOWN);
+		if (!(await this.#look(tab.id, shown)))
+			throw new ControlError(FRAME_COVERED);
+		return own;
+	}
+
+	/** `tab` as it is now, for a call in a frame the frame; undefined: gone. */
+	async #now(tab: TargetTab): Promise<TargetTab | undefined> {
+		const top = await this.#deps.getTab(tab.id);
+		const id = tab.frame?.id;
+		return top === undefined || id === undefined
+			? top
+			: this.#frame(top, (frame) => frame.frameId === id);
 	}
 
 	/** The frame goes `FRAME_HOLD_MS` after the last call in the tab, unless another call comes. */
@@ -810,8 +1037,15 @@ export class BrowserControl {
 	 * frame goes and its run stops, as when it pressed Stop itself.
 	 */
 	async stop(tabId: number, origin: string, fromPanel = false): Promise<void> {
-		this.siteOff(origin, STOPPED, fromPanel ? undefined : tabId);
+		// A call in a frame: its site too, as the user stopped what went on there.
+		const inner =
+			this.#running.get(tabId)?.inner ?? this.#framed.get(tabId)?.inner;
+		const pressed = fromPanel ? undefined : tabId;
+		this.siteOff(origin, STOPPED, pressed);
 		await this.#deps.switchOff?.(origin);
+		if (inner === undefined || inner === origin) return;
+		this.siteOff(inner, STOPPED, pressed);
+		await this.#deps.switchOff?.(inner);
 	}
 
 	/**
@@ -823,9 +1057,9 @@ export class BrowserControl {
 	siteOff(origin: string, why = SWITCHED_OFF, pressed?: number): void {
 		const site = new Set<number>(pressed === undefined ? [] : [pressed]);
 		for (const [id, call] of this.#running)
-			if (call.origin === origin) site.add(id);
+			if (call.origin === origin || call.inner === origin) site.add(id);
 		for (const [id, framed] of this.#framed)
-			if (framed.origin === origin) site.add(id);
+			if (framed.origin === origin || framed.inner === origin) site.add(id);
 		this.#end(site, why, pressed);
 	}
 
@@ -893,10 +1127,19 @@ export class BrowserControl {
 			throw new ControlError(NEVER_ASK_OFF);
 		// The page's steps only described for a question: no frame yet.
 		const app = request.describe ? undefined : call?.app;
-		if (call) call.origin = request.origin;
+		const origin = originOf(topUrl(tab));
+		const inner = tab.frame === undefined ? undefined : request.origin;
+		if (call) {
+			call.origin = origin;
+			call.inner = inner;
+		}
+		// The page's overlay and its Stop are the tab's own page's, not the frame's.
+		if (app !== undefined && tab.frame !== undefined)
+			await this.#overlay(tab, request, app, ends);
 		if (app !== undefined)
 			this.#framed.set(tab.id, {
-				origin: request.origin,
+				origin,
+				inner,
 				app,
 				...(request.neverAsk ? { neverAsk: true as const } : {}),
 			});
@@ -916,12 +1159,14 @@ export class BrowserControl {
 				timer = setTimeout(() => reject(new ControlError(NO_ANSWER)), deadline);
 				this.#deps
 					.run(
-						page ?? { tabId: tab.id },
+						page ?? pageOf(tab),
 						{
 							...request,
 							run,
 							refsFrom: this.#nextRef.get(tab.id) ?? 1,
-							...(app === undefined ? {} : { frame: app }),
+							...(app === undefined || tab.frame !== undefined
+								? {}
+								: { frame: app }),
 						},
 						gaveUp.signal,
 					)
@@ -930,7 +1175,7 @@ export class BrowserControl {
 		} catch (error) {
 			if (ends.aborted || error instanceof ControlError) {
 				gaveUp.abort();
-				void this.#deps.cancelRun?.(tab.id, run).catch(() => {});
+				void this.#deps.cancelRun?.(tab.id, run, tab.frame?.id).catch(() => {});
 			}
 			throw error;
 		} finally {
@@ -940,9 +1185,42 @@ export class BrowserControl {
 		const last = ran.result.lastRef;
 		if (last !== undefined && last + 1 > (this.#nextRef.get(tab.id) ?? 1))
 			this.#nextRef.set(tab.id, last + 1);
-		const target = pageOf(tab.id, ran.documentId ?? page?.documentId);
+		const target = pageOf(tab, ran.documentId ?? page?.documentId);
 		this.#remember(ran.result.key, target);
 		return { result: ran.result, page: target };
+	}
+
+	/**
+	 * Before a run in a frame: the overlay in the tab's own page, whose
+	 * engine also knows whether the user pressed Stop there since the sites
+	 * were allowed. The page has to be the one that was checked.
+	 */
+	async #overlay(
+		tab: TargetTab,
+		{ ask, since, neverAsk }: RunRequest,
+		app: string,
+		ends: AbortSignal,
+	): Promise<void> {
+		const url = topUrl(tab);
+		const { result } = await withDeadline(
+			this.#deps.run(
+				{ tabId: tab.id },
+				{
+					origin: originOf(url),
+					href: url,
+					ask,
+					...(since === undefined ? {} : { since }),
+					...(neverAsk === undefined ? {} : { neverAsk }),
+					steps: [],
+					frame: app,
+				},
+				ends,
+			),
+			READ_DEADLINE_MS,
+			ends,
+		);
+		if (result.error) throw new ControlError(result.error.message);
+		if (result.moved !== undefined) throw new ControlError(AROUND_MOVED);
 	}
 
 	/**
@@ -978,6 +1256,8 @@ export class BrowserControl {
 		options: {
 			tab?: string;
 			page?: string;
+			/** A frame of the page by its path ("0", "0.1"), as the outline names it. */
+			frame?: string;
 			app?: string;
 			/** The AI app that called: it may be asked to read the site (`browser_snapshot`). */
 			client?: RelayClient;
@@ -989,6 +1269,7 @@ export class BrowserControl {
 		const {
 			tab: tabArgument,
 			page: key,
+			frame,
 			app,
 			client,
 			quiet,
@@ -999,7 +1280,33 @@ export class BrowserControl {
 				? undefined
 				: { tool: "browser_snapshot", client, call: signal };
 		const refs = what.ref === undefined ? [] : [what.ref];
+		if (frame !== undefined && refs.length > 0)
+			throw new ControlError(FRAME_WITH_REF);
 		const target = await this.#known(key, refs, tabArgument);
+		if (frame !== undefined) {
+			const { id } =
+				target?.tab ??
+				(await this.#deps.forCall(
+					localTab(tabArgument, this.#deps.ownMember()),
+				));
+			return this.#inTurn(
+				id,
+				app,
+				async (top) => {
+					// The page around it first: which frames it has is its content.
+					await this.check(top, 2);
+					// The frame's site may be asked about too.
+					const turn = this.#turns.get(top.id);
+					if (turn && asker) turn.asker = asker;
+					const tab = await this.#frame(top, (one) => one.path === frame);
+					if (tab === undefined) throw new ControlError(noFrame(frame));
+					this.#worksIn(tab);
+					return this.#read(tab, undefined, undefined, what, signal);
+				},
+				2,
+				asker,
+			);
+		}
 		if (target === undefined) {
 			// A page key not known here: the tab's page as it is now (finding 2).
 			const { ref: _, ...whole } = what;
@@ -1024,6 +1331,7 @@ export class BrowserControl {
 				this.#read(tab, target.page, target.key, what, signal, quiet === true),
 			2,
 			asker,
+			target.page,
 		);
 	}
 
@@ -1091,8 +1399,8 @@ export class BrowserControl {
 			} catch (error) {
 				// Chrome: the document the page key names is gone; the one there now.
 				if (!this.#documentGone(page, error)) throw error;
-				const now = await this.#deps.getTab(tab.id);
-				if (!now) throw new ControlError(TAB_CLOSED);
+				const now = await this.#now(tab);
+				if (!now) throw new ControlError(tab.frame ? FRAME_GONE : TAB_CLOSED);
 				const { ref: _, ...whole } = what;
 				const read = await this.#read(now, undefined, undefined, whole, signal);
 				return { ...read, stale: DOCUMENT_GONE };
@@ -1102,16 +1410,43 @@ export class BrowserControl {
 				if (result.error.stale && result.snapshot)
 					return {
 						tab,
-						snapshot: result.snapshot,
+						snapshot: await this.#named(tab, result.snapshot, signal),
 						stale: result.error.message,
 					};
 				throw new ControlError(result.error.message);
 			}
-			if (result.snapshot) return { tab, snapshot: result.snapshot };
+			if (result.snapshot)
+				return {
+					tab,
+					snapshot: await this.#named(tab, result.snapshot, signal),
+				};
 			if (result.moved === undefined || moves >= MAX_MOVES)
 				throw new ControlError(KEEPS_MOVING);
 			tab = { ...tab, url: result.moved };
 		}
+	}
+
+	/** `snapshot` with the sites of frames whose page does not say them (a form was sent into one). */
+	async #named(
+		tab: TargetTab,
+		snapshot: Snapshot,
+		signal?: AbortSignal,
+	): Promise<Snapshot> {
+		if (!hasUnnamedFrames(snapshot.outline)) return snapshot;
+		const frames =
+			(await this.#frames(tab.id, signal, NAMES_DEADLINE_MS).catch((error) => {
+				// Not in time: the outline as it is.
+				if (error instanceof ControlError && error.message === FRAMES_SILENT)
+					return undefined;
+				throw error;
+			})) ?? [];
+		const site = (path: string) => {
+			const url = frames.find((frame) => frame.path === path)?.url;
+			return url !== undefined && /^https?:/.test(url)
+				? originOf(url)
+				: undefined;
+		};
+		return { ...snapshot, outline: nameFrames(snapshot.outline, site) };
 	}
 
 	/** Chrome's error for a run in a document that is gone from its tab (a reload, another page). */
@@ -1275,11 +1610,14 @@ export class BrowserControl {
 			},
 			3,
 			asker,
+			target.page,
 		);
 	}
 
 	/** The page's WebMCP tool names, sorted; undefined when not known or the read fails. */
 	async #pageTools(tab: TargetTab): Promise<string[] | undefined> {
+		// The page's tools are its own, not a frame's.
+		if (tab.frame !== undefined) return undefined;
 		try {
 			const names = await this.#deps.pageTools?.(tab);
 			return names === undefined ? undefined : [...names].sort();
@@ -1339,11 +1677,22 @@ export class BrowserControl {
 				allowedBatch = true;
 				withSite = true;
 			}
+			let steps: Step[];
+			try {
+				steps = await this.#stepsIn(tab, pending);
+			} catch (error) {
+				// Steps ran before: the answer says which.
+				if (outcome.steps.length === 0 || !(error instanceof ControlError))
+					throw error;
+				outcome.error = error.message;
+				outcome.failed = options.steps.length - pending.length;
+				return outcome;
+			}
 			const request: RunRequest = {
 				...(key === undefined ? {} : { key }),
 				...may,
 				href: tab.url,
-				steps: pending,
+				steps,
 				...(allowed ? { allowed } : {}),
 				budget: Math.max(0, ACT_BUDGET_MS - spent),
 				...(batch === undefined ? {} : { changes: { batch, first } }),
@@ -1356,8 +1705,8 @@ export class BrowserControl {
 			} catch (error) {
 				if (signal.aborted) throw signal.reason;
 				if (error instanceof ControlError) throw error;
-				const now = await deps.getTab(tab.id);
-				if (!now) throw new ControlError(TAB_CLOSED);
+				const now = await this.#now(tab);
+				if (!now) throw new ControlError(tab.frame ? FRAME_LEFT : TAB_CLOSED);
 				const message = error instanceof Error ? error.message : String(error);
 				// Chrome: the document the refs name is gone before the run, so
 				// nothing ran in it; the page there now, with its references.
@@ -1394,7 +1743,7 @@ export class BrowserControl {
 				const to = options.steps.length - 1;
 				if (gone && pending.length > 0) {
 					outcome.lost = { from, to };
-					return this.#after(outcome, tab.id, signal, read, key);
+					return this.#after(outcome, tab, signal, read, key);
 				}
 				throw new ControlError(
 					`The page stopped answering while ${pending.length === 0 ? "it was read" : `steps ${from + 1} to ${to + 1} ran`} (it may have reloaded or gone to another page), so what ran is not known. Call browser_snapshot to see the page. (${cutText(message, 200)})`,
@@ -1490,7 +1839,7 @@ export class BrowserControl {
 				}
 				// The same document, the same element, or nothing: steps 2-5
 				// and the risk check run again in the next round.
-				const now = await deps.getTab(tab.id);
+				const now = await this.#now(tab);
 				if (!now) throw new ControlError(PAGE_CHANGED);
 				tab = now;
 				outcome.tab = now;
@@ -1506,7 +1855,7 @@ export class BrowserControl {
 			if (last?.left || last?.leaving)
 				return this.#after(
 					outcome,
-					tab.id,
+					tab,
 					signal,
 					read,
 					result.key,
@@ -1516,8 +1865,8 @@ export class BrowserControl {
 				// The same document at another address: check it, then go on.
 				moves = result.steps.length > 0 ? 0 : moves + 1;
 				if (moves > MAX_MOVES) throw new ControlError(KEEPS_MOVING);
-				const now = await deps.getTab(tab.id);
-				if (!now) throw new ControlError(TAB_CLOSED);
+				const now = await this.#now(tab);
+				if (!now) throw new ControlError(tab.frame ? FRAME_GONE : TAB_CLOSED);
 				tab = { ...now, url: result.moved };
 				outcome.tab = tab;
 				outcome.wentTo = result.moved;
@@ -1576,7 +1925,7 @@ export class BrowserControl {
 					href: tab.url,
 					ask: "every",
 					since: Date.now(),
-					steps: options.steps,
+					steps: await this.#stepsIn(tab, options.steps),
 					describe: true,
 				},
 				signal,
@@ -1598,6 +1947,26 @@ export class BrowserControl {
 		};
 	}
 
+	/** Until the frame shows another document than `from`'s that can be read, it stayed as it is, or it is gone. */
+	async #frameLoaded(
+		{ id, frame }: TargetTab,
+		signal: AbortSignal,
+		from?: string,
+	): Promise<void> {
+		const began = Date.now();
+		for (;;) {
+			signal.throwIfAborted();
+			const frames = await this.#frames(id, signal).catch(() => undefined);
+			signal.throwIfAborted();
+			const now = frames?.find((one) => one.frameId === frame?.id);
+			const took = Date.now() - began;
+			if (now && now.state !== "loading" && now.key !== from) return;
+			if (took >= FRAME_LOAD_MS) return;
+			if (took >= FRAME_STAYS_MS && (!now || now.state === "complete")) return;
+			await new Promise((r) => setTimeout(r, FRAME_POLL_MS));
+		}
+	}
+
 	/**
 	 * After a navigation, or a step whose page may be leaving
 	 * (`beforeunload`): wait until the page can be read (`from`: the page
@@ -1608,16 +1977,30 @@ export class BrowserControl {
 	 */
 	async #after(
 		outcome: ActOutcome,
-		tabId: number,
+		before: TargetTab,
 		signal: AbortSignal,
 		snapshot: boolean | undefined,
 		from?: string,
 		more = false,
 	): Promise<ActOutcome> {
-		await this.#deps.waitForLoad(tabId, signal, from);
-		const tab = await this.#deps.getTab(tabId);
-		if (!tab) throw new ControlError(TAB_CLOSED);
+		if (before.frame === undefined)
+			await this.#deps.waitForLoad(before.id, signal, from);
+		else await this.#frameLoaded(before, signal, from);
+		const tab = await this.#now(before);
 		const last = outcome.steps.at(-1);
+		if (!tab) {
+			const top = await this.#deps.getTab(before.id);
+			if (!top) throw new ControlError(TAB_CLOSED);
+			// The frame went, or the page around it: that page is not read here.
+			if (last) {
+				delete last.leaving;
+				last.left = true;
+			}
+			outcome.tab = top;
+			outcome.wentTo = top.url;
+			outcome.stoppedThere = FRAME_LEFT;
+			return outcome;
+		}
 		/** The step's page is gone: its result says so. */
 		const left = () => {
 			if (last?.leaving) {

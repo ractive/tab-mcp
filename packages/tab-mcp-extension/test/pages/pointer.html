@@ -10,6 +10,8 @@
 	#pad { border: 1px solid #888; display: block; }
 	.column { width: 160px; min-height: 90px; border: 2px solid #ccc; padding: 4px; }
 	.card { border: 1px solid #444; background: #fff; padding: 4px; cursor: grab; }
+	#wire { position: relative; width: 100px; height: 24px; background: #cde; }
+	#plug { position: absolute; left: 0; top: 0; width: 24px; height: 24px; background: #036; }
 	#track { position: relative; width: 300px; height: 24px; background: #ddd; }
 	#knob { position: absolute; left: 0; top: 0; width: 24px; height: 24px; background: #333; cursor: grab; }
 	iframe { width: 200px; height: 60px; }
@@ -23,6 +25,8 @@
 	- A board with HTML drag and drop (draggable cards, setData/getData),
 	  as the WebMCP kanban demo has it.
 	- A knob the page drags with pointer events on the document.
+	- A plug that captures the pointer: only its own events move it, as
+	  sliders and whiteboards do it.
 	- A same-origin frame and a frame of another site.
 -->
 <div class="row">
@@ -37,7 +41,8 @@
 	</section>
 	<section class="column" id="done"><h2>Done</h2></section>
 </div>
-<div class="row"><div id="track"><div id="knob" role="slider" aria-label="Volume" aria-valuenow="0" tabindex="0"></div></div></div>
+<div class="row"><div id="track"><div id="knob" role="slider" aria-label="Volume" aria-valuenow="0" tabindex="0"></div></div>
+	<div id="wire"><div id="plug" role="slider" aria-label="Balance" aria-valuenow="0" tabindex="0"></div></div></div>
 <div class="row">
 	<iframe id="same" title="Same frame" src="/frame.html"></iframe>
 	<iframe id="cross" title="Other site"></iframe>
@@ -103,6 +108,22 @@
 	document.addEventListener("pointerup", () => {
 		dragging = false;
 	});
+	// A plug that captures the pointer; the drag goes on beside it.
+	const plug = document.getElementById("plug");
+	const own = Element.prototype.setPointerCapture;
+	const state = { left: 0, seen: [], restored: () => Element.prototype.setPointerCapture === own };
+	window.plugState = () => ({ ...state, restored: state.restored() });
+	plug.addEventListener("pointerdown", (event) => {
+		plug.setPointerCapture(event.pointerId);
+		state.seen.push("down");
+	});
+	plug.addEventListener("pointermove", (event) => {
+		if (!plug.hasPointerCapture(event.pointerId)) return;
+		state.left = Math.max(0, Math.min(76, event.clientX - plug.parentElement.getBoundingClientRect().left - 12));
+		plug.style.left = `${state.left}px`;
+	});
+	for (const type of ["gotpointercapture", "pointerup", "lostpointercapture"])
+		plug.addEventListener(type, () => state.seen.push(type));
 </script>
 </body>
 </html>

@@ -49,11 +49,11 @@ function heard(element: Element): string[] {
 }
 
 describe("the pointer", () => {
-	test("a click: press (down, focus) and release (up, click) at the point, as a mouse sends them", () => {
+	test("a click: press (down, focus) and release (up, click) at the point, as a mouse sends them", async () => {
 		const document = page(`<button>Save</button>`);
 		const button = document.querySelector("button") as Element;
 		const seen = heard(button);
-		const followed = new Pointer(timerTick).click(button, { x: 5, y: 7 });
+		const followed = await new Pointer(timerTick).click(button, { x: 5, y: 7 });
 		expect(followed).toBe(true);
 		expect(seen).toEqual([
 			"pointerdown 0 1 5,7",
@@ -65,11 +65,11 @@ describe("the pointer", () => {
 		]);
 	});
 
-	test("a double click: two presses and releases, the second with a count of 2, then dblclick", () => {
+	test("a double click: two presses and releases, the second with a count of 2, then dblclick", async () => {
 		const document = page(`<button>Open</button>`);
 		const button = document.querySelector("button") as Element;
 		const seen = heard(button);
-		new Pointer(timerTick).click(button, { x: 1, y: 1 }, true);
+		await new Pointer(timerTick).click(button, { x: 1, y: 1 }, true);
 		expect(seen.filter((one) => !one.startsWith("pointer"))).toEqual([
 			"mousedown 1 1 1,1",
 			"focus",
@@ -82,15 +82,33 @@ describe("the pointer", () => {
 		]);
 	});
 
-	test("a cancelled click is not followed; a release without a press sends nothing", () => {
+	test("a cancelled click is not followed; a release without a press sends nothing", async () => {
 		const document = page(`<a href="/x">X</a>`);
 		const link = document.querySelector("a") as Element;
 		const seen = heard(link);
 		link.addEventListener("click", (event) => event.preventDefault());
 		const pointer = new Pointer(timerTick);
-		expect(pointer.release()).toBe(false);
+		expect(await pointer.release()).toBe(false);
 		expect(seen).toEqual([]);
-		expect(pointer.click(link, { x: 0, y: 0 })).toBe(false);
+		expect(await pointer.click(link, { x: 0, y: 0 })).toBe(false);
+	});
+
+	test("an app that draws its state in a microtask has seen the press at the release, and the release at the click", async () => {
+		const document = page(`<button>Draw</button>`);
+		const button = document.querySelector("button") as Element;
+		let state = "";
+		const later = (next: string) => {
+			queueMicrotask(() => queueMicrotask(() => (state = next)));
+		};
+		const seen: string[] = [];
+		button.addEventListener("pointerdown", () => later("pressed"));
+		button.addEventListener("pointerup", () => {
+			seen.push(state);
+			later("released");
+		});
+		button.addEventListener("click", () => seen.push(state));
+		await new Pointer(timerTick).click(button, { x: 0, y: 0 });
+		expect(seen).toEqual(["pressed", "released"]);
 	});
 
 	test("a move while pressed holds the button, and the release is where it ended", async () => {
@@ -108,7 +126,7 @@ describe("the pointer", () => {
 			{ x: 2, y: 2 },
 			{ x: 3, y: 3 },
 		]);
-		pointer.release();
+		await pointer.release();
 		expect(
 			seen.filter((one) => one.includes("move") || one.includes("up")),
 		).toEqual([

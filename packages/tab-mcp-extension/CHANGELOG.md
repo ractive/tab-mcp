@@ -46,6 +46,26 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   done. The events are synthetic, without the `debugger` permission or page scripts:
   CSS `:hover` does not apply, and pages that check `isTrusted` and some canvas
   libraries ignore them.
+- **Browser control in frames of other sites (iteration 62, DEC-251).** A page whose app
+  is a frame of another site (Excel on OneDrive) can be read and worked in: the outline
+  names the frame, `browser_snapshot` with `frame` (`"f0"`) reads it, and that answer's
+  page key is for `browser_act` in it. Both sites have to be allowed: the lower level of
+  the two holds, and each one below it is asked about by itself, the frame's as
+  "excel.officeapps.live.com, inside onedrive.live.com". Stop puts both back at the first
+  level.
+- **Browser control: `type` at a point (iteration 62).** `{"type": {"x": 412, "y": 230},
+  "text": "=A1+A2\t"}` clicks there and types key by key where the page puts the focus,
+  for an app that draws its page itself and takes only keys (a spreadsheet's grid): a tab
+  is Tab, a line break Enter, which asks. At most 1,000 characters. A grid that has no
+  field until a character opens its cell's editor (Glide Data Grid, x-spreadsheet) works
+  too; there the user is asked first, as a page without a field may take a character as a
+  shortcut, and the typing ends where a character opens no field.
+- **Browser control: clicks and drags that whiteboards take (iteration 62).** The page's
+  own code runs between the press, the release and the click, as it does for a mouse, so an
+  app that draws its state in between has seen the press (Excalidraw's text tool). In
+  Firefox a drag works on a page that captures the pointer (tldraw, Excalidraw, sliders).
+  In Chrome a page that asks `hasPointerCapture` before it moves something still ignores
+  a drag.
 - **"Never ask (YOLO)" (iteration 61, PR 3, DEC-248).** One switch in Settings: "AI apps
   may do anything on every site, without asking.", the same idea as
   `--dangerously-skip-permissions` in Claude Code. While it is on, every tool a page offers
@@ -67,6 +87,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Changed
 
+- **Browser control's keys carry their key codes (iteration 62)**, `code` and `keyCode` as
+  a US keyboard has them, and a character goes to the field the page moved the focus to
+  while it heard the key. An app that reads the numbers took some for other keys. A
+  keypress the page cancels does nothing more, as a real one.
 - **One address and one server name in every browser (DEC-249).** The Firefox build's
   address is now `<relay>/s/tab-mcp-extension/mcp`, as in Chrome and Edge, no longer
   `/s/tab-mcp-extension-firefox/mcp`, and its setup commands name the server

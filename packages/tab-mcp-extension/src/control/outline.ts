@@ -16,8 +16,9 @@
  */
 
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
-import { dateFormat, secretKind } from "./fields.ts";
+import { dateFormat, isTextField, secretKind } from "./fields.ts";
 import { flatParentElement, inFlat } from "./flat.ts";
+import { frameLine, framePath, frameSite } from "./frame-path.ts";
 import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
 import { isOwn } from "./own.ts";
 import { cutText, DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
@@ -531,6 +532,13 @@ const FIELDSET_DISABLES = new Set([
 	"textarea",
 	"fieldset",
 ]);
+
+/** A text field that takes text now. */
+export const takesText = (element: Element | null): boolean =>
+	element !== null &&
+	isTextField(element) &&
+	(element as HTMLInputElement).readOnly !== true &&
+	!isDisabled(element);
 
 /**
  * Whether `element` is disabled as the browser takes it (dogfood c of
@@ -1689,17 +1697,8 @@ class Walker {
 				{ line: `frame${name ? ` ${quote(name)}` : ""}`, name, children },
 			];
 		}
-		let origin = "";
-		try {
-			origin = new URL(frame.src, frame.baseURI).origin;
-		} catch {
-			origin = "";
-		}
 		return [
-			{
-				line: `frame of ${origin && origin !== "null" ? origin : "another page"}: cannot be read`,
-				children: [],
-			},
+			{ line: frameLine(frameSite(frame), framePath(frame)), children: [] },
 		];
 	}
 

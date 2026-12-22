@@ -221,6 +221,34 @@ describe("a click at a point (iteration 59, PR 7)", () => {
 		expect(asked.ask?.target).toBe("button “Delete” at (5, 5)");
 	});
 
+	test("in a frame that moved while the user was asked: the Allow holds for the same element at the AI app's own point, not for another", async () => {
+		const document = page(
+			`<button id="b">Delete</button><button id="c">Delete</button>`,
+		);
+		let at = "#b";
+		hits(document, () => $(document, at));
+		let clicks = 0;
+		$(document, "#b").addEventListener("click", () => clicks++);
+		const engine = new Engine(document, fast);
+		const click = (x: number): Step => ({
+			op: "click",
+			ref: { x, y: 5, inTab: { x: 105, y: 55 } },
+		});
+		const asked = await run(engine, [click(5)]);
+		expect(asked.ask?.target).toBe("button “Delete” at (105, 55)");
+		const allowed = { index: 0, token: asked.ask?.token ?? "" };
+		const ran = await run(engine, [click(9)], { allowed });
+		expect(ran.error).toBeUndefined();
+		expect(clicks).toBe(1);
+
+		const again = await run(engine, [click(5)]);
+		at = "#c";
+		const other = await run(engine, [click(9)], {
+			allowed: { index: 0, token: again.ask?.token ?? "" },
+		});
+		expect(other.error?.message).toContain("changed while the user was asked");
+	});
+
 	test("refused: a frame of another site, a point out of the viewport, nothing there; a page key is needed", async () => {
 		const document = page(
 			`<iframe id="f" src="https://ads.example/x" title="Ad"></iframe>`,

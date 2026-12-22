@@ -139,6 +139,8 @@ export type Target = string | Named;
 export interface Point {
 	x: number;
 	y: number;
+	/** In a frame of another site: the point as the AI app gave it, in the tab's viewport, which answers and questions name. */
+	inTab?: { x: number; y: number };
 }
 
 /**
@@ -148,6 +150,9 @@ export interface Point {
  * are on that element, as on one by reference.
  */
 export type Spot = Target | Point;
+
+/** A text typed at a point, key by key, at most (characters). */
+export const MAX_KEYED_TEXT = 1_000;
 
 /** A coordinate of a point at most (CSS pixels; a viewport is smaller). */
 export const MAX_POINT = 100_000;
@@ -166,7 +171,12 @@ export type Step =
 	| { op: "drag"; ref: Spot; to: Spot }
 	| {
 			op: "type";
-			ref: Target;
+			/**
+			 * A field; or a point: a click there, then the text key by key where
+			 * the focus is (an app that draws its page itself, such as a
+			 * spreadsheet's grid), a line break as Enter and a tab as Tab.
+			 */
+			ref: Spot;
 			text: string;
 			/** Replace what is there (the default) or add to it. */
 			clear?: boolean;
@@ -209,8 +219,10 @@ export const isPoint = (spot: Spot | undefined): spot is Point =>
 	typeof spot === "object" && spot !== null && "x" in spot;
 
 /** A point as an answer names it: `(412, 230)`. */
-export const pointName = (point: Point): string =>
-	`(${Math.round(point.x)}, ${Math.round(point.y)})`;
+export const pointName = ({ inTab, ...own }: Point): string => {
+	const { x, y } = inTab ?? own;
+	return `(${Math.round(x)}, ${Math.round(y)})`;
+};
 
 /** A target as an answer names it: `e10`, `menuitem "Delete"`, or a point's `at (412, 230)`. */
 export const targetName = (target: Spot): string =>
@@ -301,6 +313,10 @@ export interface RunRequest {
 	 * once the request's origin is checked. The worker takes it away.
 	 */
 	frame?: string;
+	/** The document is a frame in a page that is a checkout or an account's settings: its clicks weigh as that page's do. */
+	inCheckout?: true;
+	/** Where the document is in the tab (`control/frame-path.ts`), if it is a frame. */
+	path?: string;
 	/**
 	 * When the user switched browser control on for the site (ms since the
 	 * epoch): a document where the user pressed Stop after that refuses
