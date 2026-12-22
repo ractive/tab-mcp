@@ -183,19 +183,21 @@ describe("the levels in the panel", () => {
 				tools,
 				...more,
 			}) as unknown as TabView;
-		expect(toolsLine(undefined)).toBe("Its own tools, if it offers any.");
+		expect(toolsLine(undefined)).toBe(
+			"Its own WebMCP tools, if it offers any.",
+		);
 		expect(toolsLine(tab([]))).toBe(
-			"This page offers none. AI apps see only its address and title.",
+			"This page offers no WebMCP tools. AI apps see only its address and title.",
 		);
 		expect(toolsLine(tab([tool(), tool({ consequential: true })]))).toBe(
-			"It offers 2. Those it marks to confirm ask you first.",
+			"It offers 2 WebMCP tools. Those it marks to confirm ask you first.",
 		);
 		expect(
 			toolsLine(tab([tool({ consequential: true })], { siteAllowed: true })),
-		).toBe("It offers 1.");
+		).toBe("It offers 1 WebMCP tool.");
 		// A tool left out is not offered.
 		expect(toolsLine(tab([tool(), tool({ offered: false })]))).toBe(
-			"It offers 1.",
+			"It offers 1 WebMCP tool.",
 		);
 	});
 
@@ -514,7 +516,7 @@ describe("the levels while Never ask is on (DEC-248)", () => {
 				{ tools, webmcp: { available: true, tools: 1 } },
 			),
 		);
-		expect(p.el.lines[0]?.textContent).toBe("It offers 1.");
+		expect(p.el.lines[0]?.textContent).toBe("It offers 1 WebMCP tool.");
 		expect(p.el.money.textContent).toBe(MONEY_LINE_NEVER_ASK);
 		expect(p.el.prompt.hidden).toBe(true);
 	});

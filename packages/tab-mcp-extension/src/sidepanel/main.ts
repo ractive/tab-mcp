@@ -71,7 +71,7 @@ import {
 } from "./question.ts";
 import { copyButton, copyText, SELECTED, setupSteps } from "./setup.ts";
 import { cardSubject, targetShown } from "./target.ts";
-import { detailsBlock, detailsButton } from "./tool-info.ts";
+import { detailsBlock, detailsButton, setDetails } from "./tool-info.ts";
 
 const $ = <T extends HTMLElement>(id: string) =>
 	document.getElementById(id) as T;
@@ -539,6 +539,15 @@ let movedUntil = 0;
 let quietUntil = 0;
 const quiet = (): boolean => Date.now() < quietUntil;
 /**
+ * Until when the tools' switches and the controls under the list ignore a
+ * click, unseen, after the user's own click on a tool's "Details" moved
+ * them: greyed for the wait, every switch looked as if it went off and on
+ * again (owner, 2026-12-22; DEC-228). Not the card's controls over the list
+ * ("Unpin"): they did not move.
+ */
+let rowsQuietUntil = 0;
+const rowsQuiet = (): boolean => quiet() || Date.now() < rowsQuietUntil;
+/**
  * Until when the tools' switches ignore a click, unseen, after the list
  * came with a switch to another tab (DEC-228). Only theirs: "Unpin" and the
  * other buttons of the card did not move or change their meaning with it,
@@ -547,7 +556,7 @@ const quiet = (): boolean => Date.now() < quietUntil;
  * pin's own wait and this one's end).
  */
 let toolsQuietUntil = 0;
-const toolsQuiet = (): boolean => quiet() || Date.now() < toolsQuietUntil;
+const toolsQuiet = (): boolean => rowsQuiet() || Date.now() < toolsQuietUntil;
 /** The switches over and in the tool list as last shown: the tools, the site. */
 let switchesShown = "";
 /**
@@ -762,11 +771,11 @@ function arm(): void {
 	account.arm(now, movedUntil);
 	neverAsk.arm(now, focusedSince, ($("questions") as HTMLDialogElement).open);
 	autoConnect.arm(now, movedUntil);
-	// The quiet after the dialog, or the tools' after a switch, for the
-	// end-to-end tests: no look.
+	// The quiet after the dialog, or the tools' after a switch or a click on
+	// "Details", for the end-to-end tests: no look.
 	document.body.toggleAttribute(
 		"data-quiet",
-		now < Math.max(quietUntil, toolsQuietUntil),
+		now < Math.max(quietUntil, rowsQuietUntil, toolsQuietUntil),
 	);
 }
 
@@ -779,6 +788,7 @@ setInterval(() => {
 			Math.max(
 				movedUntil,
 				quietUntil,
+				rowsQuietUntil,
 				toolsQuietUntil,
 				pinUntil,
 				insteadUntil,
@@ -863,11 +873,32 @@ function askDetails(name: string): void {
 /**
  * A block opened, closed or changed its text: the rows under it moved, and
  * their switches wait as after any move (DEC-228), so that a click meant for
- * one row's switch does not turn another's.
+ * one row's switch does not turn another's. Unseen after the user's own
+ * click (`own`), which says why they moved; in the disabled look when the
+ * page changed the text by itself.
  */
-function rowsMoved(): void {
-	movedUntil = Date.now() + allowDelayMs;
+function rowsMoved(own: boolean): void {
+	const until = Date.now() + allowDelayMs;
+	if (own) rowsQuietUntil = until;
+	else movedUntil = until;
 	arm();
+}
+
+/** Shows tool `name`'s row as `openDetails` and `details` have it, that row alone. */
+function drawDetails(name: string): void {
+	const button = $("tools").querySelector<HTMLElement>(
+		`[data-details="${CSS.escape(name)}"]`,
+	);
+	const li = button?.closest("li");
+	if (!button || !li) return;
+	const index = [...$("tools").children].indexOf(li);
+	setDetails(
+		li,
+		button,
+		openDetails.has(name)
+			? detailsBlock(document, `tool-details-${index}`, details.get(name))
+			: undefined,
+	);
 }
 
 function gotDetails(
@@ -883,9 +914,11 @@ function gotDetails(
 		JSON.stringify(details.get(name)) === JSON.stringify(next)
 	)
 		return;
+	// The first answer belongs to the click that opened the block.
+	const own = !details.has(name);
 	details.set(name, next);
-	drawTools(state.tab);
-	rowsMoved();
+	drawDetails(name);
+	rowsMoved(own);
 	checkPositions();
 }
 
@@ -896,8 +929,8 @@ function toggleDetails(name: string): void {
 		openDetails.add(name);
 		askDetails(name);
 	}
-	drawTools(state?.tab);
-	rowsMoved();
+	drawDetails(name);
+	rowsMoved(true);
 	checkPositions();
 }
 
@@ -925,22 +958,19 @@ function toolItem(
 	// At the row's end: what the tool may do, then its "Details".
 	const side = document.createElement("span");
 	side.className = "tool-side";
-	const open = openDetails.has(tool.name);
-	const blockId = `tool-details-${index}`;
-	const info = detailsButton(
-		document,
-		tool.name,
-		tool.title ?? tool.name,
-		open,
-		blockId,
-	);
+	const info = detailsButton(document, tool.name, tool.title ?? tool.name);
 	info.addEventListener("click", () => toggleDetails(tool.name));
 	const row = toolRowView(tab, tool, state?.neverAsk === true);
 	if (row.badge) side.append(badge(row.badge.text, row.badge.kind));
 	if (row.offer) side.append(offerSwitch(tab?.origin ?? "", tool));
 	side.append(info);
 	li.append(name, side);
-	if (open) li.append(detailsBlock(document, blockId, details.get(tool.name)));
+	if (openDetails.has(tool.name))
+		setDetails(
+			li,
+			info,
+			detailsBlock(document, `tool-details-${index}`, details.get(tool.name)),
+		);
 	return li;
 }
 
@@ -1227,7 +1257,7 @@ const account = accountPanel(
 	},
 	(command) => sendSignIn(command),
 	{
-		quiet,
+		quiet: rowsQuiet,
 		waitMs: allowDelayMs,
 		pairingShown: () => !$("pairing").hidden,
 		resized: () => checkPositions(),
@@ -1259,7 +1289,7 @@ const autoConnect = autoConnectPanel(
 		problem: $("trust-problem"),
 	},
 	(command) => sendSignIn(command),
-	{ quiet, waitMs: allowDelayMs, resized: () => checkPositions() },
+	{ quiet: rowsQuiet, waitMs: allowDelayMs, resized: () => checkPositions() },
 );
 
 /** The "Fill in the code for me" switch under "Connect your AI app" (DEC-203, DEC-210). */
@@ -1318,7 +1348,11 @@ const neverAsk = neverAskPanel(
 		fold: $<HTMLDetailsElement>("settings"),
 	},
 	(command) => send(command),
-	{ quiet, problem: (text) => problem(text), keepFocus: () => keepFocus() },
+	{
+		quiet: rowsQuiet,
+		problem: (text) => problem(text),
+		keepFocus: () => keepFocus(),
+	},
 );
 
 /** The last fill without a question (DEC-213): never silent. */
