@@ -24,6 +24,7 @@
 
 import type { PanelCommand, PanelState, SignInView } from "../protocol.ts";
 import { confirms } from "./card.ts";
+import { change, NOWHERE, type Place } from "./place.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
 
 /**
@@ -145,6 +146,8 @@ export function accountPanel(
 		waitMs: number;
 		/** "Connect your AI app" is open: the sign-in's buttons, and its problem by them, can be seen. */
 		pairingShown: () => boolean;
+		/** A button moved: true if the user's own click moved it; the panel then waits unseen. */
+		ownMove: () => boolean;
 		/** Something here changed its height outside a state (an armed button, a rename): the panel checks what moved. */
 		resized?: () => void;
 	},
@@ -152,7 +155,7 @@ export function accountPanel(
 	let view: SignInView | undefined;
 	/** Until when the sign-in buttons take no click: they came or moved. */
 	let until = 0;
-	let shownAs = "";
+	let shownAs = NOWHERE;
 	/** Signed in, the code was asked for with the link: shown until "Connect your AI app" closes. */
 	let codeAsked = false;
 	/** The member being renamed, if any. */
@@ -323,7 +326,7 @@ export function accountPanel(
 
 	/** Until when "Sign out" takes no click: it came or moved (a member came or went above it). */
 	let signOutUntil = 0;
-	let signOutAt = "";
+	let signOutAt = NOWHERE;
 
 	/** Draw `view` again: after a state, a click that armed something, a rename. */
 	function draw(): void {
@@ -463,10 +466,10 @@ export function accountPanel(
 		// browser joined or left above it, the notice came or went), it waits
 		// as the other buttons that act at once (ES 5).
 		const signOutIs = signOutPlace();
-		if (signOutIs !== signOutAt) {
-			signOutAt = signOutIs;
-			if (!el.signOut.hidden) signOutUntil = Date.now() + options.waitMs;
-		}
+		const signOut = change(signOutAt, signOutIs);
+		signOutAt = signOutIs;
+		if (waits(signOut) && !el.signOut.hidden)
+			signOutUntil = Date.now() + options.waitMs;
 		setAvailable(el.signOut, Date.now() >= signOutUntil);
 		if (focused !== undefined) {
 			const [key, value] = focused;
@@ -507,18 +510,27 @@ export function accountPanel(
 	});
 
 	/** Whether "Sign out" shows, and where. */
-	function signOutPlace(): string {
-		return JSON.stringify([el.signOut.hidden, el.signOut.offsetTop]);
+	function signOutPlace(): Place {
+		return {
+			what: String(el.signOut.hidden),
+			where: String(el.signOut.offsetTop),
+		};
 	}
 
 	/** Which sign-in buttons show, and where. */
-	function signInPlace(): string {
-		return JSON.stringify([
-			el.signIn.hidden ? "" : el.signIn.dataset["shown"],
-			el.signIn.offsetTop,
-			el.signInAgain.hidden,
-			el.signInAgain.offsetTop,
-		]);
+	function signInPlace(): Place {
+		return {
+			what: JSON.stringify([
+				el.signIn.hidden ? "" : el.signIn.dataset["shown"],
+				el.signInAgain.hidden,
+			]),
+			where: JSON.stringify([el.signIn.offsetTop, el.signInAgain.offsetTop]),
+		};
+	}
+
+	/** The wait that shows: not for what the user's own click moved. */
+	function waits(what: ReturnType<typeof change>): boolean {
+		return what === "other" || (what === "moved" && !options.ownMove());
 	}
 
 	return {
@@ -533,11 +545,10 @@ export function accountPanel(
 			draw();
 			// The buttons came, went or moved: they wait again (ES 5).
 			const at = signInPlace();
-			if (at !== shownAs) {
-				shownAs = at;
-				if (!el.signIn.hidden || !el.signInAgain.hidden)
-					until = Date.now() + options.waitMs;
-			}
+			const signIn = change(shownAs, at);
+			shownAs = at;
+			if (waits(signIn) && (!el.signIn.hidden || !el.signInAgain.hidden))
+				until = Date.now() + options.waitMs;
 		},
 		/** The sign-in buttons ready or not, from `now`; the panel's other waits in `movedUntil`. */
 		arm(now: number, movedUntil: number): void {

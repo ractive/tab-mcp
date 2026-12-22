@@ -508,6 +508,12 @@ input:is([type="text"], [type="url"]) {
 	color: var(--warn);
 }
 
+/* "always asks" and "won't ask" change places with a switch: one width. */
+.badge:is(.asks, .unasked) {
+	justify-content: center;
+	min-width: 94px;
+}
+
 /* Something failed: red in the fill and the edge, the text in ink. */
 .problem {
 	padding: var(--s2) var(--s3);

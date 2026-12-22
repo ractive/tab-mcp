@@ -324,7 +324,7 @@ Every pair passes in both schemes.
 | App row | Name 600, host as meta, Disconnect (small) at the end; `--rule` between rows. |
 | Pairing step | Sheet, 1 px `--rule`, radius 10, 12 px padding; address and code on `--wash`. |
 | Pill | 20 px, 12 / 16 / 600, tint and tone by the table above, 1.5 px transparent border. |
-| Tool row | Its pill ("only reads", "always asks", "runs without asking: Allow all is on", "left out"), its "Offer" switch, then the name (title, with the name in mono meta); `--rule` between rows (DEC-245). |
+| Tool row | Its pill ("only reads", "always asks", "won't ask", "left out"), its "Offer" switch, then the name (title, with the name in mono meta); `--rule` between rows (DEC-245). |
 | Question | Sheet, 1 px `--edge`, radius 10, 12 px padding; arguments mono on `--wash`, at most 12em; Don't allow and Allow once, default buttons, and for a page tool a muted line under them pointing to "Always allow all tools on <host>" (DEC-180, DEC-245; Allow once was strong until iteration 43). In a modal `<dialog>` over the panel, the backdrop `--scrim` (DEC-185). |
 | Notice | `--warn-bg`, 1 px `--warn-edge`, radius 10, text `--ink`, one small default button. |
 | Problem | `--danger-bg`, 1 px `--danger`, radius 10, text `--ink`. |

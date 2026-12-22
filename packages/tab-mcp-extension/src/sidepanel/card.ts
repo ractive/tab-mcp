@@ -366,15 +366,19 @@ export function toolsValue(tab: TabView | undefined, neverAsk = false): string {
 
 /** A consequential tool's badge (DEC-245). */
 export const ALWAYS_ASKS = "always asks";
-/** Its badge while "Always allow all tools on <host>" is on. */
-export const RUNS_UNASKED = "runs without asking: Allow all is on";
+/**
+ * Its badge while "Always allow all tools on <host>" is on: that switch, over
+ * the list, says why. As wide as "always asks" (style.css), so that no row
+ * wraps or unwraps with the switch.
+ */
+export const RUNS_UNASKED = "won't ask";
 /** Its badge while "Never ask (YOLO)" is on (DEC-248). */
 export const NEVER_ASKS = "runs without asking: Never ask is on";
 
 /** What a tool's row shows at its end, before "Details" (DEC-245). */
 export interface ToolRowView {
 	/** What it does, if the page says: read only, or ask first. */
-	badge?: { text: string; kind: "" | "asks" };
+	badge?: { text: string; kind: "" | "asks" | "unasked" };
 	/** Its "Offer" switch, where tools can be left out and it has no other problem. */
 	offer: boolean;
 }
@@ -393,7 +397,7 @@ export function toolRowView(
 			badge: neverAsk
 				? { text: NEVER_ASKS, kind: "" }
 				: offer && tab?.siteAllowed === true
-					? { text: RUNS_UNASKED, kind: "" }
+					? { text: RUNS_UNASKED, kind: "unasked" }
 					: { text: ALWAYS_ASKS, kind: "asks" },
 			offer,
 		};

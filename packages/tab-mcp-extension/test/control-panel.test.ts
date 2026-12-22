@@ -190,7 +190,7 @@ describe("the levels in the panel", () => {
 			"This page offers no WebMCP tools. AI apps see only its address and title.",
 		);
 		expect(toolsLine(tab([tool(), tool({ consequential: true })]))).toBe(
-			"It offers 2 WebMCP tools. Those it marks to confirm ask you first.",
+			"It offers 2 WebMCP tools.",
 		);
 		expect(
 			toolsLine(tab([tool({ consequential: true })], { siteAllowed: true })),

@@ -302,7 +302,7 @@ The page's tools are the page's word:
   - a tool marked `debugging` is not offered (no setting offers it).
 - "Always allow all tools on <host>" (DEC-237) is for the whole site (exact origin): on,
   every tool of the site runs without asking, also the ones it marks to confirm (their
-  rows say "runs without asking: Allow all is on") and the tools it offers later, on any
+  rows say "won't ask") and the tools it offers later, on any
   of its pages, which nobody has seen yet. It shows wherever the page's tools can be
   chosen for and it lists any, read-only ones too, and on any page of a site it is on
   for.

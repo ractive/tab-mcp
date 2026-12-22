@@ -540,13 +540,33 @@ let quietUntil = 0;
 const quiet = (): boolean => Date.now() < quietUntil;
 /**
  * Until when the tools' switches and the controls under the list ignore a
- * click, unseen, after the user's own click on a tool's "Details" moved
- * them: greyed for the wait, every switch looked as if it went off and on
+ * click, unseen, after the user's own click moved them (a tool's "Details",
+ * "Always allow all tools on <host>", a level, whose texts change their
+ * height): greyed for the wait, every switch looked as if it went off and on
  * again (owner, 2026-12-22; DEC-228). Not the card's controls over the list
- * ("Unpin"): they did not move.
+ * ("Unpin"): they have a wait of their own (`showTarget`).
  */
 let rowsQuietUntil = 0;
 const rowsQuiet = (): boolean => quiet() || Date.now() < rowsQuietUntil;
+/** How long what moves counts as moved by the user's last click: the worker answers it with a state. */
+const OWN_MS = 1500;
+let ownUntil = 0;
+function ownClick(): void {
+	ownUntil = Date.now() + OWN_MS;
+}
+// A key that presses a control is a click too.
+document.addEventListener("click", ownClick, true);
+/**
+ * Controls moved: true if by the user's own click, and what moved then waits
+ * unseen. The guard is the same either way; the disabled look is for a move
+ * the user did not make, which it explains.
+ */
+function ownMove(): boolean {
+	const now = Date.now();
+	if (now >= ownUntil) return false;
+	rowsQuietUntil = now + allowDelayMs;
+	return true;
+}
 /**
  * Until when the tools' switches ignore a click, unseen, after the list
  * came with a switch to another tab (DEC-228). Only theirs: "Unpin" and the
@@ -1259,6 +1279,7 @@ const account = accountPanel(
 	(command) => sendSignIn(command),
 	{
 		quiet: rowsQuiet,
+		ownMove,
 		waitMs: allowDelayMs,
 		pairingShown: () => !$("pairing").hidden,
 		resized: () => checkPositions(),
@@ -1290,7 +1311,12 @@ const autoConnect = autoConnectPanel(
 		problem: $("trust-problem"),
 	},
 	(command) => sendSignIn(command),
-	{ quiet: rowsQuiet, waitMs: allowDelayMs, resized: () => checkPositions() },
+	{
+		quiet: rowsQuiet,
+		ownMove,
+		waitMs: allowDelayMs,
+		resized: () => checkPositions(),
+	},
 );
 
 /** The "Fill in the code for me" switch under "Connect your AI app" (DEC-203, DEC-210). */
@@ -1327,7 +1353,11 @@ const browserControl = controlPanel(
 		sitesList: $("control-sites-list"),
 		policy: $("control-policy"),
 	},
-	(command) => send(command),
+	(command) => {
+		// Also after the browser's prompt, long after the click.
+		ownClick();
+		send(command);
+	},
 	(text) => problem(text),
 );
 
@@ -1599,10 +1629,16 @@ function checkPositions(): void {
 		now.tab === toolsAt.tab &&
 		now.at !== toolsAt.at
 	) {
-		movedUntil = Date.now() + allowDelayMs;
+		if (!ownMove()) movedUntil = Date.now() + allowDelayMs;
 		arm();
 	}
 	toolsAt = now;
+	// Theirs were looked at before the card over them was drawn: what the
+	// user's click moved since is no move for the next state to find.
+	if (Date.now() < ownUntil) {
+		account.settle();
+		autoConnect.settle();
+	}
 }
 
 // --- Controls ---

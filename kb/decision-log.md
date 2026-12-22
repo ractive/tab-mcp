@@ -5989,6 +5989,13 @@ another tab; for 750 ms the switches were flat and grey (DEC-160), which reads a
   description the page changes by itself still waits in the disabled look. A fold the user
   opens or closes is no move either: the places the panel compares are taken anew
   (`settlePositions`), else the next click greyed the switches for the unfolding.
+  The rule for all of them: what moves within 1.5 s of the user's own click in the panel
+  waits unseen (`ownMove`), "Sign out" and the sign-in buttons too; the disabled look is
+  for a move the user did not make.
+- **Added 2026-12-22 (owner: "the content jumps").** "Always allow all tools on <host>"
+  moves nothing: "Those it marks to confirm ask you first" is gone from level 1 (the
+  tools fold's line says how many ask), and a row says "won't ask", as wide as "always
+  asks", where DEC-245 had "runs without asking: Allow all is on".
 
 ## DEC-229: signed-in browsers form one group per account (owner)
 

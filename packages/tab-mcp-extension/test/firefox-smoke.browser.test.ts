@@ -26,7 +26,6 @@ import { step } from "../../../test/step.ts";
 import { FIREFOX_ID } from "../scripts/build.ts";
 import { TEST_NOTIFICATION_GUARD_MS } from "../src/worker/questions.ts";
 import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
-import { FIRST_DETAILS_CLICK, NOTHING_GREYED } from "./details-look.ts";
 import { findFirefox, Tab } from "./firefox.ts";
 import {
 	answerInPanel,
@@ -48,6 +47,7 @@ import {
 	waitForTools,
 } from "./firefox-e2e.ts";
 import { glowsWhileCalling } from "./glow.ts";
+import { NOTHING_GREYED, OWN_CLICKS } from "./own-clicks.ts";
 import { picturesThroughTheExtension } from "./pictures.ts";
 import { listsTheCalls } from "./recent-calls.ts";
 import { toolManagerPage } from "./tool-manager.ts";
@@ -213,10 +213,8 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 		);
 	}, 220_000);
 
-	test("the first click on a tool's Details after its list was unfolded greys no switch", async () => {
-		expect(await stack.panel.eval<unknown>(FIRST_DETAILS_CLICK)).toEqual(
-			NOTHING_GREYED,
-		);
+	test("what the user's own clicks move greys no switch: the first Details after unfolding, Always allow all", async () => {
+		expect(await stack.panel.eval<unknown>(OWN_CLICKS)).toEqual(NOTHING_GREYED);
 	});
 
 	test("a tool not marked read-only asks in the panel first; the AI access switch glows while it runs and for the hold after (DEC-225)", async () => {

@@ -195,8 +195,11 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **A tool's "Details" leaves the other tools alone.** A click on it drew the whole list
   anew and greyed every "Offer" switch for a moment, as if they went off and on again.
   Only that row changes now; the switches still ignore a click right after the rows
-  moved, without looking disabled. Nor does anything grey after you open or close a
-  fold of the panel.
+  moved, without looking disabled. The same after any click of yours in the panel, such
+  as a fold opened or closed.
+- **"Always allow all tools on" moves nothing.** A sentence over the list went and the
+  tools' labels grew with it, so the panel jumped under the pointer. The tools the site
+  marks to confirm now say "won't ask" instead of "always asks" while it is on.
 - **Browser control: a call that waits while you are asked is refused at once (iteration
   59, PR 6).** A call queued behind another in the same tab waited until the question of
   the first was answered, up to a minute, without a word to the AI app; a call that came

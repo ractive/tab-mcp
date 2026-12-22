@@ -21,6 +21,7 @@
 import type { PanelCommand, PanelState, SignInView } from "../protocol.ts";
 import type { AutoConnectView } from "../worker/signin.ts";
 import { confirms } from "./card.ts";
+import { change, NOWHERE, type Place } from "./place.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
 
 /** What one "…" of an example stands for: one path segment, as the relay's `*`. */
@@ -194,6 +195,8 @@ export function autoConnectPanel(
 	options: {
 		quiet: () => boolean;
 		waitMs: number;
+		/** A button moved: true if the user's own click moved it; the panel then waits unseen. */
+		ownMove: () => boolean;
 		/** Something here changed its height outside a state: the panel checks what moved. */
 		resized?: () => void;
 	},
@@ -211,7 +214,7 @@ export function autoConnectPanel(
 	>();
 	/** Until when "Allow" and "Sign in again" take no click: they came or moved. */
 	let until = 0;
-	let shownAs = "";
+	let shownAs = NOWHERE;
 
 	function redraw(): void {
 		draw();
@@ -411,23 +414,28 @@ export function autoConnectPanel(
 	}
 
 	/** Which buttons that grant show, and where. */
-	function place(): string {
-		return JSON.stringify([
-			el.box.hidden,
-			el.operator.hidden ? "" : el.operator.dataset["shown"],
-			el.operator.offsetTop,
-			el.confirm.hidden ? "" : el.confirmUrl.textContent,
-			el.allow.offsetTop,
-			el.again.hidden,
-			el.signIn.offsetTop,
-		]);
+	function place(): Place {
+		return {
+			what: JSON.stringify([
+				el.box.hidden,
+				el.operator.hidden ? "" : el.operator.dataset["shown"],
+				el.confirm.hidden ? "" : el.confirmUrl.textContent,
+				el.again.hidden,
+			]),
+			where: JSON.stringify([
+				el.operator.offsetTop,
+				el.allow.offsetTop,
+				el.signIn.offsetTop,
+			]),
+		};
 	}
 
 	/** The buttons that grant came, went or moved: they wait again (ES 5). */
 	function mark(now: number): void {
 		const at = place();
-		if (at === shownAs) return;
+		const what = change(shownAs, at);
 		shownAs = at;
+		if (what === "none" || (what === "moved" && options.ownMove())) return;
 		until = now + options.waitMs;
 		for (const b of grantButtons()) setAvailable(b, false);
 	}

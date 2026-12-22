@@ -1175,8 +1175,8 @@ describe("Always allow all tools on the site, a switch over the list (DEC-237, D
 		expect(site()?.checked).toBe(true);
 		expect(site()?.getAttribute("aria-checked")).toBe("true");
 		expect(disabled(site())).toBeNull();
-		expect(badgeOf("place_order")).toBe("runs without asking: Allow all is on");
-		expect(badgeOf("pay")).toBe("runs without asking: Allow all is on");
+		expect(badgeOf("place_order")).toBe("won't ask");
+		expect(badgeOf("pay")).toBe("won't ask");
 		expect(panel.$("#tools-value")?.textContent).toBe(
 			"all run without asking · 1 left out",
 		);
@@ -3103,6 +3103,46 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		}
 		panel.$<HTMLButtonElement>('button.info[data-details="search"]')?.click();
 		expect(greyed()).toBe(0);
+	});
+
+	test("what the user's own click moves waits unseen, what moves by itself in the disabled look: the tools' switches and Sign out (owner, 2026-12-22)", async () => {
+		const panel = await openPanel();
+		const fold = panel.$<HTMLDetailsElement>("#tools-fold");
+		const list = panel.$("#tools");
+		const signOut = panel.$<HTMLButtonElement>("#sign-out");
+		if (fold === null || list === null || signOut === null)
+			throw new Error("no panel");
+		fold.open = true;
+		let top = 400;
+		Object.defineProperty(list, "offsetTop", { get: () => top });
+		Object.defineProperty(signOut, "offsetTop", { get: () => top + 500 });
+		const state = {
+			...signedIn(),
+			tab: stateWith([tool("search")]).tab,
+		} as PanelState;
+		const offer = () => panel.$<HTMLInputElement>(switchOf("search"));
+		panel.show(state);
+		panel.later(WAIT_MS);
+		// The user's click, answered with a state that moves everything.
+		panel.$("#allow-site")?.click();
+		top = 380;
+		panel.show(state);
+		expect(disabled(offer())).toBeNull();
+		expect(disabled(signOut)).toBeNull();
+		// The guard is there all the same.
+		panel.take();
+		offer()?.click();
+		signOut.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		offer()?.click();
+		expect(panel.take()).toHaveLength(1);
+		// Long after the last click: not the user's doing, and it shows.
+		panel.later(5000);
+		top = 420;
+		panel.show(state);
+		expect(disabled(offer())).toBe("true");
+		expect(disabled(signOut)).toBe("true");
 	});
 
 	test("an armed Remove stays with its browser when the list changes, and a new row is not armed", async () => {

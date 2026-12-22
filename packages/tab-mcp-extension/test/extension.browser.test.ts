@@ -89,7 +89,6 @@ import {
 	type Served,
 	type Worker,
 } from "./browser.ts";
-import { FIRST_DETAILS_CLICK, NOTHING_GREYED } from "./details-look.ts";
 import { glowsWhileCalling } from "./glow.ts";
 import {
 	actsWithoutAsking,
@@ -100,6 +99,7 @@ import {
 	shows,
 	turnsOn,
 } from "./never-asking.ts";
+import { NOTHING_GREYED, OWN_CLICKS } from "./own-clicks.ts";
 import { picturesThroughTheExtension } from "./pictures.ts";
 import {
 	asksOnANewSite,
@@ -880,10 +880,8 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		);
 	}, 220_000);
 
-	test("the first click on a tool's Details after its list was unfolded greys no switch", async () => {
-		expect(await stack.panel.eval<unknown>(FIRST_DETAILS_CLICK)).toEqual(
-			NOTHING_GREYED,
-		);
+	test("what the user's own clicks move greys no switch: the first Details after unfolding, Always allow all", async () => {
+		expect(await stack.panel.eval<unknown>(OWN_CLICKS)).toEqual(NOTHING_GREYED);
 	});
 
 	test("a consequential tool asks in the side panel first, with no Always allow (DEC-245)", async () => {
