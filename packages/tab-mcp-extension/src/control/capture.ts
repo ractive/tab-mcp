@@ -45,40 +45,58 @@ export function watchCapture(element: Element): Capture | undefined {
 		| null;
 	const page = view?.wrappedJSObject;
 	return FIREFOX && view && page && typeof exportFunction === "function"
-		? standIn(view, page)
+		? standIn(view as Window & typeof globalThis, page)
 		: undefined;
 }
 
-function standIn(view: Window, page: PageWindow): Capture {
+/** Undefined where the page's functions cannot be replaced (a frozen prototype): it is as without. */
+export function standIn(
+	view: Window & typeof globalThis,
+	page: PageWindow,
+): Capture | undefined {
 	let held: Element | undefined;
-	const { prototype } = page.Element;
-	const own: Record<Method, unknown> = {
-		setPointerCapture: prototype.setPointerCapture,
-		releasePointerCapture: prototype.releasePointerCapture,
-		hasPointerCapture: prototype.hasPointerCapture,
-	};
+	/** Until the release: a function the page kept is the browser's again after it. */
+	let pressed = true;
+	const mine = (element: unknown, id: number) =>
+		pressed && id === POINTER_ID && element instanceof view.Element;
 	// `this` is the page's element through an Xray: its own functions are the browser's.
 	const ours: Record<Method, (this: Element, id: number) => unknown> = {
 		setPointerCapture(id) {
-			if (id === POINTER_ID) held = this;
+			if (mine(this, id)) held = this;
 			else this.setPointerCapture(id);
 		},
 		releasePointerCapture(id) {
-			if (id !== POINTER_ID) this.releasePointerCapture(id);
+			if (!mine(this, id)) this.releasePointerCapture(id);
 			else if (held === this) held = undefined;
 		},
 		hasPointerCapture(id) {
-			return id === POINTER_ID ? held === this : this.hasPointerCapture(id);
+			return mine(this, id) ? held === this : this.hasPointerCapture(id);
 		},
 	};
-	const methods = Object.keys(own) as Method[];
-	for (const method of methods)
-		prototype[method] = exportFunction(ours[method], view);
-	return {
-		held: () => (held?.isConnected ? held : undefined),
-		end() {
-			held = undefined;
-			for (const method of methods) prototype[method] = own[method];
-		},
+	/** The page's own of each one replaced, and ours as the page has it. */
+	const replaced = new Map<Method, { own: unknown; ours: unknown }>();
+	const end = () => {
+		held = undefined;
+		pressed = false;
+		try {
+			const { prototype } = page.Element;
+			// One the page put there meanwhile stays.
+			for (const [method, { own, ours }] of replaced)
+				if (prototype[method] === ours) prototype[method] = own;
+		} catch {
+			// The document is gone, and its functions with it.
+		}
 	};
+	try {
+		const { prototype } = page.Element;
+		for (const method of Object.keys(ours) as Method[]) {
+			const own = prototype[method];
+			prototype[method] = exportFunction(ours[method], view);
+			replaced.set(method, { own, ours: prototype[method] });
+		}
+	} catch {
+		end();
+		return undefined;
+	}
+	return { held: () => (held?.isConnected ? held : undefined), end };
 }

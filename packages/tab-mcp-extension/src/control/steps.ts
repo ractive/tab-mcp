@@ -9,6 +9,7 @@
 
 import { isTextField } from "./fields.ts";
 import { inFlat } from "./flat.ts";
+import { takesText } from "./outline.ts";
 import {
 	elementAt,
 	focusOfPress,
@@ -301,7 +302,7 @@ const type: PageKind<"type"> = {
 			{ reasons: /[\r\n]/.test(step.text) ? [ENTER_IN_FIELD] : [] },
 			{
 				reasons:
-					page.keysToPage() && !isTextField(resolved.element) ? [SHORTCUT] : [],
+					page.keysToPage() && !takesText(resolved.element) ? [SHORTCUT] : [],
 			},
 		]);
 	},

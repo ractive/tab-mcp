@@ -871,7 +871,8 @@ what an injected instruction can reach:
   break is Enter and asks as one; a key that weighs more than the question said ends the
   typing. A page that has no field after the click gets no key: only the same step again,
   which asks because each character may be a shortcut (not while "Never ask" is on), and
-  then each one has to bring up a field, so at most one goes astray.
+  then each one has to bring up a field, and Enter, Tab and Space without one need a step
+  of their own, so at most one key goes astray.
 - **Pointer capture (iteration 62, Firefox)**: from the press to the release the page's
   `setPointerCapture`, `releasePointerCapture` and `hasPointerCapture` are stood in for
   (`exportFunction`), for the engine's pointer id only, and put back after it. The page

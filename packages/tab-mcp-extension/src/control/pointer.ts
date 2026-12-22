@@ -480,8 +480,10 @@ export class Pointer {
 	/** The element that captured the pointer since the press; it hears of it first, as from a browser. */
 	#held(point: Point): Element | undefined {
 		const held = this.#capture?.held();
-		if (held && held !== this.#captured)
-			this.#pointer(held, "gotpointercapture", point, 1);
+		if (held === this.#captured) return held;
+		if (this.#captured)
+			this.#pointer(this.#captured, "lostpointercapture", point, 1);
+		if (held) this.#pointer(held, "gotpointercapture", point, 1);
 		this.#captured = held;
 		return held;
 	}
@@ -496,10 +498,11 @@ export class Pointer {
 
 	/** The press is over: a capture ends with it. */
 	#letGo(point: Point): void {
-		const held = this.#capture?.held() ?? this.#captured;
-		this.#capture?.end();
+		const capture = this.#capture;
+		const held = this.#captured;
 		this.#capture = undefined;
 		this.#captured = undefined;
+		capture?.end();
 		if (held) this.#pointer(held, "lostpointercapture", point, 0);
 	}
 
@@ -604,6 +607,17 @@ export class Pointer {
 	 * at the end.
 	 */
 	async drag(from: Grip, to: Grip, ms = MOVE_MS): Promise<Dragged> {
+		try {
+			return await this.#dragged(from, to, ms);
+		} finally {
+			// Ended by an error: the page has its own functions again all the same.
+			this.#capture?.end();
+			this.#capture = undefined;
+			this.#captured = undefined;
+		}
+	}
+
+	async #dragged(from: Grip, to: Grip, ms: number): Promise<Dragged> {
 		const document = from.element.ownerDocument;
 		const points = path(from.point, to.point);
 		this.#cross(from.element, from.point, 0);

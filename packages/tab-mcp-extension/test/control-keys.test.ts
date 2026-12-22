@@ -279,6 +279,73 @@ describe("typing at a point, key by key", () => {
 			"The page itself got “x”, a shortcut if it has one, and opened no field for it. Typed so far: 1 of 3 characters.",
 		);
 		expect(downs).toEqual(["x"]);
+		// Asked about otherwise: the panel says that it was not.
+		expect(ran.unasked).toBe(true);
+	});
+
+	test("without a field no Enter, Tab or Space, and a stop halfway asks for the rest only", async () => {
+		const { document, cells, downs } = bare();
+		for (const text of ["\n\n", "\t5", " "]) {
+			const ran = await run(new Engine(document, fast), [type(text)], {
+				neverAsk: true,
+			});
+			expect(ran.error?.message).toContain("needs its own step");
+			// Enter in the text would have asked; the others sent nothing.
+			expect(ran.unasked).toBe(text.includes("\n") ? true : undefined);
+		}
+		expect(downs).toEqual([]);
+		// The field is there at first, and gone after Tab.
+		const editor = $(document, "#editor") as HTMLElement;
+		document.addEventListener("mousedown", (event) => event.preventDefault());
+		editor.hidden = false;
+		editor.focus();
+		const half = await run(new Engine(document, fast), [type("12\t3")]);
+		expect(half.error?.message).toContain("a step with the rest of the text");
+		expect(half.error?.message).toContain("Typed so far: 3 of 4 characters.");
+		expect(cells).toEqual(["12"]);
+	});
+
+	test("a read-only field at the point asks too, once it is known to take none", async () => {
+		const document = page(`<input id="fixed" readonly>`);
+		document.elementsFromPoint = () => [$(document, "#fixed")];
+		const engine = new Engine(document, fast);
+		await run(engine, [type("1")]);
+		const again = await run(engine, [type("1")]);
+		expect(again.ask?.reasons).toEqual(["it may be a keyboard shortcut"]);
+	});
+
+	test("a character goes to a field only if the page moves the focus there for it", async () => {
+		const document = page(
+			`<textarea id="message"></textarea><div role="listbox"><div role="option" id="row" tabindex="-1">Row</div></div>`,
+		);
+		const message = $(document, "#message") as HTMLTextAreaElement;
+		const row = $(document, "#row") as HTMLElement;
+		document.execCommand = (_command, _ui, text) => {
+			(document.activeElement as HTMLTextAreaElement).value += text;
+			return true;
+		};
+		// As a list that keeps the focus in its field (aria-activedescendant).
+		row.focus = () => {};
+		message.focus();
+		const engine = new Engine(document, fast);
+		const { outline } = engine.snapshot({});
+		const ref = /option "Row".* \[(e\d+)\]/.exec(outline)?.[1] ?? "";
+		expect(ref).not.toBe("");
+		for (const key of ["Space", "a"])
+			await run(engine, [{ op: "key", key, ref }], { neverAsk: true });
+		expect(message.value).toBe("");
+	});
+
+	test("in a same-origin frame a key goes to the frame's document, not the page's", async () => {
+		const document = page(`<iframe id="inner"></iframe>`);
+		const inner = page(`<canvas id="grid"></canvas>`);
+		const canvas = $(inner, "#grid");
+		document.elementsFromPoint = () => [canvas];
+		const heard: string[] = [];
+		document.addEventListener("keydown", () => heard.push("page"));
+		inner.addEventListener("keydown", () => heard.push("frame"));
+		await run(new Engine(document, fast), [type("a")], { neverAsk: true });
+		expect(heard).toEqual(["frame"]);
 	});
 
 	test("without a field a key on a button is no typing: Enter and Space there need their own step", async () => {

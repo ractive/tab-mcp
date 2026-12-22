@@ -37,6 +37,7 @@ import {
 	type Rendered,
 	roleOf,
 	sameName,
+	takesText,
 	WALK_BUDGET_MS,
 	wholeText,
 } from "./outline.ts";
@@ -252,13 +253,6 @@ function onCanvas(step: Step, target: Element | undefined): boolean {
 		.elementsFromPoint(at.x, at.y)
 		.some((element) => element.localName === "canvas");
 }
-
-/** A text field that takes text now. */
-const takesText = (element: Element | null): boolean =>
-	element !== null &&
-	isTextField(element) &&
-	(element as HTMLInputElement).readOnly !== true &&
-	!isDisabled(element);
 
 /** The focused element, through open shadow roots and same-origin frames. */
 function deepActive(document: Document): Element | null {
@@ -651,6 +645,8 @@ export class Engine {
 	readonly #cancelled = new Set<string>();
 	/** A click for typing at a point put the focus in no field here before: such typing is weighed as shortcuts from then on. */
 	#noField = false;
+	/** The step sent a character to the page itself, no field having the focus. */
+	#keyToPage = false;
 	/** What the step kinds' rows (`steps.ts`) do in the page: the engine's own lookups and actions. */
 	readonly #page: StepPage = {
 		resolve: (spot, use) => this.#resolve(spot, use),
@@ -1147,6 +1143,7 @@ export class Engine {
 				// Watched from before the step: a handler may change the page at once.
 				const mutations = new Mutations(document, target, roots);
 				this.#pointer.focused = undefined;
+				this.#keyToPage = false;
 				let done: StepResult;
 				let reacted: boolean | undefined;
 				try {
@@ -1160,9 +1157,6 @@ export class Engine {
 						yolo || risk.reasons.includes(SHORTCUT),
 					);
 					result.steps.push(done);
-					// Keys to the page itself, which only the step found out: asked about otherwise.
-					if (yolo && this.#noField && real.op === "type" && isPoint(real.ref))
-						result.unasked = true;
 					if (!done.left && !this.#going()) {
 						const waited = await this.#wait(
 							real,
@@ -1178,6 +1172,8 @@ export class Engine {
 								: waited.reacted || done.explained === true;
 					}
 				} finally {
+					// A key to the page itself, which only the step found out: asked about otherwise.
+					if (yolo && this.#keyToPage) result.unasked = true;
 					mutations.stop();
 				}
 				if (done.left || this.#left) {
@@ -2743,7 +2739,8 @@ export class Engine {
 	 * first key itself and opens the cell's editor with it (Glide Data
 	 * Grid, x-spreadsheet). There a character may be a shortcut instead, so
 	 * it is sent only where the user allowed that (`run.shortcuts`), and
-	 * each one has to bring up a field: at most one goes astray.
+	 * each one has to bring up a field; Enter, Tab and Space there need a
+	 * step of their own. So at most one key goes astray.
 	 */
 	async #typeKeys(
 		resolved: Resolved,
@@ -2759,6 +2756,8 @@ export class Engine {
 		await this.#tick(KEYS_AFTER_CLICK_MS);
 		// A whiteboard's text tool opens its field a moment after the click.
 		await this.#fieldOpens();
+		/** Where the click was: a same-origin frame's document has its own keys. */
+		const where = resolved.element.ownerDocument;
 		let typed = 0;
 		const ended = (why: string) =>
 			new StepError(
@@ -2771,13 +2770,21 @@ export class Engine {
 			if (this.#userInput >= run.started)
 				throw ended(this.#stoppedAt >= run.started ? STOPPED : USER_ACTED);
 			if (Date.now() >= run.until) throw ended(TIME_UP);
-			const field = deepActive(this.#document);
-			const open = takesText(field);
+			const active = deepActive(this.#document);
+			const open = takesText(active);
+			const field =
+				open || active?.ownerDocument === where
+					? active
+					: (where.activeElement ?? where.body);
 			if (!open) {
 				this.#noField = true;
 				if (!run.shortcuts)
 					throw ended(
-						`${typed === 0 ? "The click there put the focus in no field that takes text" : "The focus is no longer in a field that takes text"}. A page may take the keys itself: the same step again sends them, once the user allows it.`,
+						`${typed === 0 ? "The click there put the focus in no field that takes text" : "The focus is no longer in a field that takes text"}. A page may take the keys itself: ${typed === 0 ? "the same step again" : "a step with the rest of the text, at its place,"} sends them, once the user allows it.`,
+					);
+				if (char === "\n" || char === "\t" || char === " ")
+					throw ended(
+						`No field has the focus, so ${char === "\n" ? "Enter" : char === "\t" ? "Tab" : "Space"} needs its own step, a key step.`,
 					);
 			}
 			const key: Key = {
@@ -2805,7 +2812,13 @@ export class Engine {
 				throw ended(
 					`${key.key} there needs its own step, a key step, so that it is weighed (${more}).`,
 				);
-			const pressed = await this.#press(key, undefined, context.href);
+			if (!open) this.#keyToPage = true;
+			const pressed = await this.#press(
+				key,
+				undefined,
+				context.href,
+				open ? undefined : (field ?? undefined),
+			);
 			// Neither the page nor the field did anything with a character.
 			if (
 				open &&
@@ -2815,7 +2828,7 @@ export class Engine {
 			)
 				throw ended(`The field that has the focus did not take “${char}”.`);
 			typed++;
-			if (!open && key.key === char && !(await this.#fieldOpens()))
+			if (!open && !(await this.#fieldOpens()))
 				throw ended(
 					`The page itself got “${char}”, a shortcut if it has one, and opened no field for it.`,
 				);
@@ -2871,6 +2884,8 @@ export class Engine {
 		key: Key,
 		element: Element | undefined,
 		href: string,
+		/** Without `element`: where the key goes though the focus is elsewhere (a frame clicked where nothing takes it). */
+		unfocusedTarget?: Element,
 	): Promise<StepResult> {
 		const document = this.#document;
 		if (element) {
@@ -2886,7 +2901,9 @@ export class Engine {
 				);
 			}
 		}
-		const target = element ?? deepActive(document) ?? document.body;
+		const target =
+			element ?? unfocusedTarget ?? deepActive(document) ?? document.body;
+		const before = deepActive(target.ownerDocument);
 		const view = target.ownerDocument.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
 		const { down, press } = keyEvents(key);
@@ -2894,7 +2911,7 @@ export class Engine {
 			new view.KeyboardEvent("keydown", { ...down, view }),
 		);
 		const printable = [...key.key].length === 1;
-		const to = printable ? this.#movedTo(target) : target;
+		const to = printable ? this.#movedTo(target, before) : target;
 		// Cancelled, it does nothing more, as a real one.
 		const pressed =
 			notCancelled && (printable || key.key === "Enter")
@@ -2924,13 +2941,16 @@ export class Engine {
 
 	/**
 	 * Where a character goes after its keydown on `target`: the field the
-	 * page moved the focus to meanwhile (a grid opens a cell's editor for
-	 * it), never one for a password, a card or a code.
+	 * page moved the focus to meanwhile (`before`: where it was; a grid
+	 * opens a cell's editor for it), never one for a password, a card or a
+	 * code. A field that had the focus all along is not what the key was for.
 	 */
-	#movedTo(target: Element): Element {
+	#movedTo(target: Element, before: Element | null): Element {
 		const now = deepActive(target.ownerDocument);
-		if (now === target) return target;
-		return now && isTextField(now) && secretKind(now) === undefined
+		return now &&
+			now !== before &&
+			isTextField(now) &&
+			secretKind(now) === undefined
 			? now
 			: target;
 	}
