@@ -4069,7 +4069,7 @@ store and may not pass Microsoft's certification, and the Firefox build (DEC-188
   `tab-mcp-browser-extension-<version>-store.zip` from 0.2.0.
 - The MCP server name is `tab-mcp-browser-extension`, and
   `tab-mcp-browser-extension-firefox` in the Firefox build, so one AI app can pair with
-  both. The library derives the address secret's storage key from the server name, so
+  both (one name in every build since DEC-249). The library derives the address secret's storage key from the server name, so
   the update gives the extension a new address and AI apps pair again: accepted by the
   owner, no compatibility code.
 - The Chrome Web Store item keeps its id; the listing takes the name from the manifest
@@ -7342,6 +7342,9 @@ does not. **Amends DEC-189, DEC-196 and DEC-197** for the extension.
   codes and sign-ins they could show are their own (A10, A11).
 - Not built: a site entry `moz-extension://*` with `apps`. It would admit the same
   extensions and cost a relay release.
+- **One server name too** (owner, the same day): `tab-mcp-browser-extension` in every
+  build's setup commands. Firefox's had `-firefox`, so that one AI app could add both
+  addresses.
 - **What the change costs:** the address id is made of the app and the secret (DEC-196),
   so a Firefox installation is a new page to the relay: its sign-in and the AI apps paired
   by code are gone. Before the Chrome and Edge releases, while few have it.

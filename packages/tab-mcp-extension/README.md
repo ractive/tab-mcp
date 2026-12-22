@@ -1007,7 +1007,7 @@ for a relay of your own.
    (except for a page with the tab-mcp client library, which looks again, DEC-223).
 5. Reload the page with the tools, turn on AI access, and add the address the sidebar shows
    (`<relay>/s/tab-mcp-extension/mcp`) to your AI app
-   (`claude mcp add --transport http tab-mcp-browser-extension-firefox <address>`), with the
+   (`claude mcp add --transport http tab-mcp-browser-extension <address>`), with the
    pairing code from the sidebar.
    The "Fill in the code for me" switch works as in Chrome (Firefox asks for the relay's site);
    its notification has no buttons, so a click on it opens the panel, where Allow is (in a
