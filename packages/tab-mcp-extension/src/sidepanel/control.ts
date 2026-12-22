@@ -31,8 +31,12 @@ export const LEVEL_LINES = [
 	"tab-mcp still asks before steps that look risky.",
 ] as const;
 
-/** What the page's tools are, under level 1. */
-export function toolsLine(tab: TabView | undefined, neverAsk = false): string {
+/**
+ * What the page's tools are, under level 1. How many ask first is the tools
+ * fold's line: said here too, it came and went with "Always allow all tools on
+ * <host>", and what is under it jumped (owner, 2026-12-22).
+ */
+export function toolsLine(tab: TabView | undefined): string {
 	if (tab?.webmcp === undefined)
 		return "Its own WebMCP tools, if it offers any.";
 	const tools = (tab.tools ?? []).filter(
@@ -40,11 +44,7 @@ export function toolsLine(tab: TabView | undefined, neverAsk = false): string {
 	);
 	if (tools.length === 0)
 		return "This page offers no WebMCP tools. AI apps see only its address and title.";
-	const asks =
-		!neverAsk && tab.siteAllowed !== true && tools.some((t) => t.consequential)
-			? " Those it marks to confirm ask you first."
-			: "";
-	return `It offers ${tools.length} WebMCP ${tools.length === 1 ? "tool" : "tools"}.${asks}`;
+	return `It offers ${tools.length} WebMCP ${tools.length === 1 ? "tool" : "tools"}.`;
 }
 
 /** Under Settings' list: a level in a few words. */
@@ -219,8 +219,8 @@ export function controlPanel(
 	 */
 	const asking = new Map<string, Level>();
 	let sitesShown = "";
-	/** Whether any site was above level 1 when "What you should know" was last set. */
-	let whyFor: boolean | undefined;
+	/** "What you should know" was opened or closed for this panel: from then on it is the user's. */
+	let whySet = false;
 
 	const render = () => {
 		const v = view;
@@ -244,7 +244,7 @@ export function controlPanel(
 				input.setAttribute("aria-disabled", "true");
 			else input.removeAttribute("aria-disabled");
 		}
-		setText(elements.lines[0] as HTMLElement, toolsLine(tab, neverAsk));
+		setText(elements.lines[0] as HTMLElement, toolsLine(tab));
 		setText(
 			elements.lines[3] as HTMLElement,
 			held ? NEVER_ASK_LEVEL_LINE : LEVEL_LINES[3],
@@ -263,12 +263,13 @@ export function controlPanel(
 			declinedFor === v.origin ? declinedLine(v.host) : "",
 		);
 		elements.declined.hidden = declinedFor !== v.origin;
-		// Open until a site is above the first level, closed from then on
-		// (iteration 61); the user's own click on it counts until then.
-		const anyUp = sites.length > 0;
-		if (elements.why && anyUp !== whyFor) {
-			whyFor = anyUp;
-			elements.why.open = !anyUp;
+		// Open in a panel opened with no site above the first level, else
+		// closed (iteration 61). Never set again: it opened and closed by itself
+		// under the user's click on a level, and what is under it jumped
+		// (owner, 2026-12-22).
+		if (elements.why && v !== undefined && !whySet) {
+			whySet = true;
+			elements.why.open = sites.length === 0;
 		}
 	};
 

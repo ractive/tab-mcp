@@ -52,7 +52,7 @@ the decision; this file is the reference for new texts.
 | 3 | Making an AI app able to use the page (the code step and the act) | **connect** |
 | 4 | The box or dialog with the address and the code | **“Connect your AI app”** (library dialog, extension card heading, relay help) |
 | 5 | Showing the setup again for one more AI app | **Connect another AI app** (extension: "+ Connect another AI app") |
-| 6 | Disconnecting one AI app | **Disconnect** (armed: "Disconnect? Click again"); only while connected: "To disconnect an AI app, connect this page again first." / "Turn on AI access to disconnect an AI app." |
+| 6 | Disconnecting one AI app | **Disconnect** (armed: "Sure?", its name "Disconnect: Claude? Click again"); only while connected: "To disconnect an AI app, connect this page again first." / "Turn on AI access to disconnect an AI app." |
 | 7 | Disconnecting every AI app (new secret) | **Disconnect all apps** |
 | 8 | The extension's on/off | **AI access** ("Turn on AI access", "AI access is off"; the card's heading) |
 | 9 | What the user adds to the AI app | **address** ("connector" only where Claude's own menu is quoted) |

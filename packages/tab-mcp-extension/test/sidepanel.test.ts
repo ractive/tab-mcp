@@ -1175,8 +1175,8 @@ describe("Always allow all tools on the site, a switch over the list (DEC-237, D
 		expect(site()?.checked).toBe(true);
 		expect(site()?.getAttribute("aria-checked")).toBe("true");
 		expect(disabled(site())).toBeNull();
-		expect(badgeOf("place_order")).toBe("runs without asking: Allow all is on");
-		expect(badgeOf("pay")).toBe("runs without asking: Allow all is on");
+		expect(badgeOf("place_order")).toBe("won't ask");
+		expect(badgeOf("pay")).toBe("won't ask");
 		expect(panel.$("#tools-value")?.textContent).toBe(
 			"all run without asking · 1 left out",
 		);
@@ -1618,7 +1618,7 @@ describe("where AI apps work (DEC-230)", () => {
 		panel.show(at({}));
 		// The sentence, then the button, on one line; the title is the heading.
 		const line = panel.$(".where");
-		expect(line?.firstElementChild?.id).toBe("pin-state");
+		expect(line?.firstElementChild?.id).toBe("pin-state-box");
 		expect(line?.lastElementChild?.id).toBe("pin");
 		expect(panel.$("#tab-card")?.getAttribute("aria-labelledby")).toBe(
 			"tab-title",
@@ -2841,10 +2841,10 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			panel.$<HTMLButtonElement>(`button[data-remove="${OTHER}"]`);
 		panel.take();
 		remove()?.click();
-		expect(remove()?.textContent).toBe("Remove? Click again");
+		expect(remove()?.textContent).toBe("Sure?");
 		expect(remove()?.hasAttribute("data-armed")).toBe(true);
 		expect(panel.$("#members-note")?.textContent).toContain(
-			"Removing a browser signs it out",
+			"Removing signs it out",
 		);
 		// A double click's second click does nothing.
 		remove()?.click();
@@ -2862,7 +2862,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		const disconnect = () =>
 			panel.$<HTMLButtonElement>('#grants button[data-grant="group:g_group"]');
 		disconnect()?.click();
-		expect(disconnect()?.textContent).toBe("Disconnect from all? Click again");
+		expect(disconnect()?.textContent).toBe("Sure?");
 		panel.later(WAIT_MS);
 		disconnect()?.click();
 		expect(panel.take()).toEqual([
@@ -3105,6 +3105,47 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(greyed()).toBe(0);
 	});
 
+	test("the tools' switches wait unseen where the user's own click moved them, in the disabled look where they moved by themselves; a button always shows its wait (owner, 2026-12-22)", async () => {
+		const panel = await openPanel();
+		const fold = panel.$<HTMLDetailsElement>("#tools-fold");
+		const list = panel.$("#tools");
+		const signOut = panel.$<HTMLButtonElement>("#sign-out");
+		if (fold === null || list === null || signOut === null)
+			throw new Error("no panel");
+		fold.open = true;
+		let top = 400;
+		Object.defineProperty(list, "offsetTop", { get: () => top });
+		Object.defineProperty(signOut, "offsetTop", { get: () => top + 500 });
+		const state = {
+			...signedIn(),
+			tab: stateWith([tool("search")]).tab,
+		} as PanelState;
+		const offer = () => panel.$<HTMLInputElement>(switchOf("search"));
+		panel.show(state);
+		panel.later(WAIT_MS);
+		// The user's click, answered with a state that moves everything.
+		panel.$("#allow-site")?.click();
+		top = 380;
+		panel.show(state);
+		expect(disabled(offer())).toBeNull();
+		// One click signs out: a button that looks ready takes the click.
+		expect(disabled(signOut)).toBe("true");
+		// The guard is there all the same.
+		panel.take();
+		offer()?.click();
+		signOut.click();
+		expect(panel.take()).toEqual([]);
+		panel.later(WAIT_MS);
+		offer()?.click();
+		expect(panel.take()).toHaveLength(1);
+		// Long after the last click: not the user's doing, and it shows.
+		panel.later(5000);
+		top = 420;
+		panel.show(state);
+		expect(disabled(offer())).toBe("true");
+		expect(disabled(signOut)).toBe("true");
+	});
+
 	test("an armed Remove stays with its browser when the list changes, and a new row is not armed", async () => {
 		const panel = await openPanel();
 		panel.show(signedIn());
@@ -3112,7 +3153,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		const remove = (id: string) =>
 			panel.$<HTMLButtonElement>(`button[data-remove="${id}"]`);
 		remove(OTHER)?.click();
-		expect(remove(OTHER)?.textContent).toBe("Remove? Click again");
+		expect(remove(OTHER)?.textContent).toBe("Sure?");
 		const NEW = "m_new0000000000000";
 		const base = signedIn();
 		panel.show({
@@ -3126,7 +3167,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			},
 		} as PanelState);
 		expect(remove(NEW)?.textContent).toBe("Remove");
-		expect(remove(OTHER)?.textContent).toBe("Remove? Click again");
+		expect(remove(OTHER)?.textContent).toBe("Sure?");
 		panel.take();
 		// A click on the row that took the armed one's place arms it, no more.
 		remove(NEW)?.click();
@@ -3421,7 +3462,7 @@ describe("Settings > Auto-connect (iteration 55)", () => {
 			panel.$<HTMLButtonElement>(`#trusts button[data-trust="${ACME}"]`);
 		panel.take();
 		remove()?.click();
-		expect(remove()?.textContent).toBe("Remove? Click again");
+		expect(remove()?.textContent).toBe("Sure?");
 		remove()?.click();
 		expect(panel.take()).toEqual([]);
 		panel.later(WAIT_MS);
@@ -3478,7 +3519,7 @@ describe("Settings > Auto-connect (iteration 55)", () => {
 		remove(ACME)?.click();
 		expect(remove(ACME)?.textContent).toBe("Removing…");
 		remove(second)?.click();
-		expect(remove(second)?.textContent).toBe("Remove? Click again");
+		expect(remove(second)?.textContent).toBe("Sure?");
 		expect(panel.take()).toEqual([]);
 		// Both done: Allow again, after its wait.
 		panel.show(withTrusts(undefined));
@@ -3569,10 +3610,10 @@ describe("Settings > Auto-connect (iteration 55)", () => {
 		expect(stop()?.textContent).toBe("Stop auto-connect");
 		panel.take();
 		stop()?.click();
-		expect(stop()?.textContent).toBe("Stop auto-connect? Click again");
+		expect(stop()?.textContent).toBe("Sure?");
 		// The AI app revoked its own token meanwhile: a new grant id.
 		panel.show(withGrant("g_2"));
-		expect(stop()?.textContent).toBe("Stop auto-connect? Click again");
+		expect(stop()?.textContent).toBe("Sure?");
 		panel.later(WAIT_MS);
 		stop()?.click();
 		// With the grant: removed by it where the trust cannot be named.

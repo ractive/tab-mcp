@@ -703,7 +703,7 @@ describe("the tool list's rows and the site's switch (DEC-237, DEC-245)", () => 
 			expect(toolRowView(tab([t]), t)).toEqual(want);
 		const on = { ...tab([order]), siteAllowed: true as const };
 		expect(toolRowView(on, order)).toEqual({
-			badge: { text: RUNS_UNASKED, kind: "" },
+			badge: { text: RUNS_UNASKED, kind: "unasked" },
 			offer: true,
 		});
 		// Where nothing can be chosen (an opaque origin): no switch; it still asks.
@@ -712,7 +712,7 @@ describe("the tool list's rows and the site's switch (DEC-237, DEC-245)", () => 
 			offer: false,
 		});
 		expect(ALWAYS_ASKS).toBe("always asks");
-		expect(RUNS_UNASKED).toBe("runs without asking: Allow all is on");
+		expect(RUNS_UNASKED).toBe("won't ask");
 	});
 
 	test("the site's switch: where the page lists tools that can be allowed, and wherever it is on; it says plainly that it covers the tools to confirm", () => {

@@ -89,7 +89,6 @@ import {
 	type Served,
 	type Worker,
 } from "./browser.ts";
-import { FIRST_DETAILS_CLICK, NOTHING_GREYED } from "./details-look.ts";
 import { glowsWhileCalling } from "./glow.ts";
 import {
 	actsWithoutAsking,
@@ -100,6 +99,7 @@ import {
 	shows,
 	turnsOn,
 } from "./never-asking.ts";
+import { NOTHING_GREYED, OWN_CLICKS } from "./own-clicks.ts";
 import { picturesThroughTheExtension } from "./pictures.ts";
 import {
 	asksOnANewSite,
@@ -880,10 +880,8 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 		);
 	}, 220_000);
 
-	test("the first click on a tool's Details after its list was unfolded greys no switch", async () => {
-		expect(await stack.panel.eval<unknown>(FIRST_DETAILS_CLICK)).toEqual(
-			NOTHING_GREYED,
-		);
+	test("what the user's own clicks move greys no switch: the first Details after unfolding, Always allow all", async () => {
+		expect(await stack.panel.eval<unknown>(OWN_CLICKS)).toEqual(NOTHING_GREYED);
 	});
 
 	test("a consequential tool asks in the side panel first, with no Always allow (DEC-245)", async () => {
@@ -1378,7 +1376,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						const armed = document.createElement("button");
 						armed.className = "small";
 						armed.setAttribute("data-armed", "");
-						armed.textContent = "Disconnect? Click again";
+						armed.textContent = "Sure?";
 						document.querySelector("main").append(armed);
 						const result = {
 							paper: root.getPropertyValue("--paper").trim(),
@@ -2150,7 +2148,7 @@ describe.skipIf(chrome === undefined)(
 				await stack.panel.eval(
 					`[document.querySelector("#grants button")?.textContent, document.querySelectorAll("#grants li").length, document.activeElement === document.querySelector("#grants button")]`,
 				),
-			).toEqual(["Disconnect? Click again", 1, true]);
+			).toEqual(["Sure?", 1, true]);
 			// Armed, it is another button to the eye too: filled in red.
 			expect(
 				await stack.panel.eval(`(() => {

@@ -122,6 +122,21 @@ function stateLine(
 		: `AI apps work in the tab in front of ${browser.label}.`;
 }
 
+/**
+ * The sentence over the title after "Pin", or after "Unpin": the card keeps
+ * room for it, so that neither moves the title. "" with the pin in another
+ * browser, or on a tab not in front: the card then shows another tab.
+ */
+export function where(target: TargetView | undefined): string {
+	if (target?.elsewhere === true || target?.front !== undefined) return "";
+	const pinned = target?.pinned !== undefined;
+	const browser = target?.browser;
+	return stateLine(
+		!pinned,
+		browser === undefined ? undefined : { ...browser, self: true },
+	);
+}
+
 /** `apps`: the connected AI apps, of this browser and of the account. */
 export function targetShown(
 	tab: TabView | undefined,

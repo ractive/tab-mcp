@@ -25,6 +25,7 @@
 import type { PanelCommand, PanelState, SignInView } from "../protocol.ts";
 import { confirms } from "./card.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
+import { SURE, steadyLabel } from "./steady.ts";
 
 /**
  * "Signed in as <address> with <provider>" (DEC-239). A sign-in of before
@@ -157,6 +158,8 @@ export function accountPanel(
 	let codeAsked = false;
 	/** The member being renamed, if any. */
 	let renaming: string | undefined;
+	/** The row's height before: its field takes no less, so that nothing under it moves. */
+	let renameHeight = 0;
 	/** Renaming just started: its field takes the focus once. */
 	let focusRename = false;
 	/** Armed: the members whose Remove, the grants whose Disconnect, was clicked once. */
@@ -252,6 +255,7 @@ export function accountPanel(
 				redraw();
 			});
 			li.append(form);
+			li.style.minHeight = `${renameHeight}px`;
 			if (focusRename) {
 				focusRename = false;
 				queueMicrotask(() => input.focus());
@@ -292,6 +296,7 @@ export function accountPanel(
 			actions.append(
 				button("Rename", { rename: member.id }, () => {
 					renaming = member.id;
+					renameHeight = li.offsetHeight;
 					focusRename = true;
 					redraw();
 				}),
@@ -299,13 +304,16 @@ export function accountPanel(
 			if (!member.self) {
 				const key = `member:${member.id}`;
 				const isArmed = armed.has(key);
-				const remove = button(
-					isArmed ? "Remove? Click again" : "Remove",
-					{ remove: member.id },
-					() => {
-						if (arm(key)) send({ type: "remove-member", member: member.id });
-					},
-				);
+				const remove = button("Remove", { remove: member.id }, () => {
+					if (arm(key)) send({ type: "remove-member", member: member.id });
+				});
+				if (isArmed) {
+					steadyLabel(remove, SURE, "Remove");
+					remove.setAttribute(
+						"aria-label",
+						`Remove ${member.label}? Click again`,
+					);
+				}
 				// Armed, it is another button to the eye too (DEC-160).
 				remove.toggleAttribute("data-armed", isArmed);
 				actions.append(remove);
@@ -454,7 +462,7 @@ export function accountPanel(
 			members.length === 0
 				? ""
 				: removing
-					? "Removing a browser signs it out: AI apps connected to all your browsers can no longer reach it. If it signs in again, you are told here."
+					? "Removing signs it out: AI apps connected to all your browsers can no longer reach it."
 					: `The browsers signed in with this e-mail address (at most ${v.maxMembers ?? 16}). Rename one to tell them apart.`,
 		);
 		el.off.hidden = v.connected || !signedIn;

@@ -22,6 +22,7 @@ import type { PanelCommand, PanelState, SignInView } from "../protocol.ts";
 import type { AutoConnectView } from "../worker/signin.ts";
 import { confirms } from "./card.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
+import { SURE, steadyLabel } from "./steady.ts";
 
 /** What one "…" of an example stands for: one path segment, as the relay's `*`. */
 const SEGMENT = "[A-Za-z0-9_-]{1,128}";
@@ -258,33 +259,34 @@ export function autoConnectPanel(
 		const key = trust.issuer;
 		const removing = isPending(view, key, false);
 		const isArmed = !removing && armed.has(key);
-		const remove = button(
-			removing ? "Removing…" : isArmed ? "Remove? Click again" : "Remove",
-			{ trust: trust.issuer },
-			() => {
-				// Already on its way: the worker sends it once.
-				if (isPending(view, key, false)) return;
-				const was = armed.get(key);
-				if (was === undefined) {
-					// Asks first: its AI apps are disconnected at once.
-					armed.set(key, {
-						at: Date.now(),
-						timer: setTimeout(() => {
-							armed.delete(key);
-							redraw();
-						}, ARMED_MS),
-					});
-					redraw();
-					return;
-				}
-				// The second click of a double click confirms nothing.
-				if (!confirms(was.at, Date.now())) return;
-				clearTimeout(was.timer);
-				armed.delete(key);
-				send({ type: "trust-remove", issuer: trust.issuer });
+		const remove = button("Remove", { trust: trust.issuer }, () => {
+			// Already on its way: the worker sends it once.
+			if (isPending(view, key, false)) return;
+			const was = armed.get(key);
+			if (was === undefined) {
+				// Asks first: its AI apps are disconnected at once.
+				armed.set(key, {
+					at: Date.now(),
+					timer: setTimeout(() => {
+						armed.delete(key);
+						redraw();
+					}, ARMED_MS),
+				});
 				redraw();
-			},
-		);
+				return;
+			}
+			// The second click of a double click confirms nothing.
+			if (!confirms(was.at, Date.now())) return;
+			clearTimeout(was.timer);
+			armed.delete(key);
+			send({ type: "trust-remove", issuer: trust.issuer });
+			redraw();
+		});
+		if (removing) steadyLabel(remove, "Removing…", "Remove");
+		else if (isArmed) {
+			steadyLabel(remove, SURE, "Remove");
+			remove.setAttribute("aria-label", `Remove ${trust.name}? Click again`);
+		}
 		remove.toggleAttribute("data-armed", isArmed);
 		if (removing) remove.setAttribute("aria-disabled", "true");
 		return row(

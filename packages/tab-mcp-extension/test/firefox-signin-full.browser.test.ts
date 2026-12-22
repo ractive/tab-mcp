@@ -337,9 +337,9 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 						`[document.querySelector(${remove}).textContent, document.querySelector(${remove}).hasAttribute("data-armed"), document.getElementById("members-note").textContent]`,
 					),
 				).toEqual([
-					"Remove? Click again",
+					"Sure?",
 					true,
-					"Removing a browser signs it out: AI apps connected to all your browsers can no longer reach it. If it signs in again, you are told here.",
+					"Removing signs it out: AI apps connected to all your browsers can no longer reach it.",
 				]);
 				// The second click confirms only after the panel's delay.
 				await Bun.sleep(TEST_CONFIRM_DELAY_MS + 50);

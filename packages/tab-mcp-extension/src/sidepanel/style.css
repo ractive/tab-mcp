@@ -369,35 +369,36 @@ input:is([type="text"], [type="url"]) {
 	);
 }
 
-/* Taking no click yet (the wait after the layout moved): flat, as a button. */
+/*
+ * The switch itself says on or off, and nothing else (owner, 2026-12-22): grey
+ * while it took no click, it looked off, and as if someone turned it on when
+ * the wait was over. Taking no click for a moment (the wait after the layout
+ * moved): the switch as it is, the words beside it muted.
+ */
 .allow-switch:has(input[aria-disabled="true"]) {
 	color: var(--ink-2);
 	cursor: default;
 }
 
-.allow-switch input[aria-disabled="true"] {
-	background: var(--wash);
-	box-shadow: inset 0 0 0 1px var(--rule);
-	cursor: default;
-}
-
-.allow-switch input[aria-disabled="true"]::after {
-	background: var(--ink-2);
-}
-
-/* AI access while the organization's relay address is not valid (DEC-238): flat, no click. */
+/*
+ * Not to be had for longer, with the reason beside it (AI access while the
+ * organization's relay address is not valid, DEC-238; Never ask while AI
+ * access is off): paler, in the colour of its state, the knob in its place.
+ */
 .switch:has(input[aria-disabled="true"]) {
 	cursor: default;
 }
 
-.switch input[aria-disabled="true"] {
-	background: var(--wash);
-	box-shadow: inset 0 0 0 1px var(--rule);
+:is(.switch, .allow-switch) input[aria-disabled="true"] {
 	cursor: default;
 }
 
-.switch input[aria-disabled="true"]::after {
-	background: var(--ink-2);
+.switch input[aria-disabled="true"] {
+	background: color-mix(in srgb, var(--edge) 40%, var(--paper));
+}
+
+.switch input[aria-disabled="true"]:checked {
+	background: color-mix(in srgb, var(--ok) 40%, var(--paper));
 }
 
 /* The relay address the organization set (DEC-238): shown, not to be changed. */
@@ -506,6 +507,12 @@ input:is([type="text"], [type="url"]) {
 .badge.asks {
 	background: var(--warn-bg);
 	color: var(--warn);
+}
+
+/* "always asks" and "won't ask" change places with a switch: one width. */
+.badge:is(.asks, .unasked) {
+	justify-content: center;
+	min-width: 94px;
 }
 
 /* Something failed: red in the fill and the edge, the text in ink. */
@@ -1375,6 +1382,32 @@ button.info[aria-expanded="true"] {
 	padding-top: 4px;
 }
 
+/*
+ * Room for the other text a box can show (`data-room`), so that nothing
+ * around it moves when a click changes it: both in one cell, one unseen.
+ */
+.steady {
+	display: grid;
+	justify-items: start;
+}
+
+:is(button, span).steady {
+	display: inline-grid;
+	justify-items: center;
+	align-items: center;
+}
+
+.steady > *,
+.steady::after {
+	grid-area: 1 / 1;
+	min-width: 0;
+}
+
+.steady::after {
+	content: attr(data-room);
+	visibility: hidden;
+}
+
 .tab-card .tab-title {
 	min-width: 0;
 	margin: var(--s1) 0 0;
@@ -2126,18 +2159,13 @@ html [hidden] {
 		background: HighlightText;
 	}
 
-	.allow-switch input[aria-disabled="true"] {
-		border-color: GrayText;
-		box-shadow: none;
-	}
-
-	.allow-switch input[aria-disabled="true"]::after {
-		background: GrayText;
-	}
-
 	.switch input[aria-disabled="true"] {
+		background: Canvas;
 		border-color: GrayText;
-		box-shadow: none;
+	}
+
+	.switch input[aria-disabled="true"]:checked {
+		background: Highlight;
 	}
 
 	.switch input[aria-disabled="true"]::after {

@@ -302,7 +302,7 @@ The page's tools are the page's word:
   - a tool marked `debugging` is not offered (no setting offers it).
 - "Always allow all tools on <host>" (DEC-237) is for the whole site (exact origin): on,
   every tool of the site runs without asking, also the ones it marks to confirm (their
-  rows say "runs without asking: Allow all is on") and the tools it offers later, on any
+  rows say "won't ask") and the tools it offers later, on any
   of its pages, which nobody has seen yet. It shows wherever the page's tools can be
   chosen for and it lists any, read-only ones too, and on any page of a site it is on
   for.
@@ -710,7 +710,7 @@ itself once, for "Signed in as <address> with <provider>".
   first with a "This browser" tag by its name, the others in the relay's order; each with a
   dot (online), its name, the provider it signed in with
   ("with GitHub"), Rename and, for the others, Remove
-  (which asks first: "Remove? Click again", no double click). A new browser is named
+  (which asks first: "Sure?", no double click). A new browser is named
   "<browser> on <system>" ("Chrome on macOS", "Edge on Windows", "Firefox on Linux"); the
   extension cannot read the profile's name, so rename it ("work Chrome"). A browser that
   joins is announced in every panel of the group (a notice with OK, kept until OK, also
