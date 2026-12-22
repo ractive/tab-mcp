@@ -192,6 +192,13 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Fixed
 
+- **The folds open downwards.** "AI apps", "Your browsers" and "Settings" sat at the
+  window's lower edge, so opening one pushed its title, just clicked, and those above it
+  up. They now follow "Recent activity", and an opened or closed fold keeps its title
+  where it is, also with the panel scrolled down.
+- **"+ Connect another AI app" goes to what it opens.** The link is near the panel's end
+  and the address and code at its top, out of sight: a click seemed to do nothing but
+  remove the link. The panel now scrolls to them, and "Done" goes back to the link.
 - **A tool's "Details" leaves the other tools alone.** A click on it drew the whole list
   anew and greyed every "Offer" switch for a moment, as if they went off and on again.
   Only that row changes now; the switches still ignore a click right after the rows

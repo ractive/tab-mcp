@@ -1608,6 +1608,28 @@ function settlePositions(): void {
 document.addEventListener("toggle", settlePositions, true);
 
 /**
+ * Scrolled down, a click that makes the panel shorter (a fold closed) would
+ * have the browser scroll back, and the title just clicked jump down: the
+ * panel keeps the height it is scrolled to, and gives it up as the user
+ * scrolls up.
+ */
+let heldHeight = 0;
+function holdHeight(): void {
+	const main = document.querySelector("main");
+	if (!main) return;
+	heldHeight = Math.ceil(scrollY + innerHeight);
+	main.style.minHeight = `max(100vh, ${heldHeight}px)`;
+}
+document.addEventListener("click", holdHeight, true);
+addEventListener(
+	"scroll",
+	() => {
+		if (scrollY + innerHeight < heldHeight) holdHeight();
+	},
+	{ passive: true },
+);
+
+/**
  * What moved under the pointer, after a state or a change of the panel's
  * own (an armed button's longer label, a rename's field, "Your browsers"
  * above the card): the tools' switches wait when their list moved with the
@@ -1737,8 +1759,22 @@ $("ai-switch").addEventListener("change", () => {
 	});
 });
 
-$("add-app").addEventListener("click", () => addApp(true));
-$("pair-done").addEventListener("click", () => addApp(false));
+// The link is near the panel's end and goes once clicked; what it opens is at
+// the top, out of sight: without going there the click seemed to do nothing
+// but remove the link (owner, 2026-12-22). The heading takes the focus the
+// link had.
+$("add-app").addEventListener("click", () => {
+	addApp(true);
+	const box = $($("sign-in-box").hidden ? "pairing" : "sign-in-box");
+	box.scrollIntoView?.({ block: "start" });
+	box.querySelector("h3")?.focus({ preventScroll: true });
+});
+// And back to the link, by the list the new AI app is in.
+$("pair-done").addEventListener("click", () => {
+	const back = addingApp;
+	addApp(false);
+	if (back) $("add-app").focus();
+});
 
 $("disconnect-all").addEventListener("click", () => {
 	// It connects to the relay: not while the organization's address is not

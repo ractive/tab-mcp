@@ -7216,7 +7216,10 @@ fold of the AI access card) **and DEC-230** (how the panel says where AI apps wo
   whole list (up to 100, as before). The panel asks the worker for the list as it opens.
 - **Folds at the end:** "AI apps" (its line names them, or "None yet"), "Your browsers"
   ("2 · <address>"), "Settings". At the end, so opening one moves nothing above it; a
-  fold with a notice or a problem opens by itself.
+  fold with a notice or a problem opens by itself. *Amended 2026-12-22 (owner):* they
+  follow the content instead of sitting at the window's lower edge, where they opened
+  upwards and the title just clicked jumped. A click never scrolls the panel back
+  either: it keeps the height it is scrolled to. Only the dock stays at the edge.
 - **Access to all sites** (`<all_urls>`, DEC-244) has its one place in Settings, with what
   it is for ("To take screenshots, and to read every tab without a click on tab-mcp's
   icon."); in the tab's part only where it is the way out (a tab tab-mcp may not read,

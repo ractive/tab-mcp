@@ -2132,12 +2132,37 @@ describe.skipIf(chrome === undefined)(
 				true,
 				"Connected AI apps",
 			]);
+			// The link is at the panel's end, what it opens at its top: in a panel
+			// of a usual size the click goes there, and "Done" back to the link.
+			await stack.panel.send("Emulation.setDeviceMetricsOverride", {
+				width: 345,
+				height: 360,
+				deviceScaleFactor: 0,
+				mobile: false,
+			});
+			const inSight = (selector: string) =>
+				stack.panel.eval<[boolean, boolean]>(`(() => {
+					const e = document.querySelector(${JSON.stringify(selector)});
+					const r = e.getBoundingClientRect();
+					const bar = document.getElementById("bar").getBoundingClientRect().bottom;
+					return [r.height > 0 && r.top >= bar && r.bottom <= innerHeight, document.activeElement === e];
+				})()`);
+			await stack.panel.eval(
+				`document.getElementById("apps-fold").open = true; document.getElementById("add-app").scrollIntoView({ block: "end" })`,
+			);
+			expect(
+				await stack.panel.eval<boolean>(`scrollY > 0`),
+				"the link is below the first screen",
+			).toBe(true);
 			await stack.panel.click("#add-app");
 			await stack.panel.waitFor(
 				`document.getElementById("address").textContent === ${JSON.stringify(stack.address)} && !document.getElementById("pair-done").hidden`,
 			);
+			expect(await inSight("#pairing h3")).toEqual([true, true]);
 			await stack.panel.click("#pair-done");
 			await stack.panel.waitFor(`document.getElementById("pairing").hidden`);
+			expect(await inSight("#add-app")).toEqual([true, true]);
+			await stack.panel.send("Emulation.clearDeviceMetricsOverride");
 			// Disconnect asks first: one click only arms it, and the second
 			// click of a double click does not confirm it.
 			await stack.panel.click("#grants button");

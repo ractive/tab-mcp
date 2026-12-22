@@ -2,8 +2,8 @@
  * For the browser tests of both browsers: what the user's own clicks in the
  * panel move greys no switch (owner, 2026-12-22): the first click on a tool's
  * "Details" after the tools' fold was opened, and "Always allow all tools on
- * <host>", which moves nothing either. Only a real layout shows it, at a side
- * panel's widths.
+ * <host>", which moves nothing either; and a fold opens downwards, its title
+ * where it was clicked. Only a real layout shows it, at a side panel's widths.
  */
 export const OWN_CLICKS = `(async () => {
 	const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -96,14 +96,51 @@ export const OWN_CLICKS = `(async () => {
 		for (let i = 0; i < 50 && disconnect().textContent === "Sure?"; i++) await wait(100);
 		apps.open = wasOpen;
 	}
+	// A fold opened or closed keeps its title, and all above it, where it is:
+	// in a window higher than the panel's content, and in a lower one that is
+	// scrolled to the end.
+	doing = "folds";
+	document.body.style.width = "345px";
+	const high = document.createElement("style");
+	document.head.append(high);
+	const folds = [...document.querySelectorAll("details")].filter((d) => d.getClientRects().length > 0);
+	for (const window of ["high", "scrolled"]) {
+		high.textContent = window === "high" ? "main { min-height: 3000px !important }" : "";
+		scrollTo(0, 0);
+		for (const d of folds) {
+			const summary = d.querySelector("summary");
+			for (let i = 0; i < 2; i++) {
+				// As far down as it goes with the title still in sight.
+				if (window === "scrolled") {
+					scrollTo(0, document.documentElement.scrollHeight);
+					summary.scrollIntoView({ block: "nearest" });
+				}
+				await wait(30);
+				const above = [...document.querySelectorAll("section, summary")].filter((e) => e.getClientRects().length > 0 && (e === summary || e.compareDocumentPosition(summary) === Node.DOCUMENT_POSITION_FOLLOWING));
+				const at = above.map((e) => Math.round(e.getBoundingClientRect().top));
+				const open = d.open;
+				summary.click();
+				await until(() => d.open !== open);
+				await wait(30);
+				above.forEach((e, n) => {
+					const by = Math.round(e.getBoundingClientRect().top) - at[n];
+					if (by !== 0) moved.push(window + ", " + (d.id || summary.textContent) + (open ? " closed: " : " opened: ") + (e.id || e.textContent.slice(0, 30)) + " by " + by);
+				});
+			}
+		}
+	}
+	high.remove();
+	scrollTo(0, 0);
+	await ready();
 	look.disconnect();
 	fold.open = was.open;
 	document.body.style.width = was.width;
-	return { switches: fold.querySelectorAll("input.offer").length > 0, opened, closed, moved, allowed: allow.checked, seen };
+	return { folds: folds.length > 2, switches: fold.querySelectorAll("input.offer").length > 0, opened, closed, moved, allowed: allow.checked, seen };
 })()`;
 
 /** What it answers when all is well. */
 export const NOTHING_GREYED = {
+	folds: true,
 	switches: true,
 	opened: true,
 	closed: true,

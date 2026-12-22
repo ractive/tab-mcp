@@ -541,7 +541,12 @@ describe.skipIf(chrome === undefined)(
 				).toBeGreaterThan(0);
 				const scrolling = await place();
 				expect(scrolling).not.toContain("past the edge");
-				// Nothing behind but the dialog: it does not scroll.
+				// Nothing behind but the dialog: it does not scroll. (From the top:
+				// scrolled down, the panel keeps the height a click found it at.)
+				await stack.panel.eval(`scrollTo(0, 0)`);
+				await stack.panel.waitFor(
+					`!(parseFloat(document.querySelector("main").style.minHeight.split(",")[1]) > innerHeight)`,
+				);
 				await stack.panel.eval(
 					`document.head.append(Object.assign(document.createElement("style"), { id: "e2e-short", textContent: "body *:not(:has(#questions), #questions, #questions *) { display: none !important; }" }))`,
 				);
