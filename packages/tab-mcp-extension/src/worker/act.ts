@@ -201,7 +201,7 @@ const click: WorkerKind<"click"> = {
 
 const type: WorkerKind<"type"> = {
 	schema: spot(
-		`Type text into this field (a reference, or a role and name); or at a point in the viewport ({"x": 412, "y": 230}), for an app that draws its page itself, such as a spreadsheet's cells: a click there, then the text key by key where the focus is.`,
+		`Type text into this field (a reference, or a role and name); or at a point in the viewport ({"x": 412, "y": 230}), for an app that draws its page itself, such as a spreadsheet's cells: a click there, then the text key by key where the focus is. In a slider: its value, a number ("6000").`,
 	),
 	options: {
 		text: {
@@ -214,7 +214,7 @@ const type: WorkerKind<"type"> = {
 		),
 		submit: boolean("With type: submit the field's form afterwards."),
 	},
-	example: `{"type": "e8", "text": "…"} (replaces what is there; clear: false adds to it; submit: true submits its form; at a point {"type": {"x": 412, "y": 230}, "text": "=SUM(A1:A3)\\t"} clicks there and types key by key, for a spreadsheet's cell)`,
+	example: `{"type": "e8", "text": "…"} (replaces what is there; clear: false adds to it; submit: true submits its form; at a point {"type": {"x": 412, "y": 230}, "text": "=SUM(A1:A3)\\t"} clicks there and types key by key, for a spreadsheet's cell; into a slider its value, "6000")`,
 	parse(fields) {
 		const text = fields["text"];
 		if (typeof text !== "string" || chars(text) > MAX_TYPE_TEXT)

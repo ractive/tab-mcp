@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sliders</title>
+<style>[role=slider] { display: inline-block; width: 20px; height: 20px; background: #088; } [role=combobox] { border: 1px solid; width: 12em; }</style>
+<h1>Sliders</h1>
+<p><label>Costs <input id="costs" type="range" min="0" max="10000" step="100" value="2000"></label> <output id="shown">2000</output></p>
+<p><span id="custom" role="slider" tabindex="0" aria-label="Rooms" aria-valuemin="0" aria-valuemax="500" aria-valuenow="10"></span></p>
+<p><span id="dead" role="slider" tabindex="0" aria-label="Dead" aria-valuemin="0" aria-valuemax="10" aria-valuenow="3"></span></p>
+<div id="year" role="combobox" tabindex="0" aria-expanded="false"><span>Year of birth</span> <b>1985</b><div role="listbox"><div role="option" tabindex="-1">1984</div><div role="option" tabindex="-1">1985</div></div></div>
+<script>
+	window.events = [];
+	const costs = document.getElementById("costs");
+	for (const type of ["input", "change"])
+		costs.addEventListener(type, () => { window.events.push(`${type} ${costs.value}`); document.getElementById("shown").textContent = costs.value; });
+	// A framework's slider: the value shows a moment after the key. Steps of 5, pages of 50.
+	const custom = document.getElementById("custom");
+	let value = 10;
+	window.keys = 0;
+	custom.addEventListener("keydown", (event) => {
+		const by = { ArrowUp: 5, ArrowDown: -5, PageUp: 50, PageDown: -50 }[event.key];
+		if (by === undefined) return;
+		event.preventDefault();
+		window.keys++;
+		value = Math.max(0, Math.min(500, value + by));
+		setTimeout(() => custom.setAttribute("aria-valuenow", String(value)), 5);
+	});
+</script>

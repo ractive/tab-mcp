@@ -20,6 +20,7 @@ import {
 	formFields,
 } from "./flat.ts";
 import { nameOf, namesForRisk, roleOf } from "./outline.ts";
+import { isRange } from "./slider.ts";
 import {
 	addressMatches,
 	type WordMatch,
@@ -522,14 +523,40 @@ export function typeRisk(
 			refuse: "The user must type into this field themselves.",
 			reasons: [],
 		};
-	const reasons: string[] = [];
+	const changed = changeRisk(field, context);
+	if (changed.refuse) return changed;
+	const reasons = [...changed.reasons];
 	if (secret === "code") reasons.push("it types into a one-time code field");
 	if (submit) {
 		const submission = enterSubmission(field, context);
 		if (submission.refuse) return submission;
 		reasons.push(...submission.reasons);
 	}
-	return { reasons };
+	return { reasons: [...new Set(reasons)] };
+}
+
+/** A handler that submits: a call of `submit`, not a name with the word in it (`toggleSubmit()`). */
+const SUBMITS = /(^|[^\w$])(request)?submit\s*\(/i;
+
+/**
+ * A change of `field` where its or its form's handler of one of `events`
+ * submits the form: a submission (`form.submit()` fires no event the
+ * engine's guard hears). In a list or a slider any handler that says so
+ * counts; one on a text field is often only about its button.
+ */
+function changeRisk(
+	field: Element,
+	context: PageContext,
+	events: readonly string[] = ["onchange", "oninput"],
+): Risk {
+	const form = (field as HTMLInputElement).form;
+	if (!form) return { reasons: [] };
+	const submits = isTextField(field) ? SUBMITS : /submit/i;
+	return [field, form].some((on) =>
+		events.some((event) => submits.test(on.getAttribute(event) ?? "")),
+	)
+		? submissionRisk(form, undefined, context.href, true)
+		: { reasons: [] };
 }
 
 /**
@@ -572,17 +599,9 @@ export function selectRisk(
 		select,
 	);
 	// A form that submits when the choice changes counts as a submission.
-	const onchange = select.getAttribute("onchange") ?? "";
-	if (select.form && /submit/i.test(onchange)) {
-		const submission = submissionRisk(
-			select.form,
-			undefined,
-			context.href,
-			true,
-		);
-		if (submission.refuse) return submission;
-		reasons.push(...submission.reasons);
-	}
+	const changed = changeRisk(select, context);
+	if (changed.refuse) return changed;
+	reasons.push(...changed.reasons);
 	return { reasons: [...new Set(reasons)] };
 }
 
@@ -730,6 +749,11 @@ const MOVES = new Set([
 	"End",
 ]);
 
+/** The keys that move a range input (`rangeAfterKey`). */
+const RANGE_KEYS = new Set(
+	[...MOVES].filter((key) => key !== "Tab" && key !== "Escape"),
+);
+
 const printable = (key: string) => [...key].length === 1;
 
 /** Why Enter in a field asks: a message may go, a form be sent. */
@@ -785,7 +809,10 @@ function fieldKeyRisk(
 			refuse: "The user must type into this field themselves.",
 			reasons: [],
 		};
-	if (MOVES.has(key.key) && !modified) return { reasons: [] };
+	if (MOVES.has(key.key) && !modified)
+		return focused && isRange(focused) && RANGE_KEYS.has(key.key)
+			? changeRisk(focused, context)
+			: { reasons: [] };
 	/** Enter or Space on a focused element: a button or link always asks (the page's keydown acts first), plus what a click on it weighs. */
 	const press = (element: Element, label: string): Risk => {
 		const click = clickRisk(element, context, name);
@@ -826,7 +853,8 @@ function fieldKeyRisk(
 	if (field && !modified) {
 		if (secret === "code")
 			return { reasons: ["it types into a one-time code field"] };
-		return { reasons: [] };
+		// A key fires no `change`, only `input`.
+		return changeRisk(field, context, ["oninput"]);
 	}
 	if (field && modified) return { reasons: [] };
 	if (

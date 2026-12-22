@@ -16,7 +16,7 @@
  */
 
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
-import { dateFormat, isTextField, secretKind } from "./fields.ts";
+import { dateFormat, isTextField, secretKind, secretOf } from "./fields.ts";
 import { flatParentElement, inFlat } from "./flat.ts";
 import { frameLine, framePath, frameSite } from "./frame-path.ts";
 import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
@@ -453,6 +453,8 @@ export interface OutlineLine {
 	value?: string;
 	ref?: string;
 	element?: Element;
+	/** A frame of another site: a way into content, so with `only: "controls"` too. */
+	frame?: true;
 }
 
 export type OutlineNode = OutlineLine | { text: string } | { break: true };
@@ -1183,11 +1185,12 @@ function childrenOf(element: Element): ChildNode[] {
  * The text in `element` that shows (slotted content and a shadow root's own
  * text count), without what `seen`
  * leaves out (`display: none`, `opacity: 0`, screen-reader-only text) and
- * without the own text of what it hides (`visibility: hidden`).
+ * without the own text of what it hides (`visibility: hidden`), nor what `leave` names.
  */
 function shownWords(
 	element: Element,
 	options: OutlineOptions,
+	leave?: (inside: Element) => boolean,
 	max = VISIBLE_TEXT_MAX,
 ): string {
 	const parts: string[] = [];
@@ -1202,7 +1205,8 @@ function shownWords(
 				size += piece.length;
 			} else if (
 				child.nodeType === 1 &&
-				!SKIP.has((child as Element).localName)
+				!SKIP.has((child as Element).localName) &&
+				leave?.(child as Element) !== true
 			) {
 				const visibility = seen(child as Element, options);
 				if (visibility === "skip") continue;
@@ -1239,12 +1243,18 @@ function visibleWords(element: Element, options: OutlineOptions): string {
 	return normalize(parts.join(" "));
 }
 
+/** A value that is not shown: no text, so a page's own "(hidden)" is quoted as any text of its. */
+const HIDDEN = Symbol("hidden");
+
 /** The value part of a line: a field's value, a select's choice. */
-function fieldValue(element: Element, role: string): string | undefined {
+function fieldValue(
+	element: Element,
+	role: string,
+): string | typeof HIDDEN | undefined {
 	const tag = element.localName;
 	if (tag === "select") {
 		// A card's expiry month or year: hidden, as a card field's text is.
-		if (secretKind(element) !== undefined) return "(hidden)";
+		if (secretKind(element) !== undefined) return HIDDEN;
 		const chosen = [...(element as HTMLSelectElement).selectedOptions].map(
 			(o) => collapse(o.label || o.text),
 		);
@@ -1257,7 +1267,7 @@ function fieldValue(element: Element, role: string): string | undefined {
 		role === "spinbutton" ||
 		role === "slider"
 	) {
-		if (secretKind(element) !== undefined) return "(hidden)";
+		if (secretKind(element) !== undefined) return HIDDEN;
 		let value: string | undefined;
 		if (tag === "input" || tag === "textarea")
 			value = (element as HTMLInputElement).value;
@@ -1573,11 +1583,15 @@ class Walker {
 			for (const mark of states) line += ` [${mark}]`;
 			return line;
 		};
-		const value = fieldValue(element, role);
+		const value =
+			fieldValue(element, role) ??
+			(role === "combobox" && !isTextField(element)
+				? this.#choice(element, full)
+				: undefined);
 		if (element.localName === "select") {
 			// A secret select lists no options: they would say which is chosen,
 			// and a `select` step refuses it anyway.
-			if (value === "(hidden)")
+			if (value === HIDDEN)
 				return { ...own, line: `${lineOf(true)}: (hidden)`, children: [] };
 			const options = [...(element as HTMLSelectElement).options]
 				.slice(0, MAX_OPTIONS)
@@ -1594,8 +1608,8 @@ class Walker {
 		if (value !== undefined)
 			return {
 				...own,
-				...(value === "(hidden)" ? {} : { value }),
-				line: `${lineOf(true)}: ${value === "(hidden)" ? value : quote(value)}`,
+				...(value === HIDDEN ? {} : { value }),
+				line: `${lineOf(true)}: ${value === HIDDEN ? "(hidden)" : quote(value)}`,
 				children: [],
 			};
 		// A custom list box (not a `select`, listed above) shows its options.
@@ -1682,6 +1696,33 @@ class Walker {
 		});
 	}
 
+	/**
+	 * What a custom list box's button shows, its choice and perhaps its label
+	 * (a `combobox` that is no field; Radix, MUI): its value, unless its name
+	 * says it already. The options and fields inside it are not it; one for a
+	 * password, a card or a code is hidden, as a field for it is.
+	 */
+	#choice(element: Element, name: string): string | typeof HIDDEN | undefined {
+		const shown = collapse(
+			shownWords(
+				element,
+				this.#options,
+				(inside) =>
+					isTextField(inside) ||
+					inside.localName === "input" ||
+					inside.localName === "select" ||
+					/^(listbox|option|tree|grid|dialog)$/.test(
+						explicitRole(inside) ?? "",
+					),
+			),
+		);
+		if (shown === "") return undefined;
+		if (secretOf(element) !== undefined) return HIDDEN;
+		return normalize(name).includes(normalize(shown))
+			? undefined
+			: cut(shown, MAX_NAME);
+	}
+
 	frame(frame: HTMLIFrameElement): OutlineNode[] {
 		let document: Document | null = null;
 		try {
@@ -1698,7 +1739,11 @@ class Walker {
 			];
 		}
 		return [
-			{ line: frameLine(frameSite(frame), framePath(frame)), children: [] },
+			{
+				line: frameLine(frameSite(frame), framePath(frame)),
+				children: [],
+				frame: true,
+			},
 		];
 	}
 
@@ -1967,11 +2012,15 @@ function controlsIn(nodes: OutlineNode[]): OutlineNode[] {
 	return out;
 }
 
-/** Only controls (lines with a reference) and headings, with the lines they are in. */
+/** Only controls (lines with a reference), headings and frames of other sites, with the lines they are in. */
 function controlsOnly(nodes: OutlineNode[]): OutlineNode[] {
 	const out: OutlineNode[] = [];
 	for (const node of nodes) {
 		if (!("line" in node)) continue;
+		if (node.frame) {
+			out.push(node);
+			continue;
+		}
 		if (node.ref !== undefined) {
 			// A control's own lines (a list's options) stay; its text goes.
 			out.push({ ...node, children: node.children.filter((c) => "line" in c) });

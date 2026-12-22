@@ -389,6 +389,41 @@ export function engineCases(h: () => EnginePage): void {
 		expect(await finds("Zebra")).toBe(false);
 	});
 
+	test("sliders: a number into a range input and into the page's own, the nearest where its steps miss it; keys", async () => {
+		const p = await h().open("slider.html");
+		const text = (await p.snapshot()).outline;
+		expect(text).toContain('slider "Costs"');
+		expect(text).toMatch(
+			/combobox \[expanded=false\] \[e\d+\]: "Year of birth 1985"/,
+		);
+		const put = (name: string, value: string) =>
+			p.act([{ op: "type", ref: refOf(text, name), text: value }]);
+		expect((await put("Costs", "6000")).error).toBeUndefined();
+		expect(
+			await p.page('[document.getElementById("costs").value, window.events]'),
+		).toEqual(["6000", ["input 6000", "change 6000"]]);
+		const near = await put("Costs", "6049");
+		expect(near.steps[0]?.notes).toEqual([
+			"It is at 6000, the nearest it goes to 6049.",
+		]);
+		expect((await put("Costs", "10001")).error?.message).toStartWith(
+			"It takes a number from 0 to 10000",
+		);
+		await p.act([
+			{ op: "key", key: "ArrowRight", ref: refOf(text, "Costs") },
+			{ op: "key", key: "PageDown", ref: refOf(text, "Costs") },
+		]);
+		expect(await p.page('document.getElementById("costs").value')).toBe("5100");
+		expect((await put("Rooms", "385")).error).toBeUndefined();
+		const now =
+			'document.getElementById("custom").getAttribute("aria-valuenow")';
+		expect(await p.page(now)).toBe("385");
+		expect(await p.page<number>("window.keys")).toBeLessThan(25);
+		expect((await put("Dead", "5")).error?.message).toStartWith(
+			"It did not move for an arrow key",
+		);
+	});
+
 	test("risk in a real page: a role inside a link asks; Enter clicks the default button; a GET form's password stays out of the address; nothing is typed behind a modal dialog", async () => {
 		const p = await h().open("risk.html");
 		const risky = () =>
