@@ -818,7 +818,10 @@ describe.skipIf(chrome === undefined)(
 					const shown = await untilView(
 						a,
 						relay,
-						(v) => v.legacy === null && v.addressNote !== null,
+						// Connected again too: before that the panel does not know
+						// the relay's providers, and its note names only this one.
+						(v) =>
+							v.legacy === null && v.addressNote !== null && v.signOut === true,
 					);
 					expect(shown).toMatchObject({
 						signedIn: SIGNED_IN,
