@@ -20,6 +20,8 @@ function fakeApi(
 		lastNormal?: number;
 		gone?: Set<number>;
 		failCreate?: boolean;
+		/** The windows whose sidebar shows the panel. */
+		sidebars?: Set<number>;
 	} = {},
 ) {
 	const calls: string[] = [];
@@ -45,6 +47,7 @@ function fakeApi(
 		activateTab: async (id) => {
 			calls.push(`tab ${id}`);
 		},
+		sidebarShows: async (id) => options.sidebars?.has(id) === true,
 		lastNormalWindow: async () => options.lastNormal,
 		url: (path) => `moz-extension://u/${path}`,
 	};
@@ -71,6 +74,21 @@ describe("the panel in a window of its own (Firefox's notification click)", () =
 			top: 20,
 		});
 		expect(windows.panelWindowOf(7)).toBe(100);
+	});
+
+	test("the sidebar open in that window: the window to the front, and no second window (owner, 2026-12-22)", async () => {
+		const sidebars = new Set([7]);
+		const { api, calls, created, gone } = fakeApi({ sidebars, lastNormal: 7 });
+		const windows = new PanelWindows(api);
+		expect(await windows.show(7, 42)).toBe(true);
+		expect(calls).toEqual(["tab 42", "focus 7"]);
+		expect(await windows.show()).toBe(true);
+		expect(created).toEqual([]);
+		// Another window's sidebar is no help, nor one of a window that is gone.
+		expect(await windows.show(8, 43)).toBe(true);
+		expect(created).toHaveLength(1);
+		gone.add(7);
+		expect(await windows.show(7, 42)).toBe(false);
 	});
 
 	test("a small window: the panel window no higher than it, not left of it; no bounds, no place", async () => {

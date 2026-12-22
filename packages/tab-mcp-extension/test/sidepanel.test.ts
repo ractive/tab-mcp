@@ -133,6 +133,8 @@ async function openPanel(
 		brands?: string[];
 		/** What the panel's `localStorage` holds as it opens. */
 		stored?: Record<string, string>;
+		/** What `localStorage` is: `null` (Firefox with `dom.storage.enabled` off), or it throws. */
+		storage?: null | "throws";
 	} = {},
 ) {
 	const win = new Window({
@@ -177,6 +179,14 @@ async function openPanel(
 				? (value as (...a: unknown[]) => unknown).bind(win)
 				: value;
 	}
+	if (options.storage === null) g["localStorage"] = null;
+	if (options.storage === "throws")
+		Object.defineProperty(globalThis, "localStorage", {
+			get: () => {
+				throw new Error("The operation is insecure.");
+			},
+			configurable: true,
+		});
 	g["window"] = win;
 	g["chrome"] = {
 		windows: { getCurrent: async () => ({ id: 1 }) },
@@ -314,6 +324,28 @@ describe("Recent activity (DEC-226)", () => {
 		const again = await openPanel({ stored: { [KEY]: "1" } });
 		expect(again.$<HTMLDetailsElement>("#calls")?.open).toBe(false);
 	});
+
+	test.each([null, "throws"] as const)(
+		"no localStorage (%p): the panel connects all the same, the fold open",
+		async (storage) => {
+			try {
+				const panel = await openPanel({ storage });
+				expect(panel.ports().opened).toBe(1);
+				const fold = panel.$<HTMLDetailsElement>("#calls");
+				const win = panel.doc.defaultView as unknown as typeof globalThis;
+				expect(fold?.open).toBe(true);
+				if (fold) fold.open = false;
+				fold?.dispatchEvent(new win.Event("toggle"));
+			} finally {
+				// A plain value again, for the tests after it.
+				Object.defineProperty(globalThis, "localStorage", {
+					value: undefined,
+					writable: true,
+					configurable: true,
+				});
+			}
+		},
+	);
 
 	const call = (id: number, more: Partial<CallView> = {}): CallView => ({
 		id,

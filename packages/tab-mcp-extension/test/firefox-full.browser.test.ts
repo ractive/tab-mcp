@@ -7,7 +7,8 @@
  * extension. No pull request runs it, on purpose (review of PR 220): the
  * full run starts on every push to main that touches the extension and opens
  * an issue within minutes when it fails; 20 s on every pull request is not
- * worth that earlier warning.
+ * worth that earlier warning. And the sidebar after a crash of Firefox's
+ * process for extensions, which needs a Firefox of its own too.
  *
  * Needs Firefox 140 or newer, as firefox-smoke.browser.test.ts.
  */
@@ -22,7 +23,15 @@ import {
 } from "bun:test";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { findFirefox } from "./firefox.ts";
-import { call, type Stack, start, useFirefox } from "./firefox-e2e.ts";
+import {
+	call,
+	openRealSidebar,
+	type Stack,
+	sidebarFilled,
+	sidebarLook,
+	start,
+	useFirefox,
+} from "./firefox-e2e.ts";
 
 setDefaultTimeout(30_000);
 
@@ -59,3 +68,37 @@ describe.skipIf(!firefoxOk)(
 		}, 30_000);
 	},
 );
+
+describe.skipIf(!firefoxOk)("Firefox's process for extensions ended", () => {
+	let stack: Stack;
+
+	beforeAll(async () => {
+		stack = await start("webmcp.html");
+	}, 90_000);
+
+	afterAll(async () => {
+		await stack?.client.close();
+		await stack?.stop();
+	});
+
+	test("the sidebar, which Firefox leaves open and empty, shows the panel again; the tools work on", async () => {
+		await openRealSidebar(stack);
+		const [pids] = await stack.firefox.evalChrome<number[]>(
+			`ChromeUtils.requestProcInfo().then((p) => p.children.filter((c) => c.type === "extension").map((c) => c.pid))`,
+		);
+		expect(pids).toHaveLength(1);
+		// The test Firefox's own.
+		for (const pid of pids ?? []) process.kill(pid, "SIGKILL");
+		const end = Date.now() + 5_000;
+		while ((await sidebarLook(stack)).document !== null) {
+			if (Date.now() > end) throw new Error("the process did not end");
+			await Bun.sleep(50);
+		}
+		expect(await sidebarLook(stack)).toEqual({ open: true, document: null });
+		// The next event starts the event page: a page loads.
+		await stack.tab.reload();
+		expect((await sidebarFilled(stack)).open).toBe(true);
+		const result = await call(stack, "page_info");
+		expect(result.structuredContent?.["webmcp"]).toMatchObject({ tools: 5 });
+	}, 60_000);
+});

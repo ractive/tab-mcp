@@ -158,6 +158,14 @@ export function askBeforeSignIn(
 export interface SidebarAction {
 	open(): Promise<void>;
 	isOpen(details: { windowId?: number }): Promise<boolean>;
+	setPanel(details: { windowId?: number; panel: string }): Promise<void>;
+}
+
+/** `browser.sidebarAction`: only in Firefox. */
+export function sidebarAction(): SidebarAction | undefined {
+	if (!FIREFOX) return undefined;
+	return (globalThis as { browser?: { sidebarAction?: SidebarAction } }).browser
+		?.sidebarAction;
 }
 
 /**
@@ -187,12 +195,7 @@ export function openPanel(options: {
 	tabId?: number;
 	windowId: number;
 }): Promise<void> {
-	if (FIREFOX)
-		return openSidebar(
-			(globalThis as { browser?: { sidebarAction?: SidebarAction } }).browser
-				?.sidebarAction,
-			options.windowId,
-		);
+	if (FIREFOX) return openSidebar(sidebarAction(), options.windowId);
 	return chrome.sidePanel.open(
 		options.tabId === undefined
 			? { windowId: options.windowId }

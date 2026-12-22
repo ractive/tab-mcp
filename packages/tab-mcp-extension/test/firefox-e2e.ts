@@ -306,6 +306,66 @@ export async function clickIcon(stack: Stack): Promise<void> {
 	throw new Error(`no Firefox window shows ${stack.site}`);
 }
 
+/** What Firefox's own windows say of the sidebar beside the stack's page. */
+export interface SidebarLook {
+	open: boolean;
+	/** The address of the document in it; `null`: it is empty. */
+	document: string | null;
+}
+
+/** `body` run in the Firefox window whose selected tab is the stack's page. */
+async function inPageWindow<T>(stack: Stack, body: string): Promise<T> {
+	const values = await stack.firefox.evalChrome<T | null>(`(async () => {
+		if (!location.href.startsWith("chrome://browser/content/browser.xhtml")) return null;
+		if (!gBrowser.selectedBrowser.currentURI.spec.startsWith(${JSON.stringify(stack.site)})) return null;
+		${body}
+	})()`);
+	const value = values.find((v) => v !== null);
+	if (value === undefined || value === null)
+		throw new Error(`no Firefox window shows ${stack.site}`);
+	return value;
+}
+
+export const sidebarLook = (stack: Stack) =>
+	inPageWindow<SidebarLook>(
+		stack,
+		`const inner = document.getElementById("sidebar")?.contentDocument?.getElementById("webext-panels-browser");
+		return { open: SidebarController.isOpen, document: inner?.browsingContext?.currentWindowGlobal?.documentURI?.spec ?? null };`,
+	);
+
+/** Wait until the sidebar beside the page holds a panel (not an empty page). */
+export async function sidebarFilled(stack: Stack): Promise<SidebarLook> {
+	const end = Date.now() + 15_000;
+	for (;;) {
+		const look = await sidebarLook(stack);
+		if (look.document?.startsWith(PANEL)) return look;
+		if (Date.now() > end)
+			throw new Error(`the sidebar stayed ${JSON.stringify(look)}`);
+		await Bun.sleep(100);
+	}
+}
+
+/** Firefox's real sidebar opened beside the stack's page, as its menu does. */
+export async function openRealSidebar(stack: Stack): Promise<void> {
+	await inPageWindow(
+		stack,
+		`const id = [...SidebarController.sidebars.keys()].find((k) => k.includes("tab-mcp"));
+		await SidebarController.show(id);
+		return true;`,
+	);
+	await sidebarFilled(stack);
+}
+
+export const closeRealSidebar = (stack: Stack) =>
+	inPageWindow<boolean>(stack, "SidebarController.hide(); return true;");
+
+/** What the panels in sidebars show, read from the background page. */
+export const sidebarTexts = (stack: Stack) =>
+	inBackground<string[]>(
+		stack,
+		`bg.browser.extension.getViews({ type: "sidebar" }).map((w) => w.document.body.innerText)`,
+	);
+
 /** The recorded notification whose message names `word`, once there. */
 export async function notificationFor(
 	stack: Stack,
