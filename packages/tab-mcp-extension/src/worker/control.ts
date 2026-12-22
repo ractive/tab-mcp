@@ -32,6 +32,7 @@ import {
 	type AskAnswer,
 	type AskMode,
 	isNamed,
+	isPoint,
 	MAX_STEPS,
 	PAGE_KEY_PATTERN,
 	REF_PATTERN,
@@ -61,6 +62,9 @@ export const NEEDS_PAGE =
 /** An element by role and name is looked for in the page the snapshot was of (phase 1 of finding 1, iteration 59). */
 export const NAMED_NEEDS_PAGE =
 	"A role and name needs the page key too: give page from the snapshot's first line.";
+/** A point is in the viewport of the page the AI app saw (iteration 59, PR 7). */
+export const POINT_NEEDS_PAGE =
+	"A point needs the page key too: give page from browser_snapshot's first line, so the point is in the page you saw.";
 export const PAGE_CHANGED =
 	"The page changed since the snapshot. Call browser_snapshot again.";
 /** A page key this browser does not know, with the outline of the tab the call went to instead (iteration 59, finding 2). */
@@ -465,10 +469,13 @@ export class BrowserControl {
 	 * which level. The call in the tab's turn needs its level (reading 2,
 	 * clicking and typing 3; without a call, 2); below it, its first check
 	 * asks the user (`askSite`), and later ones are refused: a call that
-	 * moved to another site does not ask there.
+	 * moved to another site does not ask there. `only` overrides the turn's
+	 * need for a check that only reads (a snapshot after or instead of the
+	 * steps: review of PR 348).
 	 */
 	async check(
 		tab: TargetTab,
+		only?: Need,
 	): Promise<{ origin: string; ask: AskMode; since: number }> {
 		const deps = this.#deps;
 		const turn = this.#turns.get(tab.id);
@@ -479,7 +486,7 @@ export class BrowserControl {
 		if (blocked) throw new ControlError(blocked);
 		const origin = originOf(tab.url);
 		const host = hostOf(tab.url);
-		const need = turn?.need ?? 2;
+		const need = only ?? turn?.need ?? 2;
 		const site = (await deps.sites())[origin];
 		const stored = levelOf(site?.ask);
 		const once = turn?.once.get(origin);
@@ -514,7 +521,7 @@ export class BrowserControl {
 				if (answer.release) turn.releases.push(answer.release);
 			}
 			// The site (or the call) at its new level: checked again.
-			return this.check(tab);
+			return this.check(tab, only);
 		}
 		if (!(await deps.granted(origin)))
 			throw new ControlError(
@@ -926,7 +933,7 @@ export class BrowserControl {
 		quiet = false,
 	): Promise<SnapshotOutcome> {
 		for (let moves = 0; ; moves++) {
-			const { origin, ask, since } = await this.check(tab);
+			const { origin, ask, since } = await this.check(tab, 2);
 			let ran: { result: RunResult };
 			try {
 				ran = await this.#run(
@@ -999,6 +1006,16 @@ export class BrowserControl {
 			options.steps.some((step) => "ref" in step && isNamed(step.ref))
 		)
 			throw new ControlError(NAMED_NEEDS_PAGE);
+		// A point is in the viewport of the page the AI app saw (PR 7).
+		if (
+			options.page === undefined &&
+			options.steps.some(
+				(step) =>
+					("ref" in step && isPoint(step.ref)) ||
+					("to" in step && isPoint(step.to)),
+			)
+		)
+			throw new ControlError(POINT_NEEDS_PAGE);
 		const asker: Asker | undefined =
 			options.client === undefined
 				? undefined

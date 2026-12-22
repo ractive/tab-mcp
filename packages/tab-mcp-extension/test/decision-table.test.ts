@@ -2,17 +2,29 @@
  * The decision table of iteration 61 (PR 2, levels per site): what an AI
  * app's call does at each level of a site, row for row the table at the top
  * of the pull request's description, which the owner reviews (redesign
- * brief, 2026-12-21). Each cell is computed from the code that decides it:
+ * brief, 2026-12-21).
  *
- * - page tools: `consequentialOf` / `readOnlyOf` (`src/hints.ts`, DEC-245);
- *   the level does not enter (level 1 is "Use this page's tools").
+ * Computed here:
+ *
  * - snapshot, screenshot, steps: `gate()` (the level a call needs, the
  *   "Ask on a new site" question) and `decide()` (`src/control/consent.ts`)
- *   with the risk check's real finding (`src/control/risk.ts`) on a page.
+ *   with the risk check's real finding (`src/control/risk.ts`) on a page:
+ *   `clickRisk` (a click by reference and at a point: the engine weighs
+ *   the element at the point with it), `dragRisk`, `typeRisk`, `keyRisk`,
+ *   `selectRisk`, `scrollRisk` (also a hover's: `steps.ts`).
+ *
+ * Documented, not computed (each is tested where it is decided):
+ *
+ * - page tools: whether a call asks is `consequentialOf` (`src/hints.ts`,
+ *   DEC-245; the bridge and "Always allow all tools on <host>" in
+ *   `worker.test.ts`); the level does not enter (level 1 is "Use this
+ *   page's tools").
  * - going to another site (navigate, go_back, go_forward to another
  *   origin): the navigation tools always ask (`askFirst` in
  *   `src/worker/navigation.ts`, tested in `navigation.test.ts`), whatever
- *   the level; written here as such.
+ *   the level.
+ * - the worker's own use of the gate (a call's first check asks, Allow
+ *   once, a later check refuses): `control-host.test.ts`.
  *
  * The YOLO column is PR 3's ("Never ask (YOLO)", not built yet): the steps'
  * cells come from `gate()` and `decide()` with `yolo` true, which PR 2
@@ -29,6 +41,7 @@ import { Window } from "happy-dom";
 import { decide, gate, type Level, type Need } from "../src/control/consent.ts";
 import {
 	clickRisk,
+	dragRisk,
 	keyRisk,
 	parseKey,
 	type Risk,
@@ -74,6 +87,13 @@ const TABLE: Record<string, Record<Column, string>> = {
 		"1": "asks level, then runs",
 		"2": "runs",
 		"3": "runs",
+		"4": "runs",
+		YOLO: "runs",
+	},
+	"hover / click at a point / drag": {
+		"1": "asks level, then asks",
+		"2": "asks level, then asks",
+		"3": "asks",
 		"4": "runs",
 		YOLO: "runs",
 	},
@@ -147,15 +167,30 @@ const FIXTURE = `
   <button id="submit">Continue</button>
 </form>
 <button type="button" id="delete">Delete account</button>
-<a id="away" href="https://other.example/">Other shop</a>`;
+<a id="away" href="https://other.example/">Other shop</a>
+<div id="card" draggable="true">Write the report</div>
+<ul id="done" aria-label="Done"><li>Old card</li></ul>
+<div id="trash" role="button" aria-label="Delete">🗑</div>
+<canvas id="canvas" aria-label="Diagram"></canvas>`;
 
 /** The risk check's findings for each kind of step, on one page. */
 function risks(document: Document): {
+	pointer: Risk[];
 	ordinary: Risk[];
 	risky: Risk[];
 	secret: Risk[];
 } {
 	return {
+		pointer: [
+			// A hover weighs nothing (`steps.ts`: the scroll's risk).
+			scrollRisk(),
+			// A click at a point: the element there, here the canvas.
+			clickRisk($(document, "#canvas"), context, "Diagram"),
+			dragRisk($(document, "#card"), $(document, "#done"), context, {
+				source: "Write the report",
+				target: "Done",
+			}),
+		],
 		ordinary: [
 			clickRisk($(document, "#more"), context, "More"),
 			typeRisk($(document, "#name"), context),
@@ -171,6 +206,10 @@ function risks(document: Document): {
 			keyRisk(key("Enter"), $(document, "#email"), context),
 			clickRisk($(document, "#delete"), context, "Delete account"),
 			clickRisk($(document, "#away"), context, "Other shop"),
+			// A drag onto a trash: the drop target's words.
+			dragRisk($(document, "#card"), $(document, "#trash"), context, {
+				target: "Delete",
+			}),
 		],
 		secret: [typeRisk($(document, "#password"), context)],
 	};
@@ -231,7 +270,8 @@ describe("the decision table (iteration 61, PR 2)", () => {
 			expect(risk.refuse).toBeUndefined();
 			expect(risk.reasons.length).toBeGreaterThan(0);
 		}
-		for (const risk of found.ordinary) expect(risk).toEqual({ reasons: [] });
+		for (const risk of [...found.pointer, ...found.ordinary])
+			expect(risk).toEqual({ reasons: [] });
 		expect(found.secret[0]?.refuse).toBeDefined();
 		expect(readOnlyOf({ readOnlyHint: true })).toBe(true);
 
@@ -250,6 +290,10 @@ describe("the decision table (iteration 61, PR 2)", () => {
 			);
 			set("snapshot", reading(level, yolo));
 			set("screenshot", reading(level, yolo));
+			set(
+				"hover / click at a point / drag",
+				one(found.pointer.map((r) => step(level, yolo, r))),
+			);
 			set(
 				"click / type / key / scroll / select",
 				one(found.ordinary.map((r) => step(level, yolo, r))),

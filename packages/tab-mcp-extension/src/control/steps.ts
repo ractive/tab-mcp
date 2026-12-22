@@ -8,17 +8,19 @@
  */
 
 import { isTextField } from "./fields.ts";
+import { elementAt, type Point, type Pointer } from "./pointer.ts";
 import type {
 	Named,
+	Spot,
 	Step,
 	StepKind,
 	StepOf,
 	StepResult,
-	Target,
 } from "./protocol.ts";
 import {
 	activated,
 	clickRisk,
+	dragRisk,
 	type Key,
 	keyRisk,
 	type PageContext,
@@ -40,16 +42,42 @@ export interface Resolved {
 	element: Element;
 	role: string;
 	name: string;
+	/** For a point (`Spot`): the point, in the viewport of the element's own document (a same-origin frame's). */
+	point?: Point;
+	/** For a point: what is there as an answer names it (`button "Save" [e12]`). */
+	shown?: string;
+	/** For a point: the element the answer names (the control or the element with a role the hit is in), weighed too. */
+	around?: Element;
 }
+
+/**
+ * How a pointer step looks for its element: `act`, an element a step acts
+ * on (a control with a reference, as for any step); `place`, any element
+ * that shows (a heading, a column), as a drop target is.
+ */
+export type Use = "act" | "place";
 
 /** What the engine does for a step's row: its lookups and actions in the page. */
 export interface StepPage {
 	/**
 	 * The element a step names: a reference's, still what the snapshot
 	 * showed (else a stale reference throws); a role and name's, the one
-	 * element that shows so now (else a step error lists what does).
+	 * element that shows so now (else a step error lists what does); a
+	 * point's, the element there now (a step error where it is a frame of
+	 * another site, out of the viewport or nothing).
 	 */
-	resolve(target: Target): Resolved;
+	resolve(target: Spot, use?: Use): Resolved;
+	/**
+	 * Where the pointer presses on `resolved`, checked as a click checks
+	 * it (enabled, visible, not covered; `hover.ts`'s row for one the page
+	 * shows on hover), scrolled as `scroll` says; a point's, the point.
+	 */
+	reach(
+		resolved: Resolved,
+		scroll?: "center" | "nearest" | "none",
+	): { over: Element; point: Point };
+	/** The pointer of the page (`pointer.ts`): its presses, moves and releases. */
+	pointer: Pointer;
 	/** The element a step acts on: its ref's, for a key without one the focused element. */
 	target(step: Step, focus?: Element): Element | undefined;
 	/** The focused element, through shadow roots and same-origin frames. */
@@ -62,7 +90,8 @@ export interface StepPage {
 	chosen(select: HTMLSelectElement, values: string[]): HTMLOptionElement[];
 	/** The element Tab (`back`: Shift+Tab) moves the focus to from `from`. */
 	nextFocus(from: Element, back: boolean): HTMLElement | undefined;
-	click(element: Element, double: boolean): StepResult;
+	/** A click on `element`, at `point` where the step gave one (else where `reach` puts it). */
+	click(element: Element, double: boolean, point?: Point): StepResult;
 	type(
 		resolved: Resolved,
 		text: string,
@@ -120,6 +149,12 @@ export interface PageKind<K extends StepKind> {
 	verb(step: StepOf<K>): string;
 	/** What a question names when it acts on no element (a text to wait for). */
 	named?(step: StepOf<K>): string;
+	/**
+	 * A second element it acts on (a drag's drop target), found as a
+	 * place (`Use`): an Allow is for it too, as for the first (the state a
+	 * question binds), and a question names it after `word`.
+	 */
+	also?: { spot(step: StepOf<K>): Spot; word: string };
 	/** The text it types, which a question shows. */
 	text?(step: StepOf<K>): string;
 	/** Where the focus is after it, for a later key without ref in a batch question. */
@@ -154,13 +189,51 @@ export function opensElsewhere(target: Element): string | undefined {
 	}
 }
 
+/** A note for a step at a point: what was there (PR 7: its role and name in the answer). */
+const atPoint = (resolved: Resolved, what = "The point was on") =>
+	resolved.point === undefined || resolved.shown === undefined
+		? []
+		: [`${what} ${resolved.shown}.`];
+
+/**
+ * The elements a step at `resolved` is weighed on: its element, and for a
+ * point also the one the answer names (review of PR 347: a text in a
+ * `div` with a click handler is that `div`'s click, whose words count).
+ */
+const weighed = (resolved: Resolved): Element[] =>
+	resolved.around !== undefined && resolved.around !== resolved.element
+		? [resolved.element, resolved.around]
+		: [resolved.element];
+
+/** Risks put together: the first refusal, else every reason once. */
+function joined(risks: Risk[]): Risk {
+	const refused = risks.find((risk) => risk.refuse !== undefined);
+	if (refused) return refused;
+	return { reasons: [...new Set(risks.flatMap((risk) => risk.reasons))] };
+}
+
 const click: PageKind<"click"> = {
 	risk(step, page, context) {
-		const { element, name } = page.resolve(step.ref);
-		return clickRisk(element, context, name);
+		const resolved = page.resolve(step.ref);
+		return joined(
+			weighed(resolved).map((element) =>
+				clickRisk(
+					element,
+					context,
+					element === resolved.element ? resolved.name : "",
+				),
+			),
+		);
 	},
-	run: (step, page) =>
-		page.click(page.resolve(step.ref).element, step.double === true),
+	run(step, page) {
+		const resolved = page.resolve(step.ref);
+		const done = page.click(
+			resolved.element,
+			step.double === true,
+			resolved.point,
+		);
+		return { ...done, notes: [...atPoint(resolved), ...done.notes] };
+	},
 	wait(_, clicked) {
 		const target = clicked ? activated(clicked) : undefined;
 		if (!target) return "reaction";
@@ -319,6 +392,103 @@ const waitFor: PageKind<"wait_for"> = {
 	atFocus: false,
 };
 
+const hover: PageKind<"hover"> = {
+	risk(step, page) {
+		page.resolve(step.ref);
+		return scrollRisk();
+	},
+	run(step, page) {
+		const resolved = page.resolve(step.ref);
+		// One the page shows only on hover: over its row, which shows it.
+		const { over, point } = page.reach(resolved);
+		page.pointer.hover(resolved.point ? resolved.element : over, point);
+		return { notes: atPoint(resolved) };
+	},
+	// A menu or a tooltip may come; a hover only CSS answers changes nothing in the page.
+	wait: () => "reaction",
+	unanswered: () => undefined,
+	ready: "actionable",
+	verb: () => "move the pointer over",
+	focusAfter: (_, __, focus) => focus,
+	fills: false,
+	acts: true,
+	atFocus: false,
+};
+
+const drag: PageKind<"drag"> = {
+	risk(step, page, context) {
+		const from = page.resolve(step.ref);
+		const to = page.resolve(step.to, "place");
+		const names = { source: from.name, target: to.name };
+		return joined(
+			weighed(from).flatMap((source) =>
+				weighed(to).map((target) => dragRisk(source, target, context, names)),
+			),
+		);
+	},
+	async run(step, page, run) {
+		const from = page.resolve(step.ref);
+		const to = page.resolve(step.to, "place");
+		if (from.element.ownerDocument !== to.element.ownerDocument)
+			throw new StepError(
+				"The element and the drop target are in different documents (a frame and the page): a drag goes within one.",
+			);
+		// Both ends must show at once: with a point nothing is scrolled;
+		// else the drop target into view, then the element (only as far as
+		// it takes), and the drop target looked at again.
+		const fixed = from.point !== undefined || to.point !== undefined;
+		const end = page.reach(to, fixed ? "none" : "center");
+		const start = page.reach(from, fixed ? "none" : "nearest");
+		const drop = fixed ? end : page.reach(to, "none");
+		// The element at the drop point takes the drop: a part of the drop
+		// target (a "Trash" in a list of folders) that weighs more than the
+		// drop target was not asked about (review of PR 347).
+		if (to.point === undefined) {
+			const landed = elementAt(to.element.ownerDocument, drop.point);
+			if (landed && landed !== to.element) {
+				const context = { href: run.href };
+				const names = { source: from.name, target: to.name };
+				const asked = dragRisk(from.element, to.element, context, names);
+				const there = dragRisk(from.element, landed, context);
+				const more =
+					there.refuse ??
+					there.reasons.find((reason) => !asked.reasons.includes(reason));
+				if (more !== undefined) {
+					const { role, name } = page.describe(landed);
+					throw new StepError(
+						`The drop would land on ${name ? `${role} ${JSON.stringify(name)}` : role}, inside the drop target, which weighs more (${more}): give it as the drop target, by its reference or a point, so that it is weighed. Nothing was done.`,
+					);
+				}
+			}
+		}
+		const dragged = await page.pointer.drag(
+			{ element: from.element, point: start.point },
+			{ element: to.element, point: drop.point },
+		);
+		const notes = [
+			...atPoint(from, "It began on"),
+			...atPoint(to, "It ended on"),
+		];
+		if (dragged.native && !dragged.dropped)
+			notes.push(
+				"The page did not take the drop there (no dragover handler accepted it).",
+			);
+		return { notes };
+	},
+	wait: () => "reaction",
+	unanswered: () => "the drag",
+	ready: "actionable",
+	verb: () => "drag",
+	also: { spot: (step) => step.to, word: "onto" },
+	focusAfter(step, page, focus) {
+		const element = page.target(step);
+		return element && (element as HTMLElement).tabIndex >= 0 ? element : focus;
+	},
+	fills: false,
+	acts: true,
+	atFocus: false,
+};
+
 /** Every kind of step, as the page runs it. */
 export const PAGE_KINDS: { readonly [K in StepKind]: PageKind<K> } = {
 	click,
@@ -327,6 +497,8 @@ export const PAGE_KINDS: { readonly [K in StepKind]: PageKind<K> } = {
 	key,
 	scroll,
 	wait_for: waitFor,
+	hover,
+	drag,
 };
 
 /** The row of `step`'s kind. */

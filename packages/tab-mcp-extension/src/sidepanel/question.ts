@@ -352,8 +352,9 @@ export function questionCard(
 	if (q.access) {
 		const host = hostOf(q.origin ?? "");
 		buttons.append(button("Don't allow", "deny"));
-		// A screenshot's access to all sites is the browser's for good: no "once".
-		if (q.access.need !== "screenshots")
+		// The access to all sites (a screenshot's) is the browser's for good:
+		// no "once" where the answer would ask for it (review of PR 348).
+		if (q.access.need !== "screenshots" && q.access.grant !== "all")
 			buttons.append(button("Allow once", "allow"));
 		buttons.append(button(accessKeeps(q.access, host), "site"));
 		const declined = paragraph(

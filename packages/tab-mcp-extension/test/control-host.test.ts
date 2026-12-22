@@ -56,6 +56,8 @@ function setup(
 	const siteAnswers: {
 		answer: Answer | "timeout" | "busy";
 		grants?: string[];
+		/** What happens while the question is open (the panel, another answer). */
+		meanwhile?: () => Promise<void>;
 	}[] = [];
 	const kv = memoryKv(
 		options.sites ? { browserControlSites: options.sites } : {},
@@ -89,6 +91,7 @@ function setup(
 			askSite: async (question, access) => {
 				siteAsked.push({ question, access });
 				const next = siteAnswers.shift() ?? { answer: "deny" as const };
+				await next.meanwhile?.();
 				for (const g of next.grants ?? []) granted.add(g);
 				return next.answer;
 			},
@@ -718,6 +721,19 @@ describe("ask on a new site (iteration 61)", () => {
 		expect(stored[SHOP]).toMatchObject({ ask: "read", requested: true });
 		expect(removed).toEqual([]);
 		expect(changed.count).toBe(1);
+	});
+
+	test("Allow on <host> only moves a site up: one put higher while asked stays there, its calls go on (review of PR 348)", async () => {
+		const s = setup({ granted: [patternOf(SHOP)] });
+		s.siteAnswers.push({
+			answer: "site",
+			meanwhile: () => s.host.setLevel(SHOP, 4),
+		});
+		const outcome = await read(s.host);
+		expect(outcome.snapshot.key).toBe("k3f9x2");
+		expect(s.host.levelAt(SHOP)).toBe(4);
+		const stored = (await s.kv.get("browserControlSites")) as ControlSites;
+		expect(stored[SHOP]).toMatchObject({ ask: "risky" });
 	});
 
 	test("Don't allow and no answer: refused with what the AI app reads; nothing ran", async () => {

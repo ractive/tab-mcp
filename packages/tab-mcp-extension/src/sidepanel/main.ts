@@ -623,15 +623,18 @@ function answerQuestion(
 		return;
 	}
 	const declined = card.querySelector<HTMLElement>(".access-declined");
-	chrome.permissions
-		.request(grant === "all" ? EVERYWHERE : { origins: [`${q.origin}/*`] })
-		.then(
-			(given) => {
-				if (given) send({ type: "answer", id: q.id, answer });
-				else if (declined) declined.hidden = false;
-			},
-			(error: unknown) => problem(String(error)),
-		);
+	const asked = grant === "all" ? EVERYWHERE : { origins: [`${q.origin}/*`] };
+	chrome.permissions.request(asked).then(
+		(given) => {
+			// The question ran out or its call ended while the browser asked:
+			// nothing takes the access now, so it goes back (review of PR 348).
+			if (given && !cards.has(q.id))
+				chrome.permissions.remove(asked).catch(() => false);
+			else if (given) send({ type: "answer", id: q.id, answer });
+			else if (declined) declined.hidden = false;
+		},
+		(error: unknown) => problem(String(error)),
+	);
 }
 
 /** A notice over the panel's top, wherever it is scrolled to. */

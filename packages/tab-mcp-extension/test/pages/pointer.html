@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pointer steps</title>
+<style>
+	body { font: 14px sans-serif; margin: 8px; }
+	.row { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 12px; }
+	#menu { border: 1px solid #888; padding: 4px; }
+	#pad { border: 1px solid #888; display: block; }
+	.column { width: 160px; min-height: 90px; border: 2px solid #ccc; padding: 4px; }
+	.card { border: 1px solid #444; background: #fff; padding: 4px; cursor: grab; }
+	#track { position: relative; width: 300px; height: 24px; background: #ddd; }
+	#knob { position: absolute; left: 0; top: 0; width: 24px; height: 24px; background: #333; cursor: grab; }
+	iframe { width: 200px; height: 60px; }
+</style>
+</head>
+<body>
+<!--
+	Iteration 59, PR 7: the pointer steps in a real page (pointing.ts).
+	- A menu the page opens on mouseenter (a hover step), with its item.
+	- A canvas that draws a dot where it is clicked (a click at a point).
+	- A board with HTML drag and drop (draggable cards, setData/getData),
+	  as the WebMCP kanban demo has it.
+	- A knob the page drags with pointer events on the document.
+	- A same-origin frame and a frame of another site.
+-->
+<div class="row">
+	<nav><button type="button" id="file">File</button>
+		<div role="menu" id="menu" hidden><div role="menuitem" tabindex="0" id="save">Save as</div></div>
+	</nav>
+	<canvas id="pad" width="200" height="100" role="img" aria-label="Pad"></canvas>
+</div>
+<div class="row" id="board">
+	<section class="column" id="todo"><h2>To Do</h2>
+		<div class="card" draggable="true" id="card-bug" data-id="bug"><h3>Fix login bug</h3></div>
+	</section>
+	<section class="column" id="done"><h2>Done</h2></section>
+</div>
+<div class="row"><div id="track"><div id="knob" role="slider" aria-label="Volume" aria-valuenow="0" tabindex="0"></div></div></div>
+<div class="row">
+	<iframe id="same" title="Same frame" src="/frame.html"></iframe>
+	<iframe id="cross" title="Other site"></iframe>
+</div>
+<script>
+	const other = location.hostname === "localhost" ? `${location.protocol}//127.0.0.1:${location.port}` : "https://other.example";
+	document.getElementById("cross").src = `${other}/frame.html`;
+	window.pointerState = { hovered: 0, saved: 0, dots: [], moved: [], knob: 0, trusted: [] };
+	const menu = document.getElementById("menu");
+	document.getElementById("file").addEventListener("mouseenter", (event) => {
+		window.pointerState.hovered++;
+		window.pointerState.trusted.push(event.isTrusted);
+		menu.hidden = false;
+	});
+	document.getElementById("save").addEventListener("click", () => {
+		window.pointerState.saved++;
+		menu.hidden = true;
+	});
+	const pad = document.getElementById("pad");
+	pad.addEventListener("click", (event) => {
+		// Where in the canvas's box, border included: the point the step gave.
+		const box = pad.getBoundingClientRect();
+		window.pointerState.dots.push([Math.round(event.clientX - box.left), Math.round(event.clientY - box.top)]);
+		const context = pad.getContext("2d");
+		context.fillRect(event.offsetX - 2, event.offsetY - 2, 4, 4);
+	});
+	// HTML drag and drop, as the kanban demo: the card's id in the DataTransfer.
+	for (const card of document.querySelectorAll(".card"))
+		card.addEventListener("dragstart", (event) => {
+			event.dataTransfer.setData("text/plain", card.dataset.id);
+			event.dataTransfer.effectAllowed = "move";
+		});
+	for (const column of document.querySelectorAll(".column")) {
+		column.addEventListener("dragover", (event) => {
+			event.preventDefault();
+			event.dataTransfer.dropEffect = "move";
+		});
+		column.addEventListener("drop", (event) => {
+			event.preventDefault();
+			const id = event.dataTransfer.getData("text/plain");
+			const card = document.querySelector(`.card[data-id="${id}"]`);
+			if (!card) return;
+			column.append(card);
+			window.pointerState.moved.push([id, column.id]);
+		});
+	}
+	// A knob dragged with pointer events: down on it, moves and up on the document.
+	const knob = document.getElementById("knob");
+	const track = document.getElementById("track");
+	let dragging = false;
+	knob.addEventListener("pointerdown", (event) => {
+		dragging = true;
+		event.preventDefault();
+	});
+	document.addEventListener("pointermove", (event) => {
+		if (!dragging) return;
+		const rect = track.getBoundingClientRect();
+		const left = Math.max(0, Math.min(rect.width - 24, event.clientX - rect.left - 12));
+		knob.style.left = `${left}px`;
+		window.pointerState.knob = Math.round((left / (rect.width - 24)) * 100);
+		knob.setAttribute("aria-valuenow", String(window.pointerState.knob));
+	});
+	document.addEventListener("pointerup", () => {
+		dragging = false;
+	});
+</script>
+</body>
+</html>

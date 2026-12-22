@@ -300,7 +300,10 @@ export class ControlHost {
 		if (!(await has({ origins: [patternOf(origin)] })))
 			return { answer: "deny" };
 		if (answer === "site") {
-			await this.setLevel(origin, need, grant === "site");
+			// Only up: another answer or the panel may have put the site higher
+			// while this one was open, and lowering it would end its calls.
+			if (this.levelAt(origin) < need)
+				await this.setLevel(origin, need, grant === "site");
 			return { answer: "site" };
 		}
 		// Allowed once: an access asked for it, or one another such call holds, goes back with the last.

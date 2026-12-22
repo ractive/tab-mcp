@@ -178,8 +178,10 @@ Open for the owner (PR 2's review):
 
 - A `browser_act` call on a level 1 or 2 site asks twice: the site's question ("Let AI
   apps click and type on <host>?"), then, at level 3, the step question.
-- Allow once on a screenshot is not offered: the browser's access to all sites stays
-  until removed in Settings.
+- Allow once is not offered where the answer would ask the browser for access to all
+  sites (a screenshot without it): that access stays until removed in Settings.
+- Hover, a click at a point and drag (iteration 59, PR 7) are clicking and typing: level
+  3 and up, as the table's row says.
 - The `browser_*` tools are offered at level 1 too, so an AI app sees them on every site.
 
 ### PR 3: "Never ask (YOLO)"
