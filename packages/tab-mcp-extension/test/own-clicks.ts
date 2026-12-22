@@ -46,7 +46,7 @@ export const OWN_CLICKS = `(async () => {
 	].map(([name, e]) => [name, Math.round(e.getBoundingClientRect().top - fold.getBoundingClientRect().top + fold.offsetTop)]));
 	const moved = [];
 	const value = document.getElementById("tools-value");
-	for (const width of ["345px", "420px"]) {
+	for (const width of ["310px", "345px", "420px"]) {
 		document.body.style.width = width;
 		await wait(50);
 		document.getElementById("pair-done").click();
@@ -62,6 +62,39 @@ export const OWN_CLICKS = `(async () => {
 			for (const name of Object.keys(before))
 				if (now[name] !== before[name]) moved.push(width + " " + doing + ": " + name + " by " + (now[name] - before[name]));
 		}
+	}
+	// Pin and Unpin: the sentence changes, the title under it stays.
+	const pin = document.getElementById("pin");
+	const title = () => Math.round(document.getElementById("tab-title").offsetTop);
+	for (const width of ["310px", "345px", "420px"]) {
+		document.body.style.width = width;
+		await wait(50);
+		const before = title();
+		for (const pinned of ["true", "false"]) {
+			await until(() => pin.getAttribute("aria-disabled") !== "true" && !document.body.hasAttribute("data-quiet"));
+			pin.click();
+			await until(() => pin.dataset.pinned === pinned);
+			await wait(50);
+			if (title() !== before) moved.push(width + " pinned " + pinned + ": the title by " + (title() - before));
+		}
+	}
+	// Disconnect asks first: its second click finds it where the first was.
+	// Only where an AI app is connected with a code (Chrome's test).
+	const disconnect = () => document.querySelector("#grants button");
+	if (disconnect()) {
+		document.body.style.width = "310px";
+		const apps = document.getElementById("apps-fold");
+		const wasOpen = apps.open;
+		apps.open = true;
+		const box = () => { const r = disconnect().getBoundingClientRect(); return [r.left, r.top + scrollY, r.width, r.height].map(Math.round).join(" "); };
+		await wait(50);
+		const usual = box();
+		disconnect().click();
+		await wait(50);
+		if (disconnect().textContent !== "Sure?" || box() !== usual) moved.push(disconnect().textContent + ": " + usual + " to " + box());
+		// It goes back by itself after 4 s.
+		for (let i = 0; i < 50 && disconnect().textContent === "Sure?"; i++) await wait(100);
+		apps.open = wasOpen;
 	}
 	look.disconnect();
 	fold.open = was.open;

@@ -3358,6 +3358,9 @@ its surface in light, 1.28:1 in dark), as in Overmark before its redesign.
 - Buttons, fields and switches have an edge (`--edge`) that reaches 3:1. A control that
   takes no click (`disabled`, or `aria-disabled` during the wait after the layout moved)
   is flat in colours of its own, never dimmed by opacity.
+  **Amended 2026-12-22 for switches (owner):** a switch says on or off and nothing else,
+  as grey read as off. During a wait only the words beside it are muted; one not to be
+  had for longer is paler in its state's own colour, with the reason beside it.
 - One `:focus-visible` ring for every control; `prefers-reduced-motion` stops the
   transitions; in forced colours every filled control keeps an edge and each rule names
   the hover and unavailable states that would outweigh it.
@@ -5989,13 +5992,19 @@ another tab; for 750 ms the switches were flat and grey (DEC-160), which reads a
   description the page changes by itself still waits in the disabled look. A fold the user
   opens or closes is no move either: the places the panel compares are taken anew
   (`settlePositions`), else the next click greyed the switches for the unfolding.
-  The rule for all of them: what moves within 1.5 s of the user's own click in the panel
-  waits unseen (`ownMove`), "Sign out" and the sign-in buttons too; the disabled look is
-  for a move the user did not make.
+  The rule for the tools' switches: moved within 1.5 s of the user's own click in the
+  panel, they wait unseen; the disabled look is for a move the user did not make. Buttons
+  ("Allow", "Sign out") always show their wait: one that looks ready and drops the click
+  is worse.
 - **Added 2026-12-22 (owner: "the content jumps").** "Always allow all tools on <host>"
   moves nothing: "Those it marks to confirm ask you first" is gone from level 1 (the
   tools fold's line says how many ask), and a row says "won't ask", as wide as "always
   asks", where DEC-245 had "runs without asking: Allow all is on".
+  Every control of the panel was then clicked in nine states at 310 and 420 px. A click
+  moves only what it opens, closes or takes away. So: an armed Disconnect or Remove says
+  "Sure?", as wide as before (its second click missed the button, up to 31 px away); the
+  sentence beside Pin keeps room for the one after it; Rename keeps the row's height; and
+  "What you should know" is set once per panel, no longer opened and closed by a level.
 
 ## DEC-229: signed-in browsers form one group per account (owner)
 

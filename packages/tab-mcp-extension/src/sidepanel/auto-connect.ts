@@ -21,8 +21,8 @@
 import type { PanelCommand, PanelState, SignInView } from "../protocol.ts";
 import type { AutoConnectView } from "../worker/signin.ts";
 import { confirms } from "./card.ts";
-import { change, NOWHERE, type Place } from "./place.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
+import { SURE, steadyLabel } from "./steady.ts";
 
 /** What one "…" of an example stands for: one path segment, as the relay's `*`. */
 const SEGMENT = "[A-Za-z0-9_-]{1,128}";
@@ -195,8 +195,6 @@ export function autoConnectPanel(
 	options: {
 		quiet: () => boolean;
 		waitMs: number;
-		/** A button moved: true if the user's own click moved it; the panel then waits unseen. */
-		ownMove: () => boolean;
 		/** Something here changed its height outside a state: the panel checks what moved. */
 		resized?: () => void;
 	},
@@ -214,7 +212,7 @@ export function autoConnectPanel(
 	>();
 	/** Until when "Allow" and "Sign in again" take no click: they came or moved. */
 	let until = 0;
-	let shownAs = NOWHERE;
+	let shownAs = "";
 
 	function redraw(): void {
 		draw();
@@ -261,33 +259,34 @@ export function autoConnectPanel(
 		const key = trust.issuer;
 		const removing = isPending(view, key, false);
 		const isArmed = !removing && armed.has(key);
-		const remove = button(
-			removing ? "Removing…" : isArmed ? "Remove? Click again" : "Remove",
-			{ trust: trust.issuer },
-			() => {
-				// Already on its way: the worker sends it once.
-				if (isPending(view, key, false)) return;
-				const was = armed.get(key);
-				if (was === undefined) {
-					// Asks first: its AI apps are disconnected at once.
-					armed.set(key, {
-						at: Date.now(),
-						timer: setTimeout(() => {
-							armed.delete(key);
-							redraw();
-						}, ARMED_MS),
-					});
-					redraw();
-					return;
-				}
-				// The second click of a double click confirms nothing.
-				if (!confirms(was.at, Date.now())) return;
-				clearTimeout(was.timer);
-				armed.delete(key);
-				send({ type: "trust-remove", issuer: trust.issuer });
+		const remove = button("Remove", { trust: trust.issuer }, () => {
+			// Already on its way: the worker sends it once.
+			if (isPending(view, key, false)) return;
+			const was = armed.get(key);
+			if (was === undefined) {
+				// Asks first: its AI apps are disconnected at once.
+				armed.set(key, {
+					at: Date.now(),
+					timer: setTimeout(() => {
+						armed.delete(key);
+						redraw();
+					}, ARMED_MS),
+				});
 				redraw();
-			},
-		);
+				return;
+			}
+			// The second click of a double click confirms nothing.
+			if (!confirms(was.at, Date.now())) return;
+			clearTimeout(was.timer);
+			armed.delete(key);
+			send({ type: "trust-remove", issuer: trust.issuer });
+			redraw();
+		});
+		if (removing) steadyLabel(remove, "Removing…", "Remove");
+		else if (isArmed) {
+			steadyLabel(remove, SURE, "Remove");
+			remove.setAttribute("aria-label", `Remove ${trust.name}? Click again`);
+		}
 		remove.toggleAttribute("data-armed", isArmed);
 		if (removing) remove.setAttribute("aria-disabled", "true");
 		return row(
@@ -414,28 +413,23 @@ export function autoConnectPanel(
 	}
 
 	/** Which buttons that grant show, and where. */
-	function place(): Place {
-		return {
-			what: JSON.stringify([
-				el.box.hidden,
-				el.operator.hidden ? "" : el.operator.dataset["shown"],
-				el.confirm.hidden ? "" : el.confirmUrl.textContent,
-				el.again.hidden,
-			]),
-			where: JSON.stringify([
-				el.operator.offsetTop,
-				el.allow.offsetTop,
-				el.signIn.offsetTop,
-			]),
-		};
+	function place(): string {
+		return JSON.stringify([
+			el.box.hidden,
+			el.operator.hidden ? "" : el.operator.dataset["shown"],
+			el.operator.offsetTop,
+			el.confirm.hidden ? "" : el.confirmUrl.textContent,
+			el.allow.offsetTop,
+			el.again.hidden,
+			el.signIn.offsetTop,
+		]);
 	}
 
 	/** The buttons that grant came, went or moved: they wait again (ES 5). */
 	function mark(now: number): void {
 		const at = place();
-		const what = change(shownAs, at);
+		if (at === shownAs) return;
 		shownAs = at;
-		if (what === "none" || (what === "moved" && options.ownMove())) return;
 		until = now + options.waitMs;
 		for (const b of grantButtons()) setAvailable(b, false);
 	}

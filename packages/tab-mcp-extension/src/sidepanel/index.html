@@ -99,9 +99,9 @@
 	<!-- The tab AI apps work in (DEC-230): the pinned tab, else the tab in front; what AI apps may do on its site. -->
 	<section id="tab-card" class="tab-card" aria-labelledby="tab-title">
 		<div class="where">
-			<p id="pin-state" class="where-line muted"></p>
+			<p id="pin-state-box" class="where-line muted steady"><span id="pin-state"></span></p>
 			<!-- Named for what a click does ("Pin this tab" / "Unpin"), the word in sight; not a pressed toggle. -->
-			<button id="pin" type="button" class="pin" data-pinned="false" aria-label="Pin this tab" aria-describedby="pin-state"><svg class="pin-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><g class="pin-shape"><path class="pin-head" d="M8 3h8l-1.5 6.5L18 13v2H6v-2l3.5-3.5z"/><path d="M12 15v6"/></g></svg><span id="pin-word">Pin</span></button>
+			<button id="pin" type="button" class="pin" data-pinned="false" aria-label="Pin this tab" aria-describedby="pin-state"><svg class="pin-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><g class="pin-shape"><path class="pin-head" d="M8 3h8l-1.5 6.5L18 13v2H6v-2l3.5-3.5z"/><path d="M12 15v6"/></g></svg><span class="steady" data-room="Unpin"><span id="pin-word">Pin</span></span></button>
 		</div>
 		<h2 id="tab-title" class="tab-title"><span id="tab-title-text">–</span><button id="go-pinned" type="button" class="link tab-title-link" aria-describedby="go-pinned-hint" hidden></button></h2>
 		<!-- What the title does while it is the link to the pinned tab: its description, its name being the title. -->

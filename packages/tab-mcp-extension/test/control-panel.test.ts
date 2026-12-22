@@ -408,16 +408,21 @@ describe("the levels in the panel", () => {
 		expect(p.el.money.hidden).toBe(true);
 	});
 
-	test("What you should know: open until a site is above the first level, closed from then on", async () => {
+	test("What you should know: open in a panel opened with no site above the first level; from then on only the user opens and closes it (owner, 2026-12-22)", async () => {
 		const p = await open();
 		p.show(state(view({ granted: true })));
 		expect(p.el.why?.open).toBe(true);
 		p.show(state(view({ level: 2, granted: true }), { controlSites: up(2) }));
-		expect(p.el.why?.open).toBe(false);
-		// The user's own click on it counts until it would change.
-		if (p.el.why) p.el.why.open = true;
-		p.show(state(view({ level: 3, granted: true }), { controlSites: up(3) }));
 		expect(p.el.why?.open).toBe(true);
+		if (p.el.why) p.el.why.open = false;
+		p.show(state(view({ granted: true })));
+		expect(p.el.why?.open).toBe(false);
+		// A panel opened later, with a site above it: closed.
+		const later = await open();
+		later.show(
+			state(view({ level: 3, granted: true }), { controlSites: up(3) }),
+		);
+		expect(later.el.why?.open).toBe(false);
 	});
 
 	test("the lost line names the host whose access went away", async () => {

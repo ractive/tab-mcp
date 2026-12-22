@@ -219,8 +219,8 @@ export function controlPanel(
 	 */
 	const asking = new Map<string, Level>();
 	let sitesShown = "";
-	/** Whether any site was above level 1 when "What you should know" was last set. */
-	let whyFor: boolean | undefined;
+	/** "What you should know" was opened or closed for this panel: from then on it is the user's. */
+	let whySet = false;
 
 	const render = () => {
 		const v = view;
@@ -263,12 +263,13 @@ export function controlPanel(
 			declinedFor === v.origin ? declinedLine(v.host) : "",
 		);
 		elements.declined.hidden = declinedFor !== v.origin;
-		// Open until a site is above the first level, closed from then on
-		// (iteration 61); the user's own click on it counts until then.
-		const anyUp = sites.length > 0;
-		if (elements.why && anyUp !== whyFor) {
-			whyFor = anyUp;
-			elements.why.open = !anyUp;
+		// Open in a panel opened with no site above the first level, else
+		// closed (iteration 61). Never set again: it opened and closed by itself
+		// under the user's click on a level, and what is under it jumped
+		// (owner, 2026-12-22).
+		if (elements.why && v !== undefined && !whySet) {
+			whySet = true;
+			elements.why.open = sites.length === 0;
 		}
 	};
 

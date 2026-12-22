@@ -710,7 +710,7 @@ itself once, for "Signed in as <address> with <provider>".
   first with a "This browser" tag by its name, the others in the relay's order; each with a
   dot (online), its name, the provider it signed in with
   ("with GitHub"), Rename and, for the others, Remove
-  (which asks first: "Remove? Click again", no double click). A new browser is named
+  (which asks first: "Sure?", no double click). A new browser is named
   "<browser> on <system>" ("Chrome on macOS", "Edge on Windows", "Firefox on Linux"); the
   extension cannot read the profile's name, so rename it ("work Chrome"). A browser that
   joins is announced in every panel of the group (a notice with OK, kept until OK, also

@@ -322,7 +322,7 @@ describe("the style sheet's rules", () => {
 		).toEqual(["opacity: 0.2", "opacity: 0.95"]);
 	});
 
-	test("a button or switch that takes no click has colours of its own, for disabled and aria-disabled alike", () => {
+	test("a button that takes no click has colours of its own, for disabled and aria-disabled alike; a switch keeps saying on or off (owner, 2026-12-22)", () => {
 		const off = plain.find(
 			(r) => r.selector === 'button:is(:disabled, [aria-disabled="true"])',
 		);
@@ -334,11 +334,21 @@ describe("the style sheet's rules", () => {
 			plain.findIndex((r) => selectors(r.selector).includes(selector));
 		for (const kind of ["button.strong", "button.small", "button"])
 			expect(index(kind)).toBeLessThan(plain.indexOf(off as Rule));
-		expect(
-			plain.find(
-				(r) => r.selector === '.allow-switch input[aria-disabled="true"]',
-			)?.body,
-		).toContain("background: var(--wash);");
+		// A tool's switch in its wait: no colour of the track or the knob changes.
+		const waiting = plain.filter((r) =>
+			selectors(r.selector).some((s) =>
+				/(allow-switch|:is\(\.switch).* input\[aria-disabled/.test(s),
+			),
+		);
+		expect(waiting.map((r) => r.body)).toEqual(["cursor: default;"]);
+		// Not to be had for longer: paler, in the colour of its state.
+		for (const [selector, token] of [
+			['.switch input[aria-disabled="true"]', "--edge"],
+			['.switch input[aria-disabled="true"]:checked', "--ok"],
+		])
+			expect(plain.find((r) => r.selector === selector)?.body).toBe(
+				`background: color-mix(in srgb, var(${token}) 40%, var(--paper));`,
+			);
 	});
 
 	test("no hover rule of a button reaches one that takes no click", () => {
@@ -427,7 +437,7 @@ describe("the style sheet's rules", () => {
 			(r) => r.selector === ":is(.switch, .allow-switch) input::after",
 		);
 		const unavailable = forced.findIndex(
-			(r) => r.selector === '.allow-switch input[aria-disabled="true"]::after',
+			(r) => r.selector === '.switch input[aria-disabled="true"]::after',
 		);
 		expect(knob).toBeGreaterThanOrEqual(0);
 		expect(unavailable).toBeGreaterThan(knob);
@@ -445,13 +455,15 @@ describe("the style sheet's rules", () => {
 		// has a rule inside it.
 		const coloured = plain
 			.filter(
-				(r) => /switch/.test(r.selector) && /background: var\(/.test(r.body),
+				(r) =>
+					/switch/.test(r.selector) &&
+					/background: (var|color-mix)\(/.test(r.body),
 			)
 			.flatMap((r) => selectors(r.selector))
 			.filter((s) => s.includes("input"));
-		// Five, and the AI access switch while the organization's relay
-		// address is not valid (DEC-238): its track and its knob.
-		expect(coloured.length).toBe(7);
+		// The track and the knob, the track on, and a switch not to be had
+		// for longer, off and on (DEC-238, DEC-248).
+		expect(coloured.length).toBe(5);
 		const named = forced.flatMap((r) => selectors(r.selector));
 		for (const s of coloured) expect(named).toContain(s);
 		// The glow (DEC-225): the switch is on, its track Highlight, so the

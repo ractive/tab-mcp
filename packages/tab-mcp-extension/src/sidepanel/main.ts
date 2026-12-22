@@ -70,7 +70,8 @@ import {
 	updateCountdowns,
 } from "./question.ts";
 import { copyButton, copyText, SELECTED, setupSteps } from "./setup.ts";
-import { cardSubject, targetShown } from "./target.ts";
+import { SURE, steadyLabel } from "./steady.ts";
+import { cardSubject, targetShown, where } from "./target.ts";
 import { detailsBlock, detailsButton, setDetails } from "./tool-info.ts";
 
 const $ = <T extends HTMLElement>(id: string) =>
@@ -309,17 +310,20 @@ function disconnectButton(
 		(state?.signIn?.stopping?.includes(auto.issuer) ?? false);
 	if (stopping) disconnectArmed.delete(key);
 	const armed = !stopping && disconnectArmed.has(key);
-	button.textContent = stopping
-		? "Stopping…"
-		: armed
-			? auto !== undefined
-				? "Stop auto-connect? Click again"
-				: group
-					? "Disconnect from all? Click again"
-					: "Disconnect? Click again"
-			: auto !== undefined
-				? "Stop auto-connect"
-				: "Disconnect";
+	const usual = auto !== undefined ? "Stop auto-connect" : "Disconnect";
+	button.textContent = usual;
+	if (stopping) steadyLabel(button, "Stopping…", usual);
+	else if (armed) {
+		steadyLabel(button, SURE, usual);
+		button.setAttribute(
+			"aria-label",
+			`${
+				group && auto === undefined
+					? "Disconnect from all your browsers"
+					: usual
+			}: ${grant.name || grant.host}? Click again`,
+		);
+	}
 	// Armed, it is another button to the eye too (DEC-160).
 	button.toggleAttribute("data-armed", armed);
 	button.dataset["grant"] = key;
@@ -540,15 +544,19 @@ let quietUntil = 0;
 const quiet = (): boolean => Date.now() < quietUntil;
 /**
  * Until when the tools' switches and the controls under the list ignore a
- * click, unseen, after the user's own click moved them (a tool's "Details",
- * "Always allow all tools on <host>", a level, whose texts change their
- * height): greyed for the wait, every switch looked as if it went off and on
+ * click, unseen, after the user's own click on a tool's "Details" moved
+ * them: greyed for the wait, every switch looked as if it went off and on
  * again (owner, 2026-12-22; DEC-228). Not the card's controls over the list
- * ("Unpin"): they have a wait of their own (`showTarget`).
+ * ("Unpin"): they did not move.
  */
 let rowsQuietUntil = 0;
 const rowsQuiet = (): boolean => quiet() || Date.now() < rowsQuietUntil;
-/** How long what moves counts as moved by the user's last click: the worker answers it with a state. */
+/**
+ * How long a move of the list counts as made by the user's last click in the
+ * panel, which the worker answers with a state (a level's texts): the tools'
+ * switches then wait unseen. Only they: a button that looks ready and takes
+ * no click is worse than one that greys, and none looks like a switch.
+ */
 const OWN_MS = 1500;
 let ownUntil = 0;
 function ownClick(): void {
@@ -556,17 +564,6 @@ function ownClick(): void {
 }
 // A key that presses a control is a click too.
 document.addEventListener("click", ownClick, true);
-/**
- * Controls moved: true if by the user's own click, and what moved then waits
- * unseen. The guard is the same either way; the disabled look is for a move
- * the user did not make, which it explains.
- */
-function ownMove(): boolean {
-	const now = Date.now();
-	if (now >= ownUntil) return false;
-	rowsQuietUntil = now + allowDelayMs;
-	return true;
-}
 /**
  * Until when the tools' switches ignore a click, unseen, after the list
  * came with a switch to another tab (DEC-228). Only theirs: "Unpin" and the
@@ -1204,6 +1201,8 @@ function showTarget(s: PanelState): void {
 	// The word in sight (iteration 61); its name keeps "this tab".
 	setText($("pin-word"), shown.pinned ? "Unpin" : "Pin");
 	setText($("pin-state"), shown.stateLine);
+	// Pin and Unpin change the sentence: the title under it stays.
+	$("pin-state-box").dataset["room"] = where(s.target);
 	pinPossible = shown.pinned || shown.canPin;
 	const now = Date.now();
 	const at = JSON.stringify([
@@ -1279,7 +1278,6 @@ const account = accountPanel(
 	(command) => sendSignIn(command),
 	{
 		quiet: rowsQuiet,
-		ownMove,
 		waitMs: allowDelayMs,
 		pairingShown: () => !$("pairing").hidden,
 		resized: () => checkPositions(),
@@ -1313,7 +1311,6 @@ const autoConnect = autoConnectPanel(
 	(command) => sendSignIn(command),
 	{
 		quiet: rowsQuiet,
-		ownMove,
 		waitMs: allowDelayMs,
 		resized: () => checkPositions(),
 	},
@@ -1629,16 +1626,12 @@ function checkPositions(): void {
 		now.tab === toolsAt.tab &&
 		now.at !== toolsAt.at
 	) {
-		if (!ownMove()) movedUntil = Date.now() + allowDelayMs;
+		const until = Date.now() + allowDelayMs;
+		if (Date.now() < ownUntil) toolsQuietUntil = until;
+		else movedUntil = until;
 		arm();
 	}
 	toolsAt = now;
-	// Theirs were looked at before the card over them was drawn: what the
-	// user's click moved since is no move for the next state to find.
-	if (Date.now() < ownUntil) {
-		account.settle();
-		autoConnect.settle();
-	}
 }
 
 // --- Controls ---

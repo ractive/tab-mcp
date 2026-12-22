@@ -1376,7 +1376,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						const armed = document.createElement("button");
 						armed.className = "small";
 						armed.setAttribute("data-armed", "");
-						armed.textContent = "Disconnect? Click again";
+						armed.textContent = "Sure?";
 						document.querySelector("main").append(armed);
 						const result = {
 							paper: root.getPropertyValue("--paper").trim(),
@@ -2148,7 +2148,7 @@ describe.skipIf(chrome === undefined)(
 				await stack.panel.eval(
 					`[document.querySelector("#grants button")?.textContent, document.querySelectorAll("#grants li").length, document.activeElement === document.querySelector("#grants button")]`,
 				),
-			).toEqual(["Disconnect? Click again", 1, true]);
+			).toEqual(["Sure?", 1, true]);
 			// Armed, it is another button to the eye too: filled in red.
 			expect(
 				await stack.panel.eval(`(() => {

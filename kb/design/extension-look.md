@@ -188,7 +188,8 @@ icon are three more hex values in `worker/connection.ts`.
   candidate is "Turn on AI access" while off; it is one class on one button. Since
   iteration 43 "Allow once" is not strong either: the question card's answers are all
   default buttons, so the card does not lean towards allowing (DEC-180).
-- **The armed button.** "Disconnect? Click again" and the second click of "New
+- **The armed button.** "Sure?" (as wide as the label it had; until 2026-12-22
+  "Disconnect? Click again") and the second click of "New
   address" take Overmark's armed look (`data-armed`: fill `--danger`, text
   `--on-danger`), so the second click is seen to be another button. Today the armed
   state changes the words only. If H's markup has no hook for it, phase 2 adds the

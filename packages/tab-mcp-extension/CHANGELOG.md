@@ -197,9 +197,16 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   Only that row changes now; the switches still ignore a click right after the rows
   moved, without looking disabled. The same after any click of yours in the panel, such
   as a fold opened or closed.
+- **A switch that takes no click no longer looks off.** It went grey, and seemed to be
+  turned on when it was ready again. It keeps its look during a wait, and is paler in its
+  own colour where it is not to be had for longer.
 - **"Always allow all tools on" moves nothing.** A sentence over the list went and the
   tools' labels grew with it, so the panel jumped under the pointer. The tools the site
   marks to confirm now say "won't ask" instead of "always asks" while it is on.
+- **Nor do other clicks in the panel.** The first click on Disconnect or Remove changed
+  the button's size, so the second could miss it: it now says "Sure?" in its place. Pin
+  and Unpin leave the title where it is, Rename the rows under it, and "What you should
+  know" no longer opens or closes by itself when you choose a level.
 - **Browser control: a call that waits while you are asked is refused at once (iteration
   59, PR 6).** A call queued behind another in the same tab waited until the question of
   the first was answered, up to a minute, without a word to the AI app; a call that came
