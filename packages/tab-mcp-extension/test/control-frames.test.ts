@@ -352,6 +352,46 @@ describe("the gate in a frame of another site", () => {
 		]);
 	});
 
+	test("the frame moved while the user was asked about the site: its points are placed where it is now; steps that ran before a covered point are told", async () => {
+		const f = fake();
+		await f.control.snapshot({ frame: "0" });
+		f.levels = { [DRIVE]: "risky", [GRID]: "read" };
+		const lifted = f.control.act(
+			{ page: "p4aaaa", steps: [click(310, 70)], client: CLIENT },
+			signal(),
+		);
+		f.frames[0]?.children.splice(0, 1, child(0, { x: 300, y: 50 }));
+		await lifted;
+		expect(f.runs.at(-1)?.request.steps).toEqual([
+			{ op: "click", ref: { x: 10, y: 20, inTab: { x: 310, y: 70 } } },
+		]);
+
+		f.answers.push(() => {
+			f.shown = false;
+			return {
+				steps: [{ notes: [] }],
+				ask: {
+					index: 1,
+					verb: "click",
+					target: "button",
+					reasons: ["it says “delete”"],
+					token: "t1",
+				},
+			};
+		});
+		const outcome = await f.control.act(
+			{
+				page: "p4aaaa",
+				steps: [{ op: "click", ref: "e1" }, click(310, 70)],
+				client: CLIENT,
+			},
+			signal(),
+		);
+		expect(outcome.steps).toHaveLength(1);
+		expect(outcome.error).toBe(FRAME_COVERED);
+		expect(outcome.failed).toBe(1);
+	});
+
 	test("a page whose frames do not answer (one behind a dialog): the AI app's cancel and Stop end the call, and the next one runs", async () => {
 		let hang = false;
 		const f = fake();

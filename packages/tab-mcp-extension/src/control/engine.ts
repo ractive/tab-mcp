@@ -340,6 +340,14 @@ function exec(
 	return document.execCommand(command, ui, value);
 }
 
+/** A step as an Allow is compared with it: a point as the AI app gave it, also where its frame moved in the page meanwhile (what is there is compared too). */
+const stepJson = (step: Step): string =>
+	JSON.stringify(step, (_key, value: unknown) =>
+		typeof value === "object" && value !== null && "inTab" in value
+			? value.inTab
+			: value,
+	);
+
 /**
  * The caret at the end of the editor `field`, where the selection is not in
  * it: Firefox does not move it with a focus a script gives in a page that
@@ -1686,7 +1694,7 @@ export class Engine {
 		asked: Asked | undefined,
 		place: number,
 	): string {
-		const json = JSON.stringify(step);
+		const json = stepJson(step);
 		const unseen = `${json} @?`;
 		if (asked !== undefined && !asked.one && asked.steps[place] === unseen)
 			return unseen;
@@ -1748,7 +1756,7 @@ export class Engine {
 		lost = false,
 		focus?: Element,
 	): { real: Step | undefined; json: string } {
-		const json = JSON.stringify(step);
+		const json = stepJson(step);
 		const ref = "ref" in step ? step.ref : undefined;
 		if (lost && ref === undefined && kindOf(step).atFocus)
 			return { real: undefined, json: `${json} @?` };
@@ -1995,7 +2003,7 @@ export class Engine {
 	/** A step and the element it acts on, for "did nothing a moment ago". */
 	#stepKey(step: Step): string {
 		const element = this.#target(step);
-		return `${JSON.stringify(step)} ${element ? this.#idOf(element) : ""}`;
+		return `${stepJson(step)} ${element ? this.#idOf(element) : ""}`;
 	}
 
 	/** A number per element, so a question's state names the very element. */
@@ -2014,7 +2022,7 @@ export class Engine {
 	 * form's values.
 	 */
 	#state(step: Step, focus?: Element): string {
-		const parts: unknown[] = [this.#document.location.href, step];
+		const parts: unknown[] = [this.#document.location.href, stepJson(step)];
 		const element = this.#target(step, focus);
 		parts.push(element ? this.#idOf(element) : null);
 		// A drag's drop target too: an Allow is for the one the user was asked about.
@@ -2115,7 +2123,7 @@ export class Engine {
 		const token = this.#keep({
 			one: true,
 			href: this.#document.location.href,
-			steps: [JSON.stringify(step)],
+			steps: [stepJson(step)],
 			risky: [true],
 			reasons: [reasons],
 			states: [state],

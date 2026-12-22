@@ -109,7 +109,8 @@ export function keyEvents(key: Key): {
 		altKey: key.alt,
 		metaKey: key.meta,
 	};
-	const char = key.key === "Enter" ? 13 : (key.key.codePointAt(0) ?? 0);
+	const sent = down.key ?? "";
+	const char = sent === "Enter" ? 13 : (sent.codePointAt(0) ?? 0);
 	return {
 		down,
 		press: { ...down, keyCode: char, charCode: char, which: char },

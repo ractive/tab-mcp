@@ -108,6 +108,9 @@ export const FRAME_PLACE_UNKNOWN =
 /** Something of the page around the frame is over it at a point, or it is scrolled out of sight there. */
 export const FRAME_COVERED =
 	"The page does not show this frame at that point: something is over it, or it is scrolled out of sight. Nothing was done. Call browser_screenshot to see the page.";
+/** A tab's frames did not answer in time (`FRAMES_DEADLINE_MS`). */
+export const FRAMES_SILENT =
+	"The page's frames did not answer in time, so the call ended there. One may show a dialog (alert, confirm) that the user has to close, or the tab is frozen in the background. Call browser_snapshot to see the page.";
 /** The page around the frame went to another address since it was checked. */
 export const AROUND_MOVED =
 	"The page around this frame went to another address meanwhile, so nothing was done. Call browser_snapshot of the tab again.";
@@ -537,16 +540,17 @@ function inFrame(steps: readonly Step[], { box }: FrameView): Step[] {
 	});
 }
 
-/** `work`'s value, or its end with `ends` or after `ms` (`NO_ANSWER`). */
+/** `work`'s value, or its end with `ends` or after `ms` (`late`). */
 async function withDeadline<T>(
 	work: Promise<T>,
 	ms: number,
 	ends: AbortSignal,
+	late = NO_ANSWER,
 ): Promise<T> {
 	const { promise, reject } = Promise.withResolvers<never>();
 	const onEnd = () => reject(ends.reason);
 	ends.addEventListener("abort", onEnd, { once: true });
-	const timer = setTimeout(() => reject(new ControlError(NO_ANSWER)), ms);
+	const timer = setTimeout(() => reject(new ControlError(late)), ms);
 	try {
 		return await Promise.race([work, promise]);
 	} finally {
@@ -930,7 +934,7 @@ export class BrowserControl {
 		if (call && tab.frame !== undefined) call.inner = originOf(tab.url);
 	}
 
-	/** `work` on the pages of a tab, ended with the call there, Stop, or after `ms` (`NO_ANSWER`). */
+	/** `work` on the pages of a tab, ended with the call there, Stop, or after `ms` (`FRAMES_SILENT`). */
 	#look<T>(
 		tabId: number,
 		work: Promise<T>,
@@ -940,7 +944,7 @@ export class BrowserControl {
 		const running = this.#running.get(tabId)?.stop.signal;
 		const turn = this.#turns.get(tabId)?.call;
 		const ends = [running, turn, signal].filter((one) => one !== undefined);
-		return withDeadline(work, ms, AbortSignal.any(ends));
+		return withDeadline(work, ms, AbortSignal.any(ends), FRAMES_SILENT);
 	}
 
 	/** The documents in the tab; undefined: they cannot be read. Rejects at the deadline and with the call. */
@@ -965,10 +969,13 @@ export class BrowserControl {
 	/** `steps` for a run in `tab`: in a frame with its own points, where the tab shows it at them. */
 	async #stepsIn(tab: TargetTab, steps: readonly Step[]): Promise<Step[]> {
 		if (tab.frame === undefined) return [...steps];
-		const own = inFrame(steps, tab.frame);
 		const points = pointsOf(steps);
-		if (points.length === 0) return own;
-		const shown = this.#deps.frameShownAt?.(tab, points).catch(() => false);
+		if (points.length === 0) return [...steps];
+		// Where the frame is by now: the user may have been asked meanwhile.
+		const now = await this.#now(tab);
+		if (!now?.frame) throw new ControlError(FRAME_GONE);
+		const own = inFrame(steps, now.frame);
+		const shown = this.#deps.frameShownAt?.(now, points).catch(() => false);
 		if (shown === undefined) throw new ControlError(FRAME_PLACE_UNKNOWN);
 		if (!(await this.#look(tab.id, shown)))
 			throw new ControlError(FRAME_COVERED);
@@ -1427,7 +1434,7 @@ export class BrowserControl {
 		const frames =
 			(await this.#frames(tab.id, signal, NAMES_DEADLINE_MS).catch((error) => {
 				// Not in time: the outline as it is.
-				if (error instanceof ControlError && error.message === NO_ANSWER)
+				if (error instanceof ControlError && error.message === FRAMES_SILENT)
 					return undefined;
 				throw error;
 			})) ?? [];
@@ -1668,8 +1675,17 @@ export class BrowserControl {
 				allowedBatch = true;
 				withSite = true;
 			}
-			// In a frame after each question anew: the page may have moved it.
-			const steps = await this.#stepsIn(tab, pending);
+			let steps: Step[];
+			try {
+				steps = await this.#stepsIn(tab, pending);
+			} catch (error) {
+				// Steps ran before: the answer says which.
+				if (outcome.steps.length === 0 || !(error instanceof ControlError))
+					throw error;
+				outcome.error = error.message;
+				outcome.failed = options.steps.length - pending.length;
+				return outcome;
+			}
 			const request: RunRequest = {
 				...(key === undefined ? {} : { key }),
 				...may,

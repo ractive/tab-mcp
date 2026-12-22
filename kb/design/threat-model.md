@@ -858,9 +858,11 @@ what an injected instruction can reach:
   Stop are in the tab's own page, not in the frame, which could cover them; Stop puts both
   sites back at the first level, also while a question is open. If the page around moved
   as the overlay came, nothing is done. Points are given in the tab's viewport; each page
-  around has to show the frame there (a hit test), so a page cannot lay a harmless
-  picture over a frame for the AI app to click through; after a question they are placed
-  anew. A tab whose frames do not answer (one behind a dialog) refuses after 5 s and
+  around has to show the frame there (a hit test), so a point is refused where the page
+  has something over its frame; they are placed anew in each run. The hit test sees what
+  takes clicks, not what is seen: a cover that lets clicks through (`pointer-events:
+  none`), or a transparent frame over the page's own picture, passes, as it does for the
+  user's own click; the risk check then weighs the element that is hit. A tab whose frames do not answer (one behind a dialog) refuses after 5 s and
   holds up no other call.
 - **Typing at a point (iteration 62)**: a click there, then the text key by key where the
   page put the focus, for an app that draws its page itself. Each key is checked where it
