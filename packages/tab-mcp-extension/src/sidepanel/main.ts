@@ -55,10 +55,11 @@ import {
 	toolsValue,
 	webmcpNote,
 } from "./card.ts";
-import { controlPanel, DOCK_NOTE } from "./control.ts";
+import { controlPanel, DOCK_NOTE, DOCK_NOTE_NEVER_ASK } from "./control.ts";
 import { fillPanel } from "./fill.ts";
 import { Glow } from "./glow.ts";
 import { Liveness } from "./liveness.ts";
+import { NEVER_ASK_TITLE, neverAskPanel } from "./never-ask.ts";
 import {
 	expiredText,
 	isUnavailable,
@@ -759,6 +760,7 @@ function arm(): void {
 	setAvailable($("pin"), pinPossible && now >= Math.max(movedUntil, pinUntil));
 	setAvailable($("pin-instead"), now >= Math.max(movedUntil, insteadUntil));
 	account.arm(now, movedUntil);
+	neverAsk.arm(now, focusedSince, ($("questions") as HTMLDialogElement).open);
 	autoConnect.arm(now, movedUntil);
 	// The quiet after the dialog, or the tools' after a switch, for the
 	// end-to-end tests: no look.
@@ -772,6 +774,7 @@ setInterval(() => {
 	const now = Date.now();
 	if (
 		cards.size > 0 ||
+		neverAsk.open ||
 		now <
 			Math.max(
 				movedUntil,
@@ -932,7 +935,7 @@ function toolItem(
 		blockId,
 	);
 	info.addEventListener("click", () => toggleDetails(tool.name));
-	const row = toolRowView(tab, tool);
+	const row = toolRowView(tab, tool, state?.neverAsk === true);
 	if (row.badge) side.append(badge(row.badge.text, row.badge.kind));
 	if (row.offer) side.append(offerSwitch(tab?.origin ?? "", tool));
 	side.append(info);
@@ -996,6 +999,7 @@ function showTab(s: PanelState): void {
 	$("own-site").hidden = !shown.ownSite;
 	// Settings' one place for access to all sites (iteration 61).
 	$("allowed-all").hidden = !s.allSites;
+	$("allowed-all-never").hidden = !s.allSites || s.neverAsk !== true;
 	$("all-sites-give").hidden = s.allSites;
 	// The pinned tab while another is in front: its title goes there.
 	setText($("tab-title-text"), shown.goPinned ? "" : shown.title);
@@ -1091,7 +1095,7 @@ function showTab(s: PanelState): void {
 	$("tools-fold").hidden = listed === 0 && !allowSite.shown;
 	$("tools-head").hidden = listed === 0 && !allowSite.shown;
 	setText($("tools-title"), toolsTitle(listed));
-	setText($("tools-value"), toolsValue(tab));
+	setText($("tools-value"), toolsValue(tab, s.neverAsk === true));
 	$("allow-site-row").hidden = !allowSite.shown;
 	setText($("allow-site-label"), alwaysAllowSite(tab?.host || "this site"));
 	const siteButton = $("allow-site") as HTMLInputElement;
@@ -1103,7 +1107,7 @@ function showTab(s: PanelState): void {
 	$("tools-note").hidden = !switches;
 	setText(
 		$("tools-note"),
-		switches ? toolsNote(tab?.origin ?? "this site") : "",
+		switches ? toolsNote(tab?.origin ?? "this site", s.neverAsk === true) : "",
 	);
 	drawTools(tab, true);
 }
@@ -1281,6 +1285,7 @@ const browserControl = controlPanel(
 		levels: [1, 2, 3, 4].map((n) => $<HTMLInputElement>(`control-level-${n}`)),
 		lines: [1, 2, 3, 4].map((n) => $(`control-line-${n}`)),
 		text: $("control-text"),
+		held: $("control-held"),
 		blocked: $("control-blocked"),
 		prompt: $("control-prompt"),
 		money: $("control-money"),
@@ -1293,6 +1298,26 @@ const browserControl = controlPanel(
 	},
 	(command) => send(command),
 	(text) => problem(text),
+);
+
+/** "Never ask (YOLO)": its switch and warning in Settings, the strip under the bar (DEC-248). */
+const neverAsk = neverAskPanel(
+	{
+		strip: $("never-ask-strip"),
+		stripTitle: $("never-ask-on"),
+		stripLine: $("never-ask-on-line"),
+		off: $("never-ask-off"),
+		toggle: $<HTMLInputElement>("never-ask-switch"),
+		why: $("never-ask-why"),
+		warning: $("never-ask-warning"),
+		access: $("never-ask-access"),
+		turnOn: $("never-ask-turn-on"),
+		cancel: $("never-ask-cancel"),
+		declined: $("never-ask-declined"),
+		fold: $<HTMLDetailsElement>("settings"),
+	},
+	(command) => send(command),
+	{ quiet, problem: (text) => problem(text), keepFocus: () => keepFocus() },
 );
 
 /** The last fill without a question (DEC-213): never silent. */
@@ -1357,6 +1382,7 @@ function show(s: PanelState): void {
 		showFillNotice(s);
 		fill.show(s);
 		browserControl.show(s);
+		neverAsk.show(s);
 		account.show(s);
 		autoConnect.show(s);
 		showQuestions(s.questions, s.expired);
@@ -1397,6 +1423,19 @@ function showFolds(s: PanelState): void {
 	// Once, as the notice or problem comes: the user may close the fold again.
 	if (alert && !accountAlert) account.open = true;
 	accountAlert = alert;
+	setText($("settings-value"), s.neverAsk === true ? NEVER_ASK_TITLE : "");
+}
+
+/**
+ * A button went with the focus on it (Stop, "Turn off" in the strip): the
+ * focus stays in the panel, on the site's level, or the AI access switch.
+ */
+function keepFocus(): void {
+	const control =
+		document.querySelector<HTMLElement>(
+			'input[name="control-level"]:checked',
+		) ?? $("control-level-1");
+	(control.offsetParent === null ? $("ai-switch") : control).focus();
 }
 
 // --- The dock (iteration 61) ---
@@ -1405,6 +1444,8 @@ function showFolds(s: PanelState): void {
 let dockSaid = "";
 /** The site whose run the dock's Stop ended, said once the dock goes. */
 let stoppedOn: string | undefined;
+/** That Stop also turned "Never ask" off. */
+let stoppedNever = false;
 
 /**
  * While an AI app runs a browser-control call: who and where, and Stop,
@@ -1416,14 +1457,9 @@ function showDock(s: PanelState): void {
 	const call = working.find((w) => w.tabId === s.tab?.tabId) ?? working.at(0);
 	const dock = $("dock");
 	const stop = $("dock-stop");
-	if (call === undefined && !dock.hidden && document.activeElement === stop) {
-		// Stop pressed from the keyboard: the focus stays in the tab part.
-		const control =
-			document.querySelector<HTMLElement>(
-				'input[name="control-level"]:checked',
-			) ?? $("control-level-1");
-		(control.offsetParent === null ? $("ai-switch") : control).focus();
-	}
+	// Stop pressed from the keyboard: the focus stays in the tab part.
+	if (call === undefined && !dock.hidden && document.activeElement === stop)
+		keepFocus();
 	dock.hidden = call === undefined;
 	document.body.toggleAttribute("data-docked", call !== undefined);
 	if (call === undefined) {
@@ -1433,9 +1469,10 @@ function showDock(s: PanelState): void {
 			$("dock-status"),
 			stoppedOn === undefined
 				? ""
-				: `Stopped. Browser control is off for ${stoppedOn}.`,
+				: `Stopped. ${stoppedNever ? "Never ask is off, and browser" : "Browser"} control is off for ${stoppedOn}.`,
 		);
 		stoppedOn = undefined;
+		stoppedNever = false;
 		return;
 	}
 	const here = call.tabId === s.tab?.tabId;
@@ -1443,7 +1480,10 @@ function showDock(s: PanelState): void {
 		? `${call.app} is working in this tab`
 		: `${call.app} is working on ${call.host}`;
 	setText($("dock-title"), title);
-	setText($("dock-note"), DOCK_NOTE);
+	setText(
+		$("dock-note"),
+		s.neverAsk === true ? DOCK_NOTE_NEVER_ASK : DOCK_NOTE,
+	);
 	stop.dataset["tab"] = String(call.tabId);
 	stop.dataset["host"] = call.host;
 	const said = `${call.tabId} ${call.app}`;
@@ -1458,6 +1498,7 @@ $("dock-stop").addEventListener("click", () => {
 	const tabId = Number(stop.dataset["tab"]);
 	if (!Number.isInteger(tabId)) return;
 	stoppedOn = stop.dataset["host"];
+	stoppedNever = state?.neverAsk === true;
 	send({ type: "stop-tab", tabId });
 });
 

@@ -67,6 +67,8 @@ const COMMANDS: PanelCommand[] = [
 	{ type: "connect" },
 	{ type: "stop" },
 	{ type: "stop-tab", tabId: 7 },
+	{ type: "never-ask", on: true },
+	{ type: "never-ask", on: false },
 	{ type: "pair", on: true },
 	{ type: "revoke", grantId: "g" },
 	{ type: "disconnect-all" },
@@ -261,6 +263,9 @@ describe("who may send what", () => {
 			{ type: "visible", visible: "no" },
 			{ type: "stop-tab", tabId: "7" },
 			{ type: "stop-tab" },
+			{ type: "never-ask" },
+			{ type: "never-ask", on: 1 },
+			{ type: "never-ask", on: "true" },
 			{ type: "revoke", grantId: 1 },
 			{ type: "set-relay" },
 			{ type: "set-offered", origin: "o", name: "n" },
@@ -974,8 +979,10 @@ describe("deciding whether a consequential page tool may run (DEC-245)", () => {
 			sites,
 			asked,
 			reply,
+			neverAsk: false,
 			d: {
 				siteAllowed: (origin: string) => isSiteAllowed(sites, origin),
+				neverAsk: async () => t.neverAsk,
 				ask: async (_r: ConfirmRequest, where: unknown) => {
 					asked.push(where);
 					return t.reply;
@@ -1000,6 +1007,22 @@ describe("deciding whether a consequential page tool may run (DEC-245)", () => {
 			{ tabId: 7, origin: "https://site.test" },
 			{ tabId: 7, origin: "https://site.test" },
 		]);
+	});
+
+	test("Never ask on: it runs without a question, on every site; but only for an AI app through the relay (DEC-248)", async () => {
+		const t = decider("deny");
+		t.neverAsk = true;
+		await decide(t.d, request(), page1);
+		await decide(t.d, request(), { ...page1, origin: "null" });
+		expect(t.asked).toEqual([]);
+		await expect(
+			decide(t.d, { ...request(), client: { kind: "webmcp" } }, page1),
+		).rejects.toThrow("did not allow");
+		t.neverAsk = false;
+		await expect(decide(t.d, request(), page1)).rejects.toThrow(
+			"did not allow",
+		);
+		expect(t.asked).toHaveLength(1);
 	});
 
 	test("nothing allows the tool on its own: an answer the question no longer offers (site) counts as once", async () => {

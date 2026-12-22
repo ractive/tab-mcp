@@ -26,9 +26,13 @@
  * - the worker's own use of the gate (a call's first check asks, Allow
  *   once, a later check refuses): `control-host.test.ts`.
  *
- * The YOLO column is PR 3's ("Never ask (YOLO)", not built yet): the steps'
- * cells come from `gate()` and `decide()` with `yolo` true, which PR 2
- * already wires; the page tools' and the navigation's are the brief's.
+ * The YOLO column (PR 3, "Never ask (YOLO)") is not computed from the parts
+ * but made by calls: the worker's `ControlHost` with the switch turned on
+ * and the site at level 1, the page's real engine under it, a page tool
+ * through `decide()` of `src/worker/decide.ts` and a navigation through the
+ * real tools (`navigationTools`, `navigationAsk`), as the connection wires
+ * them (`connection.test.ts` holds that wiring). Any question asked there
+ * makes the cell "asks".
  *
  * Words: "runs"; "asks" (the question about the call or the step);
  * "asks level, then runs" ("Let AI apps read <host>?"); "asks once: site +
@@ -44,6 +48,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { decide, gate, type Level, type Need } from "../src/control/consent.ts";
+import { Engine } from "../src/control/engine.ts";
+import type { Step } from "../src/control/protocol.ts";
 import {
 	clickRisk,
 	dragRisk,
@@ -55,6 +61,17 @@ import {
 	typeRisk,
 } from "../src/control/risk.ts";
 import { consequentialOf, type Hints, readOnlyOf } from "../src/hints.ts";
+import { ControlHost } from "../src/worker/control-host.ts";
+import {
+	decide as decidePageTool,
+	navigationAsk,
+} from "../src/worker/decide.ts";
+import { memoryKv } from "../src/worker/kv.ts";
+import {
+	type NavigationChrome,
+	navigationTools,
+} from "../src/worker/navigation.ts";
+import { memorySession } from "../src/worker/targets.ts";
 
 type Column = "1" | "2" | "3" | "4" | "YOLO";
 
@@ -176,7 +193,8 @@ const FIXTURE = `
 <div id="card" draggable="true">Write the report</div>
 <ul id="done" aria-label="Done"><li>Old card</li></ul>
 <div id="trash" role="button" aria-label="Delete">🗑</div>
-<canvas id="canvas" aria-label="Diagram"></canvas>`;
+<canvas id="canvas" aria-label="Diagram"></canvas>
+<input id="card-number" autocomplete="cc-number" aria-label="Card number">`;
 
 /** The risk check's findings for each kind of step, on one page. */
 function risks(document: Document): {
@@ -216,34 +234,35 @@ function risks(document: Document): {
 				target: "Delete",
 			}),
 		],
-		secret: [typeRisk($(document, "#password"), context)],
+		secret: [
+			typeRisk($(document, "#password"), context),
+			typeRisk($(document, "#card-number"), context),
+		],
 	};
 }
 
-const COLUMNS: { column: Column; level: Level; yolo: boolean }[] = [
-	{ column: "1", level: 1, yolo: false },
-	{ column: "2", level: 2, yolo: false },
-	{ column: "3", level: 3, yolo: false },
-	{ column: "4", level: 4, yolo: false },
-	// PR 3: "Never ask" on, the site at level 1 (it lifts every level).
-	{ column: "YOLO", level: 1, yolo: true },
+const COLUMNS: { column: Column; level: Level }[] = [
+	{ column: "1", level: 1 },
+	{ column: "2", level: 2 },
+	{ column: "3", level: 3 },
+	{ column: "4", level: 4 },
 ];
 
-const pageTool = (hints: Hints, yolo: boolean): string =>
-	yolo || !consequentialOf(hints) ? "runs" : "asks";
+const pageTool = (hints: Hints): string =>
+	consequentialOf(hints) ? "asks" : "runs";
 
 /** A reading call (need 2): the level's gate, then it runs. */
-function reading(level: Level, yolo: boolean): string {
-	return gate(level, 2, yolo) === "go" ? "runs" : "asks level, then runs";
+function reading(level: Level): string {
+	return gate(level, 2, false) === "go" ? "runs" : "asks level, then runs";
 }
 
 /** A step (need 3): the level's gate, with what `decide()` says at the level the user's Allow gives. */
-function step(level: Level, yolo: boolean, risk: Risk): string {
+function step(level: Level, risk: Risk): string {
 	const need: Need = 3;
-	const asked = gate(level, need, yolo) === "ask";
+	const asked = gate(level, need, false) === "ask";
 	const decision = decide({
 		level: asked ? need : level,
-		yolo,
+		yolo: false,
 		acts: true,
 		risk,
 		cover: undefined,
@@ -269,8 +288,212 @@ function one(cells: string[]): string {
 	return unique[0] as string;
 }
 
-describe("the decision table (iteration 61, PR 2)", () => {
-	test("each cell is what the code does", () => {
+const CLIENT = {
+	kind: "relay" as const,
+	grantId: "g1",
+	id: "https://claude.ai/oauth",
+	name: "Claude",
+	host: "claude.ai",
+};
+
+/** The worker on a page of a site at level 1, "Never ask" turned on. */
+async function neverAsking() {
+	const document = page(FIXTURE);
+	// No layout here: the element at any point is the canvas.
+	document.elementsFromPoint = () => [$(document, "#canvas")];
+	const engine = new Engine(document, {
+		layout: false,
+		waits: {
+			reaction: 5,
+			late: 20,
+			quiet: 5,
+			cap: 100,
+			scroll: 1,
+			ready: 100,
+			poll: 2,
+		},
+	});
+	let asked = 0;
+	const ask = async () => {
+		asked++;
+		return "deny" as const;
+	};
+	const tab = { id: 1, url: PAGE, title: "" };
+	const host = new ControlHost(memoryKv(), {}, false, {
+		forCall: async () => tab,
+		ownMember: () => undefined,
+		blocked: () => ({ relay: "https://relay.example", appHosts: [] }),
+		appName: () => undefined,
+		usesPattern: () => false,
+		changed: () => {},
+		askAction: ask,
+		askSite: ask,
+		aiOn: () => true,
+		session: memorySession(),
+		permissions: { contains: async () => true, remove: async () => true },
+		getTab: async () => tab,
+		browser: {
+			run: async (_page, request) => ({ result: await engine.run(request) }),
+			waitForLoad: async () => {},
+			watchOpened: () => async () => [],
+			openTab: async () => undefined,
+			hideFrame: async () => {},
+			cancelRun: async () => {},
+		},
+	});
+	expect(host.levelAt(new URL(PAGE).origin)).toBe(1);
+	expect(await host.neverAsk.turnOn()).toBe(true);
+	return {
+		host,
+		tab,
+		ask,
+		neverAsk: async () => (await host.neverAsk.active()) !== undefined,
+		/** What a call did: whether anyone was asked, else as it ended. */
+		cell: async (call: () => Promise<string>) => {
+			const does = await call();
+			return asked > 0 ? "asks" : does;
+		},
+	};
+}
+
+/** The YOLO column, by calls. */
+async function neverAskColumn(): Promise<Record<string, string>> {
+	const signal = new AbortController().signal;
+	const ran = (work: Promise<unknown>) =>
+		work.then(
+			() => "runs",
+			(error: Error) => error.message,
+		);
+	const tool = async (hints: Hints) => {
+		const t = await neverAsking();
+		return t.cell(async () =>
+			// The bridge asks the worker only about a consequential tool.
+			consequentialOf(hints)
+				? ran(
+						decidePageTool(
+							{ siteAllowed: () => false, neverAsk: t.neverAsk, ask: t.ask },
+							{
+								tool: { name: "t", description: "" },
+								arguments: {},
+								client: CLIENT,
+								signal,
+							} as unknown as Parameters<typeof decidePageTool>[1],
+							{
+								tabId: 1,
+								origin: new URL(PAGE).origin,
+								documentId: "d",
+								name: "t",
+								readOnly: false,
+							},
+						),
+					)
+				: "runs",
+		);
+	};
+	const steps = async (all: [string | undefined, (ref: string) => Step][]) => {
+		const cells: string[] = [];
+		for (const [name, make] of all) {
+			const t = await neverAsking();
+			cells.push(
+				await t.cell(async () => {
+					const { snapshot } = await t.host.control.snapshot({
+						client: CLIENT,
+					});
+					const line = snapshot.outline
+						.split("\n")
+						.find((l) => name !== undefined && l.includes(`"${name}"`));
+					const ref = /\[(e\d+)\]/.exec(line ?? "")?.[1] ?? "";
+					if (name !== undefined && ref === "") throw new Error(`no ${name}`);
+					const outcome = await t.host.control.act(
+						{ page: snapshot.key, steps: [make(ref)], client: CLIENT },
+						signal,
+					);
+					if (outcome.error === undefined) return "runs";
+					return /must type into this field themselves/.test(outcome.error)
+						? "refused"
+						: outcome.error;
+				}),
+			);
+		}
+		return one(cells);
+	};
+	const card = { role: "button", name: "Delete" };
+	const reads = await neverAsking();
+	const shows = await neverAsking();
+	const goes = await neverAsking();
+	const went: unknown[] = [];
+	const navigate = navigationTools(
+		{
+			target: async () => goes.tab,
+			current: async () => goes.tab,
+			tab: async () => goes.tab,
+			page: async () => ({ url: PAGE, title: "" }),
+			history: async () => ({}),
+			go: async (_tab: number, to: unknown) => {
+				went.push(to);
+				return "complete" as const;
+			},
+		} as unknown as NavigationChrome,
+		navigationAsk({ neverAsk: goes.neverAsk, ask: goes.ask }),
+		async () => {},
+	).find((t) => t.name === "navigate");
+	return {
+		"page tool, read-only": await tool({ readOnlyHint: true }),
+		"page tool, ordinary": await tool({}),
+		"page tool, consequential": await tool({ consequentialHint: true }),
+		snapshot: await reads.cell(() =>
+			ran(reads.host.control.snapshot({ client: CLIENT })),
+		),
+		// The gate of `browser_screenshot`; its picture is the browser's.
+		screenshot: await shows.cell(() =>
+			ran(
+				shows.host.control.inTab(undefined, async () => {}, {
+					client: CLIENT,
+					call: signal,
+					tool: "browser_screenshot",
+				}),
+			),
+		),
+		"hover / click at a point / drag": await steps([
+			["More", (ref) => ({ op: "hover", ref })],
+			[undefined, () => ({ op: "click", ref: { x: 10, y: 10 } })],
+			["More", (to) => ({ op: "drag", ref: { x: 10, y: 10 }, to })],
+		]),
+		"click / type / key / scroll / select": await steps([
+			["More", (ref) => ({ op: "click", ref })],
+			["Name", (ref) => ({ op: "type", ref, text: "Ada" })],
+			["Name", (ref) => ({ op: "key", key: "ArrowDown", ref })],
+			[undefined, () => ({ op: "scroll", direction: "down" })],
+			["Size", (ref) => ({ op: "select", ref, values: ["M"] })],
+		]),
+		"risky step": await steps([
+			["Continue", (ref) => ({ op: "click", ref })],
+			["Email", (ref) => ({ op: "type", ref, text: "a@b.c", submit: true })],
+			["Email", (ref) => ({ op: "key", key: "Enter", ref })],
+			["Delete account", (ref) => ({ op: "click", ref })],
+			["Other shop", (ref) => ({ op: "click", ref })],
+			[undefined, () => ({ op: "drag", ref: { x: 10, y: 10 }, to: card })],
+		]),
+		"going to another site": await goes.cell(async () => {
+			const answer = await ran(
+				Promise.resolve(
+					navigate?.execute({ url: "https://other.example/" }, {
+						signal,
+						client: CLIENT,
+					} as never),
+				),
+			);
+			return went.length === 1 ? answer : "did not go";
+		}),
+		"typing into a password or card field": await steps([
+			["Password", (ref) => ({ op: "type", ref, text: "x" })],
+			["Card number", (ref) => ({ op: "type", ref, text: "4111" })],
+		]),
+	};
+}
+
+describe("the decision table (iteration 61, PR 2 and 3)", () => {
+	test("each cell is what the code does", async () => {
 		const document = page(FIXTURE);
 		const found = risks(document);
 		// The risky findings are risky, the ordinary ones not, the secret refused.
@@ -286,34 +509,33 @@ describe("the decision table (iteration 61, PR 2)", () => {
 		const computed: Record<string, Record<Column, string>> = {};
 		for (const row of Object.keys(TABLE))
 			computed[row] = {} as Record<Column, string>;
-		for (const { column, level, yolo } of COLUMNS) {
+		for (const { column, level } of COLUMNS) {
 			const set = (row: string, cell: string) => {
 				(computed[row] as Record<Column, string>)[column] = cell;
 			};
-			set("page tool, read-only", pageTool({ readOnlyHint: true }, yolo));
-			set("page tool, ordinary", pageTool({}, yolo));
-			set(
-				"page tool, consequential",
-				pageTool({ consequentialHint: true }, yolo),
-			);
-			set("snapshot", reading(level, yolo));
-			set("screenshot", reading(level, yolo));
+			set("page tool, read-only", pageTool({ readOnlyHint: true }));
+			set("page tool, ordinary", pageTool({}));
+			set("page tool, consequential", pageTool({ consequentialHint: true }));
+			set("snapshot", reading(level));
+			set("screenshot", reading(level));
 			set(
 				"hover / click at a point / drag",
-				one(found.pointer.map((r) => step(level, yolo, r))),
+				one(found.pointer.map((r) => step(level, r))),
 			);
 			set(
 				"click / type / key / scroll / select",
-				one(found.ordinary.map((r) => step(level, yolo, r))),
+				one(found.ordinary.map((r) => step(level, r))),
 			);
-			set("risky step", one(found.risky.map((r) => step(level, yolo, r))));
-			// The navigation tools ask at every level (navigation.test.ts); PR 3 lifts it.
-			set("going to another site", yolo ? "runs" : "asks");
+			set("risky step", one(found.risky.map((r) => step(level, r))));
+			// The navigation tools ask at every level (navigation.test.ts).
+			set("going to another site", "asks");
 			set(
 				"typing into a password or card field",
-				one(found.secret.map((r) => step(level, yolo, r))),
+				one(found.secret.map((r) => step(level, r))),
 			);
 		}
+		for (const [row, cell] of Object.entries(await neverAskColumn()))
+			(computed[row] as Record<Column, string>).YOLO = cell;
 		expect(computed).toEqual(TABLE);
 	});
 });

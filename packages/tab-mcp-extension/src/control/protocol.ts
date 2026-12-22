@@ -248,6 +248,12 @@ export interface RunRequest {
 	/** The address the worker checked (a snapshot after the steps needs it unchanged). */
 	href: string;
 	ask: AskMode;
+	/**
+	 * "Never ask (YOLO)" is on (iteration 61, PR 3): no step asks, whatever
+	 * `ask` says; the hard rules hold, and the page's frame says that it is
+	 * on. The worker ends the run when it goes off.
+	 */
+	neverAsk?: true;
 	steps: Step[];
 	/**
 	 * Only say what level 3's question would show for the steps (`ask`), or

@@ -147,6 +147,12 @@ export type PanelCommand =
 	 */
 	| { type: "show-pinned" }
 	/**
+	 * "Never ask (YOLO)" (DEC-248): on, from the warning's "Turn on" once the
+	 * browser gave the access to all sites; off, from the strip or Settings.
+	 * The worker takes it, as every command, only from the panel's port.
+	 */
+	| { type: "never-ask"; on: boolean }
+	/**
 	 * What AI apps may do on `origin` (iteration 61): the panel's levels, or
 	 * Remove in Settings (level 1). `requested`: the panel asked the browser
 	 * for the origin's access for it.
@@ -463,6 +469,8 @@ export interface PanelState {
 	controlSites?: { origin: string; level: Level }[];
 	/** The organization turned browser control off (policy `browserControl`). */
 	controlOff?: true;
+	/** "Never ask (YOLO)" is on (DEC-248): AI apps may do anything on every site, without asking. */
+	neverAsk?: true;
 	/** Hosts browser control went off on because their access was taken away. */
 	controlLost?: string[];
 	/** Where AI apps' calls go (DEC-230). */
@@ -528,7 +536,7 @@ export interface CallView {
 		| "cancelled"
 		| "timeout";
 	/** Allowed by the user: in its question, or by "Always allow". */
-	allowed?: "once" | "always";
+	allowed?: "once" | "always" | "unasked";
 	/** A failed call's error, its first line, cut. */
 	error?: string;
 }
@@ -730,6 +738,10 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 		case "pair":
 			return typeof m["on"] === "boolean"
 				? { type: "pair", on: m["on"] }
+				: undefined;
+		case "never-ask":
+			return typeof m["on"] === "boolean"
+				? { type: "never-ask", on: m["on"] }
 				: undefined;
 		case "calls":
 			return typeof m["open"] === "boolean"

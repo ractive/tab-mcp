@@ -37,8 +37,15 @@ import {
 	displayWidth,
 	MAX_SHOWN,
 } from "../src/sidepanel/calls.ts";
-import { DOCK_NOTE } from "../src/sidepanel/control.ts";
+import { NEVER_ASKS } from "../src/sidepanel/card.ts";
+import { DOCK_NOTE, DOCK_NOTE_NEVER_ASK } from "../src/sidepanel/control.ts";
 import { ANSWER_MS, Liveness, SYNC_MS } from "../src/sidepanel/liveness.ts";
+import {
+	NEEDS_AI_ACCESS,
+	NEVER_ASK_LINE,
+	NEVER_ASK_WAIT_MS,
+	NOT_BY_POLICY,
+} from "../src/sidepanel/never-ask.ts";
 
 const SITE = "https://shop.example";
 /** The panel's waits (card.ts `ALLOW_DELAY_MS`, the shipped value). */
@@ -3490,5 +3497,236 @@ describe("Settings > Auto-connect (iteration 55)", () => {
 		panel.show(state(auto(), { grants: [grant] }));
 		expect(stop()?.textContent).toBe("Stop auto-connect");
 		expect(disabled(stop())).toBeNull();
+	});
+});
+
+describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () => {
+	const on = (more: Partial<PanelState> = {}): PanelState => ({
+		...stateWith([]),
+		neverAsk: true,
+		pictures: true,
+		...more,
+	});
+	async function open(
+		request: (p: unknown) => Promise<boolean> = async () => true,
+		options: Parameters<typeof openPanel>[0] = {},
+	) {
+		const panel = await openPanel(options);
+		const asked: unknown[] = [];
+		const removed: unknown[] = [];
+		const { permissions } = g["chrome"] as {
+			permissions: Record<string, unknown>;
+		};
+		permissions["request"] = (p: unknown) => {
+			asked.push(p);
+			return request(p);
+		};
+		permissions["remove"] = async (p: unknown) => {
+			removed.push(p);
+			return true;
+		};
+		const $ = (id: string) => panel.$(`#${id}`) as HTMLElement;
+		panel.show(stateWith([]));
+		($("settings") as HTMLDetailsElement).open = true;
+		panel.later(WAIT_MS);
+		panel.take();
+		return {
+			...panel,
+			asked,
+			removed,
+			id: $,
+			toggle: $("never-ask-switch") as HTMLInputElement,
+			never: () => panel.take().filter((c) => c.type === "never-ask"),
+			settle: () => new Promise((resolve) => setTimeout(resolve, 0)),
+		};
+	}
+	afterEach(() => setSystemTime());
+
+	test("the words: the switch, its line, the comparison with Claude Code; the warning says what it opens, the danger and what stays refused", async () => {
+		const p = await open();
+		expect(p.id("never-ask-name").textContent).toBe("Never ask (YOLO)");
+		expect(p.id("never-ask-line").textContent).toBe(NEVER_ASK_LINE);
+		expect(p.id("never-ask-help").textContent).toContain(
+			"--dangerously-skip-permissions",
+		);
+		const text = p.id("never-ask-warning").textContent ?? "";
+		for (const words of [
+			"your mail and your bank",
+			"prompt injection",
+			"act there as you",
+			"password and payment card fields",
+			"choosing files",
+			"tools you left out",
+			"password managers",
+			"quit the browser",
+		])
+			expect(text).toContain(words);
+	});
+
+	test("a click on the switch opens the warning and turns nothing on; Turn on takes no click for 3 s, then asks the browser for all sites and sends it on", async () => {
+		const p = await open();
+		expect(p.id("never-ask-warning").hidden).toBe(true);
+		p.toggle.click();
+		expect(p.toggle.checked).toBe(false);
+		expect(p.id("never-ask-warning").hidden).toBe(false);
+		expect(p.doc.activeElement?.id).toBe("never-ask-warning");
+		const turnOn = p.id("never-ask-turn-on");
+		expect(disabled(turnOn)).toBe("true");
+		turnOn.click();
+		p.later(NEVER_ASK_WAIT_MS - 1);
+		turnOn.click();
+		expect([p.asked, p.never()]).toEqual([[], []]);
+		p.later(1);
+		expect(disabled(turnOn)).toBeNull();
+		turnOn.click();
+		// From the click itself: the browser needs the user's gesture.
+		expect(p.asked).toEqual([{ origins: ["<all_urls>"] }]);
+		await p.settle();
+		expect(p.never()).toEqual([{ type: "never-ask", on: true }]);
+		// The panel shows it on only once the worker says so.
+		expect(p.toggle.checked).toBe(false);
+		expect(p.id("never-ask-warning").hidden).toBe(true);
+		p.show(on());
+		expect(p.toggle.checked).toBe(true);
+	});
+
+	test("the 3 s start again when the panel loses the focus", async () => {
+		const p = await open();
+		p.toggle.click();
+		p.later(2_000);
+		const hasFocus = p.doc.hasFocus;
+		p.doc.hasFocus = () => false;
+		p.later(500);
+		p.doc.hasFocus = hasFocus;
+		p.later(0);
+		p.later(NEVER_ASK_WAIT_MS - 1);
+		expect(disabled(p.id("never-ask-turn-on"))).toBe("true");
+		p.later(1);
+		expect(disabled(p.id("never-ask-turn-on"))).toBeNull();
+	});
+
+	test("the browser's no: it stays off and says so; the next opening takes the line away", async () => {
+		const p = await open(async () => false, { brands: ["Google Chrome"] });
+		p.toggle.click();
+		p.later(NEVER_ASK_WAIT_MS);
+		p.id("never-ask-turn-on").click();
+		await p.settle();
+		expect(p.never()).toEqual([]);
+		const declined = p.id("never-ask-declined");
+		expect(declined.hidden).toBe(false);
+		expect(declined.getAttribute("role")).toBe("status");
+		expect(declined.textContent).toBe(
+			"Chrome did not give tab-mcp access to all sites, so Never ask stays off.",
+		);
+		expect(p.doc.activeElement?.id).toBe("never-ask-switch");
+		p.toggle.click();
+		expect(declined.hidden).toBe(true);
+	});
+
+	test("Cancel, Escape, closing Settings and the switch again close the warning; cancelled while the browser asks, nothing goes on and the access goes back, unless it was there before", async () => {
+		for (const held of [false, true]) {
+			const answer = Promise.withResolvers<boolean>();
+			const p = await open(() => answer.promise);
+			p.show({ ...stateWith([]), ...(held ? { pictures: true } : {}) });
+			p.toggle.click();
+			p.later(NEVER_ASK_WAIT_MS);
+			p.id("never-ask-turn-on").click();
+			p.id("never-ask-cancel").click();
+			expect(p.id("never-ask-warning").hidden).toBe(true);
+			expect(p.doc.activeElement?.id).toBe("never-ask-switch");
+			answer.resolve(true);
+			await p.settle();
+			expect(p.never()).toEqual([]);
+			expect(p.removed).toHaveLength(held ? 0 : 1);
+		}
+		const p = await open();
+		const warning = p.id("never-ask-warning");
+		p.toggle.click();
+		const Key = p.doc.defaultView?.KeyboardEvent as typeof KeyboardEvent;
+		warning.dispatchEvent(new Key("keydown", { key: "Escape", bubbles: true }));
+		expect(warning.hidden).toBe(true);
+		p.toggle.click();
+		expect(warning.hidden).toBe(false);
+		p.toggle.click();
+		expect(warning.hidden).toBe(true);
+		p.toggle.click();
+		// Opened again, it waits its 3 s again.
+		expect(disabled(p.id("never-ask-turn-on"))).toBe("true");
+		const settings = p.id("settings") as HTMLDetailsElement;
+		settings.open = false;
+		settings.dispatchEvent(
+			new (p.doc.defaultView as unknown as typeof globalThis).Event("toggle"),
+		);
+		expect(warning.hidden).toBe(true);
+	});
+
+	test("not without AI access, nor against the organisation's policy: the switch says why, and a warning that is open closes", async () => {
+		const p = await open();
+		const why = p.id("never-ask-why");
+		expect(why.hidden).toBe(true);
+		for (const [state, text] of [
+			[{ ...stateWith([]), status: "off" as const }, NEEDS_AI_ACCESS],
+			[{ ...stateWith([]), controlOff: true as const }, NOT_BY_POLICY],
+		] as const) {
+			p.show(stateWith([]));
+			p.toggle.click();
+			expect(p.id("never-ask-warning").hidden).toBe(false);
+			p.show(state);
+			expect(p.id("never-ask-warning").hidden).toBe(true);
+			expect(disabled(p.toggle)).toBe("true");
+			expect([why.hidden, why.textContent]).toEqual([false, text]);
+			p.toggle.click();
+			expect(p.id("never-ask-warning").hidden).toBe(true);
+		}
+		expect(p.never()).toEqual([]);
+	});
+
+	test("on: the strip under the bar says so in a status, Turn off is one click; the switch turns it off in one click too", async () => {
+		const p = await open();
+		const strip = p.id("never-ask-strip");
+		const status = p.id("never-ask-status");
+		expect(p.id("bar").contains(strip)).toBe(true);
+		// There before it says anything, so that it is read out.
+		expect(status.getAttribute("role")).toBe("status");
+		expect(status.textContent?.trim()).toBe("");
+		expect(p.id("never-ask-off").hidden).toBe(true);
+		p.show(on());
+		expect(status.textContent).toBe(`Never ask is on ${NEVER_ASK_LINE}`);
+		expect(strip.hasAttribute("data-on")).toBe(true);
+		expect(p.id("settings-value").textContent).toBe("Never ask is on");
+		expect(p.id("allowed-all-never").hidden).toBe(false);
+		p.id("never-ask-off").focus();
+		p.id("never-ask-off").click();
+		expect(p.never()).toEqual([{ type: "never-ask", on: false }]);
+		p.show(stateWith([]));
+		expect(status.textContent?.trim()).toBe("");
+		expect(p.id("never-ask-off").hidden).toBe(true);
+		expect(p.id("settings-value").textContent).toBe("");
+		// The button went: the focus is not lost with it.
+		expect(p.doc.activeElement?.tagName).toBe("INPUT");
+		p.show(on());
+		p.toggle.click();
+		expect(p.never()).toEqual([{ type: "never-ask", on: false }]);
+	});
+
+	test("while it is on, the tools' lines and the dock do not say that tab-mcp asks", async () => {
+		const p = await open();
+		const base = stateWith([tool("place_order", true)]);
+		p.show({ ...base, neverAsk: true });
+		expect(p.id("tools-value").textContent).toBe("all run without asking");
+		expect(p.id("tools").textContent).toContain(NEVER_ASKS);
+		expect(p.id("tools-note").textContent).not.toContain("tab-mcp asks you");
+		const working = [
+			{ tabId: 1, app: "Claude", origin: SITE, host: "shop.example" },
+		];
+		p.show({ ...base, neverAsk: true, working });
+		expect(p.id("dock-note").textContent).toBe(DOCK_NOTE_NEVER_ASK);
+		p.id("dock-stop").click();
+		p.show(base);
+		expect(p.id("dock-status").textContent).toBe(
+			"Stopped. Never ask is off, and browser control is off for shop.example.",
+		);
+		p.show({ ...base, working });
+		expect(p.id("dock-note").textContent).toBe(DOCK_NOTE);
 	});
 });

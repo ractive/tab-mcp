@@ -23,6 +23,11 @@
 		<p id="state" class="state" data-state="off" role="status">
 			<span class="dot" aria-hidden="true"></span><span id="state-text">AI access is off</span>
 		</p>
+		<!-- "Never ask (YOLO)" is on (DEC-248): always there, empty while it is off, so that it is read out as it comes. -->
+		<div id="never-ask-strip" class="never-ask-strip">
+			<p id="never-ask-status" role="status"><strong id="never-ask-on"></strong> <span id="never-ask-on-line" class="small"></span></p>
+			<button id="never-ask-off" type="button" aria-label="Turn off Never ask" hidden>Turn off</button>
+		</div>
 	</header>
 
 	<!-- What comes first until it is done: what tab-mcp is, turning it on, connecting an AI app; and problems. -->
@@ -146,13 +151,14 @@
 		</div>
 		<!-- What AI apps may do on the tab's site (iteration 61, model 1): four levels, the first by default; a level above it asks the browser for the site's access first. -->
 		<section id="control" class="control" hidden>
-			<fieldset class="levels" aria-describedby="control-blocked control-prompt">
+			<fieldset class="levels" aria-describedby="control-held control-blocked control-prompt">
 				<legend id="control-legend" class="levels-legend">On this site, AI apps may</legend>
 				<label class="level"><input type="radio" name="control-level" id="control-level-1" value="1" aria-describedby="control-line-1"><span class="level-text"><span class="level-name">Use this page's tools</span><span id="control-line-1" class="level-line muted small"></span></span></label>
 				<label class="level"><input type="radio" name="control-level" id="control-level-2" value="2" aria-describedby="control-line-2"><span class="level-text"><span class="level-name">Also read the page</span><span id="control-line-2" class="level-line muted small"></span></span></label>
 				<label class="level"><input type="radio" name="control-level" id="control-level-3" value="3" aria-describedby="control-line-3"><span class="level-text"><span class="level-name">Also click and type, with your OK</span><span id="control-line-3" class="level-line muted small"></span></span></label>
 				<label class="level"><input type="radio" name="control-level" id="control-level-4" value="4" aria-describedby="control-line-4"><span class="level-text"><span class="level-name">Also click and type on their own</span><span id="control-line-4" class="level-line muted small"></span></span></label>
 			</fieldset>
+			<p id="control-held" class="small" hidden></p>
 			<p id="control-blocked" class="muted small" hidden></p>
 			<p id="control-declined" class="muted small" role="status" hidden></p>
 			<p id="control-money" class="control-money small" hidden></p>
@@ -273,6 +279,7 @@
 			<p id="allowed-all" class="muted small" hidden>
 				tab-mcp has access to all sites. <button id="disallow-all" type="button" class="link">Remove access to all sites</button>
 			</p>
+			<p id="allowed-all-never" class="muted small" hidden>Removing it also turns off Never ask.</p>
 		</section>
 		<!-- The sites above the first level (iteration 61), each with its level and Remove; or the organisation's policy. -->
 		<section id="control-sites" class="control-sites" aria-labelledby="control-sites-heading" hidden>
@@ -280,6 +287,34 @@
 			<ul id="control-sites-list" class="grants" aria-labelledby="control-sites-heading"></ul>
 		</section>
 		<p id="control-policy" class="muted small" hidden></p>
+		<!-- "Never ask (YOLO)" (DEC-248): off, a click opens the warning; only its "Turn on" turns it on. -->
+		<section id="never-ask" class="never-ask" aria-labelledby="never-ask-name">
+			<div class="never-ask-head">
+				<div>
+					<h3 id="never-ask-name">Never ask (YOLO)</h3>
+					<p id="never-ask-line" class="muted small">AI apps may do anything on every site, without asking.</p>
+				</div>
+				<label class="switch"><input id="never-ask-switch" type="checkbox" role="switch" aria-checked="false" aria-labelledby="never-ask-name" aria-describedby="never-ask-line never-ask-help never-ask-why"></label>
+			</div>
+			<p id="never-ask-help" class="muted small">The same idea as <code>--dangerously-skip-permissions</code> in Claude Code, for your browser.</p>
+			<p id="never-ask-why" class="muted small" hidden></p>
+			<p id="never-ask-declined" class="muted small" role="status" hidden></p>
+			<fieldset id="never-ask-warning" class="never-ask-warning" aria-labelledby="never-ask-question" aria-describedby="never-ask-text" tabindex="-1" hidden>
+				<h4 id="never-ask-question">Turn on Never ask (YOLO)?</h4>
+				<ul id="never-ask-text">
+					<li><strong>What it opens.</strong> Every AI app you connect, now or later, can read, click, type and take screenshots in every tab, use every tool a page offers, and go to any site. tab-mcp asks you nothing. That includes the sites you are signed in to, such as your mail and your bank.</li>
+					<li><strong>The danger.</strong> A page can hold text written to mislead your AI app (prompt injection). One such page, or one e-mail, can send it to your mail or your bank and have it act there as you: send, pay, delete. Nobody asks you first.</li>
+					<li><strong>What stays refused.</strong> Typing into password and payment card fields, putting what looks like a password or key into an address, choosing files, tools you left out, and browser control on the sites tab-mcp never controls, such as sign-in pages and password managers.</li>
+				</ul>
+				<p class="small">It goes off when you turn it off, press Stop, turn off AI access or quit the browser.</p>
+				<p id="never-ask-access" class="small"></p>
+				<div class="buttons">
+					<button id="never-ask-cancel" type="button">Cancel</button>
+					<button id="never-ask-turn-on" type="button" aria-describedby="never-ask-wait" aria-disabled="true">Turn on</button>
+				</div>
+				<p id="never-ask-wait" class="small">“Turn on” works after 3 seconds, so that you can read this first.</p>
+			</fieldset>
+		</section>
 		</details>
 	</div>
 

@@ -48,6 +48,8 @@ import {
 } from "./control-tab.ts";
 import type { Kv } from "./kv.ts";
 import { readableAfter, tabEvents, waitForLoad } from "./navigation.ts";
+import { NeverAsk } from "./never-ask.ts";
+import { chromeSession, type SessionArea } from "./targets.ts";
 
 /** The browser's permissions, as browser control uses them (the tests give their own). */
 export type ControlPermissions = Pick<
@@ -88,6 +90,10 @@ export interface ControlHostDeps {
 		signal: AbortSignal,
 		action?: ActionView,
 	): Promise<Answer | "timeout" | "busy">;
+	/** AI access is on (`never-ask.ts`); without it, "Never ask" cannot be turned on. */
+	aiOn?(): boolean;
+	/** Where "Never ask" is kept: the browser session's storage (the tests give their own). */
+	session?: SessionArea;
 	/** The names of the WebMCP tools the page in `tab` offers, if known. */
 	pageTools?(tab: TargetTab): Promise<string[] | undefined>;
 	permissions?: ControlPermissions;
@@ -220,6 +226,8 @@ export class ControlHost {
 	 */
 	readonly #once = new Map<string, number>();
 	readonly control: BrowserControl;
+	/** "Never ask (YOLO)" (iteration 61): for every site, and the page's tools too. */
+	readonly neverAsk: NeverAsk;
 
 	constructor(
 		kv: Kv,
@@ -234,7 +242,15 @@ export class ControlHost {
 		this.#permissions = deps.permissions ?? chrome.permissions;
 		const permissions = this.#permissions;
 		const browser = deps.browser ?? {};
+		this.neverAsk = new NeverAsk({
+			session: deps.session ?? chromeSession(),
+			may: () => !this.#policyOff && deps.aiOn?.() === true,
+			held: () => permissions.contains(EVERYWHERE),
+			wentOff: () => this.control.neverAskOff(),
+			changed: () => deps.changed(),
+		});
 		this.control = new BrowserControl({
+			neverAsk: this.neverAsk,
 			forCall: (tab) => deps.forCall(tab),
 			getTab: deps.getTab ?? getTab,
 			ownMember: () => deps.ownMember(),
@@ -258,9 +274,13 @@ export class ControlHost {
 			cancelRun: browser.cancelRun ?? cancelRun,
 			documentGone: browser.documentGone ?? documentGone,
 			...(deps.pageTools ? { pageTools: deps.pageTools } : {}),
-			// Stop in a page's frame: off for the site, and the panel told (the
-			// gate ended the site's runs itself).
-			switchOff: (origin) => this.#serial(() => this.#switchOff(origin)),
+			// Stop, in a page's frame or the panel's dock: "Never ask" goes off
+			// at once, the site to level 1, and the panel told (the gate ended
+			// the site's runs itself).
+			switchOff: (origin) => {
+				this.neverAsk.off();
+				return this.#serial(() => this.#switchOff(origin));
+			},
 			...(deps.askSite
 				? { askSite: (question, signal) => this.#askSite(question, signal) }
 				: {}),
@@ -419,7 +439,10 @@ export class ControlHost {
 	setPolicy(off: boolean): void {
 		if (off === this.#policyOff) return;
 		this.#policyOff = off;
-		if (off) this.control.allOff(POLICY_OFF);
+		if (off) {
+			this.control.allOff(POLICY_OFF);
+			this.neverAsk.off();
+		}
 		this.#deps.changed();
 	}
 

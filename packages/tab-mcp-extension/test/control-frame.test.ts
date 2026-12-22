@@ -89,6 +89,25 @@ describe("the page's frame", () => {
 		expect(document.querySelector(`[${FRAME_ATTRIBUTE}]`)).toBeNull();
 	});
 
+	test("while Never ask is on the bar says so, beside the app's name and never cut with it (DEC-248)", () => {
+		const document = page(``);
+		const caught = rootOf(document);
+		const frame = new Frame(document, () => {});
+		frame.show("Claude");
+		const never = caught.root().querySelector(".never") as HTMLElement;
+		expect(never.hidden).toBe(true);
+		frame.show("Claude", true);
+		expect(never.hidden).toBe(false);
+		expect(
+			[...(caught.root().querySelector(".label")?.children ?? [])]
+				.map((part) => part.textContent)
+				.join(" "),
+		).toBe("tab-mcp: Claude is using this page · Never ask is on · Stop");
+		expect(caught.root().querySelector(".text")?.contains(never)).toBe(false);
+		frame.show("Claude");
+		expect(never.hidden).toBe(true);
+	});
+
 	test("the AI app's name: no control or bidi characters, cut; a frame that cannot be drawn fails nothing; it takes itself away after FRAME_MAX_MS", () => {
 		expect(appLabel("Claude\u202E evil")).toBe("Claude evil");
 		expect(appLabel("  ")).toBe("An AI app");

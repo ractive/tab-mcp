@@ -1,7 +1,8 @@
 /**
  * Whether a call of a consequential page tool (`consequentialHint`, DEC-245)
  * may run: all tools of its site are allowed ("Always allow all tools on
- * <host>", DEC-237), or the user's answer to a question. Nothing allows such
+ * <host>", DEC-237), "Never ask (YOLO)" is on (DEC-248), or the user's
+ * answer to a question. Nothing else allows such
  * a tool on its own: the draft's place for "mandatory user confirmation
  * prompts before executing high-stakes tools" (WebMCP §6.4.5), so the
  * question has no "Always allow on <host>".
@@ -9,17 +10,32 @@
 
 import type { ConfirmRequest } from "@ractive-ch/tab-mcp-client";
 import type { LookedUp } from "./bridge.ts";
+import type { AskNavigation } from "./navigation.ts";
 import {
 	MAX_QUESTIONS_PER_APP,
 	QUESTION_TIMEOUT_MS,
 	type Questions,
 } from "./questions.ts";
 
-/** What `decide` needs: the allowed sites, a question. */
+/** What `decide` needs: the allowed sites, "Never ask", a question. */
 export interface Decider {
 	/** "Always allow all tools on <host>" is on for `origin`. */
 	siteAllowed(origin: string): boolean;
+	/** "Never ask (YOLO)" is on, for the call of `signal`. */
+	neverAsk(signal: AbortSignal): Promise<boolean>;
 	ask: Questions["ask"];
+}
+
+/**
+ * The question of a navigation to another site (the navigation tools ask
+ * it, DEC-121), which "Never ask" answers with Allow. The tools have by
+ * then refused any caller but an AI app through the relay.
+ */
+export function navigationAsk(
+	d: Pick<Decider, "neverAsk"> & { ask: AskNavigation },
+): AskNavigation {
+	return async (request, where) =>
+		(await d.neverAsk(request.signal)) ? "allow" : d.ask(request, where);
 }
 
 /**
@@ -37,7 +53,7 @@ export async function decide(
 	const { client } = request;
 	if (client.kind !== "relay")
 		throw new Error("The user did not allow this call.");
-	if (d.siteAllowed(tool.origin)) return;
+	if (d.siteAllowed(tool.origin) || (await d.neverAsk(request.signal))) return;
 	const answer = await d.ask(
 		{ ...request, client },
 		{ tabId: tool.tabId, origin: tool.origin },

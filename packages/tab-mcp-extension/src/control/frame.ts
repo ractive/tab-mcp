@@ -1,7 +1,8 @@
 /**
  * The frame around a page while an AI app uses it through browser control
  * (iteration 57, "The visible stop"): a coloured edge and a small label,
- * "tab-mcp: <AI app> is using this page", with Stop. Drawn in a closed
+ * "tab-mcp: <AI app> is using this page" (and "Never ask is on" while it
+ * is, iteration 61), with Stop. Drawn in a closed
  * shadow root (the page cannot reach into it, and snapshots do not walk
  * it), with `pointer-events: none` but on Stop, and marked as the
  * extension's own (`own.ts`). Stop counts only a click with `isTrusted`:
@@ -61,6 +62,8 @@ const STYLE = `
 }
 .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app { unicode-bidi: isolate; font-weight: 600; }
+.never { flex: none; font-weight: 600; color: #ffb4ab; }
+.never[hidden] { display: none; }
 button {
 	pointer-events: auto;
 	flex: none;
@@ -110,6 +113,7 @@ export class Frame {
 	readonly #onStop: () => void;
 	#host: HTMLElement | undefined;
 	#app: HTMLElement | undefined;
+	#never: HTMLElement | undefined;
 	#stop: HTMLElement | undefined;
 	#expiry: ReturnType<typeof setTimeout> | undefined;
 
@@ -194,15 +198,17 @@ export class Frame {
 	}
 
 	/**
-	 * Show the frame with `app`'s name (again, if the page removed it), in
+	 * Show the frame with `app`'s name, and that "Never ask" is on
+	 * (`neverAsk`) (again, if the page removed it), in
 	 * the top layer where the browser has one: above the page's dialogs.
 	 * Never throws: the frame is a courtesy, a run must not fail for it.
 	 */
-	show(app: string): void {
+	show(app: string, neverAsk = false): void {
 		try {
 			const host = this.#host ?? this.#build();
 			const name = appLabel(app);
 			(this.#app as HTMLElement).textContent = name;
+			(this.#never as HTMLElement).hidden = !neverAsk;
 			this.#stop?.setAttribute("aria-label", `Stop ${name} using this page`);
 			if (!host.isConnected) this.#document.documentElement.append(host);
 			// Again on every show: above a dialog the page opened since.
@@ -266,6 +272,11 @@ export class Frame {
 		const app = document.createElement("bdi");
 		app.className = "app";
 		text.append("tab-mcp: ", app, " is using this page");
+		// Beside the text, not in it: a long name is cut, this never.
+		const never = document.createElement("span");
+		never.className = "never";
+		never.textContent = "· Never ask is on ·";
+		never.hidden = true;
 		const stop = document.createElement("button");
 		stop.type = "button";
 		stop.textContent = "Stop";
@@ -276,10 +287,11 @@ export class Frame {
 			this.hide();
 			this.#onStop();
 		});
-		label.append(text, stop);
+		label.append(text, never, stop);
 		root.append(style, edge, label);
 		this.#host = host;
 		this.#app = app;
+		this.#never = never;
 		this.#stop = stop;
 		return host;
 	}

@@ -611,6 +611,9 @@ describe("the tab card's texts", () => {
 				"Access to all sites",
 				// In Settings, with a site switched on (iteration 57).
 				"Sites AI apps can do more on",
+				// In Settings (iteration 61, DEC-248), and its warning, opened by the switch.
+				"Never ask (YOLO)",
+				"Turn on Never ask (YOLO)?",
 			]);
 			// The folds at the end: their titles in their lines.
 			expect(

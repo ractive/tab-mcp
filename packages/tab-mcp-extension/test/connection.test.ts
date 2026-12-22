@@ -18,7 +18,12 @@ import type { ExtensionState, PageTool, PageTools } from "../src/messages.ts";
 import type { PanelState } from "../src/protocol.ts";
 import { APP_ID } from "../src/protocol.ts";
 import { type LeftOutTools, loadLeftOut } from "../src/worker/allowed.ts";
-import { Connection, clearNotifications } from "../src/worker/connection.ts";
+import {
+	Connection,
+	clearNotifications,
+	NEVER_ASK_NOT_ON,
+	NEVER_ASK_ON,
+} from "../src/worker/connection.ts";
 import { FillSetting } from "../src/worker/fill.ts";
 import { memoryKv } from "../src/worker/kv.ts";
 import type { ManagedRelay } from "../src/worker/managed.ts";
@@ -139,6 +144,9 @@ function fakeChrome(fake: Fake) {
 			}),
 		},
 		tabs: {
+			// A navigation's wait listens; the tab is complete when read.
+			onUpdated: { addListener: () => {}, removeListener: () => {} },
+			onRemoved: { addListener: () => {}, removeListener: () => {} },
 			query: async (query?: { active?: boolean }) => {
 				const all = [tab, ...(fake.moreTabs ?? [])];
 				const front = all.find((t) => t.id === fake.front);
@@ -3240,5 +3248,211 @@ describe("browser control's tools and the sites' levels (iterations 57, 61)", ()
 		expect(await result).not.toContain("AI apps may not");
 		// Both writes were held: the switch's did not wait for the queue.
 		expect(waiting).toEqual(["fillCodeAlways", "browserControlSites"]);
+	});
+});
+
+describe("Never ask (YOLO), from the panel (DEC-248)", () => {
+	/** The badge's text last set, and the icon's title. */
+	const badge = (fake: Fake) => {
+		const last = (name: string) => {
+			const call = fake.calls.findLast((c) => c.startsWith(`${name} `));
+			return call === undefined
+				? undefined
+				: (JSON.parse(call.slice(name.length + 1)) as unknown[])[0];
+		};
+		return {
+			text: (last("action.setBadgeText") as { text?: string } | undefined)
+				?.text,
+			color: (
+				last("action.setBadgeBackgroundColor") as { color?: string } | undefined
+			)?.color,
+			title: (last("action.setTitle") as { title?: string } | undefined)?.title,
+		};
+	};
+	async function on(options: Parameters<typeof connection>[0] = {}) {
+		const made = await connection({ aiOn: true, ...options });
+		const panel = fakePanel();
+		const receive = made.c.addPanel(panel.port);
+		receive({ type: "hello", windowId: 1 });
+		receive({ type: "never-ask", on: true });
+		await until(() => panel.state()?.neverAsk === true, "on");
+		return { ...made, panel, receive };
+	}
+
+	test("on: the state, the badge, only the session's storage; off again with the strip's command", async () => {
+		const { c, fake, kv, receive, panel } = await on();
+		expect(badge(fake)).toEqual({
+			text: "YOLO",
+			color: "#b3261e",
+			title: `tab-mcp browser extension: ${NEVER_ASK_ON}`,
+		});
+		expect(fake.session.has("neverAsk")).toBe(true);
+		expect([...kv.data.keys()].some((k) => /never/i.test(k))).toBe(false);
+		expect(JSON.stringify([...kv.data])).not.toMatch(/never/i);
+		expect(fake.calls.some((x) => x.startsWith("storage."))).toBe(false);
+		// What pages are told does not say it (they learn nothing new).
+		expect(JSON.stringify(c.handshakeState())).not.toMatch(/never/i);
+		receive({ type: "never-ask", on: false });
+		// At once, not only once a queue is through.
+		expect(c.state.neverAsk).toBeUndefined();
+		await until(() => panel.state()?.neverAsk === undefined, "off");
+		expect(badge(fake).text).not.toBe("YOLO");
+		await until(() => !fake.session.has("neverAsk"), "forgotten");
+	});
+
+	test("what ends it: AI access off, Stop in the panel's dock (also once the call has ended), Stop in the page, the policy, the access to all sites", async () => {
+		const ends: [
+			string,
+			(t: Awaited<ReturnType<typeof on>>) => void,
+			boolean,
+		][] = [
+			["AI access off", (t) => t.receive({ type: "stop" }), true],
+			[
+				"Stop, nothing running",
+				(t) => t.receive({ type: "stop-tab", tabId: 1 }),
+				true,
+			],
+			["Stop in the page", (t) => t.c.controlStop(1, SITE), true],
+			[
+				"the policy",
+				(t) => {
+					t.fake.managed = { browserControl: "off" };
+					t.c.managedChanged();
+				},
+				false,
+			],
+			[
+				"the access",
+				(t) => {
+					t.fake.ungranted = new Set(["<all_urls>"]);
+					t.c.controlAccessChanged();
+				},
+				false,
+			],
+		];
+		for (const [what, end, atOnce] of ends) {
+			const t = await on();
+			end(t);
+			if (atOnce) expect([what, t.c.state.neverAsk]).toEqual([what, undefined]);
+			await until(() => t.panel.state()?.neverAsk === undefined, what);
+			await until(() => !t.fake.session.has("neverAsk"), `${what}: forgotten`);
+		}
+	});
+
+	test("refused with AI access off, by policy, and without the access to all sites: it stays off, and the panel says why", async () => {
+		for (const [options, ungranted] of [
+			[{ aiOn: false }, []],
+			[{ aiOn: true, controlOff: true }, []],
+			[{ aiOn: true }, ["<all_urls>"]],
+		] as const) {
+			const { c, fake } = await connection(options);
+			fake.ungranted = new Set(ungranted);
+			const panel = fakePanel();
+			c.addPanel(panel.port)({ type: "never-ask", on: true });
+			await until(
+				() => panel.state()?.problem === NEVER_ASK_NOT_ON,
+				"the reason",
+			);
+			expect(panel.state()?.neverAsk).toBeUndefined();
+			expect(fake.session.has("neverAsk")).toBe(false);
+		}
+	});
+
+	test("a consequential page tool, a site at the first level and another site run without a question; a tool left out stays refused", async () => {
+		const { panel, fake } = await on({
+			tools: [pageTool("place_order", false), pageTool("pay", false)],
+			leftOut: { [SITE]: ["pay"] },
+		});
+		await until(() => panel.state()?.tab?.tools.length === 2, "the tools");
+		expect(await callTool("page_place_order")).toBe("done");
+		await expect(callTool("webmcp_call", { name: "pay" })).rejects.toThrow(
+			"left",
+		);
+		expect(fake.pageCalls).toEqual(["place_order"]);
+		// Past the gate: what the faked page answers, not a question.
+		const read = await callTool("browser_snapshot").then(
+			() => "ran",
+			(e: Error) => e.message,
+		);
+		expect(read).not.toContain("AI apps");
+		await callTool("navigate", { url: `${OTHER}/` });
+		expect(fake.calls.filter((x) => x.startsWith("tabs.update "))).toEqual([
+			`tabs.update ${JSON.stringify([1, { url: `${OTHER}/` }])}`,
+		]);
+		expect(panel.state()?.questions).toEqual([]);
+	});
+
+	test("a question already open when it goes on stays open for the user's answer", async () => {
+		const { c, fake } = await connection({
+			aiOn: true,
+			tools: [pageTool("place_order", false)],
+		});
+		const panel = fakePanel();
+		const receive = c.addPanel(panel.port);
+		await until(() => panel.state()?.tab?.tools.length === 1, "the tool");
+		const call = callTool("page_place_order").then(
+			() => "ran",
+			(e: Error) => e.message,
+		);
+		await until(() => panel.state()?.questions.length === 1, "the question");
+		receive({ type: "never-ask", on: true });
+		await until(() => panel.state()?.neverAsk === true, "on");
+		// The question first: it waits for the user, the badge says so.
+		expect(badge(fake).text).toBe("?");
+		expect(panel.state()?.questions).toHaveLength(1);
+		receive({
+			type: "answer",
+			id: panel.state()?.questions[0]?.id ?? "",
+			answer: "deny",
+		});
+		expect(await call).toBe("The user did not allow this call.");
+		await until(() => badge(fake).text === "YOLO", "the badge");
+	});
+
+	test("a worker that starts again in the browser session keeps it on; a browser started again, AI access off or the policy: off", async () => {
+		const { fake, kv } = await on();
+		const kept = new Map(fake.session);
+		await kv.set({ aiOn: true });
+		const start = async (change: () => void | Promise<void>) => {
+			fake.session = new Map(kept);
+			delete fake.managed;
+			await kv.set({ aiOn: true });
+			await change();
+			const c = await Connection.start(kv);
+			const { neverAsk } = c.state;
+			// Nothing of it goes on connecting after the test.
+			const panel = fakePanel();
+			c.addPanel(panel.port)({ type: "stop" });
+			await until(() => panel.state()?.status === "off", "stopped");
+			return neverAsk;
+		};
+		expect(await start(() => {})).toBe(true);
+		expect(await start(() => fake.session.clear())).toBeUndefined();
+		expect(
+			await start(async () => await kv.set({ aiOn: false })),
+		).toBeUndefined();
+		expect(
+			await start(() => {
+				fake.managed = { browserControl: "off" };
+			}),
+		).toBeUndefined();
+		// The policy not to be read: off until it can be, and it stays off then.
+		expect(
+			await start(() => {
+				fake.managed = new Error("not now");
+			}),
+		).toBeUndefined();
+	});
+
+	test("nothing an AI app can call turns it on or names it", async () => {
+		const from = registered.mock.calls.length;
+		await connection({ aiOn: true });
+		await until(() => registered.mock.calls.length - from >= 10, "the tools");
+		const all = registered.mock.calls.slice(from).map(([tool]) => {
+			const { execute: _, ...definition } = tool as ModelContextTool;
+			return JSON.stringify(definition);
+		});
+		for (const definition of all)
+			expect(definition).not.toMatch(/never.?ask|yolo/i);
 	});
 });

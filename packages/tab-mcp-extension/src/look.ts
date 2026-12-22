@@ -12,6 +12,8 @@ export const BADGE_LOOK = {
 	question: "#a06c00",
 	/** AI access is on ("on"): `--ok`. */
 	on: "#166d2d",
+	/** "Never ask" is on ("YOLO"): `--danger`. */
+	neverAsk: "#b3261e",
 	/** Connecting or retrying ("…"), or nothing to say: `--ink-2`. */
 	idle: "#535c6e",
 } as const;
