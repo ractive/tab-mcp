@@ -307,6 +307,14 @@ export class Refs {
 		return this.#counter;
 	}
 
+	/** The reference `element` has for acting on, if a snapshot gave it one (none is made). */
+	known(element: Element): string | undefined {
+		const entry = this.#byElement.get(element);
+		return entry && entry.kind === "act" && this.#byRef.get(entry.ref) === entry
+			? entry.ref
+			: undefined;
+	}
+
 	/**
 	 * The reference of `element` with this role and name in this row
 	 * (`contextOf`): the same as before, or a new one.
@@ -555,7 +563,10 @@ export function roleOf(element: Element, style?: CSSStyleDeclaration): string {
 	)
 		return "textbox";
 	if (!GENERIC.has(role)) return role;
-	const takesClicks = style !== undefined && clickable(element, style);
+	// One the page made draggable (a card on a board) is there to be dragged: a reference for a drag step.
+	const takesClicks =
+		style !== undefined &&
+		(clickable(element, style) || element.getAttribute("draggable") === "true");
 	// A label or a clickable wrapper that is only a styled box's parts: the box.
 	if (tag === "label" || takesClicks) {
 		const box = boxOf(element);
@@ -1256,6 +1267,8 @@ function marks(element: Element, role: string): string[] {
 	const pressed = element.getAttribute("aria-pressed");
 	if (pressed === "true" || pressed === "mixed")
 		out.push(pressed === "true" ? "pressed" : "pressed=mixed");
+	// The page made it draggable (HTML drag and drop): a drag step's element.
+	if (element.getAttribute("draggable") === "true") out.push("draggable");
 	return out;
 }
 

@@ -131,6 +131,27 @@ export interface Named {
 /** What a step acts on: a reference from a snapshot (`e10`), or a role and name. */
 export type Target = string | Named;
 
+/**
+ * A point in the page's viewport (iteration 59, PR 7), in CSS pixels from
+ * its top left corner: the viewport browser_screenshot's text states the
+ * size of. What is at the point when the step runs is what it acts on.
+ */
+export interface Point {
+	x: number;
+	y: number;
+}
+
+/**
+ * What a pointer step (click, hover, drag) acts on: an element, as any
+ * step names one, or a point in the viewport. The element at a point is
+ * found when the step runs; the risk check, the question and the Allow
+ * are on that element, as on one by reference.
+ */
+export type Spot = Target | Point;
+
+/** A coordinate of a point at most (CSS pixels; a viewport is smaller). */
+export const MAX_POINT = 100_000;
+
 /** A role at most this long in a step (the outline's roles are shorter). */
 export const MAX_TARGET_ROLE = 40;
 /** A name at most this long in a step: the outline cuts names at 200. */
@@ -138,7 +159,11 @@ export const MAX_TARGET_NAME = 200;
 
 /** One thing to do in the page. */
 export type Step =
-	| { op: "click"; ref: Target; double?: boolean }
+	| { op: "click"; ref: Spot; double?: boolean }
+	/** The pointer over the element (or point): what a page shows on hover by script. */
+	| { op: "hover"; ref: Spot }
+	/** Press on `ref`, move to `to`, release: a pointer drag, or HTML drag and drop. */
+	| { op: "drag"; ref: Spot; to: Spot }
 	| {
 			op: "type";
 			ref: Target;
@@ -175,15 +200,25 @@ export type Step =
 			timeout?: number;
 	  };
 
-/** Whether `target` is a role and name, not a reference. */
-export const isNamed = (target: Target | undefined): target is Named =>
-	typeof target === "object" && target !== null;
+/** Whether `target` is a role and name, not a reference or a point. */
+export const isNamed = (target: Spot | undefined): target is Named =>
+	typeof target === "object" && target !== null && "role" in target;
 
-/** A target as an answer names it: `e10`, or `menuitem "Delete"`. */
-export const targetName = (target: Target): string =>
-	isNamed(target)
-		? `${target.role} ${JSON.stringify(cutText(target.name, 60))}`
-		: target;
+/** Whether `spot` is a point in the viewport. */
+export const isPoint = (spot: Spot | undefined): spot is Point =>
+	typeof spot === "object" && spot !== null && "x" in spot;
+
+/** A point as an answer names it: `(412, 230)`. */
+export const pointName = (point: Point): string =>
+	`(${Math.round(point.x)}, ${Math.round(point.y)})`;
+
+/** A target as an answer names it: `e10`, `menuitem "Delete"`, or a point's `at (412, 230)`. */
+export const targetName = (target: Spot): string =>
+	isPoint(target)
+		? `at ${pointName(target)}`
+		: isNamed(target)
+			? `${target.role} ${JSON.stringify(cutText(target.name, 60))}`
+			: target;
 
 /**
  * A step's kind: the key that names it in `browser_act` and its `op`. Each

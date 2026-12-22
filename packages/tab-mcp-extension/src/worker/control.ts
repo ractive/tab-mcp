@@ -22,6 +22,7 @@ import {
 	ACT_BUDGET_MS,
 	type AskAnswer,
 	isNamed,
+	isPoint,
 	MAX_STEPS,
 	PAGE_KEY_PATTERN,
 	REF_PATTERN,
@@ -51,6 +52,9 @@ export const NEEDS_PAGE =
 /** An element by role and name is looked for in the page the snapshot was of (phase 1 of finding 1, iteration 59). */
 export const NAMED_NEEDS_PAGE =
 	"A role and name needs the page key too: give page from the snapshot's first line.";
+/** A point is in the viewport of the page the AI app saw (iteration 59, PR 7). */
+export const POINT_NEEDS_PAGE =
+	"A point needs the page key too: give page from browser_snapshot's first line, so the point is in the page you saw.";
 export const PAGE_CHANGED =
 	"The page changed since the snapshot. Call browser_snapshot again.";
 /** A page key this browser does not know, with the outline of the tab the call went to instead (iteration 59, finding 2). */
@@ -815,6 +819,16 @@ export class BrowserControl {
 			options.steps.some((step) => "ref" in step && isNamed(step.ref))
 		)
 			throw new ControlError(NAMED_NEEDS_PAGE);
+		// A point is in the viewport of the page the AI app saw (PR 7).
+		if (
+			options.page === undefined &&
+			options.steps.some(
+				(step) =>
+					("ref" in step && isPoint(step.ref)) ||
+					("to" in step && isPoint(step.to)),
+			)
+		)
+			throw new ControlError(POINT_NEEDS_PAGE);
 		const target = await this.#known(options.page, refs, options.tab);
 		if (target === undefined) {
 			// A page key not known here: nothing runs, the tab's page as it is now (finding 2).

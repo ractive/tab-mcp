@@ -130,3 +130,192 @@ describe("the pointer", () => {
 		expect("over" in reached && reached.over).toBe(button);
 	});
 });
+
+/** Every pointer, mouse and drag event in `document`, as `type#id`, in order. */
+function log(document: Document): string[] {
+	const seen: string[] = [];
+	// Capture: the enter and leave events do not bubble.
+	for (const type of [
+		"pointerover",
+		"pointerenter",
+		"pointerout",
+		"pointerleave",
+		"pointerdown",
+		"pointermove",
+		"pointerup",
+		"pointercancel",
+		"mouseover",
+		"mouseenter",
+		"mouseout",
+		"mouseleave",
+		"mousedown",
+		"mousemove",
+		"mouseup",
+		"click",
+		"dragstart",
+		"drag",
+		"dragenter",
+		"dragleave",
+		"dragover",
+		"drop",
+		"dragend",
+	])
+		document.addEventListener(
+			type,
+			(event) => {
+				const id = (event.target as Element).id;
+				if (id) seen.push(`${type}#${id}`);
+			},
+			true,
+		);
+	return seen;
+}
+
+describe("the pointer's hover and drag (iteration 59, PR 7)", () => {
+	test("a hover: over and enter (outermost first), then a move; to another element: out and leave where it was", () => {
+		const document = page(
+			`<nav id="nav"><span id="file">File</span><span id="edit">Edit</span></nav>`,
+		);
+		const seen = log(document);
+		const pointer = new Pointer(timerTick);
+		const file = document.querySelector("#file") as Element;
+		const edit = document.querySelector("#edit") as Element;
+		pointer.hover(file, { x: 1, y: 1 });
+		expect(seen.splice(0)).toEqual([
+			"pointerover#file",
+			"pointerenter#nav",
+			"pointerenter#file",
+			"mouseover#file",
+			"mouseenter#nav",
+			"mouseenter#file",
+			"pointermove#file",
+			"mousemove#file",
+		]);
+		pointer.hover(edit, { x: 9, y: 1 });
+		expect(seen).toEqual([
+			"pointerout#file",
+			"pointerleave#file",
+			"mouseout#file",
+			"mouseleave#file",
+			"pointerover#edit",
+			"pointerenter#edit",
+			"mouseover#edit",
+			"mouseenter#edit",
+			"pointermove#edit",
+			"mousemove#edit",
+		]);
+	});
+
+	test("a drag the page does with pointer events: press, moves with the button held, release on the element at the end; no click", async () => {
+		const document = page(`<div id="card">Card</div><div id="done">Done</div>`);
+		const card = document.querySelector("#card") as Element;
+		const done = document.querySelector("#done") as Element;
+		// happy-dom has no layout: the moves are over the drop target.
+		document.elementsFromPoint = () => [done];
+		const seen = log(document);
+		const ticks: number[] = [];
+		const dragged = await new Pointer(async (ms) => {
+			ticks.push(ms);
+		}).drag(
+			{ element: card, point: { x: 0, y: 0 } },
+			{ element: done, point: { x: 100, y: 0 } },
+		);
+		expect(dragged).toEqual({ native: false });
+		const kinds = [...new Set(seen)];
+		expect(kinds).toEqual([
+			"pointerover#card",
+			"pointerenter#card",
+			"mouseover#card",
+			"mouseenter#card",
+			"pointerdown#card",
+			"mousedown#card",
+			"pointerout#card",
+			"pointerleave#card",
+			"mouseout#card",
+			"mouseleave#card",
+			"pointerover#done",
+			"pointerenter#done",
+			"mouseover#done",
+			"mouseenter#done",
+			"pointermove#done",
+			"mousemove#done",
+			"pointerup#done",
+			"mouseup#done",
+		]);
+		expect(seen).not.toContain("click#done");
+		expect(seen).not.toContain("click#card");
+		// 5 points for 100 pixels, one frame apart.
+		expect(seen.filter((one) => one === "pointermove#done")).toHaveLength(5);
+		expect(ticks).toEqual([16, 16, 16, 16, 16]);
+	});
+
+	test("HTML drag and drop where the element is draggable: dragstart, then drag, dragenter and dragover, drop where dragover was cancelled, dragend", async () => {
+		const document = page(
+			`<div id="card" draggable="true"><h3 id="title">Card</h3></div><div id="done">Done</div>`,
+		);
+		const title = document.querySelector("#title") as Element;
+		const done = document.querySelector("#done") as Element;
+		done.addEventListener("dragover", (event) => event.preventDefault());
+		document.elementsFromPoint = () => [done];
+		const seen = log(document);
+		const dragged = await new Pointer(timerTick).drag(
+			{ element: title, point: { x: 0, y: 0 } },
+			{ element: done, point: { x: 10, y: 0 } },
+			0,
+		);
+		expect(dragged).toEqual({ native: true, dropped: true });
+		// The enter and leave events as in the test before.
+		const boundary = /^(pointer|mouse)(enter|leave)/;
+		expect([...new Set(seen)].filter((one) => !boundary.test(one))).toEqual([
+			"pointerover#title",
+			"mouseover#title",
+			"pointerdown#title",
+			"mousedown#title",
+			"pointerout#title",
+			"mouseout#title",
+			"pointerover#done",
+			"mouseover#done",
+			"pointermove#done",
+			"mousemove#done",
+			// From the draggable element the title is in.
+			"dragstart#card",
+			"pointercancel#title",
+			"drag#card",
+			"dragenter#done",
+			"dragover#done",
+			"drop#done",
+			"dragend#card",
+		]);
+		// No mouse events once the drag started, and no release.
+		const started = seen.indexOf("dragstart#card");
+		expect(
+			seen.slice(started).filter((one) => /^(mouse|pointerup)/.test(one)),
+		).toEqual([]);
+	});
+
+	test("a drop target that does not take it: dragleave instead of drop; a page that cancels the press: no HTML drag at all", async () => {
+		const document = page(
+			`<div id="card" draggable="true">Card</div><div id="done">Done</div>`,
+		);
+		const card = document.querySelector("#card") as Element;
+		const done = document.querySelector("#done") as Element;
+		document.elementsFromPoint = () => [done];
+		const seen = log(document);
+		const pointer = new Pointer(timerTick);
+		const grips = [
+			{ element: card, point: { x: 0, y: 0 } },
+			{ element: done, point: { x: 10, y: 0 } },
+		] as const;
+		expect(await pointer.drag(...grips, 0)).toEqual({
+			native: true,
+			dropped: false,
+		});
+		expect(seen).toContain("dragleave#done");
+		expect(seen).not.toContain("drop#done");
+		seen.length = 0;
+		card.addEventListener("mousedown", (event) => event.preventDefault());
+		expect(await pointer.drag(...grips, 0)).toEqual({ native: false });
+		expect(seen).not.toContain("dragstart#card");
+		expect(seen).toContain("pointerup#done");
+	});
+});

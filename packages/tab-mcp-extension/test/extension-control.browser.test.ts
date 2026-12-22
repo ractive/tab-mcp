@@ -40,6 +40,7 @@ import {
 } from "./browser.ts";
 import { checkBoxes } from "./checkboxes.ts";
 import { dogfood } from "./dogfood.ts";
+import { pointing } from "./pointing.ts";
 
 setDefaultTimeout(30_000);
 
@@ -67,6 +68,7 @@ async function serve(url: string): Promise<Served> {
 			"frame.html",
 			"hover.html",
 			"hover.css",
+			"pointer.html",
 			"risk.html",
 		].includes(name) ||
 		!(await file.exists())
@@ -663,6 +665,21 @@ describe.skipIf(chrome === undefined)(
 			await tab.activate();
 			try {
 				await dogfood({
+					snapshot: async (options = {}) => (await snapshot(options)).snapshot,
+					act: (steps) => act(steps, false, true),
+					page: (expression) => tab.eval(expression),
+				});
+			} finally {
+				await tab.close();
+				await page.activate();
+			}
+		});
+
+		test("hover, a click at a point and drag (iteration 59, PR 7): a menu on mouseenter, a canvas, HTML drag and drop, a knob on pointer events, frames", async () => {
+			const tab = await browser.newPage(`${SITE}/pointer.html`);
+			await tab.activate();
+			try {
+				await pointing({
 					snapshot: async (options = {}) => (await snapshot(options)).snapshot,
 					act: (steps) => act(steps, false, true),
 					page: (expression) => tab.eval(expression),

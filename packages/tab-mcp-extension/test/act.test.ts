@@ -263,10 +263,26 @@ describe("browser_act's steps", () => {
 			required: ["role", "name"],
 			additionalProperties: false,
 		};
-		for (const key of ["click", "type", "select", "in", "ref"])
+		for (const key of ["type", "select", "in", "ref"])
 			expect(properties[key]?.["anyOf"]).toEqual([
 				{ type: "string", maxLength: 16 },
 				named,
+			]);
+		// The pointer steps take a point too (PR 7).
+		const point = {
+			type: "object",
+			properties: {
+				x: { type: "number", minimum: 0, maximum: 100_000 },
+				y: { type: "number", minimum: 0, maximum: 100_000 },
+			},
+			required: ["x", "y"],
+			additionalProperties: false,
+		};
+		for (const key of ["click", "hover", "drag", "to"])
+			expect(properties[key]?.["anyOf"]).toEqual([
+				{ type: "string", maxLength: 16 },
+				named,
+				point,
 			]);
 		expect(properties["wait_for"]?.["anyOf"]).toEqual([
 			{ type: "string", maxLength: 200 },
@@ -1247,8 +1263,43 @@ describe("one row per step kind (finding 7 of iteration 59)", () => {
 			expect(STEP_EXAMPLES).toContain(WORKER_KINDS[kind].example);
 		}
 		expect(STEPS_DESCRIPTION).toBe(
-			"The steps, in order; each names its kind by one key: click, type, select, key, scroll or wait_for.",
+			"The steps, in order; each names its kind by one key: click, type, select, key, scroll, wait_for, hover or drag.",
 		);
+	});
+
+	test("PR 7: hover, a click at a point and drag, read by their rows and named by them", () => {
+		const { steps } = parseSteps([
+			{ hover: "e1" },
+			{ hover: { role: "menuitem", name: "File" } },
+			{ click: { x: 412.5, y: 230 }, double: true },
+			{ drag: "e2", to: { role: "heading", name: "Done" } },
+			{ drag: { x: 40, y: 300 }, to: { x: 420, y: 300 } },
+		]);
+		expect(steps).toEqual([
+			{ op: "hover", ref: "e1" },
+			{ op: "hover", ref: { role: "menuitem", name: "File" } },
+			{ op: "click", ref: { x: 412.5, y: 230 }, double: true },
+			{ op: "drag", ref: "e2", to: { role: "heading", name: "Done" } },
+			{ op: "drag", ref: { x: 40, y: 300 }, to: { x: 420, y: 300 } },
+		]);
+		expect(steps.map(stepName)).toEqual([
+			"hover e1",
+			'hover menuitem "File"',
+			"double-click at (413, 230)",
+			'drag e2 to heading "Done"',
+			"drag at (40, 300) to (420, 300)",
+		]);
+		const bad: [unknown, string][] = [
+			[{ drag: "e2" }, "drag takes to"],
+			[{ click: { x: -1, y: 4 } }, "click takes a point"],
+			[{ click: { x: 1 } }, "click takes a point"],
+			[{ hover: { x: 1, y: 2, z: 3 } }, "hover takes a point"],
+			[{ drag: "e1", to: { x: 1, y: 200_000 } }, "to takes a point"],
+			[{ hover: "e1", to: "e2" }, "hover does not take"],
+			[{ click: "e1", to: "e2" }, "click does not take"],
+		];
+		for (const [step, message] of bad)
+			expect(() => parseSteps([step])).toThrow(message);
 	});
 
 	test("a step read by its row is named by its row", () => {

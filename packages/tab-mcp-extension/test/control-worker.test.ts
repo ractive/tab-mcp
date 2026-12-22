@@ -31,6 +31,7 @@ import {
 	OTHER_MEMBER,
 	OTHER_PAGE,
 	type PageTarget,
+	POINT_NEEDS_PAGE,
 	POLICY_OFF,
 	READ_DEADLINE_MS,
 	RUN_MARGIN_MS,
@@ -356,6 +357,14 @@ describe("the gate, in order", () => {
 		await expect(
 			control.act({ steps: [{ op: "click", ref: "e1" }] }, signal),
 		).rejects.toThrow(NEEDS_PAGE);
+		// A point is in the page the AI app saw (iteration 59, PR 7): at either end of a drag too.
+		for (const step of [
+			{ op: "click", ref: { x: 10, y: 20 } },
+			{ op: "drag", ref: { x: 10, y: 20 }, to: { x: 30, y: 20 } },
+		] as const)
+			await expect(control.act({ steps: [step] }, signal)).rejects.toThrow(
+				POINT_NEEDS_PAGE,
+			);
 		await expect(
 			control.act(
 				{ page: "p1aaaa", steps: [{ op: "click", ref: "p1aaaa.e1" }] },

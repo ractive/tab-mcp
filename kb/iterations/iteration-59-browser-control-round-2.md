@@ -607,12 +607,46 @@ referenced line whose marks change is a `~` line), as `[selected]` does for a ta
 
 ### PR 7: hover, click at a point, drag (only after decision A)
 
-- [ ] Hover step on `pointer.ts`, with the `[hover]` outline marks that exist.
-- [ ] If decided: click at a point (page key, risk check on the element hit, its role
+- [x] Hover step on `pointer.ts`, with the `[hover]` outline marks that exist.
+- [x] If decided: click at a point (page key, risk check on the element hit, its role
       and name in the answer, refusal on a cross-origin frame) and drag (pointer
       sequence on `tick`, HTML drag and drop with a `DataTransfer`, a rule for the drop
       target).
-- [ ] Agent benchmark: the diagram and kanban on the control arm.
+- [x] Agent benchmark: the diagram and kanban on the control arm.
+
+Done in PR 7 (decision A taken by the owner: all of it). `hover` and `drag` are new
+step kinds; `click`, `hover` and `drag` take a point `{"x", "y"}` in CSS pixels of the
+viewport `browser_screenshot`'s text states. A point needs the page key; the step acts
+on the element at the point when it runs (through same-origin frames and open shadow
+roots), the risk check, the question ("button “Delete” at (10, 20)") and the Allow are
+on that element, and the answer names it ("The point was on img “Diagram”."). Refused:
+a point in another site's frame or a plugin, out of the viewport, on nothing; a drag
+between a frame and the page. The drop target has its own rule (`dragRisk`: its words
+ask, a file field at either end is refused, a checkout page asks), and an Allow binds
+both ends. A draggable element without a role is `clickable [draggable]` with a
+reference in the outline. Chrome ignores `effectAllowed`/`dropEffect` on a
+`DataTransfer` the page did not get from a real drag, so there a drop counts as taken
+when `dragover` was cancelled.
+
+Agent benchmark, control arm, Sonnet, 3 runs each (before: main at PR 345):
+
+| Task | Before | After |
+|---|---|---|
+| Diagram (canvas) | 0/3 right; 18 s, 9 turns (median): "can't click by position" | 3/3 right; 55 s, 27 turns |
+| Kanban | 0/3 right; 26 s, 15 turns: cards made, not moved | 3/3 right; 23 s, 13 turns |
+
+The diagram now takes about 25 tool calls (a click at a point per shape and arrow end,
+a screenshot to look); the kanban one `drag` by reference to `{"role": "heading",
+"name": "Done"}`.
+
+"No step kind is added by editing more than its table row": `hover` and `drag` are a
+row in `WORKER_KINDS` and in `PAGE_KINDS`, plus their member of the `Step` union. Not
+met for this PR alone: points as a kind of target and a step's second element
+(`PageKind.also`, the drop target) were new to the engine, so `#resolve`, `#target`,
+`#state`, `#asking` and `#coverJson` learned them once, generically, as did
+`StepPage` (`reach`, `pointer`, a click at a point), the worker's page-key check for a
+point, and the outline's `[draggable]`. A later kind that targets a point or a second
+element needs only its rows. `consent.ts` is unchanged.
 
 Also, once PR 3 and 5 are in: the rest of finding 11 (the engine and outline files
 split along their seams).

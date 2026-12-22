@@ -25,6 +25,7 @@ import { checkBoxes } from "./checkboxes.ts";
 import { dogfood } from "./dogfood.ts";
 import { findFirefox } from "./firefox.ts";
 import { SharedFirefox, type Stack, start, useFirefox } from "./firefox-e2e.ts";
+import { pointing } from "./pointing.ts";
 
 setDefaultTimeout(30_000);
 
@@ -267,6 +268,25 @@ describe.skipIf(!firefoxOk)("browser control's engine (Firefox)", () => {
 		await stack.tab.navigate(`${stack.site}/dogfood.html`);
 		try {
 			await dogfood({
+				snapshot: async (options = {}) => {
+					const result = await inControl<{ snapshot: Snapshot }>(
+						`t.control.snapshot(${JSON.stringify(options)})`,
+					);
+					pageKey = result.snapshot.key;
+					return result.snapshot;
+				},
+				act: (steps) => act(steps, false, true),
+				page: (expression) => stack.tab.eval(expression),
+			});
+		} finally {
+			await stack.tab.navigate(`${stack.site}/control.html`);
+		}
+	});
+
+	test("hover, a click at a point and drag (iteration 59, PR 7): a menu on mouseenter, a canvas, HTML drag and drop, a knob on pointer events, frames", async () => {
+		await stack.tab.navigate(`${stack.site}/pointer.html`);
+		try {
+			await pointing({
 				snapshot: async (options = {}) => {
 					const result = await inControl<{ snapshot: Snapshot }>(
 						`t.control.snapshot(${JSON.stringify(options)})`,
