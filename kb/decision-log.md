@@ -7263,3 +7263,36 @@ the call's question) **and DEC-246** (the levels replace browser control's secti
 - **The owner approved the decision table** (2026-12-22, with the one question above);
   `test/decision-table.test.ts` holds it row for row, each cell computed from `gate()`,
   `decide()` and the risk check.
+
+## DEC-248: "Never ask (YOLO)", one switch without questions, for one browser session (owner)
+
+2026-12-22, [iteration 61](/iterations/iteration-61-side-panel-redesign.md), PR 3. The
+owner's decisions 8, 9 and 11 (2026-12-21) and the YOLO column of the approved table.
+**Replaces** the switch "Let AI apps control every site" that was drawn but never built.
+Risks and limits: [threat model, A19](/design/threat-model.md).
+
+- **What it lifts:** the question of a consequential page tool, of a site below its level, of
+  a step that looks risky, of a navigation to another site. **What it does not:** the hard
+  rules (password and card fields, a secret into an address, files), tools left out,
+  browser control on the sites never controlled, the policy. `decide()` and `gate()` look at
+  those first. The table's YOLO column is tested through the code calls take
+  (`test/decision-table.test.ts`).
+- **On only from the panel**, through a warning whose "Turn on" takes no click for 3 s in
+  sight, in every build; that click asks the browser for `<all_urls>`. The worker checks
+  the access, AI access and the policy itself.
+- **`storage.session` alone** (`worker/never-ask.ts`): not `local`, not `sync`, not
+  IndexedDB. Unreadable means off. It survives the worker, not the browser, nor an update
+  or reload of the extension.
+- **It goes off** with "Turn off", Stop (panel and page; the site back to level 1 as
+  before), AI access off or taken over, the access to all sites removed, the policy. **Calls
+  that run under it end then**, with a text that says so, rather than being weighed again
+  in the middle: an AI app's next call is decided by the site's level. A step on its way is
+  not recalled.
+- **A question already open when it goes on keeps waiting for its answer.** Answering it by
+  the switch would allow something the user may have left open on purpose; it runs out in 60 s.
+- **Levels are not touched:** the panel shows the fourth as held, with the reason and the
+  user's own choice.
+- **The badge:** "?" of a waiting question goes before "YOLO", as it wants the user.
+- **Not lifted: pairing.** "Fill in the code for me" asks as before.
+- **Left as is, for the owner to decide:** the access to all sites stays after it goes off;
+  "Disconnect all AI apps" does not turn it off; the AI app is not told that it is on.

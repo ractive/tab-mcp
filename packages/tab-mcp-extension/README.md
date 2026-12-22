@@ -130,6 +130,58 @@ When an AI app is connected to all the browsers of a group, each browser offers 
 `browser_*` tools for its own tabs, and a call asks in the browser whose tab it is. A `tab` of another browser of the group is refused
 with a note to call `use_tab` first (a relay before 0.16 cannot send it there).
 
+### Never ask (YOLO) (DEC-248)
+
+One switch in Settings, off by default: "Never ask (YOLO)", "AI apps may do anything on
+every site, without asking." It is the same idea as `--dangerously-skip-permissions` in
+Claude Code, for your browser. While it is on, for every connected AI app:
+
+- every tool a page offers runs, the ones it marks to confirm too;
+- `browser_snapshot`, `browser_screenshot` and `browser_act` work on every site at every
+  level, with no question for the site and none for a step that looks risky;
+- going to another site does not ask.
+
+**The danger:** a page or an e-mail can hold text written to mislead your AI app (prompt
+injection). With this on, nothing asks you before the AI app follows it, on any site you
+are signed in to: it can read and send mail, pay, delete. Nothing in tab-mcp recognises
+such text.
+
+**What stays refused** with it on: typing into a password or payment card field, a secret
+into an address (both as far as tab-mcp recognises them), choosing files, a page tool you
+left out ("Offer" off), and browser control on the sites that cannot be put above the
+first level (above). Those sites are closed to browser control only: an AI app may still
+open them (`navigate`), and tools such a page itself offers run.
+
+**Turning it on** works only in the extension's own panel. A click on the switch opens a
+warning; "Turn on" there takes no click until the warning has been in front of you for 3
+seconds. From that click the browser asks you for access to all sites, if the extension has
+not got it; without it the switch stays off and says so. That access stays after the
+switch goes off, until you remove it in Settings. It cannot be turned on while AI access is
+off, or where an organization turned browser control off by policy.
+
+**It goes off** with "Turn off" in the strip or the switch (one click), with Stop in the
+panel or in the page's frame, with AI access off (also when another program took the
+address over), when the access to all sites is taken away, when the policy arrives, and
+when you quit the browser. It is kept in `storage.session` alone, for this browser: the
+service worker may stop and start with it on, a browser start finds it off, and so does an
+update of the extension. On macOS closing the last window does not quit the browser.
+What it does not go off with: closing the panel, "Disconnect all AI apps", or time.
+
+A call that runs under it ends as it goes off, and the AI app is told; what the call did by
+then is done, and so is a step, a page's tool or a navigation that was already on its way.
+The next call is decided by the site's level. A question that is already open when you turn
+it on stays open for your answer.
+
+While it is on, the panel shows a red strip with "Turn off" under its bar, the icon the badge
+"YOLO" (a waiting question's "?" goes first), the page's frame "tab-mcp: <AI app> is using
+this page · Never ask is on · Stop", and "Recent activity" marks each call that would have
+asked with "Never ask". The levels show the last one as held; your own choice for the
+site is kept, and counts again once it is off. The question that connects a new AI app
+("Fill in the code for me") still asks: Never ask covers what AI apps do, not which.
+
+The AI app is not told that it is on: the tools' descriptions still say that tab-mcp asks
+the user first.
+
 ### Where calls go (DEC-230)
 
 Either a tab is pinned, or nothing is:
@@ -517,7 +569,8 @@ declined without asking, and the app is told why.
 
 A page tool asks only when the page marks it `consequentialHint`, and then every time:
 no answer allows it for longer (DEC-245). Only "Always allow all tools on <host>" in the
-panel's tool list lets such tools run without asking, on that site.
+panel's tool list lets such tools run without asking, on that site, and "Never ask (YOLO)"
+on every site while it is on (DEC-248).
 
 ## Filling in the code
 
@@ -719,8 +772,8 @@ itself once, for "Signed in as <address> with <provider>".
 | `sidePanel` | The side panel: the connection's state, pairing, the tab's tools, the questions. |
 | `notifications` | Ask before a tool the page marks consequential runs while the side panel is not in front. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
-| `storage` | `storage.session`: the pinned tab's id, for one browser session (DEC-230). `storage.managed`, read only: the relay address an organization set by policy ([For administrators](#for-administrators-the-relay-address-by-policy), DEC-238). Nothing goes into `storage.local` or `sync`. |
-| `<all_urls>` (optional) | Only after "Give access to all sites" (in Settings) or "Allow screenshots" in a screenshot's question (DEC-244, DEC-247): read every tab of an http(s) site without a click, and take screenshots of the tab in front on a site at the second level or higher (`browser_screenshot`; the browsers take a screenshot with no narrower host access). The extension still acts on http(s) pages only, not on `file:` pages. |
+| `storage` | `storage.session`: the pinned tab's id (DEC-230) and whether "Never ask" is on, since when (DEC-248), for one browser session. `storage.managed`, read only: the relay address an organization set by policy ([For administrators](#for-administrators-the-relay-address-by-policy), DEC-238). Nothing goes into `storage.local` or `sync`. |
+| `<all_urls>` (optional) | Only after "Give access to all sites" (in Settings) , "Allow screenshots" in a screenshot's question (DEC-244, DEC-247) or "Turn on" in the warning of "Never ask" (DEC-248): read every tab of an http(s) site without a click, and take screenshots of the tab in front on a site at the second level or higher, or on every site while "Never ask" is on (`browser_screenshot`; the browsers take a screenshot with no narrower host access). The extension still acts on http(s) pages only, not on `file:` pages. |
 | `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for before DEC-244 (Remove takes it away too): every tab of an http(s) site without a click, no screenshots. Or, after turning on "Fill in the code for me", the relay's site alone: its pairing page. Or one site, when you turn on browser control for it. |
 
 The manifest sets `"incognito": "not_allowed"`: Incognito tabs are never offered to an AI
@@ -737,7 +790,7 @@ with their browser control level and, signed
 in, the provider, the e-mail address and the ids of the group's browsers it saw (the
 full list is in [PRIVACY.md](PRIVACY.md#what-it-stores)) are in IndexedDB, used by the
 service worker only, which content scripts (in the page's origin) cannot reach. The
-`storage` permission is for the pinned tab's id, in `storage.session`, which the
+`storage` permission is for the pinned tab's id and "Never ask", in `storage.session`, which the
 browser empties with every browser session (tab ids start anew then) and which content
 scripts cannot reach either, and for reading the relay address an organization set in
 `storage.managed`, which the browser fills from policy; `storage.local` and `sync`, which
@@ -817,7 +870,8 @@ extension through Microsoft Intune or another device management. There is one se
   (as it was before) applies again.
 
 A second optional key, `browserControl` (a string), set to `"off"`, turns browser control
-off: no levels in the panel and no `browser_*` tools; the levels users chose stay
+off: no levels in the panel, no `browser_*` tools and no "Never ask (YOLO)" (on when the
+policy arrives, it goes off); the levels users chose stay
 stored but are not used. Without it browser control is available, and each user still
 chooses a level per site. `"off"` is the only value (Chrome's `chrome://policy` flags any
 other). It is set in the same places as `relay`, below, under that name.
@@ -1024,6 +1078,14 @@ extension: the Chrome Web Store signs what it serves itself. The owner's setup, 
   while the relay is out of reach, the calls running for the glow (the panels told when
   the first starts and the last ends), a panel's messages across the worker's start (their
   order, a failed start, a panel gone before it), a bundle without dynamic `import()`.
+- `test/never-ask.test.ts`: "Never ask" in the worker (`src/worker/never-ask.ts`): on only
+  with AI access, no policy and the access to all sites, read back in the same session, off
+  whenever the storage cannot be read, an "off" that comes while it is being turned on.
+  `connection.test.ts`, `control-host.test.ts` and `control-frame.test.ts` have what ends it,
+  `worker.test.ts` who may turn it on, `sidepanel.test.ts` the warning and the strip,
+  `decision-table.test.ts` its column of the table, and `test/never-asking.ts` the
+  scenarios run in both browsers (`extension.browser.test.ts`,
+  `firefox-reading-smoke.browser.test.ts`).
 - `test/bridge.test.ts`: the bridge's names (also one that becomes the extension's own),
   descriptions, schemas (a parameter called `pattern`), results (the image budget, a
   tool that navigates), the origin checked against Chrome's, why a call did not run, and

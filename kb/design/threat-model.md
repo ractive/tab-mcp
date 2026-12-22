@@ -530,14 +530,16 @@ did, by connecting the extension.
   read the secret (and take the extension's place from anywhere) nor allow its own tools.
   Up to iteration 53 the extension asked for no `storage` permission (ext/review-fixes),
   so there was no `chrome.storage` area at all. Since DEC-230 it has the permission for
-  `storage.session` alone, the pinned tab's id for one browser session, kept at the
+  `storage.session` alone, the pinned tab's id (and since DEC-248 whether "Never ask" is
+  on) for one browser session, kept at the
   default access level (trusted contexts: not a content script's world). It reads
   nothing from `storage.local` or `sync`, the areas a content script could write, so
   nothing written there (where the owner's development builds once kept the settings)
   is picked up; a unit test checks that no code but `worker/targets.ts` uses
   `chrome.storage`, and that only through `session`. A compromised renderer that got
-  past the access level could at most set the pin, to a tab the extension may read
-  (the questions still ask). A one-off
+  past the access level could set the pin, to a tab the extension may read, and
+  "Never ask" for the next start of the worker (A19); no page or content script gets there
+  without breaking out of its process's limits. A one-off
   import from that area was never kept: its "migrated" marker would live in the
   database it guards. The worker's connection to the database is opened again when
   Chrome closes it under the worker (a deletion, a version change), instead of being
@@ -682,6 +684,56 @@ a change asks again. A call that moves to
 another site below its level is refused there, not asked again, so one yes does not
 carry a call across sites. The `browser_*` tools are offered at level 1 too, so every AI
 app sees them; what stops a call is the level and the question, not the tool list.
+
+**"Never ask (YOLO)" (DEC-248, iteration 61, PR 3).** One switch, off by default, that
+takes the user out of the loop: every page tool runs, consequential ones too, browser
+control works on every site at every level with no site and no risk question, and
+`navigate` to another site does not ask. **With it on, prompt injection is not mitigated by
+tab-mcp**: any page, mail or tool result the AI app reads can send it to any site the
+user is signed in to and have it act there as the user, and hand what it reads to
+whoever wrote the text (an address the AI app opens carries data out). The AI app's own
+defences are all that is left. The user takes that risk knowingly; what tab-mcp owes is
+that nobody else can turn it on, that it does not outlast the user's intent, and that a few
+things stay shut:
+
+- **Hard rules hold, before it is looked at:** typing into, or choosing in, a recognised
+  password or card field, a recognised secret into an address, a file field, a page tool
+  the user left out, browser control on the blocked sites and under the policy. They are
+  the same heuristics as below, with the same gaps, and now the only net. Blocked sites are
+  blocked for browser control only: `navigate` opens them without a question, and a tool
+  such a page offers runs (the approved table). An OAuth consent page can thus be opened,
+  not clicked.
+- **Who can turn it on:** only a message on the panel's port, whose sender is the
+  extension's own side panel page (`isPanelSender`: the extension's id, its URL, and no
+  tab, except in Firefox, where the panel can stand in a window of its own); content scripts, web pages, the relay, MCP calls and tools
+  have no way to say it. A page cannot frame the panel (not web-accessible). `browser_act`
+  cannot reach the panel: the extension acts on http(s) pages only. In the panel the switch
+  only opens the warning; "Turn on" is dead until the warning was visible, focused and
+  uncovered for 3 s without a break, so a click meant for something else does not hit it.
+  The worker does not take the panel's word for the access: it asks the browser itself.
+- **What it needs is checked again for each call**: AI access on, no policy, `<all_urls>`
+  held. Whatever ends one of them turns it off: AI access off or taken over, the policy,
+  the access removed in the browser, Stop in the panel or a page, "Turn off", the
+  browser's end. A policy that cannot be read at a start counts as one that forbids it.
+- **Kept in `storage.session` only**, `{ since }`: content scripts have no access at the
+  default access level, the browser empties it when it quits (on macOS closing the last
+  window does not quit). A worker that starts again reads it back and checks the
+  conditions; anything unreadable, malformed or from the future is off. A value that could
+  not be removed is removed again each minute; were the worker to stop before that
+  succeeds, the next start would find it on.
+- **Going off is at once**: the flag falls before anything else, then every call that ran
+  under it is ended and its page told. A step, a page's tool or a navigation already
+  handed to the page or the browser is not recalled. A call begun under a site's own level
+  goes on under it. An "off" during "on" wins.
+- **A question open when it goes on stays a question**: its text was shown to the user, and
+  only their answer counts. Pairing a new AI app still asks: Never ask covers what
+  connected AI apps do, not which are connected. But every one connected later, or by
+  the group (A17), has it too.
+- **It is in sight**: a red strip in the panel, the badge "YOLO", the page's frame, and
+  "Never ask" at each call in Recent activity that would have asked. With the panel
+  closed only the badge and the frame say it; a question's "?" covers the badge.
+- It outlasts the panel, the AI app's conversation and "Disconnect all AI apps"; no time
+  limit. The access to all sites stays after it, until removed in Settings.
 
 **Pictures need access to all sites (DEC-244,
 [iteration 60](/iterations/iteration-60-pictures-without-click.md)).** Chrome 156 and
@@ -988,6 +1040,9 @@ is A15 in `docs/threat-model.md` (DEC-122 to DEC-126, DEC-164 to DEC-167).
   user's tab, up to 3 times in 10 minutes, each with a notice. The extension cannot see
   whether an AI app checks; only Claude was tested, and only a sign-in started in Claude
   Desktop (2026-11-21).
+- With "Never ask (YOLO)" on (A19), nothing in tab-mcp stands between a prompt injection and
+  what the user can do on any site they are signed in to, but for the hard rules, which
+  are heuristics. It is the user's choice for one browser session.
 - With the browser extension, a page's tool metadata and results reach the AI app as the
   page wrote them (cut, prefixed, marked); a read-only claim is the page's (A13). The
   extension asks only before a tool the page marks `consequentialHint` (DEC-245): a page

@@ -21,7 +21,7 @@ export const CONTROL_TEXT =
 
 /** The same while "Never ask" is on (DEC-248). */
 export const CONTROL_TEXT_NEVER_ASK =
-	"What AI apps read on a page goes through the relay to your AI app. While Never ask is on, tab-mcp asks you before nothing.";
+	"What AI apps read on a page goes through the relay to your AI app. While Never ask is on, tab-mcp does not ask you before any step.";
 
 /** Under each level, what it adds (the first: `toolsLine`). */
 export const LEVEL_LINES = [

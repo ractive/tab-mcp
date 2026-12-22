@@ -48,6 +48,7 @@ import { step } from "../../../test/step.ts";
 import { build } from "../scripts/build.ts";
 import { TEST_CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
 import { LOAD_TIMEOUT_MS } from "../src/worker/navigation.ts";
+import { NEVER_ASK_KEY } from "../src/worker/never-ask.ts";
 import { TEST_NOTIFICATION_GUARD_MS } from "../src/worker/questions.ts";
 import { NO_SIGN_IN_HERE } from "../src/worker/signin.ts";
 import {
@@ -57,6 +58,7 @@ import {
 	asksInThePanel,
 	asksOnceForSiteAndSteps,
 	stopInTheFrame,
+	until,
 } from "./acting.ts";
 import {
 	BENCH_CALLS,
@@ -75,6 +77,15 @@ import {
 	type Worker,
 } from "./browser.ts";
 import { glowsWhileCalling } from "./glow.ts";
+import {
+	actsWithoutAsking,
+	type NeverAsking,
+	offAfterAiAccess,
+	offAfterStop,
+	outlivesTheWorker,
+	shows,
+	turnsOn,
+} from "./never-asking.ts";
 import { picturesThroughTheExtension } from "./pictures.ts";
 import {
 	asksOnANewSite,
@@ -622,6 +633,12 @@ const ALLOW_SITE = "#allow-site";
 /** An expression: the site's switch is on (`true`) or off. */
 const siteAllowedShown = (on: boolean) =>
 	`document.querySelector(${JSON.stringify(ALLOW_SITE)})?.checked === ${on}`;
+
+/** Whether the worker keeps "Never ask" as on (`chrome.storage.session`). */
+const neverAskStored = (worker: Worker) =>
+	worker.eval<boolean>(
+		`chrome.storage.session.get(${JSON.stringify(NEVER_ASK_KEY)}).then((stored) => Object.keys(stored).length > 0)`,
+	);
 
 /** The worker's settings in its IndexedDB, read in the worker (`kv.ts`). */
 const kvAll = (worker: Worker) =>
@@ -2300,6 +2317,7 @@ describe.skipIf(chrome === undefined)("a restart", () => {
 		const profile = browserTempDir("extension-profile-");
 		let stack: Stack | undefined;
 		let again: Browser | undefined;
+		let againTab: Page | undefined;
 		let third: Browser | undefined;
 		try {
 			stack = await start({ store: false, profile }, `${SITE}/plain.html`);
@@ -2308,11 +2326,22 @@ describe.skipIf(chrome === undefined)("a restart", () => {
 				"the same profile connects again by itself, with the same address",
 				async () => {
 					expect((await pageInfo(first)).isError).toBeFalsy();
+					// "Never ask" on as Chrome quits: off after it (below).
+					await turnsOn({
+						panel: (expression) => first.panel.eval(expression),
+						click: (selector) => first.panel.click(selector),
+						focusPanel: async () => {
+							await first.panel.send("Emulation.setFocusEmulationEnabled", {
+								enabled: true,
+							});
+						},
+					});
+					expect(await neverAskStored(first.worker)).toBe(true);
 					await first.client.close();
 					await first.browser.close();
 					// Chrome again, with the same profile and build; no click, no panel.
 					again = await launch(first.extension, profile);
-					await again.newPage(`${SITE}/plain.html`);
+					againTab = await again.newPage(`${SITE}/plain.html`);
 					const end = Date.now() + 20_000;
 					let client: Client | undefined;
 					while (client === undefined) {
@@ -2334,6 +2363,23 @@ describe.skipIf(chrome === undefined)("a restart", () => {
 					await client.close();
 				},
 				90_000,
+			);
+			await step(
+				"Never ask, on as Chrome quit, is off after the restart, with AI access on again by itself",
+				async () => {
+					const running = again as Browser;
+					const worker = await running.serviceWorker(
+						running.extensionId as string,
+					);
+					expect(await neverAskStored(worker)).toBe(false);
+					const panel = await openPanel(running, againTab as Page);
+					await panel.waitFor(
+						`document.getElementById("state").dataset.state === "on"`,
+						15_000,
+					);
+					await shows({ panel: (expression) => panel.eval(expression) }, false);
+				},
+				60_000,
 			);
 			await step(
 				"with the relay out of reach at a start, it keeps trying: the alarm is set and the panel says so (EQ 3, EQ 14)",
@@ -3828,6 +3874,52 @@ describe.skipIf(chrome === undefined)(
 
 		test("Stop in the page's frame (a real click) ends the call and puts the site back at the first level", () =>
 			stopInTheFrame(h()));
+
+		// "Never ask (YOLO)" (iteration 61, PR 3), on from here on. Chrome's
+		// test build holds the access to all sites: no question of Chrome's
+		// (which headless Chrome could not show).
+		const yolo = (): NeverAsking => ({
+			...h(),
+			focusPanel: async () => {
+				await stack.panel.send("Emulation.setFocusEmulationEnabled", {
+					enabled: true,
+				});
+			},
+			restartWorker: async () => {
+				await stack.worker.eval("globalThis.e2eMark = true");
+				await stack.panel.send("ServiceWorker.enable");
+				await stack.panel.send("ServiceWorker.stopAllWorkers");
+				// The same target: DevTools stays attached over the restart, and
+				// the new worker does not know the mark.
+				await until(
+					"the service worker started again",
+					() =>
+						stack.worker
+							.eval<boolean>(
+								"globalThis.e2eMark === undefined && chrome.action.onClicked.hasListeners()",
+							)
+							.catch(() => false),
+					(again) => again,
+					15_000,
+				);
+			},
+		});
+
+		test("Never ask: on through the warning (3 s), then a site at the first level is read and acted on with no question, a password field refused", async () => {
+			await turnsOn(yolo());
+			await actsWithoutAsking(yolo());
+		});
+
+		test("Never ask: still on after the service worker stopped and started in the same session", () =>
+			outlivesTheWorker(yolo()));
+
+		test("Never ask: off after Stop in the page's frame; a call asks again", () =>
+			offAfterStop(yolo()));
+
+		test("Never ask: off after AI access off, and once it is on again", async () => {
+			await turnsOn(yolo());
+			await offAfterAiAccess(yolo());
+		});
 	},
 );
 

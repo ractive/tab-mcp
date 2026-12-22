@@ -328,7 +328,7 @@ export function allowSiteView(tab: TabView | undefined): {
 export const toolsNote = (site: string, neverAsk = false): string =>
 	`Offer, off: tab-mcp leaves the tool out on ${site}, for every connected AI app. ${
 		neverAsk
-			? "tab-mcp asks before none of them while Never ask is on."
+			? "tab-mcp does not ask you before any of them while Never ask is on."
 			: "tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides."
 	}`;
 
@@ -339,7 +339,8 @@ export const toolsTitle = (count: number): string =>
 /**
  * What the tools fold says at its end without being opened: how many ask
  * first, how many are left out (DEC-245); every one runs without asking
- * while "Always allow all tools on <host>" or "Never ask" is on.
+ * while "Always allow all tools on <host>" is on, and none asks first while
+ * "Never ask" is (the strip says why).
  */
 export function toolsValue(tab: TabView | undefined, neverAsk = false): string {
 	const tools = tab?.tools ?? [];
@@ -351,9 +352,9 @@ export function toolsValue(tab: TabView | undefined, neverAsk = false): string {
 		(t) => t.problem === undefined && t.offered && t.consequential,
 	).length;
 	const parts = [
-		neverAsk || (tab?.canAllow === true && tab.siteAllowed === true)
+		!neverAsk && tab?.canAllow === true && tab.siteAllowed === true
 			? "all run without asking"
-			: asks > 0
+			: asks > 0 && !neverAsk
 				? `${asks} ask${asks === 1 ? "s" : ""} first`
 				: "none ask first",
 		...(leftOut > 0 ? [`${leftOut} left out`] : []),

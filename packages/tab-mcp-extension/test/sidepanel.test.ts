@@ -3713,7 +3713,7 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		const p = await open();
 		const base = stateWith([tool("place_order", true)]);
 		p.show({ ...base, neverAsk: true });
-		expect(p.id("tools-value").textContent).toBe("all run without asking");
+		expect(p.id("tools-value").textContent).toBe("none ask first");
 		expect(p.id("tools").textContent).toContain(NEVER_ASKS);
 		expect(p.id("tools-note").textContent).not.toContain("tab-mcp asks you");
 		const working = [

@@ -36,7 +36,7 @@ export const NEVER_ASK_NOT_ASKED =
 export const accessNote = (held: boolean): string =>
 	held
 		? "tab-mcp has access to all sites already, so your click turns it on at once."
-		: `It needs access to all sites: ${BROWSER} asks you for it next. That access stays until you remove it in Settings.`;
+		: `It needs access to all sites. ${BROWSER} asks you for it next. That access stays until you remove it in Settings.`;
 
 /** Why it cannot be turned on, if it cannot. */
 export function neverAskWhy(

@@ -301,7 +301,7 @@ Every pair passes in both schemes.
 
 | Fixed colour (toolbar icon's badge) | Ratio to white text | Needs |
 |---|---|---|
-| on `#166d2d` / connecting `#535c6e` / a question `#a06c00` | 6.44 / 6.72 / 4.53 | 4.5 |
+| on `#166d2d` / connecting `#535c6e` / a question `#a06c00` / Never ask `#b3261e` | 6.44 / 6.72 / 4.53 / 6.54 | 4.5 |
 
 `--accent` itself is 1.67:1 on paper in light: the waiting dot is a dot because of its
 `--accent-edge` ring, as in Overmark.
