@@ -29,6 +29,22 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   asks again. `wait_for` takes a role and name too (until one shows, or with `gone`
   none does). The page key stays required, as for a reference. With every site off
   nothing changes (`tools/list` as in 0.5.1).
+- **Browser control: hover, a click at a point, drag (iteration 59, PR 7).** Two new
+  `browser_act` steps: `hover` moves the pointer over an element (the events a mouse
+  sends on its way, for a menu that opens on hover, marked `[hover]` in the outline),
+  and `drag` takes an element `to` another, as pointer events along a path or, when the
+  element is draggable, as HTML drag and drop with a `DataTransfer` (the outline marks
+  such an element `[draggable]` and gives it a reference). `click`, `hover` and `drag`
+  also take a point in the viewport, `{"click": {"x": 412, "y": 230}}`, in CSS pixels as
+  `browser_screenshot`'s text states the viewport, for a canvas or what has no
+  reference; the page key is required for a point too. The risk check, the question
+  and an Allow are on the element at the point when the step runs, and the answer names
+  it ("The point was on img “Diagram”."); a drag's drop target is checked too (its
+  words "Delete" ask, a file field is refused, the question names both ends). A point
+  in another site's frame, out of the viewport or on nothing is refused, and nothing is
+  done. The events are synthetic, without the `debugger` permission or page scripts:
+  CSS `:hover` does not apply, and pages that check `isTrusted` and some canvas
+  libraries ignore them.
 
 ### Changed
 

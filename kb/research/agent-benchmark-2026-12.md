@@ -117,7 +117,9 @@ allbirds (a real shop's cart) was not run: opt-in only.
 ## Open
 
 - A hover step, a click at a point and drag: not in 0.6.0; this table says what they
-  would buy (the diagram, kanban without WebMCP).
+  would buy (the diagram, kanban without WebMCP). Built in iteration 59, PR 7: on the
+  control arm the diagram went from 0/3 to 3/3 right (55 s, 27 turns) and kanban from
+  0/3 to 3/3 (23 s, 13 turns).
 - claude.ai and ChatGPT as AI apps: by hand, once each, not yet run.
 - Wall time includes time outside the model (Claude Code's start, the tools: 0–7 s a run for tab-mcp, 2–13 s for Claude in Chrome; "Outside model s" in the
   harness's report).

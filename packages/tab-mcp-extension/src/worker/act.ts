@@ -10,12 +10,17 @@
  */
 
 import {
+	isPoint,
+	MAX_POINT,
 	MAX_STEPS,
 	MAX_TARGET_NAME,
 	MAX_TARGET_ROLE,
 	MAX_WAIT_SECONDS,
 	MAX_WAIT_TEXT,
 	type Named,
+	type Point,
+	pointName,
+	type Spot,
 	type Step,
 	type StepKind,
 	type StepOf,
@@ -94,6 +99,34 @@ function targetOf(value: unknown, what: string): Target {
 	return value;
 }
 
+/** A point in the viewport (PR 7 of iteration 59), or undefined where `value` is none. */
+function pointOf(value: unknown, what: string): Point | undefined {
+	if (
+		value === null ||
+		typeof value !== "object" ||
+		Array.isArray(value) ||
+		!("x" in value || "y" in value)
+	)
+		return undefined;
+	const fields = value as Fields;
+	const coordinate = (v: unknown) =>
+		typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_POINT;
+	if (
+		Object.keys(fields).some((key) => key !== "x" && key !== "y") ||
+		!coordinate(fields["x"]) ||
+		!coordinate(fields["y"])
+	)
+		throw new StepError(
+			`${what} takes a point as {"x": 412, "y": 230}: CSS pixels from the viewport's top left corner, 0 to ${MAX_POINT.toLocaleString("en")}.`,
+		);
+	return { x: fields["x"] as number, y: fields["y"] as number };
+}
+
+/** A pointer step's element (a reference, a role and name), or a point in the viewport. */
+function spotOf(value: unknown, what: string): Spot {
+	return pointOf(value, what) ?? targetOf(value, what);
+}
+
 function flag(value: unknown, what: string): boolean | undefined {
 	if (value === undefined) return undefined;
 	if (typeof value !== "boolean")
@@ -118,6 +151,27 @@ const reference = (description: string): Schema => ({
 	description,
 });
 
+/** A point in the viewport, in the schema. */
+const POINT: Schema = {
+	type: "object",
+	properties: {
+		x: { type: "number", minimum: 0, maximum: MAX_POINT },
+		y: { type: "number", minimum: 0, maximum: MAX_POINT },
+	},
+	required: ["x", "y"],
+	additionalProperties: false,
+};
+
+/** A pointer step's key: an element (a reference, a role and name), or a point. */
+const spot = (description: string): Schema => ({
+	anyOf: [{ type: "string", maxLength: MAX_REF }, NAMED, POINT],
+	description,
+});
+
+/** How a point is given, for the schema's descriptions. */
+const POINT_WORDS =
+	'or a point in the viewport ({"x": 412, "y": 230}: CSS pixels, browser_screenshot\'s text gives the viewport\'s size)';
+
 const boolean = (description: string): Schema => ({
 	type: "boolean",
 	description,
@@ -126,16 +180,16 @@ const boolean = (description: string): Schema => ({
 const DIRECTIONS = ["up", "down", "left", "right"] as const;
 
 const click: WorkerKind<"click"> = {
-	schema: reference(
-		'Click this element: a reference (e10), or its role and name ({"role": "menuitem", "name": "Delete"}).',
+	schema: spot(
+		`Click this element: a reference (e10), its role and name ({"role": "menuitem", "name": "Delete"}), ${POINT_WORDS}.`,
 	),
 	options: { double: boolean("With click: a double click.") },
-	example: `{"click": "e10"}`,
+	example: `{"click": "e10"} (or at a point: {"click": {"x": 412, "y": 230}})`,
 	parse(fields) {
 		const double = flag(fields["double"], "double");
 		return {
 			op: "click",
-			ref: targetOf(fields["click"], "click"),
+			ref: spotOf(fields["click"], "click"),
 			...(double ? { double } : {}),
 		};
 	},
@@ -353,6 +407,41 @@ const waitFor: WorkerKind<"wait_for"> = {
 		`wait_for ${"named" in step ? targetName(step.named) : JSON.stringify(step.text.slice(0, 60))}`,
 };
 
+const hover: WorkerKind<"hover"> = {
+	schema: spot(
+		`Move the pointer over this element (a reference, or a role and name), ${POINT_WORDS}: for what a page opens on hover by script (a menu, a tooltip).`,
+	),
+	options: {},
+	example: `{"hover": "e10"} (the pointer over it: a menu that opens on hover)`,
+	parse: (fields) => ({ op: "hover", ref: spotOf(fields["hover"], "hover") }),
+	name: (step) => `hover ${targetName(step.ref)}`,
+};
+
+const drag: WorkerKind<"drag"> = {
+	schema: spot(
+		`Drag this element (a reference, or a role and name), ${POINT_WORDS}, to: press, move, release; HTML drag and drop where it is draggable.`,
+	),
+	options: {
+		to: spot(
+			`With drag: where it is dropped: an element (a reference, or a role and name of any element that shows, a heading or a column too), ${POINT_WORDS}.`,
+		),
+	},
+	example: `{"drag": "e10", "to": "e12"} (or points: {"drag": {"x": 40, "y": 300}, "to": {"x": 420, "y": 300}})`,
+	parse(fields) {
+		if (fields["to"] === undefined)
+			throw new StepError(
+				`drag takes to: where it is dropped, such as "e12" or {"x": 420, "y": 300}.`,
+			);
+		return {
+			op: "drag",
+			ref: spotOf(fields["drag"], "drag"),
+			to: spotOf(fields["to"], "to"),
+		};
+	},
+	name: (step) =>
+		`drag ${targetName(step.ref)} to ${isPoint(step.to) ? pointName(step.to) : targetName(step.to)}`,
+};
+
 /** Every kind of step, in the order the schema and the description name them. */
 export const WORKER_KINDS: { readonly [K in StepKind]: WorkerKind<K> } = {
 	click,
@@ -361,6 +450,8 @@ export const WORKER_KINDS: { readonly [K in StepKind]: WorkerKind<K> } = {
 	key,
 	scroll,
 	wait_for: waitFor,
+	hover,
+	drag,
 };
 
 /** The kinds of step, by the key that names each. */

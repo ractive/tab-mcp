@@ -443,6 +443,51 @@ export function scrollRisk(): Risk {
 	return { reasons: [] };
 }
 
+/**
+ * A drag of `source` onto `target` (iteration 59, PR 7), whose names are
+ * `names` (if known). A drag sends no click, so nothing it presses
+ * follows a link or submits a form; what it does is the drop target's
+ * doing: the drop target's words count as a click's would ("Delete", a
+ * trash), and either end in a file field is refused, as is choosing a
+ * file. On a checkout or an account's settings page it asks.
+ */
+export function dragRisk(
+	source: Element,
+	target: Element,
+	context: PageContext,
+	names: { source?: string; target?: string } = {},
+): Risk {
+	for (const end of [source, target]) {
+		const field = activated(end);
+		if (
+			field.localName === "input" &&
+			(field.getAttribute("type") ?? "").toLowerCase() === "file"
+		)
+			return { refuse: "Choosing a file is for the user to do.", reasons: [] };
+	}
+	const page = context.href;
+	const drop = activated(target);
+	const nameOfElement = (element: Element) => {
+		if (element === target && names.target) return names.target;
+		const view = element.ownerDocument.defaultView;
+		return nameOf(
+			element,
+			roleOf(element, view ? view.getComputedStyle(element) : undefined),
+		);
+	};
+	const words = targetWords(drop, nameOfElement(drop), page);
+	const own = speaking(target);
+	if (own !== drop)
+		for (const match of targetWords(own, nameOfElement(own), page))
+			if (!words.some((known) => known.kind === match.kind)) words.push(match);
+	const reasons = wordReasons(words, drop).map(
+		(reason) => `the drop target's ${reason.slice("its ".length)}`,
+	);
+	if (checkoutPage(page))
+		reasons.push("the page is a checkout or an account's settings");
+	return { reasons };
+}
+
 /** Typing `text` into `field`; `submit`: its form is submitted afterwards. */
 export function typeRisk(
 	field: Element,

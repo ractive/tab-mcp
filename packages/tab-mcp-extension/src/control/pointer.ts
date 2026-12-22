@@ -3,25 +3,48 @@
  * release as a mouse does, with synthetic events (`isTrusted: false`), on
  * the engine's clock. A click is a press and a release at the element's
  * centre (its row's, for one the page shows only on hover); `reach` is the
- * guard before it: the element shows, and nothing covers that point. The
- * base for a hover step, a click at a point and a drag (decision A).
+ * guard before it: the element shows, and nothing covers that point.
+ *
+ * PR 7 (decision A) builds the hover step, the click at a point and the
+ * drag on it: `hover` moves the pointer over an element with the events a
+ * mouse sends on its way (over, enter, move; out and leave where it was);
+ * `hitAt` finds what is at a point of the viewport, through open shadow
+ * roots and same-origin frames, and says where a frame of another site is;
+ * `drag` presses, moves along a path one tick a point and releases, or,
+ * where the element pressed is draggable and the page lets it, runs HTML
+ * drag and drop with a `DataTransfer` (dragstart to dragend). These are
+ * not the user's input: a page that checks `isTrusted`, and some canvas
+ * libraries, ignore them; CSS `:hover` does not apply (the outline's
+ * `[hover]` marks stand for that).
  */
 
-import { closestFlat, inFlat } from "./flat.ts";
+import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
 import { hoverRow } from "./hover.ts";
 import { isOwn } from "./own.ts";
+import type { Point } from "./protocol.ts";
 import type { Tick } from "./wait.ts";
 
-/** A point in the viewport of an element's document, in CSS pixels. */
-export interface Point {
-	x: number;
-	y: number;
-}
+export type { Point };
+
+/** Between two points of a drag, this long: about a frame, as a mouse moves. */
+export const MOVE_MS = 16;
 
 /** The centre of `element`'s box. */
 export function centre(element: Element): Point {
 	const rect = element.getBoundingClientRect();
 	return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+
+/** Whether `point` is in the viewport of `document`. */
+export function inViewport(document: Document, point: Point): boolean {
+	const view = document.defaultView;
+	if (!view) return false;
+	return (
+		point.x >= 0 &&
+		point.y >= 0 &&
+		point.x < view.innerWidth &&
+		point.y < view.innerHeight
+	);
 }
 
 /** The element at `point` through open shadow roots; the extension's frame is not one. */
@@ -36,19 +59,91 @@ export function elementAt(document: Document, point: Point): Element | null {
 	return element;
 }
 
+/** Elements whose content is another document (a frame), or a plugin's. */
+const FRAMES = new Set(["iframe", "frame", "object", "embed"]);
+
+/**
+ * What is at a point of `document`'s viewport: the element, with the
+ * point in its own document's viewport (a same-origin frame's content is
+ * looked into); `frame`: a frame whose document the extension cannot
+ * reach (another site's, or a plugin), with its address where it has
+ * one; `none`: nothing there.
+ */
+export type Hit =
+	| { element: Element; point: Point }
+	| { frame: Element; address: string | undefined }
+	| { none: true };
+
+export function hitAt(document: Document, point: Point): Hit {
+	let doc = document;
+	let at = point;
+	for (let depth = 0; depth < 10; depth++) {
+		const element = elementAt(doc, at);
+		if (!element) return { none: true };
+		if (!FRAMES.has(element.localName)) return { element, point: at };
+		const frame = element as HTMLIFrameElement;
+		let inner: Document | null = null;
+		try {
+			inner = frame.contentDocument;
+		} catch {
+			inner = null;
+		}
+		if (!inner) {
+			// An object or embed of an image is no frame: the element itself.
+			if (element.localName === "object" || element.localName === "embed") {
+				const type = element.getAttribute("type") ?? "";
+				if (type.startsWith("image/")) return { element, point: at };
+			}
+			const raw =
+				element.getAttribute("src") ?? element.getAttribute("data") ?? "";
+			let address: string | undefined;
+			try {
+				address = raw ? new URL(raw, doc.baseURI).origin : undefined;
+			} catch {
+				address = undefined;
+			}
+			return { frame: element, address };
+		}
+		// The frame's content box: its viewport's top left corner in this one.
+		const rect = element.getBoundingClientRect();
+		const style = doc.defaultView?.getComputedStyle(element);
+		const left =
+			rect.left +
+			((element as HTMLElement).clientLeft || 0) +
+			(Number.parseFloat(style?.paddingLeft ?? "0") || 0);
+		const top =
+			rect.top +
+			((element as HTMLElement).clientTop || 0) +
+			(Number.parseFloat(style?.paddingTop ?? "0") || 0);
+		at = { x: at.x - left, y: at.y - top };
+		doc = inner;
+	}
+	return { none: true };
+}
+
 /**
  * Where a press on `element` lands, checked: `over`, the element the
  * pointer is over (`element`, or its row for one the page shows only on
  * hover, `hover.ts`), scrolled into view, and its centre. `hidden`: no box
- * to press on; `covered`: another element is at that point (`hit`). With
+ * to press on; `covered`: another element is at that point (`hit`);
+ * `outside`: out of the viewport where it may not be scrolled. With
  * `layout` false (a page without layout, the tests') nothing is measured.
+ *
+ * `scroll`: into the middle of the view (a click's), only as far as it
+ * takes to show (`nearest`), or not at all (`none`: a drag's second look,
+ * where both ends must show at once).
  */
 export type Reach =
 	| { over: Element; point: Point }
 	| { hidden: true }
-	| { covered: Element; over: Element };
+	| { covered: Element; over: Element }
+	| { outside: Element };
 
-export function reach(element: Element, layout: boolean): Reach {
+export function reach(
+	element: Element,
+	layout: boolean,
+	scroll: "center" | "nearest" | "none" = "center",
+): Reach {
 	let over = element;
 	if (layout) {
 		const rect = element.getBoundingClientRect();
@@ -58,15 +153,18 @@ export function reach(element: Element, layout: boolean): Reach {
 			over = row;
 		}
 	}
-	over.scrollIntoView({
-		block: "center",
-		inline: "center",
-		behavior: "instant",
-	});
+	if (scroll !== "none")
+		over.scrollIntoView({
+			block: scroll === "center" ? "center" : "nearest",
+			inline: scroll === "center" ? "center" : "nearest",
+			behavior: "instant",
+		});
 	if (!layout) return { over, point: centre(over) };
 	const rect = over.getBoundingClientRect();
 	if (rect.width === 0 && rect.height === 0) return { hidden: true };
 	const point = centre(over);
+	if (scroll !== "center" && !inViewport(element.ownerDocument, point))
+		return { outside: over };
 	const hit = elementAt(element.ownerDocument, point);
 	if (
 		hit &&
@@ -79,35 +177,115 @@ export function reach(element: Element, layout: boolean): Reach {
 	return { over, point };
 }
 
+/** Where a press or a drop is: the element its events go to, and the point. */
+export interface Grip {
+	element: Element;
+	point: Point;
+}
+
+/**
+ * How a drag went: with HTML drag and drop (`native`; `dropped`: the drop
+ * target took it, by cancelling dragover), or as a press, moves and a
+ * release (the page's own drag code, if any, did the rest).
+ */
+export type Dragged = { native: false } | { native: true; dropped: boolean };
+
+/** `count` points from `from` (left out) to `to` (the last), evenly apart. */
+function path(from: Point, to: Point): Point[] {
+	const distance = Math.hypot(to.x - from.x, to.y - from.y);
+	const count = Math.min(20, Math.max(5, Math.ceil(distance / 20)));
+	return Array.from({ length: count }, (_, index) => {
+		const share = (index + 1) / count;
+		return {
+			x: from.x + (to.x - from.x) * share,
+			y: from.y + (to.y - from.y) * share,
+		};
+	});
+}
+
+/** The element a drag of `element` would drag in HTML drag and drop: it, or the nearest one it is in that is draggable. */
+function draggableOf(element: Element): Element | undefined {
+	for (let node: Element | null = element; node; node = flatParentElement(node))
+		if (
+			(node as HTMLElement).draggable === true ||
+			// Where the property is not there (happy-dom), the page's own word for it.
+			((node as HTMLElement).draggable === undefined &&
+				node.getAttribute("draggable") === "true")
+		)
+			return node;
+	return undefined;
+}
+
+/** The drop effect a browser gives dragover before the page's handler (HTML's rules). */
+function defaultEffect(allowed: string): DataTransfer["dropEffect"] {
+	switch (allowed) {
+		case "none":
+			return "none";
+		case "link":
+		case "linkMove":
+			return "link";
+		case "move":
+			return "move";
+		default:
+			return "copy";
+	}
+}
+
+/** `element` and every element it is in (the flat tree), innermost first. */
+function chain(element: Element): Element[] {
+	const out: Element[] = [];
+	for (let node: Element | null = element; node; node = flatParentElement(node))
+		out.push(node);
+	return out;
+}
+
 /** The pointer of one document's engine. */
 export class Pointer {
 	readonly #tick: Tick;
-	/** Where it is pressed: the element its events go to, and the point. */
-	#down: { element: Element; point: Point; detail: number } | undefined;
+	/** Where it is pressed: the element its events go to, the point, and whether the page cancelled the mousedown. */
+	#down:
+		| { element: Element; point: Point; detail: number; cancelled: boolean }
+		| undefined;
+	/** The element it is over (its last hover or move), for the out and leave events when it moves on. */
+	#over: Element | undefined;
 
 	constructor(tick: Tick) {
 		this.#tick = tick;
 	}
 
-	#init(element: Element, point: Point, buttons: number) {
+	#init(
+		element: Element,
+		point: Point,
+		buttons: number,
+		related: Element | undefined,
+		bubbles: boolean,
+	) {
 		return {
-			bubbles: true,
-			composed: true,
-			cancelable: true,
+			bubbles,
+			composed: bubbles,
+			cancelable: bubbles,
 			clientX: point.x,
 			clientY: point.y,
 			button: 0,
 			buttons,
+			relatedTarget: related ?? null,
 			view: element.ownerDocument.defaultView,
 		};
 	}
 
-	#pointer(element: Element, type: string, point: Point, buttons: number) {
+	#pointer(
+		element: Element,
+		type: string,
+		point: Point,
+		buttons: number,
+		related?: Element,
+		bubbles = true,
+	) {
 		const view = element.ownerDocument.defaultView;
 		if (!view) return false;
 		return element.dispatchEvent(
 			new view.PointerEvent(type, {
-				...this.#init(element, point, buttons),
+				...this.#init(element, point, buttons, related, bubbles),
 				pointerId: 1,
 				pointerType: "mouse",
 				isPrimary: true,
@@ -121,15 +299,84 @@ export class Pointer {
 		point: Point,
 		detail: number,
 		buttons: number,
+		related?: Element,
+		bubbles = true,
 	) {
 		const view = element.ownerDocument.defaultView;
 		if (!view) return false;
 		return element.dispatchEvent(
 			new view.MouseEvent(type, {
-				...this.#init(element, point, buttons),
+				...this.#init(element, point, buttons, related, bubbles),
 				detail,
 			}),
 		);
+	}
+
+	#drag(
+		element: Element,
+		type: string,
+		point: Point,
+		data: DataTransfer,
+		related?: Element,
+	) {
+		const view = element.ownerDocument.defaultView;
+		if (!view) return false;
+		return element.dispatchEvent(
+			new view.DragEvent(type, {
+				...this.#init(element, point, type === "drag" ? 1 : 0, related, true),
+				// dragleave and dragend cannot be cancelled.
+				cancelable: type !== "dragleave" && type !== "dragend",
+				dataTransfer: data,
+			}),
+		);
+	}
+
+	/**
+	 * The pointer comes over `element` from where it was: out and leave
+	 * there (each element it leaves), over and enter here (each element it
+	 * enters, outermost first), pointer events before mouse events.
+	 */
+	#cross(element: Element, point: Point, buttons: number): void {
+		const from = this.#over;
+		if (from === element) return;
+		const left =
+			from?.isConnected && from.ownerDocument === element.ownerDocument
+				? from
+				: undefined;
+		const into = chain(element);
+		const out = left ? chain(left) : [];
+		const leaving = out.filter((node) => !into.includes(node));
+		const entering = into.filter((node) => !out.includes(node)).reverse();
+		if (left) {
+			this.#pointer(left, "pointerout", point, buttons, element);
+			for (const node of leaving)
+				this.#pointer(node, "pointerleave", point, buttons, element, false);
+			this.#mouse(left, "mouseout", point, 0, buttons, element);
+			for (const node of leaving)
+				this.#mouse(node, "mouseleave", point, 0, buttons, element, false);
+		}
+		this.#pointer(element, "pointerover", point, buttons, left);
+		for (const node of entering)
+			this.#pointer(node, "pointerenter", point, buttons, left, false);
+		this.#mouse(element, "mouseover", point, 0, buttons, left);
+		for (const node of entering)
+			this.#mouse(node, "mouseenter", point, 0, buttons, left, false);
+		this.#over = element;
+	}
+
+	/** The pointer moves to `point`, over `element`: crossing into it, then a move. */
+	#moveTo(element: Element, point: Point, buttons: number): void {
+		this.#cross(element, point, buttons);
+		this.#pointer(element, "pointermove", point, buttons);
+		this.#mouse(element, "mousemove", point, 0, buttons);
+	}
+
+	/**
+	 * The pointer over `element` at `point`, no button held: what a mouse
+	 * sends on its way there (a menu that opens on `mouseenter` opens).
+	 */
+	hover(element: Element, point: Point): void {
+		this.#moveTo(element, point, 0);
 	}
 
 	/**
@@ -138,25 +385,29 @@ export class Pointer {
 	 * for a double click's second press).
 	 */
 	press(element: Element, point: Point = centre(element), detail = 1): void {
-		this.#down = { element, point, detail };
 		this.#pointer(element, "pointerdown", point, 1);
-		this.#mouse(element, "mousedown", point, detail, 1);
+		const cancelled = !this.#mouse(element, "mousedown", point, detail, 1);
+		this.#down = { element, point, detail, cancelled };
 		(element as HTMLElement).focus?.({ preventScroll: true });
 	}
 
 	/**
 	 * Move the pointer along `path` (points in the viewport), one tick
-	 * between points: pointermove and mousemove to the element at each,
-	 * with the button held while pressed.
+	 * between points: over and out where the element under it changes,
+	 * pointermove and mousemove to the element at each, with the button
+	 * held while pressed.
 	 */
-	async move(document: Document, path: readonly Point[]): Promise<void> {
+	async move(
+		document: Document,
+		path: readonly Point[],
+		ms = 0,
+	): Promise<void> {
 		const buttons = this.#down === undefined ? 0 : 1;
 		for (const [index, point] of path.entries()) {
-			if (index > 0) await this.#tick(0);
+			if (index > 0) await this.#tick(ms);
 			const element = elementAt(document, point);
 			if (!element) continue;
-			this.#pointer(element, "pointermove", point, buttons);
-			this.#mouse(element, "mousemove", point, 0, buttons);
+			this.#moveTo(element, point, buttons);
 			if (this.#down) this.#down.point = point;
 		}
 	}
@@ -189,5 +440,85 @@ export class Pointer {
 			this.#mouse(element, "dblclick", point, 2, 0);
 		}
 		return followed;
+	}
+
+	/**
+	 * A drag from `from` to `to` (both in one document): the pointer comes
+	 * over `from` and presses, then moves along a path of 5 to 20 points,
+	 * one `ms` tick apart. Where the element pressed (or one it is in) is
+	 * draggable and the page let the press be (mousedown not cancelled),
+	 * HTML drag and drop: after the first move dragstart with a new
+	 * `DataTransfer`; if the page lets the drag start, pointercancel, then
+	 * at each point drag, dragenter and dragleave where the element under
+	 * it changes and dragover, and at the end drop where the last dragover
+	 * was cancelled with an effect other than none (else dragleave), and
+	 * dragend. Else, the page's own pointer code: moves with the button
+	 * held, and the release (pointerup, mouseup; no click) on the element
+	 * at the end.
+	 */
+	async drag(from: Grip, to: Grip, ms = MOVE_MS): Promise<Dragged> {
+		const document = from.element.ownerDocument;
+		const points = path(from.point, to.point);
+		this.#cross(from.element, from.point, 0);
+		this.press(from.element, from.point);
+		const source = this.#down?.cancelled
+			? undefined
+			: draggableOf(from.element);
+		const [first, ...rest] = points;
+		if (first === undefined) return { native: false };
+		await this.#tick(ms);
+		await this.move(document, [first]);
+		const view = document.defaultView;
+		if (source && view) {
+			const data = new view.DataTransfer();
+			// A browser's drag starts with no effect chosen; a new DataTransfer's is "none".
+			data.effectAllowed = "uninitialized";
+			// Chrome keeps no effects in a DataTransfer of no real drag: the
+			// drop is then taken where dragover was cancelled, effects aside.
+			const effects = data.effectAllowed === "uninitialized";
+			if (this.#drag(source, "dragstart", first, data)) {
+				this.#pointer(from.element, "pointercancel", first, 0);
+				this.#down = undefined;
+				let over: Element | undefined;
+				let accepted = false;
+				for (const [index, point] of points.entries()) {
+					if (index > 0) await this.#tick(ms);
+					this.#drag(source, "drag", point, data);
+					const at = elementAt(document, point) ?? undefined;
+					if (at !== over) {
+						if (at) this.#drag(at, "dragenter", point, data, over);
+						if (over) this.#drag(over, "dragleave", point, data, at);
+						over = at;
+					}
+					accepted = false;
+					if (over) {
+						if (effects) data.dropEffect = defaultEffect(data.effectAllowed);
+						accepted =
+							!this.#drag(over, "dragover", point, data) &&
+							(!effects || data.dropEffect !== "none");
+					}
+				}
+				const end = points.at(-1) ?? first;
+				if (over && accepted) this.#drag(over, "drop", end, data);
+				else {
+					if (over) this.#drag(over, "dragleave", end, data);
+					data.dropEffect = "none";
+				}
+				this.#drag(source, "dragend", end, data);
+				this.#over = over;
+				return { native: true, dropped: over !== undefined && accepted };
+			}
+		}
+		for (const point of rest) {
+			await this.#tick(ms);
+			await this.move(document, [point]);
+		}
+		const end = points.at(-1) ?? first;
+		const at = elementAt(document, end) ?? to.element;
+		const down = this.#down;
+		this.#down = undefined;
+		this.#pointer(at, "pointerup", end, 0);
+		this.#mouse(at, "mouseup", end, down?.detail ?? 1, 0);
+		return { native: false };
 	}
 }

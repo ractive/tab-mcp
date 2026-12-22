@@ -12,7 +12,13 @@ import { withoutHash } from "./address.ts";
 import { type Asked, asksFirst, coverOf, decide, levelOf } from "./consent.ts";
 import { type Changes, changes } from "./diff.ts";
 import { dateFormat, isTextField } from "./fields.ts";
-import { closestFlat, fieldsIn, formFields, inFlat } from "./flat.ts";
+import {
+	closestFlat,
+	fieldsIn,
+	flatParentElement,
+	formFields,
+	inFlat,
+} from "./flat.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
 import {
 	contextOf,
@@ -32,7 +38,7 @@ import {
 	WALK_BUDGET_MS,
 } from "./outline.ts";
 import { isOwn } from "./own.ts";
-import { type Point, Pointer, reach } from "./pointer.ts";
+import { hitAt, inViewport, type Point, Pointer, reach } from "./pointer.ts";
 import {
 	type AskAnswer,
 	type AskStep,
@@ -40,20 +46,22 @@ import {
 	cutText,
 	DEFAULT_OUTLINE,
 	isNamed,
+	isPoint,
 	MAX_CHANGES,
 	MAX_OUTLINE,
 	MAX_PART,
 	MAX_WAIT_TEXT,
 	MIN_OUTLINE,
 	type Named,
+	pointName,
 	type RunRequest,
 	type RunResult,
 	type Snapshot,
 	type SnapshotOptions,
+	type Spot,
 	STOPPED,
 	type Step,
 	type StepResult,
-	type Target,
 	TIME_UP,
 } from "./protocol.ts";
 import {
@@ -73,6 +81,7 @@ import {
 	type Resolved,
 	StepError,
 	type StepPage,
+	type Use,
 } from "./steps.ts";
 import { Mutations, type Tick, timerTick, WAITS, type Waits } from "./wait.ts";
 
@@ -187,6 +196,8 @@ const DIALOGS =
 const ASKED_AREA = `${DIALOGS}, main, [role="main"]`;
 /** A covering element's name or text in a refusal, at most this long. */
 const MAX_COVER_NAME = 80;
+/** Roles that say nothing of an element hit at a point: the answer names one it is in. */
+const PLAIN = new Set(["generic", "none", "presentation", "paragraph"]);
 
 /**
  * An element as a question names it to the user: `button “Delete”`, and
@@ -524,7 +535,7 @@ export class Engine {
 	readonly #waits: Waits;
 	readonly #tick: Tick;
 	/** The pointer's presses, moves and releases (`pointer.ts`). */
-	readonly #pointer: Pointer;
+	readonly #pointer: Pointer = new Pointer((ms) => this.#tick(ms));
 	/** The page went away or may be going: no more waiting on it. */
 	#going(): boolean {
 		return this.#left || this.#leaving;
@@ -552,14 +563,16 @@ export class Engine {
 	readonly #cancelled = new Set<string>();
 	/** What the step kinds' rows (`steps.ts`) do in the page: the engine's own lookups and actions. */
 	readonly #page: StepPage = {
-		resolve: (ref) => this.#resolve(ref),
+		resolve: (spot, use) => this.#resolve(spot, use),
+		reach: (resolved, scroll) => this.#reach(resolved, scroll),
+		pointer: this.#pointer,
 		target: (step, focus) => this.#target(step, focus),
 		focused: () => deepActive(this.#document),
 		describe: (element) => this.#describe(element),
 		key: (text) => this.#key(text),
 		chosen: (select, values) => this.#chosen(select, values),
 		nextFocus: (from, back) => this.#nextFocus(from, back),
-		click: (element, double) => this.#click(element, double),
+		click: (element, double, point) => this.#click(element, double, point),
 		type: (resolved, text, clear, submit) =>
 			this.#type(resolved, text, clear, submit),
 		select: (select, chosen) => this.#select(select, chosen),
@@ -578,7 +591,6 @@ export class Engine {
 		this.#options = options;
 		this.#waits = { ...WAITS, ...options.waits };
 		this.#tick = options.tick ?? timerTick;
-		this.#pointer = new Pointer(this.#tick);
 		this.refs = refs;
 		this.#hear(document.defaultView);
 		document.defaultView?.addEventListener("pagehide", () => {
@@ -1324,6 +1336,8 @@ export class Engine {
 	async #ready(step: Step, started: number): Promise<void> {
 		if (!("ref" in step) || step.ref === undefined) return;
 		const target = step.ref;
+		// A point is where it is: nothing to wait for.
+		if (isPoint(target)) return;
 		const start = Date.now();
 		/** When the page may be walked again for a role and name. */
 		let next = 0;
@@ -1552,7 +1566,9 @@ export class Engine {
 		const unseen = `${json} @?`;
 		if (asked !== undefined && !asked.one && asked.steps[place] === unseen)
 			return unseen;
-		if (!("ref" in step) || !isNamed(step.ref)) return json;
+		// A point, as an element by role and name: the element there now (PR 7).
+		if (!("ref" in step) || !(isNamed(step.ref) || isPoint(step.ref)))
+			return json;
 		const element = this.#target(real);
 		return `${json} @${element ? this.#idOf(element) : "?"}`;
 	}
@@ -1572,6 +1588,14 @@ export class Engine {
 		const ref = "ref" in step ? step.ref : undefined;
 		if (lost && ref === undefined && kindOf(step).atFocus)
 			return { real: undefined, json: `${json} @?` };
+		// A point: the element there now, which the run's step must still hit.
+		if (isPoint(ref)) {
+			const element = this.#target(step);
+			return {
+				real: step,
+				json: `${json} @${element ? this.#idOf(element) : "?"}`,
+			};
+		}
 		if (!isNamed(ref)) return { real: step, json };
 		try {
 			const real = this.#concrete(step);
@@ -1584,8 +1608,18 @@ export class Engine {
 		}
 	}
 
-	#resolve(target: Target, use: RefKind = "act"): Resolved {
-		if (isNamed(target)) return this.#resolve(this.#refOfNamed(target), use);
+	/**
+	 * The element `target` names (`StepPage.resolve`). `use`: `act`, a
+	 * control; `view`, a reference for reading too (a folded list's); `place`,
+	 * any element that shows (a drop target: by role and name a heading or
+	 * a row too).
+	 */
+	#resolve(target: Spot, use: RefKind | Use = "act"): Resolved {
+		if (isPoint(target)) return this.#hit(target);
+		if (isNamed(target))
+			return use === "place"
+				? this.#placeOfNamed(target)
+				: this.#resolve(this.#refOfNamed(target), use);
 		const ref = target;
 		const resolved = this.refs.resolve(ref);
 		if ("problem" in resolved) {
@@ -1614,6 +1648,110 @@ export class Engine {
 		return resolved;
 	}
 
+	/**
+	 * The element at a point of the viewport (iteration 59, PR 7): what a
+	 * click there would hit, through open shadow roots and same-origin
+	 * frames. A frame of another site is refused (the extension does not
+	 * act in it), as is a point out of the viewport or on nothing.
+	 */
+	#hit(point: Point): Resolved {
+		const document = this.#document;
+		const view = document.defaultView;
+		const where = pointName(point);
+		if (!inViewport(document, point))
+			throw new StepError(
+				`The point ${where} is outside the page's viewport${view ? ` (${view.innerWidth}×${view.innerHeight} CSS pixels)` : ""}: give a point in the viewport, in CSS pixels (browser_screenshot's text states its size).`,
+			);
+		const hit = hitAt(document, point);
+		if ("frame" in hit)
+			throw new StepError(
+				`The point ${where} is in a frame of another site${hit.address ? ` (${hit.address})` : ""}: browser control does not act in it, so nothing was done.`,
+			);
+		if ("none" in hit)
+			throw new StepError(`Nothing in the page is at the point ${where}.`);
+		const { role, name } = this.#describe(hit.element);
+		return {
+			element: hit.element,
+			role,
+			name,
+			point: hit.point,
+			shown: this.#shown(hit.element),
+		};
+	}
+
+	/**
+	 * An element hit at a point as an answer names it: the control it is
+	 * in where there is one (a button's icon is the button), else the
+	 * nearest element with a role, with its reference where the last
+	 * snapshot gave it one.
+	 */
+	#shown(element: Element): string {
+		const at = this.#namedAround(element);
+		const { role, name } = this.#describe(at);
+		const ref = this.refs.known(at);
+		return `${describe(role, cutText(name, MAX_COVER_NAME))}${ref ? ` [${ref}]` : ""}`;
+	}
+
+	/** The element an answer names for one hit at a point: the control it is in, else the nearest with a reference or a role, else itself. */
+	#namedAround(element: Element): Element {
+		const control = activated(element);
+		if (control !== element) return control;
+		for (
+			let node: Element | null = element;
+			node;
+			node = flatParentElement(node)
+		) {
+			if (this.refs.known(node) !== undefined) return node;
+			const { role } = this.#describe(node);
+			if (role !== node.localName && !PLAIN.has(role)) return node;
+		}
+		return element;
+	}
+
+	/**
+	 * The one element that shows as `named` now, any element (a heading, a
+	 * row): a drop target's. None or several: a step error that lists them.
+	 */
+	#placeOfNamed(named: Named): Resolved {
+		const { found, lines, stopped } = this.#lookup(named, false);
+		const what = describe(named.role, named.name);
+		const [one] = found;
+		if (found.length === 1 && one?.element && !stopped)
+			return {
+				element: one.element,
+				role: named.role,
+				name: one.name ?? "",
+			};
+		if (found.length > 1)
+			throw new Several(
+				`${found.length} elements show as ${what}, so none was chosen: ${candidates(found)}. Give the reference of the one you mean.`,
+			);
+		if (stopped)
+			throw new StepError(
+				`The page took too long to read to find ${what} only once; give its reference from browser_snapshot (with find for a part).`,
+			);
+		const sameRole = lines.filter((line) => line.role === named.role);
+		throw new StepError(
+			`No ${what} shows in the page now. ${sameRole.length > 0 ? `The ${named.role} elements that show: ${candidates(sameRole)}.` : `No ${named.role} element shows.`}`,
+		);
+	}
+
+	/**
+	 * Where the pointer presses on `resolved` (`StepPage.reach`): a point's
+	 * own point, its element enabled; else as a click is checked.
+	 */
+	#reach(
+		resolved: Resolved,
+		scroll: "center" | "nearest" | "none" = "center",
+	): { over: Element; point: Point } {
+		if (resolved.point === undefined)
+			return this.#clickable(resolved.element, scroll);
+		const { role, name } = this.#describe(resolved.element);
+		if (isDisabled(activated(resolved.element)))
+			throw new StepError(`It is disabled: ${describe(role, name)}.`);
+		return { over: resolved.element, point: resolved.point };
+	}
+
 	/** The risk check's finding for `step`, whatever the site's level (`consent.ts` decides what asks). */
 	#risk(step: Step, focus?: Element): Risk {
 		const context = { href: this.#document.location.href };
@@ -1627,17 +1765,33 @@ export class Engine {
 	 */
 	#target(step: Step, focus?: Element): Element | undefined {
 		const ref = "ref" in step ? step.ref : undefined;
-		if (isNamed(ref)) {
-			const { found, stopped } = this.#lookup(ref, true);
-			return found.length === 1 && !stopped ? found[0]?.element : undefined;
-		}
-		if (ref) {
-			const resolved = this.refs.resolve(ref);
-			return "problem" in resolved ? undefined : resolved.element;
-		}
+		if (ref !== undefined) return this.#spotElement(ref, "act");
 		if (!kindOf(step).atFocus) return undefined;
 		const focused = focus ?? deepActive(this.#document);
 		return focused && focused !== this.#document.body ? focused : undefined;
+	}
+
+	/** The element `spot` names now, if it names one (no step error): `#target`'s, and a row's second element's (`also`). */
+	#spotElement(spot: Spot, use: Use): Element | undefined {
+		if (isPoint(spot)) {
+			try {
+				return this.#hit(spot).element;
+			} catch {
+				return undefined;
+			}
+		}
+		if (isNamed(spot)) {
+			const { found, stopped } = this.#lookup(spot, use === "act");
+			return found.length === 1 && !stopped ? found[0]?.element : undefined;
+		}
+		const resolved = this.refs.resolve(spot);
+		return "problem" in resolved ? undefined : resolved.element;
+	}
+
+	/** The second element `step` acts on (a drag's drop target, `PageKind.also`), if it has one and it shows. */
+	#second(step: Step): Element | undefined {
+		const also = kindOf(step).also;
+		return also ? this.#spotElement(also.spot(step), "place") : undefined;
 	}
 
 	/**
@@ -1685,6 +1839,11 @@ export class Engine {
 		const parts: unknown[] = [this.#document.location.href, step];
 		const element = this.#target(step, focus);
 		parts.push(element ? this.#idOf(element) : null);
+		// A drag's drop target too: an Allow is for the one the user was asked about.
+		if (kindOf(step).also) {
+			const second = this.#second(step);
+			parts.push(second ? this.#idOf(second) : null);
+		}
 		if (element) {
 			const target = activated(element);
 			// Where it goes: an Allow is for the address the user was asked about.
@@ -1801,6 +1960,13 @@ export class Engine {
 	}
 
 	/** A step as a question names it: verb, target, reasons, the text typed. */
+	/** An element as a question names it; one hit at a point, by the control or the element with a role it is in (`#shown`). */
+	#askedElement(element: Element, atPoint: boolean): string {
+		const named = atPoint ? this.#namedAround(element) : element;
+		const { role, name } = this.#describe(named);
+		return asked(role, name, contextOf(named));
+	}
+
 	#asking(step: Step, reasons: string[], focus?: Element): AskStep {
 		const kind = kindOf(step);
 		let target = kind.named?.(step) ?? "the page";
@@ -1809,9 +1975,18 @@ export class Engine {
 		if (isNamed(ref)) target = askedNamed(ref);
 		const element =
 			kind.named || isNamed(ref) ? undefined : this.#target(step, focus);
-		if (element) {
-			const { role, name } = this.#describe(element);
-			target = asked(role, name, contextOf(element));
+		if (element) target = this.#askedElement(element, isPoint(ref));
+		// A point: where it is, after what is there (PR 7).
+		if (isPoint(ref)) target = `${target} at ${pointName(ref)}`;
+		if (kind.also) {
+			const spot = kind.also.spot(step);
+			const second = isNamed(spot) ? undefined : this.#second(step);
+			const named = isNamed(spot)
+				? askedNamed(spot)
+				: second
+					? this.#askedElement(second, isPoint(spot))
+					: "the page";
+			target = `${target} ${kind.also.word} ${named}${isPoint(spot) ? ` at ${pointName(spot)}` : ""}`;
 		}
 		const text = kind.text?.(step);
 		return {
@@ -2086,15 +2261,22 @@ export class Engine {
 	 * pointer is over: `element`, or for one the page shows only on hover
 	 * (`hover.ts`) its row, which must show and not be covered.
 	 */
-	#clickable(element: Element): { over: Element; point: Point } {
+	#clickable(
+		element: Element,
+		scroll: "center" | "nearest" | "none" = "center",
+	): { over: Element; point: Point } {
 		const { role, name } = this.#describe(element);
 		// A box the page draws: its hidden input's state too, as the outline shows it.
 		const box = drawnBox(element, role);
 		if (isDisabled(element) || (box !== undefined && isDisabled(box)))
 			throw new StepError(`It is disabled: ${describe(role, name)}.`);
-		const reached = reach(element, this.#options.layout !== false);
+		const reached = reach(element, this.#options.layout !== false, scroll);
 		if ("hidden" in reached)
 			throw new StepError(`It is not visible: ${describe(role, name)}.`);
+		if ("outside" in reached)
+			throw new StepError(
+				`It is out of view while the other end shows: ${describe(role, name)}. Scroll so that both show, or give points.`,
+			);
 		if ("covered" in reached)
 			throw new StepError(this.#covered(reached.covered, reached.over));
 		return reached;
@@ -2154,9 +2336,13 @@ export class Engine {
 		return { role, name: nameOf(element, role) };
 	}
 
-	#click(element: Element, double: boolean): StepResult {
-		// The events go to the element; their point is where the pointer is (its row's, while hidden).
-		const { point } = this.#clickable(element);
+	#click(element: Element, double: boolean, at?: Point): StepResult {
+		// The events go to the element; their point is where the pointer is
+		// (its row's, while hidden), or the step's point, where it hit `element`.
+		const { point } =
+			at === undefined
+				? this.#clickable(element)
+				: this.#reach({ ...this.#describe(element), element, point: at });
 		const view = element.ownerDocument.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
 		// The address the risk check saw: a handler may rewrite it during the click.

@@ -10,10 +10,13 @@ import type { ActionStepView, ActionView } from "./protocol.ts";
 /** "click" as "clicking", "type into" as "typing into", "add text to" as "adding text to". */
 export function gerund(verb: string): string {
 	const [first = "", ...rest] = verb.split(" ");
+	// One syllable ending in one vowel and one consonant doubles it: "drag", "dragging".
 	const ing =
 		first.endsWith("e") && !first.endsWith("ee")
 			? `${first.slice(0, -1)}ing`
-			: `${first}ing`;
+			: /^[^aeiou]*[aeiou][bcdfgklmnprstvz]$/.test(first)
+				? `${first}${first.at(-1)}ing`
+				: `${first}ing`;
 	return [ing, ...rest].join(" ");
 }
 

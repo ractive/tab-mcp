@@ -649,8 +649,9 @@ a binding, online or not (DEC-232).
 On a site the user switched browser control on for, the extension reads the page for the
 AI app (`browser_snapshot`, an outline of the visible elements; `browser_screenshot`, a
 picture of the tab once the user clicked "Allow pictures", or after a click on the icon)
-and acts in it (`browser_act`: click, type, select, key, scroll, wait, up to 16 steps a
-call), signed in as the user is there
+and acts in it (`browser_act`: click, type, select, key, scroll, wait, hover, drag, up to
+16 steps a call; click, hover and drag also at a point of the viewport), signed in as the
+user is there
 ([plan](/iterations/iteration-57-browser-control.md)). Off by default; no new permission
 at install (the site's optional host access, `scripting`; for the picture `<all_urls>`,
 optional, or a click's `activeTab`).
@@ -744,6 +745,24 @@ what an injected instruction can reach:
   extension's page, out of a content script's reach; the relay's pages and the AI apps'
   own sites are blocked (above). No tool runs code: the actions are fixed functions in
   the package (`control.js`).
+- **Points (iteration 59, PR 7)**: a click, hover or drag at a point of the viewport
+  needs the page key, as a reference does, and acts on the element at the point when
+  the step runs, through open shadow roots and same-origin frames; the risk check, the
+  question and the Allow are on that element (its role and name, also in the answer),
+  so an Allow is for the element the user was asked about: another element at the point
+  by then is refused ("changed while asked"). A point in a frame of another site (or a
+  plugin), out of the viewport or on nothing is refused, and nothing is done. What a
+  point loses against a reference is "the element the model saw": it hits what is there
+  now, which a page can move under it between the picture and the step, so it relies on
+  the risk check of the element hit (as a click by reference relies on the re-check).
+- **Drag (iteration 59, PR 7)**: a press on the element, moves along a path and a release
+  (no click is sent, so nothing it presses follows a link or submits), or HTML drag and
+  drop with a new `DataTransfer` that carries only what the page's own `dragstart` puts
+  in it. The drop target is checked as a click's element is: its words ("Delete", a
+  trash) ask, a file field at either end is refused, a checkout page asks; the question
+  names both ends, and an Allow is bound to both. A drop target in another site's frame
+  is refused; a drag between a frame and the page is not done. Hover sends the events a
+  mouse sends on its way (over, enter, move), no click, and weighs nothing.
 - **References bound to a document**: an action goes to the document its reference came
   from or nowhere, re-checked by role and name before acting; a covering element is
   named instead of clicked (clickjacking of the AI app). A `tab` of another browser of a
@@ -763,7 +782,10 @@ what an injected instruction can reach:
   activation) and the frame's element. It learns that something acts through the
   extension, which it could guess from the events anyway, not which AI app (the name is
   in the closed shadow root). It can change the page between snapshot and action; the
-  re-check refuses, and a form changed under its question is refused as above.
+  re-check refuses, and a form changed under its question is refused as above. Pages
+  that check `isTrusted`, some canvas and pointer libraries, and CSS `:hover` do not
+  react to the synthetic pointer: hover, a click at a point and drag may do nothing
+  there (no `debugger` permission, no page script: iteration 57's line holds).
 
 What remains (also under "Residual risks"):
 
@@ -781,6 +803,11 @@ What remains (also under "Residual risks"):
   the page's handlers, so that a page cancelling the event at its framework's root
   still sends by script), or where a script outside a step sends it.
 - A same-site GET form with one text field submits without a question, search or not.
+- A point acts on whatever is there when the step runs: a page that draws its controls
+  on a canvas gives the risk check nothing to weigh (no names, no form), so a click at a
+  point on a canvas "Delete" runs without a question, and a page can move what is under
+  a point between the picture and the step. A drag weighs only the drop target's words;
+  what a page's own drop handler does with a drop is not seen.
 - A link that navigates with a name of more than three words is matched by its address
   only: a long-named same-origin link that acts through GET without a risky word in its
   address runs without a question, as `navigate` to it would (DEC-121).
