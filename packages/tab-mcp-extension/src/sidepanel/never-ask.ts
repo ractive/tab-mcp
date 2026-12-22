@@ -1,6 +1,6 @@
 /**
- * "Never ask (YOLO)" in the panel (iteration 61, DEC-248): the switch in
- * Settings, the warning it opens, and the strip under the bar while it is
+ * "Never ask (YOLO)" in the panel (iteration 61, DEC-248): the switch
+ * under the levels, the warning it opens, and the strip under the bar while it is
  * on. The switch itself turns nothing on: a click opens the warning, whose
  * "Turn on" takes no click for its first 3 s and then asks the browser for
  * the access to all sites, from that click (the user's gesture the request
@@ -25,7 +25,7 @@ export const WAIT_LINE =
 	"“Turn on” works after 3 seconds, so that you can read this first.";
 export const READY_LINE = "“Turn on” works now.";
 
-export const NEVER_ASK_TITLE = "Never ask is on";
+export const NEVER_ASK_TITLE = "Never ask (YOLO) is on";
 export const NEVER_ASK_LINE =
 	"AI apps may do anything on every site, without asking.";
 
@@ -70,8 +70,6 @@ export interface NeverAskElements {
 	wait: HTMLElement;
 	cancel: HTMLElement;
 	declined: HTMLElement;
-	/** Settings, around the switch: closed, the warning closes. */
-	fold: HTMLDetailsElement;
 }
 
 export interface NeverAskOptions {
@@ -175,9 +173,6 @@ export function neverAskPanel(
 		if (event.key !== "Escape") return;
 		event.preventDefault();
 		close(true);
-	});
-	el.fold.addEventListener("toggle", () => {
-		if (!el.fold.open) close(false);
 	});
 
 	el.turnOn.addEventListener("click", () => {

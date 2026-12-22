@@ -479,7 +479,7 @@ describe("the levels in Settings", () => {
 	});
 });
 
-describe("the levels while Never ask is on (DEC-248)", () => {
+describe("the levels while Never ask (YOLO) is on (DEC-248)", () => {
 	test("held: the last one chosen, none can be, with why and what counts after it; the site's own level is back once it is off", async () => {
 		const p = await open();
 		const on = { neverAsk: true as const, controlSites: up(3) };

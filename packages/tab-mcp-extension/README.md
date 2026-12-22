@@ -146,8 +146,8 @@ with a note to call `use_tab` first (a relay before 0.16 cannot send it there).
 
 ### Never ask (YOLO) (DEC-248)
 
-One switch in Settings, off by default: "Never ask (YOLO)", "AI apps may do anything on
-every site, without asking." It is the same idea as `--dangerously-skip-permissions` in
+One switch, under what AI apps may do on the site, off by default: "Never ask (YOLO)", "AI
+apps may do anything on every site, without asking." It is the same idea as `--dangerously-skip-permissions` in
 Claude Code, for your browser. While it is on, for every connected AI app:
 
 - every tool a page offers runs, the ones it marks to confirm too;
@@ -195,11 +195,11 @@ it on stays open for your answer.
 
 While it is on, the panel shows a red strip with "Turn off" under its bar, the icon the badge
 "YOLO" (a waiting question's "?" goes first), the page's frame "tab-mcp: <AI app> is using
-this page · Never ask is on · Stop", and "Recent activity" marks each call that would have
+this page · Never ask (YOLO) is on · Stop", and "Recent activity" marks each call that would have
 asked with "Never ask". The levels show the last one as held; your own choice for the
 site is kept, and counts again once it is off. The question that connects a new AI app
 ("Fill in the code for me") still asks: Never ask covers what AI apps do, not which. It asks
-while Never ask is on also where you chose "Always allow" for the AI app's host.
+while Never ask (YOLO) is on also where you chose "Always allow" for the AI app's host.
 
 The AI app is not told that it is on: the tools' descriptions still say that tab-mcp asks
 the user first.
@@ -467,8 +467,8 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   sentence, always shown ("Connected · Claude, ChatGPT"). Until the first run is done, the
   first-run part follows: what tab-mcp is, "Turn on AI access", "Connect your AI app" and
   problems. Then the tab, and under it, from top to bottom, folds whose title bars each say
-  what they hold: "Recent activity" (open until you close it), "AI apps", "Your browsers"
-  (signed in) and "Settings". A fold with a notice or a problem opens by itself.
+  what they hold: "AI apps", "Your browsers" (signed in), "Settings" and "Recent activity"
+  (open until you close it). A fold with a notice or a problem opens by itself.
 - "Turn on AI access" (or the switch in the sticky bar) connects to
   the relay. While no AI app is connected, a line under the heading says what the
   extension does and names the relay. With no AI app connected yet ("Ready · no AI app

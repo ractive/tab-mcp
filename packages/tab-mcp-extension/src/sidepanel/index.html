@@ -158,12 +158,41 @@
 				<label class="level"><input type="radio" name="control-level" id="control-level-3" value="3" aria-describedby="control-line-3"><span class="level-text"><span class="level-name">Also click and type, with your OK</span><span id="control-line-3" class="level-line muted small"></span></span></label>
 				<label class="level"><input type="radio" name="control-level" id="control-level-4" value="4" aria-describedby="control-line-4"><span class="level-text"><span class="level-name">Also click and type on their own</span><span id="control-line-4" class="level-line muted small"></span></span></label>
 			</fieldset>
-			<p id="control-held" class="small" hidden></p>
 			<p id="control-blocked" class="muted small" hidden></p>
 			<p id="control-declined" class="muted small" role="status" hidden></p>
 			<p id="control-money" class="control-money small" hidden></p>
 			<p id="control-lost" class="problem" role="alert" hidden></p>
 		</section>
+		<!-- "Never ask (YOLO)" (DEC-248), for every site, under the levels it lifts (owner, 2026-12-22), and there where no level can be chosen too: off, a click opens the warning; only its "Turn on" turns it on. -->
+		<section id="never-ask" class="never-ask" aria-labelledby="never-ask-name">
+			<div class="never-ask-head">
+				<div>
+					<h3 id="never-ask-name">Never ask (YOLO)</h3>
+					<p id="never-ask-line" class="muted small">AI apps may do anything on every site, without asking.</p>
+				</div>
+				<label class="switch"><input id="never-ask-switch" type="checkbox" role="switch" aria-checked="false" aria-labelledby="never-ask-name" aria-describedby="never-ask-line never-ask-help never-ask-why"></label>
+			</div>
+			<p id="never-ask-help" class="muted small">The same idea as <code>--dangerously-skip-permissions</code> in Claude Code, for your browser.</p>
+			<p id="never-ask-why" class="muted small" hidden></p>
+			<p id="never-ask-declined" class="muted small" role="status" hidden></p>
+			<fieldset id="never-ask-warning" class="never-ask-warning" aria-labelledby="never-ask-question" aria-describedby="never-ask-text" tabindex="-1" hidden>
+				<h4 id="never-ask-question">Turn on Never ask (YOLO)?</h4>
+				<ul id="never-ask-text">
+					<li><strong>What it opens.</strong> Every AI app you connect, now or later, can read, click, type and take screenshots in every tab, use every tool a page offers, and go to any site. tab-mcp asks you nothing. That includes the sites you are signed in to, such as your mail and your bank.</li>
+					<li><strong>The danger.</strong> A page can hold text written to mislead your AI app (prompt injection). One such page, or one e-mail, can send it to your mail or your bank and have it act there as you: send, pay, delete. Nobody asks you first.</li>
+					<li><strong>What stays refused.</strong> Typing into password and payment card fields, sending what is in them in an address, choosing files, tools you left out, and browser control on the sites tab-mcp never controls, such as sign-in pages and password managers. tab-mcp knows such fields and addresses by their names and types, so it can miss one.</li>
+				</ul>
+				<p class="small">It goes off when you turn it off, press Stop, turn off AI access or quit the browser.</p>
+				<p id="never-ask-access" class="small"></p>
+				<div class="buttons">
+					<button id="never-ask-cancel" type="button">Cancel</button>
+					<button id="never-ask-turn-on" type="button" aria-describedby="never-ask-wait" aria-disabled="true">Turn on</button>
+				</div>
+				<p id="never-ask-wait" class="small" role="status">“Turn on” works after 3 seconds, so that you can read this first.</p>
+			</fieldset>
+		</section>
+		<!-- Why the levels are held while it is on: under the switch, so that the switch stays where it was clicked. -->
+		<p id="control-held" class="small" hidden></p>
 		<!-- The page's tools, folded (iteration 61): the line says how many and how they run. -->
 		<p id="no-tools" class="muted small" hidden><span data-subject="start">This page</span> offers no tools of its own.</p>
 		<details id="tools-fold" class="tools-fold" hidden>
@@ -188,14 +217,6 @@
 
 	<!-- What is not about the tab: one fold under the other, right after it, each line saying what it holds. -->
 	<div class="folds">
-		<!-- Recent activity (DEC-226): the last three calls; "All" shows the whole list. Open until the user closes it. -->
-		<details id="calls" class="fold calls" open>
-			<summary><span id="calls-title" class="fold-title">Recent activity</span><span id="calls-value" class="fold-value"></span></summary>
-			<button id="calls-all" type="button" class="link calls-all" aria-expanded="false" aria-controls="calls-list" hidden></button>
-			<p id="calls-note" class="muted small" hidden>The last 100 things your AI apps did, newest first, with long input cut short. Not saved anywhere.</p>
-			<p id="calls-empty" class="muted small">No AI app has done anything yet.</p>
-			<ol id="calls-list" class="calls-list" aria-labelledby="calls-title" data-short hidden></ol>
-		</details>
 		<details id="apps-fold" class="fold">
 			<summary><span class="fold-title">AI apps</span><span id="apps-value" class="fold-value"></span></summary>
 			<ul id="grants" class="grants" aria-label="Connected AI apps"></ul>
@@ -227,7 +248,7 @@
 		</div>
 		</details>
 		<details id="settings" class="fold settings">
-			<summary><span class="fold-title">Settings</span><span id="settings-value" class="fold-value"></span></summary>
+			<summary><span class="fold-title">Settings</span></summary>
 		<form id="relay-form">
 			<label for="relay">Server (relay)</label>
 			<div class="field">
@@ -284,34 +305,14 @@
 			<ul id="control-sites-list" class="grants" aria-labelledby="control-sites-heading"></ul>
 		</section>
 		<p id="control-policy" class="muted small" hidden></p>
-		<!-- "Never ask (YOLO)" (DEC-248): off, a click opens the warning; only its "Turn on" turns it on. -->
-		<section id="never-ask" class="never-ask" aria-labelledby="never-ask-name">
-			<div class="never-ask-head">
-				<div>
-					<h3 id="never-ask-name">Never ask (YOLO)</h3>
-					<p id="never-ask-line" class="muted small">AI apps may do anything on every site, without asking.</p>
-				</div>
-				<label class="switch"><input id="never-ask-switch" type="checkbox" role="switch" aria-checked="false" aria-labelledby="never-ask-name" aria-describedby="never-ask-line never-ask-help never-ask-why"></label>
-			</div>
-			<p id="never-ask-help" class="muted small">The same idea as <code>--dangerously-skip-permissions</code> in Claude Code, for your browser.</p>
-			<p id="never-ask-why" class="muted small" hidden></p>
-			<p id="never-ask-declined" class="muted small" role="status" hidden></p>
-			<fieldset id="never-ask-warning" class="never-ask-warning" aria-labelledby="never-ask-question" aria-describedby="never-ask-text" tabindex="-1" hidden>
-				<h4 id="never-ask-question">Turn on Never ask (YOLO)?</h4>
-				<ul id="never-ask-text">
-					<li><strong>What it opens.</strong> Every AI app you connect, now or later, can read, click, type and take screenshots in every tab, use every tool a page offers, and go to any site. tab-mcp asks you nothing. That includes the sites you are signed in to, such as your mail and your bank.</li>
-					<li><strong>The danger.</strong> A page can hold text written to mislead your AI app (prompt injection). One such page, or one e-mail, can send it to your mail or your bank and have it act there as you: send, pay, delete. Nobody asks you first.</li>
-					<li><strong>What stays refused.</strong> Typing into password and payment card fields, sending what is in them in an address, choosing files, tools you left out, and browser control on the sites tab-mcp never controls, such as sign-in pages and password managers. tab-mcp knows such fields and addresses by their names and types, so it can miss one.</li>
-				</ul>
-				<p class="small">It goes off when you turn it off, press Stop, turn off AI access or quit the browser.</p>
-				<p id="never-ask-access" class="small"></p>
-				<div class="buttons">
-					<button id="never-ask-cancel" type="button">Cancel</button>
-					<button id="never-ask-turn-on" type="button" aria-describedby="never-ask-wait" aria-disabled="true">Turn on</button>
-				</div>
-				<p id="never-ask-wait" class="small" role="status">“Turn on” works after 3 seconds, so that you can read this first.</p>
-			</fieldset>
-		</section>
+		</details>
+		<!-- Recent activity (DEC-226): the last three calls; "All" shows the whole list. Open until the user closes it; last, as it grows (owner, 2026-12-22). -->
+		<details id="calls" class="fold calls" open>
+			<summary><span id="calls-title" class="fold-title">Recent activity</span><span id="calls-value" class="fold-value"></span></summary>
+			<button id="calls-all" type="button" class="link calls-all" aria-expanded="false" aria-controls="calls-list" hidden></button>
+			<p id="calls-note" class="muted small" hidden>The last 100 things your AI apps did, newest first, with long input cut short. Not saved anywhere.</p>
+			<p id="calls-empty" class="muted small">No AI app has done anything yet.</p>
+			<ol id="calls-list" class="calls-list" aria-labelledby="calls-title" data-short hidden></ol>
 		</details>
 	</div>
 

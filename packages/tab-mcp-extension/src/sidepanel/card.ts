@@ -328,7 +328,7 @@ export function allowSiteView(tab: TabView | undefined): {
 export const toolsNote = (site: string, neverAsk = false): string =>
 	`Offer, off: tab-mcp leaves the tool out on ${site}, for every connected AI app. ${
 		neverAsk
-			? "tab-mcp does not ask you before any of them while Never ask is on."
+			? "tab-mcp does not ask you before any of them while Never ask (YOLO) is on."
 			: "tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides."
 	}`;
 
@@ -373,7 +373,7 @@ export const ALWAYS_ASKS = "always asks";
  */
 export const RUNS_UNASKED = "won't ask";
 /** Its badge while "Never ask (YOLO)" is on (DEC-248). */
-export const NEVER_ASKS = "runs without asking: Never ask is on";
+export const NEVER_ASKS = "runs without asking: Never ask (YOLO) is on";
 
 /** What a tool's row shows at its end, before "Details" (DEC-245). */
 export interface ToolRowView {

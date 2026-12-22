@@ -51,7 +51,7 @@ export async function shows(
 			seen ===
 			JSON.stringify(
 				on
-					? ["Never ask is on", false, true, "true"]
+					? ["Never ask (YOLO) is on", false, true, "true"]
 					: ["", true, false, "false"],
 			),
 	);

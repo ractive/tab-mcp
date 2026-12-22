@@ -66,8 +66,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   Firefox a drag works on a page that captures the pointer (tldraw, Excalidraw, sliders).
   In Chrome a page that asks `hasPointerCapture` before it moves something still ignores
   a drag.
-- **"Never ask (YOLO)" (iteration 61, PR 3, DEC-248).** One switch in Settings: "AI apps
-  may do anything on every site, without asking.", the same idea as
+- **"Never ask (YOLO)" (iteration 61, PR 3, DEC-248).** One switch, under the
+  levels of the site: "AI apps may do anything on every site, without asking.", the same idea as
   `--dangerously-skip-permissions` in Claude Code. While it is on, every tool a page offers
   runs, those it marks to confirm too, browser control reads and acts on every site
   whatever its level, risky steps included, screenshots work, and going to another site
@@ -82,7 +82,7 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   panel or the page), with AI access off, when you take the access to all sites away, and
   when you quit the browser; a call that ran under it ends too. It is for this browser
   only and never stored beyond the browser's session. While it is on, the panel shows a
-  red strip, the icon the badge "YOLO", the page's frame "Never ask is on", and the levels
+  red strip, the icon the badge "YOLO", the page's frame "Never ask (YOLO) is on", and the levels
   are shown as held; your own choice per site is kept and counts again afterwards.
 
 ### Changed
@@ -134,7 +134,7 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   is in it ("1 asks first · 1 left out", "all run without asking"); a page without tools
   shows one muted line. "Recent activity" shows the last three calls, one line each, and
   "All N" the whole list of up to 100; the panel asks for it as soon as it opens. It is
-  the first of the folds under the tab, open until you close it, and stays as you left it.
+  the last of the folds under the tab, open until you close it, and stays as you left it.
   The others are "AI apps", "Your browsers" and "Settings"; each says in its title bar
   what it holds, and one with a notice or a problem opens by itself.
 - **A dock with Stop (iteration 61).** While an AI app runs browser control in a page (as

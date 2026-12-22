@@ -132,7 +132,8 @@ table row for row.
 - **The page's tools fold:** "This page's tools (5)" with a summary value ("2 ask first",
   "run without asking"), opened: today's list. "This page offers no tools." is one muted
   line.
-- **Recent activity** under the tab: the last three calls, and "All N" which opens the
+- **Recent activity** under the tab (since 2026-12-22 the last fold, under Settings; owner):
+  the last three calls, and "All N" which opens the
   whole list (today's).
 - **Folds at the end:** "AI apps · Claude Code, Claude", "Your browsers · 2 ·
   <address>", "Settings".
@@ -190,7 +191,7 @@ Decided by the owner (2026-12-22, PR 2's review):
 
 ### PR 3: "Never ask (YOLO)"
 
-- The switch in Settings; a click opens the warning, "Turn on" (no click for its first
+- The switch in Settings (since 2026-12-22 right under the levels; owner); a click opens the warning, "Turn on" (no click for its first
   3 s) asks the browser for access to all sites, then turns it on. Kept in
   `chrome.storage.session`: gone when the browser closes; off with AI access off, Stop in
   the panel or a page, and "Turn off" in the strip.
@@ -198,7 +199,7 @@ Decided by the owner (2026-12-22, PR 2's review):
   worker skips the site question, the navigation question to another site and the
   consequential tool's question.
 - The strip under the bar (`role="status"`, "Turn off"), the badge "YOLO", the page's bar
-  "tab-mcp: <app> is using this page · Never ask is on · Stop", the levels held with the
+  "tab-mcp: <app> is using this page · Never ask (YOLO) is on · Stop", the levels held with the
   reason.
 - Threat model, PRIVACY, README, store texts, changelog.
 
