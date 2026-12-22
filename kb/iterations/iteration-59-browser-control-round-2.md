@@ -369,14 +369,18 @@ agents. Here are the ones for what this iteration touches and the lows not taken
   - L6 `window.find`: it holds, in Chrome and Firefox: it finds text in the frame's closed
     shadow root, so a page could try the AI apps' names. The name is now generated content,
     which it does not find; PRIVACY.md's sentence stands.
-  - L7 blur on click: a press moves the focus as a mouse's (`focusOfPress`).
+  - L7 blur on click: a press moves the focus as a mouse's (`focusOfPress`). That move is
+    not the page's reaction, and neither is the note naming what was at a point: a click
+    at a point that does nothing ends the batch too, except on a canvas, whose drawing
+    no mutation shows.
   - L8 the second value: what a field makes of the typed text stays, one `input` event.
   - L10 Enter on `input[type=submit]` and a `target=_blank` link: 0.6.1 did it; a test now.
   - L11 Tab: `tab-order.ts`, one function for the question, the risk check and the key:
     positive `tabindex`, open shadow roots, slots, `tabindex="-1"` hosts, inert parts, a
     modal dialog; checked against the browser's own Tab in both browsers. Not followed: a
     closed shadow root (cannot be seen into), a radio group as one stop, an area that
-    scrolls. A key after Tab is weighed on the element that has the focus.
+    scrolls. At level 3 an Allow covers a key only on the element the question named
+    (`#bound`): if the page put the focus elsewhere, it is asked about again.
   - L12 style sheets once per walk: 0.6.1 (`HoverRules`).
   - L13 `pageState()` builds no long string any more, it compares item by item.
   - L14 two runs at once: 0.6.1 (`control-flow.test.ts`, "a newer run ends an older one").

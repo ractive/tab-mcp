@@ -201,14 +201,21 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Browser control: Tab goes where the browser's own goes.** A Tab step followed only the
   page's source order: not a positive `tabindex`, nor into web components (open shadow
   roots, slots). The question at level 3, the risk check and the key now use one answer to
-  where Tab goes, and a key after it is still weighed on the element that has the focus.
+  where Tab goes. An Allow for several steps covers a key only on the element the question
+  named: if the page put the focus elsewhere, tab-mcp asks again (before, a key with the
+  same reason was pressed on the other element).
 - **Browser control: a click moves the focus as a mouse's does.** A click on an icon in a
   button focuses the button, a click on plain text takes the focus away (menus and
   editors that close on blur), and a page that keeps the focus where it is (a toolbar)
   keeps it.
+- **Browser control: a click at a point that does nothing is said.** The steps after it
+  are not done then, as for a click by reference; the focus the click itself moved no
+  longer counts as the page's reaction. On a canvas, whose drawing cannot be seen, the
+  steps go on.
 - **Browser control: typing keeps what the field makes of the text.** A field that formats
   or cuts the typed text (groups of four digits, a length limit) had it overwritten with
-  the raw text and got a second `input` event.
+  the raw text and got a second `input` event. Text added to a filled email or number
+  field went to its start. A field that does not take the text is said in the answer.
 - **Browser control: a cover over a frame.** A click into a frame of the same site under
   something that covers the frame is refused, as for the page's own elements.
 - **Browser control: hidden text in a clickable part.** The name of a part without a role

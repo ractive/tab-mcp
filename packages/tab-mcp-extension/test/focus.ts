@@ -4,8 +4,9 @@
  *
  * - `tabOrder`: the engine's Tab against the browser's own, forward and
  *   back: positive `tabindex`, nested open shadow roots, a slot, a host
- *   with `tabindex="-1"`, one that delegates its focus, inert, disabled
- *   and hidden elements.
+ *   with `tabindex="-1"`, one that delegates its focus, an editor, inert,
+ *   disabled (by a fieldset too) and hidden elements; of two modal
+ *   dialogs the one on top.
  * - `keysAfterTab`: the question names the element a key after Tab acts
  *   on, at level 3 before anything runs and at level 4 when it is its
  *   turn; where the page takes Tab elsewhere, the element that really has
@@ -32,6 +33,7 @@ const ORDER = [
 	"Inner plain",
 	"Outer last",
 	"Delegated field",
+	"Editor",
 	"Plain last",
 ];
 
@@ -65,6 +67,13 @@ export async function tabOrder(p: EnginePage): Promise<void> {
 		await p.act([{ op: "key", key }]);
 		expect(await focused(p)).toBe(wanted[0] as string);
 	}
+	// Two modal dialogs, the one on top first in the page.
+	await p.page(
+		'(() => { document.getElementById("press").inert = false; for (const id of ["lower", "upper"]) document.getElementById(id).showModal(); document.activeElement.blur(); })()',
+	);
+	const done = await p.act([TAB]);
+	expect(done.error).toBeUndefined();
+	expect(await focused(p)).toBe("Upper button");
 }
 
 export async function keysAfterTab(open: () => Promise<EnginePage>) {
@@ -88,6 +97,25 @@ export async function keysAfterTab(open: () => Promise<EnginePage>) {
 	expect(done.error).toBeUndefined();
 	expect(done.ask).toBeUndefined();
 	expect(await clicked(p)).toEqual(["Outer first", "Inner positive"]);
+
+	// One Allow is for the element the question named, also where the other
+	// one would be asked about with the same words.
+	p = await open();
+	await p.page('tabGoesTo("Plain last")');
+	text = (await p.snapshot()).outline;
+	const elsewhere: Step[] = [
+		{ op: "click", ref: refOf(text, "Outer first") },
+		TAB,
+		ENTER,
+	];
+	const first = await p.act(elsewhere, { ask: "every" });
+	expect(first.ask?.steps?.at(-1)).toMatchObject({
+		target: "button “Slotted”",
+	});
+	const again = await p.allow(elsewhere, first, { ask: "every" });
+	expect(again.steps).toHaveLength(2);
+	expect(again.ask).toMatchObject({ target: "button “Plain last”" });
+	expect(await clicked(p)).toEqual(["Outer first"]);
 
 	// The page takes Tab to another element: it is weighed, not the predicted one.
 	for (const ask of ["every", "risky"] as const) {
@@ -136,6 +164,24 @@ export async function pressFocus(p: EnginePage): Promise<void> {
 	// A toolbar button that cancels the mousedown leaves the focus in the field.
 	await act({ op: "click", ref: refOf(text, "Bold") });
 	expect(await focus()).toBe("field");
+	// The question foresaw Bold: Enter in the field was not allowed with it.
+	const enter: Step[] = [
+		{ op: "click", ref: refOf(text, "Bold") },
+		{ op: "key", key: "Enter" },
+	];
+	const asked = await p.act(enter, { ask: "every" });
+	expect(asked.ask?.steps?.at(-1)).toMatchObject({ target: "button “Bold”" });
+	const again = await p.allow(enter, asked, { ask: "every" });
+	expect(again.steps).toHaveLength(1);
+	expect(again.ask).toMatchObject({ target: "textbox “Field”" });
+	// A click nothing reacts to is said, though it takes the focus away.
+	const dead = await p.act([
+		{ op: "click", ref: await at("#dead-icon") },
+		{ op: "click", ref: refOf(text, "Bold") },
+	]);
+	expect(dead.steps).toHaveLength(1);
+	expect(dead.steps[0]?.notes.join()).toContain("did not react");
+	expect(await focus()).toBe("");
 	// The icon in a button: the button has it.
 	await act({ op: "click", ref: await at("#icon") });
 	expect(await focus()).toBe("icon-button");
@@ -146,4 +192,22 @@ export async function pressFocus(p: EnginePage): Promise<void> {
 	await p.page("document.getElementById('field').focus()");
 	await act({ op: "click", ref: await at("#text") });
 	expect(await focus()).toBe("");
+	// A link without an address takes none either, whatever its role.
+	await p.page("document.getElementById('field').focus()");
+	await p.click("#no-link a");
+	expect(await focus()).toBe("");
+	await p.page("document.getElementById('field').focus()");
+	await act({ op: "click", ref: await at("#no-link a") });
+	expect(await focus()).toBe("");
+	// A drag's press moves it as a click's does, and the question foresees it.
+	await p.page("document.getElementById('field').focus()");
+	const { x, y } = await at("#icon");
+	const drag = await p.act(
+		[
+			{ op: "drag", ref: { x, y }, to: { x: x + 1, y } },
+			{ op: "key", key: "Enter" },
+		],
+		{ ask: "every" },
+	);
+	expect(drag.ask?.steps?.at(-1)).toMatchObject({ target: "button “★”" });
 }

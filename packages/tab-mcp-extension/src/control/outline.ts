@@ -257,8 +257,19 @@ interface RefEntry {
 	/** The row it is in (`contextOf`), when it was given. */
 	context: string | undefined;
 	kind: RefKind;
+	/** A clickable's whole text, what is hidden in it too (`wholeText`). */
+	text: string | undefined;
 	element: WeakRef<Element>;
 }
+
+/**
+ * All the text in a clickable, whose shown text is its name: a part that
+ * shows only while the pointer is over it changes the name, not this.
+ */
+export const wholeText = (element: Element, role: string) =>
+	role === "clickable"
+		? (element.textContent ?? "").slice(0, 2_000)
+		: undefined;
 
 /** What a reference resolves to. */
 export type Resolved =
@@ -268,6 +279,7 @@ export type Resolved =
 			name: string;
 			context: string | undefined;
 			kind: RefKind;
+			text: string | undefined;
 	  }
 	| {
 			problem: "unknown" | "gone";
@@ -349,6 +361,7 @@ export class Refs {
 			name,
 			context,
 			kind,
+			text: wholeText(element, role),
 			element: new WeakRef(element),
 		};
 		this.#byElement.set(element, entry);
@@ -376,6 +389,7 @@ export class Refs {
 			name: entry.name,
 			context: entry.context,
 			kind: entry.kind,
+			text: entry.text,
 		};
 	}
 
@@ -526,9 +540,12 @@ const FIELDSET_DISABLES = new Set([
  * `legend`), which `disabled` does not show. One rule for the outline's
  * mark and the action's check.
  */
-export function isDisabled(element: Element): boolean {
+export const isDisabled = (element: Element): boolean =>
+	element.getAttribute("aria-disabled") === "true" || takesNoInput(element);
+
+/** Disabled for the browser itself: it takes no focus and no click (`aria-disabled` is the page's word only). */
+export function takesNoInput(element: Element): boolean {
 	if ((element as HTMLButtonElement).disabled === true) return true;
-	if (element.getAttribute("aria-disabled") === "true") return true;
 	if (!FIELDSET_DISABLES.has(element.localName)) return false;
 	for (
 		let fieldset = element.parentElement?.closest("fieldset[disabled]");

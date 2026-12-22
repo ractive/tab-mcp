@@ -97,6 +97,12 @@ export interface IdealTask {
 
 const named = (role: string, name: string) => ({ role, name });
 
+/** The dialog was saved with `value` in the field `name` (bench/dialog.html). */
+async function saved(p: Player, name: string, value: string): Promise<void> {
+	const found = await p.page(`window.saved?.[${JSON.stringify(name)}]`);
+	if (found !== value) throw new Error(`saved ${name}: ${String(found)}`);
+}
+
 export const IDEAL_TASKS: IdealTask[] = [
 	{
 		task: "a ten-field form filled in and sent, the confirmation read",
@@ -153,6 +159,7 @@ export const IDEAL_TASKS: IdealTask[] = [
 				{ type: named("textbox", "Company name"), text: "Lamp Studio GmbH" },
 				{ click: named("button", "Save profile") },
 			]);
+			await saved(p, "company-name", "Lamp Studio GmbH");
 		},
 	},
 	{
@@ -166,6 +173,7 @@ export const IDEAL_TASKS: IdealTask[] = [
 				{ type: await p.ref("Tape colour"), text: "brown" },
 				{ click: await p.ref("Save profile") },
 			]);
+			await saved(p, "tape-colour", "brown");
 		},
 	},
 	{
@@ -176,6 +184,11 @@ export const IDEAL_TASKS: IdealTask[] = [
 		async play(p) {
 			await p.act([{ click: await p.ref("Pricing and availability") }]);
 			await p.act([{ type: await p.ref("Base price"), text: "9.90" }]);
+			if (
+				(await p.page("document.querySelector('[name=base-price]').value")) !==
+				"9.90"
+			)
+				throw new Error("the price is not there");
 		},
 	},
 	{

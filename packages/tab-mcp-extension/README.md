@@ -121,8 +121,8 @@ refused at every level.
 A Tab in a step moves the focus where the browser's own Tab would: elements with a
 positive `tabindex` first, then in the page's order, through open shadow roots and slots.
 The question names the element a key after it would act on; if the page puts the focus
-elsewhere, tab-mcp weighs the element that has it. A closed shadow root cannot be seen into:
-Tab passes over what is in it, and `browser_snapshot` shows nothing of it.
+elsewhere, tab-mcp asks again, about the element that has it. A closed shadow root cannot
+be seen into: Tab passes over what is in it, and `browser_snapshot` shows nothing of it.
 
 While a call works in a page, the page shows a frame with "tab-mcp: <AI app> is using
 this page · Stop". Stop ends the calls on that site and puts it back at the first level.

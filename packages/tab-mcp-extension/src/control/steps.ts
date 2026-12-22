@@ -10,11 +10,11 @@
 import { isTextField } from "./fields.ts";
 import { inFlat } from "./flat.ts";
 import {
-	documentsUp,
 	elementAt,
 	focusOfPress,
 	type Point,
 	type Pointer,
+	unfocused,
 } from "./pointer.ts";
 import type {
 	Named,
@@ -266,11 +266,7 @@ const click: PageKind<"click"> = {
 		// A label's control gets the focus with the click; else as the press moves it.
 		const target = activated(element);
 		if (target !== element && !inFlat(element, target)) return target;
-		return (
-			focusOfPress(element) ??
-			documentsUp(element.ownerDocument).at(-1)?.body ??
-			focus
-		);
+		return focusOfPress(element) ?? unfocused(element);
 	},
 	fills: false,
 	acts: true,
@@ -483,11 +479,12 @@ const drag: PageKind<"drag"> = {
 			...atPoint(from, "It began on"),
 			...atPoint(to, "It ended on"),
 		];
-		if (dragged.native && !dragged.dropped)
+		const refused = dragged.native && !dragged.dropped;
+		if (refused)
 			notes.push(
 				"The page did not take the drop there (no dragover handler accepted it).",
 			);
-		return { notes };
+		return { notes, ...(refused ? { explained: true } : {}) };
 	},
 	wait: () => "reaction",
 	unanswered: () => "the drag",
@@ -496,7 +493,7 @@ const drag: PageKind<"drag"> = {
 	also: { spot: (step) => step.to, word: "onto" },
 	focusAfter(step, page, focus) {
 		const element = page.target(step);
-		return element && (element as HTMLElement).tabIndex >= 0 ? element : focus;
+		return element ? (focusOfPress(element) ?? unfocused(element)) : focus;
 	},
 	fills: false,
 	acts: true,

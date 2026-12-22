@@ -389,6 +389,24 @@ describe("drag (iteration 59, PR 7)", () => {
 			'It ended on img "Diagram".',
 		]);
 		expect(moves.at(-1)).toBe(110);
+		// What a canvas draws is not seen: the steps after one go on, by a point
+		// on what lies over it too; elsewhere a dead click by a point ends them.
+		const over = document.createElement("div");
+		document.body.append(over);
+		const two: Step[] = [
+			{ op: "click", ref: { x: 10, y: 10 } },
+			{ op: "click", ref: { x: 20, y: 10 } },
+		];
+		expect((await run(engine, two)).steps).toHaveLength(2);
+		document.elementsFromPoint = () => [over, canvas];
+		expect((await run(engine, two)).steps).toHaveLength(2);
+		document.elementsFromPoint = () => [over];
+		const dead = await run(engine, two);
+		expect(dead.steps).toHaveLength(1);
+		expect(dead.steps[0]?.notes.at(-1)).toBe(
+			"The page did not react to the click (no change seen).",
+		);
+		document.elementsFromPoint = (x) => [at(x)];
 		at = (x) => (x > 100 ? frame : canvas);
 		const into = await run(engine, [
 			{ op: "drag", ref: { x: 10, y: 10 }, to: { x: 200, y: 10 } },

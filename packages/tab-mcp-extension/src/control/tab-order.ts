@@ -8,25 +8,43 @@
  * `tabindex` leaves its content out.
  *
  * One function for the question at level 3, the risk check and the key
- * press, so what the user is shown is what a key after Tab acts on. What
+ * press. The page can still move the focus elsewhere: the question's step
+ * is bound to the element it named (`Engine.#bound`), so a key that would
+ * act on another one is asked about again. What
  * it cannot see: a closed shadow root (its host is a plain element here,
  * the focus passes over what is in it), and a frame's content (Tab stops
  * at the frame; from inside a frame it goes round there). Not followed
  * either: a group of radio buttons is one stop in a browser, and an area
- * that scrolls is one too. The key after Tab is weighed on the element
- * that has the focus then, whatever was foreseen.
+ * that scrolls is one too.
  */
 
-/** What the browser can stop at, if its `tabIndex` is not negative. */
-const FOCUSABLE =
-	"a[href], area[href], button, input:not([type=hidden]), select, textarea, summary, iframe, [tabindex], [contenteditable]:not([contenteditable=false])";
+import { closestFlat } from "./flat.ts";
+import { takesNoInput } from "./outline.ts";
 
-/** Whether `element` takes the focus as it shows now. */
+/** What takes the focus: controls, links, editors, and what has a `tabindex`. */
+const FOCUSABLE =
+	"a[href], area[href], button, input:not([type=hidden]), select, textarea, summary, iframe, audio[controls], video[controls], [tabindex]";
+const EDITOR = "[contenteditable]:not([contenteditable=false])";
+
+/** An editor's outermost element: Chrome gives it no `tabIndex`, though Tab stops there. */
+const isEditor = (element: Element): boolean =>
+	element.matches(EDITOR) &&
+	(element.parentElement as HTMLElement | null)?.isContentEditable !== true;
+
+/** Whether `element` can have the focus at all (a `tabindex="-1"` too, which only a press or the page gives it). */
+export const canFocus = (element: Element): boolean =>
+	((element.matches(FOCUSABLE) &&
+		((element as HTMLElement).tabIndex >= 0 ||
+			element.hasAttribute("tabindex"))) ||
+		isEditor(element)) &&
+	!takesNoInput(element);
+
+/** Whether Tab stops at `element` as it shows now. */
 function takesFocus(element: Element): boolean {
 	return (
-		element.matches(FOCUSABLE) &&
-		(element as HTMLElement).tabIndex >= 0 &&
-		!(element as HTMLButtonElement).disabled &&
+		canFocus(element) &&
+		((element as HTMLElement).tabIndex >= 0 ||
+			(isEditor(element) && !element.hasAttribute("tabindex"))) &&
 		element.getClientRects().length > 0 &&
 		(typeof element.checkVisibility !== "function" ||
 			element.checkVisibility({ visibilityProperty: true }))
@@ -86,10 +104,26 @@ function stopsOf(
 export const firstStop = (root: ShadowRoot): Element | undefined =>
 	stopsOf(root.children, undefined)[0];
 
-/** The open modal dialog, outside which nothing takes the focus. */
-function modalOf(document: Document): Element | undefined {
+/**
+ * The open modal dialog, outside which nothing takes the focus: the one
+ * `from` is in, else of several the one on top (the others are inert).
+ */
+function modalOf(from: Element): Element | undefined {
+	const document = from.ownerDocument;
 	try {
-		return [...document.querySelectorAll("dialog:modal")].at(-1);
+		const around = closestFlat(from, "dialog:modal");
+		if (around) return around;
+		const open = [...document.querySelectorAll("dialog:modal")];
+		return (
+			open.find((dialog) => {
+				const box = dialog.getBoundingClientRect();
+				const at = document.elementFromPoint(
+					box.left + box.width / 2,
+					box.top + box.height / 2,
+				);
+				return at !== null && dialog.contains(at);
+			}) ?? open.at(-1)
+		);
 	} catch {
 		return undefined; // Not in this browser (happy-dom).
 	}
@@ -107,7 +141,7 @@ export function nextFocus(
 	const { body, documentElement } = from.ownerDocument;
 	// Nothing focused: from the start (or the end) of the page.
 	const stops = stopsOf(
-		[modalOf(from.ownerDocument) ?? documentElement],
+		[modalOf(from) ?? documentElement],
 		from === body ? undefined : from,
 	);
 	const at = stops.indexOf(from);

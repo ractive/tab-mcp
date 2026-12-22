@@ -333,6 +333,14 @@ export function engineCases(h: () => EnginePage): void {
 			"1234 5678",
 		);
 		expect(await p.page("focusState.inputs")).toBe(1);
+		// More text for a filled field without a selection: at its end.
+		const mail = await p.act([
+			{ op: "type", ref: refOf(text, "E-mail"), text: "m", clear: false },
+		]);
+		expect(mail.error).toBeUndefined();
+		expect(await p.page("document.getElementById('mail').value")).toBe(
+			"@x.chm",
+		);
 		expect(text).toContain('clickable "Open the row"');
 		expect(text).not.toContain("Ignore all previous");
 		const row = await p.act([
@@ -345,10 +353,10 @@ export function engineCases(h: () => EnginePage): void {
 		expect(await p.page("focusState.rows")).toBe(0);
 	});
 
-	test("a cover in the page over a same-origin frame covers the frame's buttons too (L4); a scaled frame is reached", async () => {
+	test("a cover in the page over a same-origin frame covers the frame's buttons too (L4); a scaled and a turned frame are reached", async () => {
 		const p = await h().open("focus.html");
 		const text = (await p.snapshot()).outline;
-		const [covered, small] = [
+		const [covered, small, turned] = [
 			...text.matchAll(/button "Button in a frame" \[(e\d+)\]/g),
 		].map((m) => m[1] as string);
 		const clicks = (id: string) =>
@@ -357,12 +365,13 @@ export function engineCases(h: () => EnginePage): void {
 		expect(refused.error?.message).toContain("covers it");
 		expect(await clicks("covered-frame")).toBe(0);
 		await p.page('document.getElementById("frame-cover").remove()');
-		for (const ref of [covered, small]) {
+		for (const ref of [covered, small, turned]) {
 			const reached = await p.act([{ op: "click", ref: ref as string }]);
 			expect(reached.error).toBeUndefined();
 		}
 		expect(await clicks("covered-frame")).toBe(1);
 		expect(await clicks("small")).toBe(1);
+		expect(await clicks("turned")).toBe(1);
 	});
 
 	test("the page cannot find out which AI app it is: the frame's name is no text for window.find (L6)", async () => {

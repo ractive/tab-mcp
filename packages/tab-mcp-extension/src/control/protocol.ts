@@ -319,6 +319,8 @@ export interface RunRequest {
 export interface StepResult {
 	/** Facts for the AI app ("The page did not react to the click."). */
 	notes: string[];
+	/** A note says why nothing followed ("Nothing was submitted: …"): "did not react" would only repeat it. */
+	explained?: true;
 	/** For scroll: where the page or container is now. */
 	scroll?: { x: number; y: number; atEnd: boolean };
 	/** The page went away (`pagehide`: a navigation); nothing after this ran. */

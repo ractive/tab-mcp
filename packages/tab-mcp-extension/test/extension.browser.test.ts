@@ -4001,7 +4001,8 @@ describe.skipIf(chrome === undefined)(
 	"browser control: the scripted benchmark, reading (iteration 57, layer 1)",
 	() => {
 		let stack: Stack;
-		const RUNS = 5;
+		// More for a steadier time to read; CI checks the sizes only.
+		const RUNS = process.env["CI"] ? 1 : 5;
 
 		beforeAll(async () => {
 			stack = await start({ store: false }, `${SITE}/control.html`);

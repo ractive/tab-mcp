@@ -99,7 +99,7 @@
 			'<button type="button" id="save">Save profile</button> <button type="button" id="cancel">Cancel</button>' +
 			"</div>";
 		portal.querySelector("#cancel").addEventListener("click", () => { portal.innerHTML = ""; });
-		portal.querySelector("#save").addEventListener("click", () => { portal.innerHTML = ""; });
+		portal.querySelector("#save").addEventListener("click", () => { window.saved = Object.fromEntries(new FormData(portal.querySelector("form"))); portal.innerHTML = ""; });
 	});
 </script>
 </body>

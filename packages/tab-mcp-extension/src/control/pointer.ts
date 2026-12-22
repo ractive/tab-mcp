@@ -22,7 +22,7 @@ import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
 import { hoverRow } from "./hover.ts";
 import { isOwn } from "./own.ts";
 import type { Point } from "./protocol.ts";
-import { firstStop } from "./tab-order.ts";
+import { canFocus, firstStop } from "./tab-order.ts";
 import type { Tick } from "./wait.ts";
 
 export type { Point };
@@ -86,6 +86,23 @@ function viewportOf(
 		scaleX,
 		scaleY,
 	};
+}
+
+/** Whether `element` is drawn turned or skewed, by itself or what it is in. */
+function turned(element: Element): boolean {
+	const view = element.ownerDocument.defaultView;
+	return chain(element).some((node) => {
+		const style = view?.getComputedStyle(node);
+		const [, b, c] = /^matrix\([^,]+, ([^,]+), ([^,]+),/.exec(
+			style?.transform ?? "",
+		) ?? ["", "0", "0"];
+		return (
+			style?.transform?.startsWith("matrix3d") === true ||
+			Number(b) !== 0 ||
+			Number(c) !== 0 ||
+			!["", "none", undefined].includes(style?.rotate)
+		);
+	});
 }
 
 /**
@@ -195,7 +212,8 @@ export function reach(
 	let at = point;
 	for (const inner of documentsUp(element.ownerDocument)) {
 		const frame = inner.defaultView?.frameElement;
-		if (!frame) break;
+		// Where a turned frame's points are in its page is not known here.
+		if (!frame || turned(frame)) break;
 		const box = viewportOf(frame);
 		at = { x: box.x + at.x * box.scaleX, y: box.y + at.y * box.scaleY };
 		const above = elementAt(frame.ownerDocument, at);
@@ -214,17 +232,13 @@ export function focusOfPress(element: Element): HTMLElement | undefined {
 	for (const node of chain(element)) {
 		const root = node.shadowRoot;
 		if (root?.delegatesFocus) {
-			const inside = root.activeElement ?? firstStop(root);
+			let inside = root.activeElement ?? firstStop(root);
+			while (inside?.shadowRoot?.activeElement)
+				inside = inside.shadowRoot.activeElement;
 			if (inside) return inside as HTMLElement;
 		}
 		// A `tabindex="-1"` takes a mouse's focus too, though Tab passes it.
-		if (
-			((node as HTMLElement).tabIndex >= 0 ||
-				node.hasAttribute("tabindex") ||
-				node.matches("[contenteditable]:not([contenteditable=false])")) &&
-			!(node as HTMLButtonElement).disabled
-		)
-			return node as HTMLElement;
+		if (canFocus(node)) return node as HTMLElement;
 	}
 	return undefined;
 }
@@ -238,6 +252,10 @@ export function documentsUp(document: Document): Document[] {
 		all.push(frame.ownerDocument);
 	}
 }
+
+/** What has the focus once nothing in the tab has it: the top page's body. */
+export const unfocused = (element: Element): HTMLElement | undefined =>
+	documentsUp(element.ownerDocument).at(-1)?.body;
 
 /** The focus is taken from where it is (through open shadow roots), in `document` and the pages around its frame. */
 function blurAll(document: Document): void {
@@ -318,6 +336,8 @@ export class Pointer {
 	#down:
 		| { element: Element; point: Point; detail: number; cancelled: boolean }
 		| undefined;
+	/** Where the last press put the focus (the body: nowhere): the step's doing, not the page's. */
+	focused: Element | undefined;
 	/** The element it is over (its last hover or move), for the out and leave events when it moves on. */
 	#over: Element | undefined;
 
@@ -461,8 +481,10 @@ export class Pointer {
 		this.#pointer(element, "pointerdown", point, 1);
 		const cancelled = !this.#mouse(element, "mousedown", point, detail, 1);
 		this.#down = { element, point, detail, cancelled };
+		this.focused = undefined;
 		if (cancelled) return;
 		const focus = focusOfPress(element);
+		this.focused = focus ?? unfocused(element);
 		if (focus) focus.focus({ preventScroll: true });
 		else blurAll(element.ownerDocument);
 	}
