@@ -577,8 +577,8 @@ when they are cut, the notification says "Input cut short: click to see all of i
 with the button "Allow once". A click on the notification's body opens the side
 panel of the tab's window, where the question waits, the arguments in full, with Don't
 allow and "Allow once", its 60 s still running (in Firefox,
-which gives the click no gesture for the sidebar, the panel in a small window of its own
-beside the tab's window). Where Chrome does not open the panel, the notification shows
+the tab's window comes to the front with its sidebar if that is open; the click cannot
+open it, so else the panel comes in a small window of its own beside the tab's window). Where Chrome does not open the panel, the notification shows
 again and the icon's "?" opens the panel. Don't allow is closing the
 notification or no answer in 60 s; on macOS, Chrome's own "Settings" button on the
 notification closes it too, so it also counts as Don't allow. A click on "Allow once" within half a second of the

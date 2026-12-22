@@ -31,6 +31,8 @@ import {
 	PANEL,
 	PRODUCT,
 	questionNotification,
+	sidebarAction,
+	sidebarViews,
 } from "../browser.ts";
 import { alwaysAllowable, fillAccess } from "../fill.ts";
 import { BADGE_LOOK } from "../look.ts";
@@ -41,7 +43,9 @@ import {
 	type Answer,
 	APP_ID,
 	type CallView,
+	CONNECT_EVENT,
 	type GrantView,
+	PANEL_PATH,
 	type PanelCommand,
 	type PanelState,
 	parseCommand,
@@ -152,6 +156,7 @@ import {
 	saveRelayInUse,
 	saveReplaced,
 } from "./settings.ts";
+import { Sidebars } from "./sidebar.ts";
 import {
 	browserName,
 	JOINED_PREFIX,
@@ -350,13 +355,43 @@ export class Connection {
 	readonly #storage: CachedSecretStorage;
 	readonly #icons: Icon[];
 	readonly #questions: Questions;
-	/** Firefox: the panel in a window of its own, for a notification's click. */
+	/** Firefox: the sidebars, and an empty one's panel brought back. */
+	readonly #sidebars = new Sidebars({
+		isOpen: async (windowId) =>
+			(await sidebarAction()?.isOpen({ windowId })) === true,
+		windows: async () =>
+			(await chrome.windows.getAll({ windowTypes: ["normal"] })).flatMap((w) =>
+				w.id === undefined ? [] : [w.id],
+			),
+		filled: (windowId) => sidebarViews(windowId).length > 0,
+		reconnect: (windowId) => {
+			for (const view of sidebarViews(windowId))
+				view.dispatchEvent(new Event(CONNECT_EVENT));
+		},
+		connected: (windowId) =>
+			[...this.#panels].some(
+				(p) =>
+					p.port.sender?.tab === undefined &&
+					(p.windowId === undefined || p.windowId === windowId),
+			),
+		load: async (windowId) => {
+			// Any address but the one before; the page reads nothing of it.
+			await sidebarAction()?.setPanel({
+				windowId,
+				panel: chrome.runtime.getURL(
+					`${PANEL_PATH.slice(1)}?again=${Date.now()}`,
+				),
+			});
+		},
+	});
+	/** Firefox: the sidebar, or the panel in a window of its own, for a notification's click. */
 	readonly #panelWindows = new PanelWindows({
 		getWindow: (windowId) => chrome.windows.get(windowId),
 		createWindow: (options) => chrome.windows.create(options),
 		focusWindow: (windowId) =>
 			chrome.windows.update(windowId, { focused: true }),
 		activateTab: (tabId) => chrome.tabs.update(tabId, { active: true }),
+		sidebarShows: (windowId) => this.#sidebars.shows(windowId),
 		lastNormalWindow: () =>
 			chrome.windows
 				.getLastFocused({ windowTypes: ["normal"] })
@@ -650,6 +685,8 @@ export class Connection {
 			})
 			.catch(() => {});
 		connection.syncFill();
+		// Started again after a crash: the sidebar is still open, and empty.
+		if (FIREFOX) void connection.#sidebars.check();
 		// The alarm too, not only once connected: after an update (which
 		// clears alarms) with the relay out of reach, the first connect fails
 		// and the library does not retry it; the alarm does (EQ 14).
@@ -1267,6 +1304,7 @@ export class Connection {
 		if (windowId === chrome.windows.WINDOW_ID_NONE) return;
 		this.#lastWindow = windowId;
 		this.#signIn.windowFocused();
+		if (FIREFOX) void this.#sidebars.check();
 	}
 
 	/**
@@ -1322,7 +1360,8 @@ export class Connection {
 	/**
 	 * A click on a notification's body: called at once from Chrome's event,
 	 * so that `sidePanel.open` still has its user gesture. Firefox gives
-	 * the click no gesture: the panel opens in a window of its own there
+	 * the click no gesture: its window comes to the front with the sidebar
+	 * that is open in it, else the panel opens in a window of its own
 	 * (`PanelWindows`).
 	 */
 	notificationClicked(id: string): void {
@@ -1333,7 +1372,8 @@ export class Connection {
 			void notificationApi()
 				.clear(id)
 				.catch(() => {});
-			// Firefox: in a window of its own, at the normal window used last
+			// Firefox: in the sidebar if it is open, else in a window of its
+			// own, at the normal window used last
 			// (the panel window, focused, would be the last window).
 			if (FIREFOX) {
 				void this.#panelWindows.show();
@@ -1370,8 +1410,9 @@ export class Connection {
 	): Promise<boolean> {
 		if (tabId === undefined || windowId === undefined)
 			return Promise.resolve(false);
-		// Firefox: the click is no gesture there, the sidebar would be
-		// refused; the panel in a window of its own, at the tab's window.
+		// Firefox: the click is no gesture there, opening the sidebar would
+		// be refused; one that is open shows the question already, else the
+		// panel in a window of its own, at the tab's window.
 		if (FIREFOX) return this.#panelWindows.show(windowId, tabId);
 		const toFront = () =>
 			void chrome.windows.update(windowId, { focused: true }).catch(() => {});
@@ -1414,6 +1455,7 @@ export class Connection {
 			calls: false,
 		};
 		this.#panels.add(panel);
+		if (port.sender?.tab === undefined) this.#sidebars.panelConnected();
 		const receive = (raw: unknown) => {
 			// Anything that is not a command is dropped.
 			// The rest run one after the other: a connect still waiting on

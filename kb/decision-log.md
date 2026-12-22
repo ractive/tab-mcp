@@ -7383,3 +7383,33 @@ control showed it as one line. **Amends DEC-247** (levels per site) for frames.
   in Firefox). At most 1,000 characters.
 - No new permission: a frame is read with the access its own site has, or access to all
   sites.
+
+## DEC-250: A group grant's listen stream follows the browser that answers
+
+2026-12-22. Seen by the owner: two browsers in the group, one with the `browser_*` tools and
+an older one without. The first was reloaded, the AI app's list became the other's, and
+stayed so after the first came back and answered every call, until the AI app was
+connected again by hand. **Amends iteration 57's "accepted"** for group grants.
+
+- **Cause:** the relay sent `subscriptions/listen` to one member and left it there. When
+  that one went, the AI app opened the stream again on the member that answered then; when
+  the first came back into use, nothing told the AI app.
+- **The relay holds the AI app's stream** (`signin/follow.ts`) and keeps one of its own on
+  the member that answers `tools/list` now. On a change it opens the next one first and says
+  `list_changed` once that member acknowledged it, so that no change falls between; a
+  member that does not take it is tried again, and the AI app hears of the change anyway.
+- **It stays open while no member is online**, and speaks when one is back. The MCP client
+  SDK does not open an ended stream again.
+- **It can outlast the access token**, as before, and now a session too: the grant is looked
+  up in the store before another member gets the stream.
+- **Bounded, because no browser's slots bound it** (review of PR 360): 32 held streams per
+  group and `maxSessions` in all, those not yet answered counted; a stream is opened on
+  another member only if a slot stays free for calls; a listen request over 16 KiB is not
+  followed (the relay would keep it for as long as the stream). The sweep looks up the
+  grants of held streams too, also of a group with no member online; a store that fails
+  ends none.
+- Not chosen: ending the stream at each change (Claude Code opens it again and lists the
+  tools, a client on the SDK does not); comparing the members' lists to say less (a page's
+  tools differ nearly always).
+- **Relay only.** Members see ordinary listen requests and `http.cancel`; every extension
+  since groups exist works with it. One page's address is unchanged: its stream ends with it.

@@ -1207,6 +1207,7 @@ describe("Firefox's sidebar for a question", () => {
 				calls.push(`isOpen ${windowId}`);
 				return Promise.resolve(open.shift() ?? false);
 			},
+			setPanel: async () => {},
 		};
 		return { fake, calls };
 	};

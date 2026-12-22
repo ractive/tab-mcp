@@ -16,6 +16,16 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 - Bun 1.5.0: the Docker image runs on it (was 1.4.5), and the npm package needs Bun
   1.5.0 or newer, the version CI tests.
 
+### Fixed
+
+- Group grants: an AI app hears `notifications/tools/list_changed` when another browser of
+  the group answers from now on. Its listen stream stayed on the browser it was opened on,
+  so after a change of browsers the AI app kept the other one's tool list until it
+  connected again. The relay now holds the stream itself and follows the browser that
+  answers; it also stays open while no browser is online, until the AI app or its grant
+  ends. At most 64 such streams per group and `maxSessions` in all; one more gets 429.
+  Extensions need no update (DEC-250).
+
 ## [0.16.0][relay-0.16.0] - 2026-12-19
 
 ### Added

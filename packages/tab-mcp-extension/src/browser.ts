@@ -158,6 +158,33 @@ export function askBeforeSignIn(
 export interface SidebarAction {
 	open(): Promise<void>;
 	isOpen(details: { windowId?: number }): Promise<boolean>;
+	setPanel(details: { windowId?: number; panel: string }): Promise<void>;
+}
+
+/** `browser.sidebarAction`: only in Firefox. */
+export function sidebarAction(): SidebarAction | undefined {
+	if (!FIREFOX) return undefined;
+	return (globalThis as { browser?: { sidebarAction?: SidebarAction } }).browser
+		?.sidebarAction;
+}
+
+/**
+ * The panel pages Firefox shows in the sidebar of window `windowId`: one, or
+ * none while the sidebar is closed, still loading or empty. The worker's own
+ * list of panels cannot say so: Firefox may end the event page without
+ * telling the panel, which then connects again only when it notices
+ * (`liveness.ts`), and not at all while hidden.
+ */
+export function sidebarViews(windowId: number): Window[] {
+	if (!FIREFOX) return [];
+	const { browser } = globalThis as unknown as {
+		browser?: {
+			extension?: {
+				getViews(filter: { type: "sidebar"; windowId: number }): Window[];
+			};
+		};
+	};
+	return browser?.extension?.getViews({ type: "sidebar", windowId }) ?? [];
 }
 
 /**
@@ -187,12 +214,7 @@ export function openPanel(options: {
 	tabId?: number;
 	windowId: number;
 }): Promise<void> {
-	if (FIREFOX)
-		return openSidebar(
-			(globalThis as { browser?: { sidebarAction?: SidebarAction } }).browser
-				?.sidebarAction,
-			options.windowId,
-		);
+	if (FIREFOX) return openSidebar(sidebarAction(), options.windowId);
 	return chrome.sidePanel.open(
 		options.tabId === undefined
 			? { windowId: options.windowId }

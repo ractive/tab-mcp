@@ -1,6 +1,8 @@
 /**
- * The panel in a small window of its own, for a click on a notification in
- * Firefox: Firefox does not count that click as the user's action (only the
+ * What a click on a notification shows in Firefox: the sidebar, where it is
+ * open in the question's window (the question is in it already, and that
+ * window comes to the front), else the panel in a small window of its own.
+ * Not the sidebar opened by the click: Firefox does not count that click as the user's action (only the
  * toolbar button, menus, shortcuts, the omnibox and clicks in the
  * extension's own pages count), so `sidebarAction.open()` is refused there
  * ("may only be called from a user input handler"); a window needs no
@@ -34,6 +36,8 @@ export interface PanelWindowApi {
 	}): Promise<{ id?: number } | undefined>;
 	focusWindow(windowId: number): Promise<unknown>;
 	activateTab(tabId: number): Promise<unknown>;
+	/** The sidebar is open in window `windowId` and shows the panel (`Sidebars.shows`). */
+	sidebarShows(windowId: number): Promise<boolean>;
 	/** The normal window that had the focus last (not a panel window). */
 	lastNormalWindow(): Promise<number | undefined>;
 	/** The extension's URL of `path` (`runtime.getURL`). */
@@ -71,9 +75,9 @@ export class PanelWindows {
 
 	/**
 	 * Show the panel for window `windowId` (and its tab `tabId` in front
-	 * there), or for the normal window used last: the panel window open for
-	 * it brought to the front, or a new one. Resolves `false` if neither
-	 * worked.
+	 * there), or for the normal window used last: its sidebar if it shows
+	 * the panel, else the panel window open for it brought to the front, or
+	 * a new one. Resolves `false` if none worked.
 	 */
 	async show(windowId?: number, tabId?: number): Promise<boolean> {
 		const target = windowId ?? (await this.#api.lastNormalWindow());
@@ -92,7 +96,12 @@ export class PanelWindows {
 
 	async #show(windowId: number, tabId?: number): Promise<boolean> {
 		if (tabId !== undefined) await this.#api.activateTab(tabId).catch(() => {});
-		await this.#api.focusWindow(windowId).catch(() => {});
+		const there = await this.#api.focusWindow(windowId).then(
+			() => true,
+			() => false,
+		);
+		if (there && (await this.#api.sidebarShows(windowId).catch(() => false)))
+			return true;
 		const open = this.#open.get(windowId);
 		if (open !== undefined) {
 			try {

@@ -32,15 +32,18 @@ import {
 	type CallResult,
 	call,
 	clickIcon,
+	closeRealSidebar,
 	findPanel,
 	inBackground,
 	notificationFor,
 	OWN_TOOLS,
+	openRealSidebar,
 	PAGE_TOOLS,
 	PANEL,
 	recorded,
 	SharedFirefox,
 	type Stack,
+	sidebarTexts,
 	start,
 	UUID,
 	useFirefox,
@@ -337,6 +340,41 @@ describe.skipIf(!firefoxOk)("the Firefox build (the test build)", () => {
 			).toBe(false);
 		} finally {
 			await panelWindow.close();
+		}
+	});
+
+	test("the same click with the sidebar open beside the page: the page's window comes to the front, no second window; the question is in the sidebar", async () => {
+		const front = `chrome.windows.getLastFocused().then((w) => w.id)`;
+		await openRealSidebar(stack);
+		try {
+			// The browser window is not in front (the user is in the AI app, say;
+			// here the panel's window is): the question is a notification too.
+			await stack.panel.eval(
+				"chrome.windows.getCurrent().then((w) => chrome.windows.update(w.id, { focused: true })).then(() => true)",
+			);
+			const asked = call(stack, "page_place_order", { item: "beside" });
+			const [id] = await notificationFor(stack, "beside");
+			expect((await sidebarTexts(stack)).join()).toContain("page_place_order");
+			await inBackground(
+				stack,
+				`bg.tabMcpNotificationClicked(${JSON.stringify(id)})`,
+			);
+			const pageWindow = await stack.panel.eval<number>(
+				`browser.tabs.query({}).then((t) => t.find((x) => (x.url ?? "").startsWith(${JSON.stringify(stack.site)})).windowId)`,
+			);
+			await stack.panel.waitFor(`${front}.then((id) => id === ${pageWindow})`);
+			// Long enough for the window of before to have come.
+			await Bun.sleep(1_000);
+			expect(
+				(await stack.firefox.tabs()).filter((t) =>
+					t.url.startsWith(`${PANEL}?`),
+				),
+			).toEqual([]);
+			expect((await sidebarTexts(stack)).join()).toContain("page_place_order");
+			await answerInPanel(stack, "deny");
+			expect((await asked).isError).toBe(true);
+		} finally {
+			await closeRealSidebar(stack);
 		}
 	});
 
