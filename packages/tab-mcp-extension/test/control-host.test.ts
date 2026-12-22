@@ -3,12 +3,13 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { Engine } from "../src/control/engine.ts";
-import type {
-	AskAnswer,
-	AskMode,
-	RunRequest,
-	RunResult,
-	Step,
+import {
+	type AskAnswer,
+	type AskMode,
+	type RunRequest,
+	type RunResult,
+	STOPPED,
+	type Step,
 } from "../src/control/protocol.ts";
 import type { AccessView, ActionView, Answer } from "../src/protocol.ts";
 import {
@@ -17,6 +18,7 @@ import {
 	NEVER_DONE,
 	POLICY_OFF,
 	type SiteQuestion,
+	SWITCHED_OFF,
 } from "../src/worker/control.ts";
 import {
 	actionView,
@@ -61,6 +63,7 @@ function setup(
 		access: AccessView;
 		action?: ActionView | undefined;
 	}[] = [];
+	const siteSignals: AbortSignal[] = [];
 	/** The answers to the sites' questions; what the panel's click gives the browser first. */
 	const siteAnswers: {
 		answer: Answer | "timeout" | "busy";
@@ -97,7 +100,8 @@ function setup(
 				asked.push({ question, action });
 				return await (answers.shift() ?? "deny");
 			},
-			askSite: async (question, access, _signal, action) => {
+			askSite: async (question, access, signal, action) => {
+				siteSignals.push(signal);
 				siteAsked.push({ question, access, action });
 				const next = siteAnswers.shift() ?? { answer: "deny" as const };
 				await next.meanwhile?.();
@@ -157,6 +161,7 @@ function setup(
 		runs,
 		siteAsked,
 		siteAnswers,
+		siteSignals,
 	};
 }
 
@@ -1112,6 +1117,61 @@ describe("one question for the site and the steps (owner, 2026-12-22)", () => {
 							: "Choosing a file is for the user to do.",
 					);
 				expect(s.siteAsked).toEqual([]);
+				expect(s.done).toEqual([]);
+			}
+	});
+
+	test("before the Allow at level 1, a refusal says nothing of the other steps, nor where the focus is (review of PR 348)", async () => {
+		for (const gone of [false, true]) {
+			const s = await shop(1);
+			if (gone) s.document.getElementById("more")?.remove();
+			await expect(
+				s.act([
+					{ op: "click", ref: s.ref("More") },
+					{ op: "type", ref: s.ref("Password"), text: "x" },
+				]),
+			).rejects.toThrow(NEVER_DONE);
+			expect(s.siteAsked).toEqual([]);
+		}
+		for (const id of ["pw", "qty"]) {
+			const s = await shop(1);
+			s.field(id).focus();
+			s.siteAnswers.push({ answer: "deny" });
+			await expect(s.act([{ op: "key", key: "a" }])).rejects.toThrow(
+				declinedLevel("shop.example", 3, 1, false),
+			);
+			expect(s.siteAsked).toHaveLength(1);
+			// The user sees the step only where it could run.
+			expect(s.siteAsked[0]?.action === undefined).toBe(id === "pw");
+		}
+		// Where the page may be read, at once and with why.
+		const two = await shop(2);
+		two.field("pw").focus();
+		await expect(two.act([{ op: "key", key: "a" }])).rejects.toThrow(
+			"The user must type into this field themselves.",
+		);
+		expect(two.siteAsked).toEqual([]);
+	});
+
+	test("Stop, or the site put lower, while the question is open: it closes, and a late Allow raises nothing (review of PR 348)", async () => {
+		for (const [end, why] of [
+			["stop", STOPPED],
+			["lower", SWITCHED_OFF],
+		] as const)
+			for (const answer of ["site", "allow"] as const) {
+				const s = await shop(2);
+				s.siteAnswers.push({
+					answer,
+					meanwhile: async () => {
+						if (end === "stop") await s.host.control.stop(1, SHOP, true);
+						else await s.host.setLevel(SHOP, 1);
+						expect(s.siteSignals[0]?.aborted).toBe(true);
+					},
+				});
+				await expect(
+					s.act([{ op: "click", ref: s.ref("More") }]),
+				).rejects.toThrow(why);
+				expect(s.host.levelAt(SHOP)).toBe(1);
 				expect(s.done).toEqual([]);
 			}
 	});

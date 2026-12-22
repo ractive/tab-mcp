@@ -252,6 +252,9 @@ export function controlPanel(
 		// The browser's prompt is open: its answer sends the choice made by then.
 		if (asking.has(v.origin)) {
 			asking.set(v.origin, level);
+			// An answer put the site higher meanwhile: down again at once.
+			if (level === 1 && v.level > 1)
+				send({ type: "set-control", origin: v.origin, level });
 			return;
 		}
 		if (level === 1 || v.level > 1 || v.granted) {

@@ -411,8 +411,12 @@ export interface RunResult {
 		index: number;
 		message: string;
 		stale?: "page" | "element";
-		/** A hard rule refuses the step, whatever the user says (with `describe`). */
-		refused?: true;
+		/**
+		 * A hard rule refuses the step, whatever the user says (with
+		 * `describe`); `focus`: a key without an element, refused for where
+		 * the focus is.
+		 */
+		refused?: true | "focus";
 		/** The page is not the one a batch was allowed on; none of its steps ran. */
 		changed?: true;
 	};

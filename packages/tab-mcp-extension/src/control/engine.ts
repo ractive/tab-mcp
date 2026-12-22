@@ -831,6 +831,10 @@ export class Engine {
 				return { ...result, error: { index: 0, message: STALE_PAGE } };
 			if (withoutHash(location.href) !== withoutHash(request.href))
 				return { ...result, moved: location.href };
+			// Whatever the other steps find: "refused" must not say more of the
+			// page than that one step's own element (review of PR 348).
+			const never = this.#refusedStep(request.steps);
+			if (never !== undefined) return { ...result, error: never };
 			const asked = this.#batchQuestion(request.steps);
 			if (asked === undefined) return result;
 			return "ask" in asked
@@ -2067,17 +2071,36 @@ export class Engine {
 	#batchQuestion(steps: Step[]):
 		| { ask: AskAnswer }
 		| {
-				error: { index: number; message: string; refused?: true };
+				error: { index: number; message: string; refused?: true | "focus" };
 				stale?: StaleRef;
 		  }
 		| undefined {
 		return this.#oneWalk(() => this.#batchQuestionNow(steps));
 	}
 
+	/** The first step a hard rule refuses for the element it names itself, each step on its own. */
+	#refusedStep(
+		steps: Step[],
+	): { index: number; message: string; refused: true } | undefined {
+		return this.#oneWalk(() => {
+			for (const [index, step] of steps.entries()) {
+				if (!("ref" in step) || step.ref === undefined) continue;
+				try {
+					const { real } = this.#asAsked(step, false);
+					const message = real && this.#risk(real).refuse;
+					if (message) return { index, message, refused: true };
+				} catch {
+					// Not there: nothing to refuse it for.
+				}
+			}
+			return undefined;
+		});
+	}
+
 	#batchQuestionNow(steps: Step[]):
 		| { ask: AskAnswer }
 		| {
-				error: { index: number; message: string; refused?: true };
+				error: { index: number; message: string; refused?: true | "focus" };
 				stale?: StaleRef;
 		  }
 		| undefined {
@@ -2114,7 +2137,13 @@ export class Engine {
 				};
 			}
 			if (risk.refuse)
-				return { error: { index, message: risk.refuse, refused: true } };
+				return {
+					error: {
+						index,
+						message: risk.refuse,
+						refused: "ref" in step && step.ref !== undefined ? true : "focus",
+					},
+				};
 			const { real, json } = found;
 			const risky = risk.reasons.length > 0;
 			const item = this.#asking(real ?? step, risk.reasons, focus);

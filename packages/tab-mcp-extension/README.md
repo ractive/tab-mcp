@@ -92,7 +92,7 @@ page changed meanwhile, tab-mcp asks again about the steps. Typing into a passwo
 field and choosing a file are refused without a question. Where the browser has not given
 the extension the site's access yet, tab-mcp cannot read the page to describe the steps: it
 asks about the site first, then about the steps. The AI app gets nothing of the page before
-you allow it.
+you allow it, but for such a refusal, which tells it that a field it named is one of those.
 
 Screenshots need more: Chrome and Firefox let an extension take a screenshot of a tab only
 with access to all sites (`<all_urls>`), or after a click on its icon on that tab. Without

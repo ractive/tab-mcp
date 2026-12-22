@@ -672,7 +672,11 @@ reference, an element not found or a page that does not answer only makes the si
 question come alone. The one exception is a step a hard rule refuses (a password or card
 field, a file, a secret into an address): it is refused without asking, so nobody raises
 a site for it, and at level 1 the refusal names all the rules and neither the step nor
-the rule. That leaves one bit (one of the steps hit a hard rule). Either Allow
+the rule. That leaves one bit, seen by nobody: an element a step names is there and is
+such a field. It needs a page key, so an earlier read of that page the user allowed; the
+other steps do not change it, and a key pressed where the focus is does not get it (the
+question comes, and the refusal after it). Stop, or the site put lower, closes the
+question. Either Allow
 is bound to what was shown as a step's Allow is (address, element, form values, reasons);
 a change asks again. A call that moves to
 another site below its level is refused there, not asked again, so one yes does not

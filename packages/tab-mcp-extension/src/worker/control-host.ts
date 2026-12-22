@@ -303,6 +303,15 @@ export class ControlHost {
 		// The panel sends an Allow only once the browser gave the access.
 		if (!(await has({ origins: [patternOf(origin)] })))
 			return { answer: "deny" };
+		// The call ended as the answer came (Stop, the site put lower): it
+		// raises nothing, and an access asked for it goes back.
+		if (signal.aborted) {
+			if (grant === "site") {
+				this.#once.set(origin, (this.#once.get(origin) ?? 0) + 1);
+				await this.#releaseOnce(origin);
+			}
+			return { answer: "deny" };
+		}
 		if (answer === "site") {
 			// Only up: another answer or the panel may have put the site higher
 			// while this one was open, and lowering it would end its calls.

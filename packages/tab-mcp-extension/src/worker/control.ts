@@ -256,8 +256,8 @@ export type AskedSteps = Omit<AskAnswer, "token" | "index"> &
 type Described =
 	/** The question's steps, and the token that allows them in the page. */
 	| { steps: AskedSteps; token: string }
-	/** A hard rule refuses one of them, whatever the user says: why. */
-	| { refused: string }
+	/** A hard rule refuses one of them, whatever the user says: why; `focus`: for where the focus is. */
+	| { refused: string; focus: boolean }
 	/** Not known (a stale reference, only waits, no answer): the site's question alone. */
 	| undefined;
 
@@ -531,13 +531,24 @@ export class BrowserControl {
 			if (asker === undefined || deps.askSite === undefined || !turn)
 				throw new ControlError(belowLevel(host, need));
 			// Without the browser's access to the site the page cannot be read yet.
-			const described =
+			const found =
 				describe !== undefined && (await deps.granted(origin))
 					? await describe(origin)
 					: undefined;
-			if (described !== undefined && "refused" in described)
-				// Only where AI apps may read the page: which rule, so what is on it.
-				throw new ControlError(level >= 2 ? described.refused : NEVER_DONE);
+			// Only where AI apps may read the page: which rule, so what is on it;
+			// and that the focus is in such a field, which any AI app could
+			// otherwise ask about without the user seeing it (review of PR 348).
+			if (found !== undefined && "refused" in found) {
+				if (level >= 2) throw new ControlError(found.refused);
+				if (!found.focus) throw new ControlError(NEVER_DONE);
+			}
+			const described =
+				found !== undefined && "steps" in found ? found : undefined;
+			// The question closes with the AI app's call, and with Stop or the
+			// site put lower: an Allow after that is for nothing.
+			const stop = this.#running.get(tab.id)?.stop.signal;
+			const ends = stop ? AbortSignal.any([asker.call, stop]) : asker.call;
+			ends.throwIfAborted();
 			this.#asking.add(tab.id);
 			let answer: SiteAnswer;
 			try {
@@ -552,10 +563,14 @@ export class BrowserControl {
 						call: asker.call,
 						...(described === undefined ? {} : { steps: described.steps }),
 					},
-					asker.call,
+					ends,
 				);
 			} finally {
 				this.#asking.delete(tab.id);
+			}
+			if (stop?.aborted) {
+				if (answer.answer === "once") void answer.release?.().catch(() => {});
+				throw stop.reason;
 			}
 			if (answer.answer === "deny" || answer.answer === "unanswered")
 				throw new ControlError(
@@ -1497,7 +1512,11 @@ export class BrowserControl {
 			signal.throwIfAborted();
 			return undefined;
 		}
-		if (result.error?.refused) return { refused: result.error.message };
+		if (result.error?.refused)
+			return {
+				refused: result.error.message,
+				focus: result.error.refused === "focus",
+			};
 		if (result.ask === undefined) return undefined;
 		const { token, index: _, ...steps } = result.ask;
 		return {

@@ -286,6 +286,25 @@ describe("the levels in the panel", () => {
 		expect(p.sent).toEqual([]);
 	});
 
+	test("an answer put the site higher while the browser asks, then back to the first level: sent at once (review of PR 348)", async () => {
+		const answer = Promise.withResolvers<boolean>();
+		const p = await open(() => answer.promise);
+		p.show(state(view()));
+		p.choose(3);
+		p.show(
+			state(view({ level: 2 }), {
+				controlSites: [{ origin: ORIGIN, level: 2 }],
+			}),
+		);
+		p.choose(1);
+		expect(p.sent).toEqual([{ type: "set-control", origin: ORIGIN, level: 1 }]);
+		p.show(state(view()));
+		answer.resolve(true);
+		await p.settle();
+		expect(p.sent).toHaveLength(1);
+		expect(p.removed).toEqual([{ origins: [`${ORIGIN}/*`] }]);
+	});
+
 	test("when the browser refuses: nothing is sent, the first level comes back, and a line says why", async () => {
 		const p = await open(async () => false);
 		p.show(state(view()));

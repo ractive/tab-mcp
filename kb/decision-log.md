@@ -7241,6 +7241,8 @@ the call's question) **and DEC-246** (the levels replace browser control's secti
   Allow binds (address, element, form values, the reasons shown): when the page changed, or
   a reason comes up that was not shown, tab-mcp asks again. A step a hard rule refuses is refused
   before the question; at level 1 with a text that names all the rules, not which one held.
+  That refusal tells the AI app that a field it named is there and is such a field; a key
+  pressed where the focus is gets no such refusal at level 1, but the site's question.
   Nothing else found in the page reaches the AI app before the Allow. **Where the browser
   has not given the site's access yet** (or the page does not answer, or a reference is
   stale), the steps cannot be described: the site's question comes alone, then the step's.
