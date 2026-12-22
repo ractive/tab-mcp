@@ -84,8 +84,15 @@ A call on a site below the level it needs asks you, in the panel or a notificati
 Allow once (this call only) and "Allow on <host>" (the site moves up to that level). Don't
 allow, or no answer, refuses the call, and the AI app is told so. Where the browser has to
 give the extension the site's access first, the answer's click in the panel asks for it; a
-notification then only opens the panel. A call that clicks and types on a site at the
-first or second level asks twice: about the site, then about its steps (level 3).
+notification then only opens the panel.
+
+A call that clicks and types on a site at the first or second level asks once: the question
+also lists its steps and why any looks risky, and either Allow is the OK for them. If the
+page changed meanwhile, tab-mcp asks again about the steps. Typing into a password or card
+field and choosing a file are refused without a question. Where the browser has not given
+the extension the site's access yet, tab-mcp cannot read the page to describe the steps: it
+asks about the site first, then about the steps. The AI app gets nothing of the page before
+you allow it.
 
 Screenshots need more: Chrome and Firefox let an extension take a screenshot of a tab only
 with access to all sites (`<all_urls>`), or after a click on its icon on that tab. Without

@@ -110,7 +110,7 @@ export function questionAnnouncement(
 	if (q.pairing) return `${q.app} asks to connect.`;
 	const where = q.inTab === undefined ? "" : " in another tab";
 	if (q.access)
-		return `${accessAsk(q.access, hostOf(q.origin ?? ""))}${where === "" ? "" : ` (${where.trim()})`}`;
+		return `${accessAsk(q.access, hostOf(q.origin ?? ""))}${where === "" ? "" : ` (${where.trim()})`}${q.action ? ` ${q.app} asks to do ${q.action.target}.` : ""}`;
 	if (q.action) {
 		const what =
 			q.action.steps === undefined
@@ -162,8 +162,13 @@ function isolated(
  * AI app wants to do and where, the site on a line of its own, why it
  * asks, the AI app's own words for the element (a mismatch is the user's
  * hint), the text to type in full, and for a batch every step in order.
+ * `title`: a batch's, where the question asks more than its steps.
  */
-function actionLines(q: QuestionView, action: ActionView): HTMLElement[] {
+function actionLines(
+	q: QuestionView,
+	action: ActionView,
+	title = actionTitle(action, hostOf(q.origin ?? "")),
+): HTMLElement[] {
 	const host = hostOf(q.origin ?? "");
 	// The page's text and the AI app's name each isolated: right-to-left
 	// letters in them cannot reorder the sentence, the host included.
@@ -185,7 +190,7 @@ function actionLines(q: QuestionView, action: ActionView): HTMLElement[] {
 					),
 				]
 			: [
-					paragraph(actionTitle(action, host), "ask"),
+					paragraph(title, "ask"),
 					isolated(
 						[{ bdi: q.app }, ` wants to do ${action.target} on ${host}:`],
 						"action-ask",
@@ -273,6 +278,11 @@ export function questionCard(
 	ask.className = "ask";
 	if (q.pairing) {
 		card.append(...pairingLines(q));
+	} else if (q.access && q.action) {
+		// A site's question with the call's steps: one answer for both.
+		card.append(
+			...actionLines(q, q.action, accessAsk(q.access, hostOf(q.origin ?? ""))),
+		);
 	} else if (q.access) {
 		// A site's question (iteration 61): what it asks, who wants what, where.
 		card.append(
@@ -366,7 +376,10 @@ export function questionCard(
 		card.append(
 			left,
 			buttons,
-			paragraph(accessNote(q.access, host), "muted small"),
+			paragraph(
+				accessNote(q.access, host, q.action !== undefined),
+				"muted small",
+			),
 			declined,
 		);
 		return card;

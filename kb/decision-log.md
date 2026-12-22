@@ -7234,15 +7234,30 @@ the call's question) **and DEC-246** (the levels replace browser control's secti
   Don't allow, Allow once (this call only) and "Allow on <host>" (the site moves up to that
   level). Don't allow and no answer refuse with what the AI app is told. A call that moves
   to another site below its level is refused there, not asked again.
+- **One question for the site and the steps** (owner, 2026-12-22): for `browser_act` below
+  level 3 the question also lists the call's steps with why they look risky, as level 3's
+  question does. "Allow on <host>" raises the site to level 3 and is the OK for those
+  steps; Allow once runs them and leaves the level alone. The Allow binds what a step's
+  Allow binds (address, element, form values, the reasons shown): when the page changed, or
+  a reason comes up that was not shown, tab-mcp asks again. A step a hard rule refuses is refused
+  before the question; at level 1 with a text that names all the rules, not which one held.
+  Nothing else found in the page reaches the AI app before the Allow. **Where the browser
+  has not given the site's access yet** (or the page does not answer, or a reference is
+  stale), the steps cannot be described: the site's question comes alone, then the step's.
 - **The browser's access in the moment:** where the extension lacks the site's access, or
   for a screenshot the access to all sites (`<all_urls>`), the panel asks the browser from
   the answer's click (a user gesture). A notification cannot, so it then has no buttons and
   a click opens the panel. An access asked for Allow once goes back when the call ends.
   "Allow screenshots" stays only in that question and in Settings.
 - **The `browser_*` tools are offered whenever AI access is on and the policy allows
-  browser control**, not only once a site is on: a call is what asks.
+  browser control**, not only once a site is on: a call is what asks. This supersedes the
+  `tools/list` criterion of
+  [iteration 59](/iterations/iteration-59-browser-control-round-2.md) (owner, 2026-12-22).
+- **Access to all sites stays** once given, until it is removed in Settings: no Allow once
+  where the answer would ask the browser for it (owner, 2026-12-22). A site's access that
+  the browser gave after the user went back to level 1, its prompt still open, is removed.
 - **`decide()`** takes the real level; "Never ask (YOLO)" (PR 3) lifts every level, 1 and
   2 too, and keeps the hard rules; until PR 3 it is always off.
-- **The owner reviews the decision table** in the pull request before merge;
+- **The owner approved the decision table** (2026-12-22, with the one question above);
   `test/decision-table.test.ts` holds it row for row, each cell computed from `gate()`,
   `decide()` and the risk check.

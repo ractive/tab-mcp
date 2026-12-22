@@ -664,8 +664,17 @@ below the level it needs asks the user at its first check (the panel, or a notif
 when the panel is not in front): Don't allow or no answer refuses, Allow once lifts the
 site for that call alone, "Allow on <host>" moves it up. The question is the new surface:
 an injected instruction can make the AI app call on any site and so ask the user there;
-the question names the site and what the call wants (read, or click and type), never
-the page's own words, and the user's yes is what lets it in. A call that moves to
+the question names the site and what the call wants (read, or click and type), and the
+user's yes is what lets it in. For a clicking call it also lists the steps with why they
+look risky, as the step question does (the page's words quoted and isolated), so the page
+is read for the user before the yes. Of that reading the AI app gets nothing: a stale
+reference, an element not found or a page that does not answer only makes the site's
+question come alone. The one exception is a step a hard rule refuses (a password or card
+field, a file, a secret into an address): it is refused without asking, so nobody raises
+a site for it, and at level 1 the refusal names all the rules and neither the step nor
+the rule. That leaves one bit (one of the steps hit a hard rule). Either Allow
+is bound to what was shown as a step's Allow is (address, element, form values, reasons);
+a change asks again. A call that moves to
 another site below its level is refused there, not asked again, so one yes does not
 carry a call across sites. The `browser_*` tools are offered at level 1 too, so every AI
 app sees them; what stops a call is the level and the question, not the tool list.

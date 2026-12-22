@@ -905,7 +905,7 @@ const action = (over: Partial<ActionView> = {}): ActionView => ({
 const batch = (over: Partial<ActionView> = {}): ActionView =>
 	action({
 		verb: "do",
-		target: "3 actions",
+		target: "3 steps",
 		reasons: [],
 		steps: [
 			{
@@ -952,17 +952,17 @@ describe("the words of an action's question", () => {
 			"Allow clicking button “Place order”?",
 		);
 		expect(actionTitle(batch(), "shop.example")).toBe(
-			"Allow these 3 actions on shop.example?",
+			"Allow these 3 steps on shop.example?",
 		);
 		expect(
 			actionTitle(
 				batch({
-					target: "1 action",
+					target: "1 step",
 					steps: [{ verb: "click", target: "x", reasons: [] }],
 				}),
 				"shop.example",
 			),
-		).toBe("Allow this action on shop.example?");
+		).toBe("Allow this step on shop.example?");
 		expect(actionAsk("Claude (claude.ai)", action(), "shop.example")).toBe(
 			"Claude (claude.ai) wants to click button “Place order” on shop.example.",
 		);
@@ -973,7 +973,7 @@ describe("the words of an action's question", () => {
 		expect(
 			actionTitle(
 				batch({
-					target: "1 action",
+					target: "1 step",
 					steps: [
 						{ verb: "click", target: "x", reasons: [] },
 						{ verb: "wait for", target: "“Done”", reasons: [] },
@@ -981,7 +981,7 @@ describe("the words of an action's question", () => {
 				}),
 				"shop.example",
 			),
-		).toBe("Allow this action on shop.example?");
+		).toBe("Allow this step on shop.example?");
 		expect(stopsAfterLine(1)).toBe(
 			"It stops after step 2 to show your AI app the page.",
 		);
@@ -1070,6 +1070,56 @@ describe("the words of an action's question", () => {
 		}
 	});
 
+	test("a site's question with the call's steps: one card, one notification, one Allow for both (owner, 2026-12-22)", async () => {
+		const window = new HappyWindow({
+			url: "chrome-extension://x/sidepanel/index.html",
+		});
+		const before = globalThis.document;
+		globalThis.document = window.document as unknown as Document;
+		try {
+			const both = view(batch(), { access: { need: 3 } });
+			const card = questionCard(both, () => {});
+			expect(card.querySelector(".ask")?.textContent).toBe(
+				"Let AI apps click and type on shop.example?",
+			);
+			expect(card.querySelectorAll(".ask")).toHaveLength(1);
+			expect(card.querySelector(".action-ask")?.textContent).toBe(
+				"Claude (claude.ai) wants to do 3 steps on shop.example:",
+			);
+			const steps = [...card.querySelectorAll(".action-steps li")].map(
+				(li) => li.textContent,
+			);
+			// The same lines as the steps' own question.
+			expect(steps).toEqual(
+				[
+					...questionCard(view(batch()), () => {}).querySelectorAll(
+						".action-steps li",
+					),
+				].map((li) => li.textContent),
+			);
+			expect(steps[1]).toContain("(looks risky: its words say “order”)");
+			expect(
+				[...card.querySelectorAll("button")].map((b) => b.textContent),
+			).toEqual(["Don't allow", "Allow once", "Allow on shop.example"]);
+			expect(card.textContent).toContain(
+				"Allow on shop.example: allows this too, and from now on AI apps may also click and type there, and tab-mcp asks you before every step",
+			);
+			const text = notificationText(both, "");
+			expect(text.title).toBe("Let AI apps click and type on shop.example?");
+			expect(text.message).toBe(notificationText(view(batch()), "").message);
+			expect(text.message).toContain(
+				"step 2, click button “Place order”: its words say “order”",
+			);
+			expect(text.buttons).toEqual(["Allow once"]);
+			expect(questionAnnouncement(both)).toBe(
+				"Let AI apps click and type on shop.example? Claude (claude.ai) asks to do 3 steps.",
+			);
+		} finally {
+			globalThis.document = before;
+			await window.happyDOM.close();
+		}
+	});
+
 	test("a batch's card: every step in order, where it stops; Stop asking on <host> where offered", async () => {
 		const window = new HappyWindow({
 			url: "chrome-extension://x/sidepanel/index.html",
@@ -1082,7 +1132,7 @@ describe("the words of an action's question", () => {
 				answers.push(a),
 			);
 			expect(card.querySelector(".ask")?.textContent).toBe(
-				"Allow these 3 actions on shop.example?",
+				"Allow these 3 steps on shop.example?",
 			);
 			expect(
 				[...card.querySelectorAll(".action-steps li")].map(
@@ -1125,7 +1175,7 @@ describe("the words of an action's question", () => {
 				view(batch(), { inTab: { title: "Cart", pinned: false } }),
 			),
 		).toBe(
-			"Claude (claude.ai) asks to do 3 actions on shop.example in another tab.",
+			"Claude (claude.ai) asks to do 3 steps on shop.example in another tab.",
 		);
 		expect(expiredText(view(action()))).toBe(
 			"Not answered in time: nothing was done.",
@@ -1145,9 +1195,9 @@ describe("the words of an action's question", () => {
 			view(batch(), { inTab: { title: "", pinned: false } }),
 			"",
 		);
-		expect(many.title).toBe("Allow these 3 actions on shop.example?");
+		expect(many.title).toBe("Allow these 3 steps on shop.example?");
 		expect(many.message).toBe(
-			"Claude (claude.ai) wants to do 3 actions on shop.example. Some look risky: step 2, click button “Place order”: its words say “order”. In another tab. Steps: type into textbox “E-mail”; click button “Place order”; click link “Home”.",
+			"Claude (claude.ai) wants to do 3 steps on shop.example. Some look risky: step 2, click button “Place order”: its words say “order”. In another tab. Steps: type into textbox “E-mail”; click button “Place order”; click link “Home”.",
 		);
 		const long = notificationText(
 			view(action({ target: `link “${"z".repeat(500)}”` })),
@@ -1182,7 +1232,7 @@ describe("the words of an action's question", () => {
 			reasons: i === 11 ? ["its words say “delete”"] : [],
 		}));
 		const many = notificationText(
-			view(batch({ target: "12 actions", steps })),
+			view(batch({ target: "12 steps", steps })),
 			"",
 		);
 		expect(many.message.length).toBeLessThanOrEqual(300);

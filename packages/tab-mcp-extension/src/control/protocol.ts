@@ -250,6 +250,14 @@ export interface RunRequest {
 	ask: AskMode;
 	steps: Step[];
 	/**
+	 * Only say what level 3's question would show for the steps (`ask`), or
+	 * that one of them is refused whatever the user says (`error.refused`):
+	 * for the question that also moves the site up (iteration 61). Nothing
+	 * runs, the frame stays away, and nothing of the page is in the answer
+	 * but what the question shows the user.
+	 */
+	describe?: true;
+	/**
 	 * The user allowed step `index` in a question: its token from the
 	 * `ask` answer. The step runs if the page is as it was when asked.
 	 * For a question about the whole batch (`AskAnswer.steps`) the token
@@ -357,7 +365,7 @@ export interface AskAnswer {
 	/**
 	 * level 3 ("Also click and type, with your OK"): one question for the whole batch from
 	 * `index` (decision 5), each step with its verb, target and reasons.
-	 * `verb` and `target` then say "do" and how many actions.
+	 * `verb` and `target` then say "do" and how many steps.
 	 */
 	steps?: AskStep[];
 	/**
@@ -399,7 +407,15 @@ export interface RunResult {
 	 * or the element as it is now (`element`: its name changed, nothing
 	 * else), so the AI app can go on without another call.
 	 */
-	error?: { index: number; message: string; stale?: "page" | "element" };
+	error?: {
+		index: number;
+		message: string;
+		stale?: "page" | "element";
+		/** A hard rule refuses the step, whatever the user says (with `describe`). */
+		refused?: true;
+		/** The page is not the one a batch was allowed on; none of its steps ran. */
+		changed?: true;
+	};
 	/**
 	 * The batch ended before step `index` (it and those after it not done)
 	 * though nothing failed: the page did not react, the user allowed one

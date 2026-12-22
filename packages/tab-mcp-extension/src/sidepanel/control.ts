@@ -116,7 +116,10 @@ export interface ControlElements {
 	policy: HTMLElement;
 }
 
-export type ControlPermissions = Pick<typeof chrome.permissions, "request">;
+export type ControlPermissions = Pick<
+	typeof chrome.permissions,
+	"request" | "remove"
+>;
 
 export type ControlCommand = {
 	type: "set-control";
@@ -186,8 +189,12 @@ export function controlPanel(
 	let wanted: { origin: string; level: Level } | undefined;
 	/** The browser did not give the access for this site's choice. */
 	let declinedFor: string | undefined;
-	/** The site whose access the browser is asking the user for now. */
-	let asking: string | undefined;
+	/**
+	 * The sites whose access the browser is asking the user for now, each
+	 * with the choice made last: a state that comes meanwhile may clear
+	 * `wanted` (back at the first level, or another tab in front).
+	 */
+	const asking = new Map<string, Level>();
 	let sitesShown = "";
 	/** Whether any site was above level 1 when "What you should know" was last set. */
 	let whyFor: boolean | undefined;
@@ -243,18 +250,22 @@ export function controlPanel(
 		declinedFor = undefined;
 		render();
 		// The browser's prompt is open: its answer sends the choice made by then.
-		if (asking === v.origin) return;
+		if (asking.has(v.origin)) {
+			asking.set(v.origin, level);
+			return;
+		}
 		if (level === 1 || v.level > 1 || v.granted) {
 			send({ type: "set-control", origin: v.origin, level });
 			return;
 		}
-		asking = v.origin;
+		asking.set(v.origin, level);
+		const access = { origins: [`${v.origin}/*`] };
 		// From the click or the key, before any await: the browser asks the user.
-		permissions.request({ origins: [`${v.origin}/*`] }).then(
+		permissions.request(access).then(
 			(given) => {
-				asking = undefined;
 				// The choice the user made meanwhile (the arrow keys go on).
-				const now = wanted?.origin === v.origin ? wanted.level : level;
+				const now = asking.get(v.origin) ?? level;
+				asking.delete(v.origin);
 				if (given && now > 1) {
 					send({
 						type: "set-control",
@@ -264,13 +275,17 @@ export function controlPanel(
 					});
 					return;
 				}
-				wanted = undefined;
+				if (wanted?.origin === v.origin) wanted = undefined;
 				if (!given) declinedFor = v.origin;
+				// Back at the first level, which needs no access: what the
+				// prompt gave goes back, unless an answer put the site higher.
+				else if (!sites.some((s) => s.origin === v.origin))
+					permissions.remove(access).catch(() => false);
 				render();
 			},
 			() => {
-				asking = undefined;
-				wanted = undefined;
+				asking.delete(v.origin);
+				if (wanted?.origin === v.origin) wanted = undefined;
 				problem(NOT_ASKED);
 				render();
 			},

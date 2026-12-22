@@ -641,7 +641,7 @@ const SHOTS: Shot[] = [
 						args: "",
 						action: {
 							verb: "do",
-							target: "3 actions",
+							target: "3 steps",
 							reasons: [],
 							steps: [
 								{
@@ -690,7 +690,7 @@ const SHOTS: Shot[] = [
 		args: [{ id: "q6", args: "" }],
 		state: base({
 			calling: true,
-			tab: { ...shopTab(), control: controlView({ level: 2 }) },
+			tab: { ...shopTab(), control: controlView() },
 			questions: [
 				summary(
 					question({
@@ -699,7 +699,94 @@ const SHOTS: Shot[] = [
 						title: "",
 						site: false,
 						args: "",
+						access: { need: 3, grant: "site" },
+					}),
+				),
+			],
+		}),
+	},
+	{
+		// The site and the step in one question (owner, 2026-12-22).
+		name: "question-site-and-step",
+		args: [{ id: "q8", args: "" }],
+		state: base({
+			calling: true,
+			tab: { ...shopTab(), control: controlView({ level: 2 }) },
+			questions: [
+				summary(
+					question({
+						id: "q8",
+						tool: "browser_act",
+						title: "",
+						site: false,
+						args: "",
 						access: { need: 3 },
+						action: {
+							verb: "do",
+							target: "1 step",
+							reasons: [],
+							steps: [
+								{
+									verb: "click",
+									target: "button “Place order”",
+									reasons: [
+										"it submits a form sent with POST",
+										"its words say “place order”",
+									],
+								},
+							],
+							stopAsking: false,
+						},
+					}),
+				),
+			],
+		}),
+	},
+	{
+		name: "question-site-and-steps",
+		args: [{ id: "q9", args: "" }],
+		state: base({
+			calling: true,
+			tab: { ...shopTab(), control: controlView({ level: 2 }) },
+			questions: [
+				summary(
+					question({
+						id: "q9",
+						tool: "browser_act",
+						title: "",
+						site: false,
+						args: "",
+						access: { need: 3 },
+						action: {
+							verb: "do",
+							target: "4 steps",
+							reasons: [],
+							stopsAfter: 2,
+							steps: [
+								{
+									verb: "type into",
+									target: "textbox “E-mail”",
+									reasons: [],
+									text: "joe@example.com",
+								},
+								{
+									verb: "choose in",
+									target: "combobox “Delivery”",
+									reasons: [],
+								},
+								{
+									verb: "click",
+									target: "button “Place order”",
+									reasons: [
+										"it submits a form sent with POST",
+										"its words say “place order”",
+									],
+									said: "the order button",
+								},
+								{ verb: "click", target: "link “Home”", reasons: [] },
+							],
+							stopAsking: false,
+						},
 					}),
 				),
 			],

@@ -413,7 +413,7 @@ describe.skipIf(chrome === undefined)(
 				expect(questions.length).toBe(before + 1);
 				expect(questions.at(-1)).toMatchObject({
 					verb: "do",
-					target: "2 actions",
+					target: "3 steps",
 				});
 				expect(questions.at(-1)?.steps).toHaveLength(3);
 				expect(

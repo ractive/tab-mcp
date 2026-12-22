@@ -826,6 +826,17 @@ export class Engine {
 			!(request.since !== undefined && request.since > this.#stoppedAt)
 		)
 			return { ...result, error: { index: 0, message: STOPPED } };
+		if (request.describe) {
+			if (staleKey)
+				return { ...result, error: { index: 0, message: STALE_PAGE } };
+			if (withoutHash(location.href) !== withoutHash(request.href))
+				return { ...result, moved: location.href };
+			const asked = this.#batchQuestion(request.steps);
+			if (asked === undefined) return result;
+			return "ask" in asked
+				? { ...result, ask: asked.ask }
+				: { ...result, error: asked.error };
+		}
 		if (staleKey) {
 			// Read only at the address the worker checked; another one it checks first.
 			if (withoutHash(location.href) !== withoutHash(request.href))
@@ -911,6 +922,19 @@ export class Engine {
 				stale = asked.stale;
 			}
 		}
+		// A batch's Allow this page does not know (a reload while the user was
+		// asked): not the page it was for.
+		if (
+			request.allowed?.offset !== undefined &&
+			allowed === undefined &&
+			request.steps.length > 0 &&
+			!moved()
+		)
+			result.error = {
+				index: 0,
+				message: CHANGED_WHILE_ASKED,
+				...(request.allowed.offset === 0 ? { changed: true as const } : {}),
+			};
 		// The page as it was when the batch was asked about, before any of its steps.
 		if (allowed && !allowed.one && !allowed.verified && !moved()) {
 			if (
@@ -918,7 +942,12 @@ export class Engine {
 				this.#sameAsAsked(allowed, request.steps)
 			)
 				allowed.verified = true;
-			else result.error = { index: 0, message: CHANGED_WHILE_ASKED };
+			else
+				result.error = {
+					index: 0,
+					message: CHANGED_WHILE_ASKED,
+					changed: true,
+				};
 		}
 		for (const [index, step] of request.steps.entries()) {
 			if (result.error) break;
@@ -2035,20 +2064,22 @@ export class Engine {
 	 * anything is asked. A key without ref is judged where an earlier step
 	 * puts the focus. Nothing to ask (only waits): undefined.
 	 */
-	#batchQuestion(
-		steps: Step[],
-	):
+	#batchQuestion(steps: Step[]):
 		| { ask: AskAnswer }
-		| { error: { index: number; message: string }; stale?: StaleRef }
+		| {
+				error: { index: number; message: string; refused?: true };
+				stale?: StaleRef;
+		  }
 		| undefined {
 		return this.#oneWalk(() => this.#batchQuestionNow(steps));
 	}
 
-	#batchQuestionNow(
-		steps: Step[],
-	):
+	#batchQuestionNow(steps: Step[]):
 		| { ask: AskAnswer }
-		| { error: { index: number; message: string }; stale?: StaleRef }
+		| {
+				error: { index: number; message: string; refused?: true };
+				stale?: StaleRef;
+		  }
 		| undefined {
 		const items: AskStep[] = [];
 		const batch: Asked = {
@@ -2060,7 +2091,8 @@ export class Engine {
 			states: [],
 			verified: false,
 		};
-		let actions = 0;
+		/** A step does something in the page (not only waits). */
+		let acts = false;
 		let stopsAfter: number | undefined;
 		let focus: Element | undefined;
 		/** An earlier step acts on an element not shown yet: where the focus will be is not known. */
@@ -2081,7 +2113,8 @@ export class Engine {
 					...(error instanceof StaleRef ? { stale: error } : {}),
 				};
 			}
-			if (risk.refuse) return { error: { index, message: risk.refuse } };
+			if (risk.refuse)
+				return { error: { index, message: risk.refuse, refused: true } };
 			const { real, json } = found;
 			const risky = risk.reasons.length > 0;
 			const item = this.#asking(real ?? step, risk.reasons, focus);
@@ -2096,17 +2129,17 @@ export class Engine {
 			batch.risky.push(risky);
 			batch.reasons.push(risk.reasons);
 			batch.states.push(risky && real ? this.#state(real, focus) : undefined);
-			if (kindOf(step).acts) actions++;
+			if (kindOf(step).acts) acts = true;
 			if (risky && stopsAfter === undefined) stopsAfter = index;
 			if (real) focus = this.#focusAfter(real, focus);
 		}
-		if (actions === 0) return undefined;
+		if (!acts) return undefined;
 		const token = this.#keep(batch);
 		return {
 			ask: {
 				index: 0,
 				verb: "do",
-				target: actions === 1 ? "1 action" : `${actions} actions`,
+				target: steps.length === 1 ? "1 step" : `${steps.length} steps`,
 				reasons: [],
 				steps: items,
 				...(stopsAfter !== undefined && stopsAfter < steps.length - 1

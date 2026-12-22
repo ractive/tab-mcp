@@ -121,6 +121,15 @@ export function declinedLevel(
 	return `${asked}, so nothing was done.${still}`;
 }
 
+/**
+ * A step that a hard rule refuses whatever the user says, on a site whose
+ * pages the AI app may not read: refused before the user is asked, so
+ * nobody raises a site for it. It names every such rule and neither the
+ * step nor the one that held, which would say what is on the page.
+ */
+export const NEVER_DONE =
+	"tab-mcp does not do this, whatever the user allows: it never types or chooses in password and card fields, chooses files, or puts what is in such a field into an address. The user has to do that themselves. The user was not asked, and nothing was done.";
+
 /** A step whose page fired `beforeunload` and stayed (a download, a cancelled navigation). */
 export const STAYED =
 	"It started to go to another page, but the page stayed (a download, or a navigation that was cancelled).";
@@ -232,7 +241,25 @@ export interface SiteQuestion {
 	client?: RelayClient;
 	/** The signal the tool was called with: the AI app's call ("Recent activity" knows it by it). */
 	call: AbortSignal;
+	/**
+	 * For `browser_act`, where the page could be read: its steps as level
+	 * 3's question shows them. The answer allows them too.
+	 */
+	steps?: AskedSteps;
 }
+
+/** What a question shows of a step, or of a batch's steps. */
+export type AskedSteps = Omit<AskAnswer, "token" | "index"> &
+	Pick<ControlQuestion, "said">;
+
+/** What the page says of a call's steps before the user is asked about its site. */
+type Described =
+	/** The question's steps, and the token that allows them in the page. */
+	| { steps: AskedSteps; token: string }
+	/** A hard rule refuses one of them, whatever the user says: why. */
+	| { refused: string }
+	/** Not known (a stale reference, only waits, no answer): the site's question alone. */
+	| undefined;
 
 export type SiteTool =
 	"browser_snapshot" | "browser_act" | "browser_screenshot";
@@ -471,12 +498,21 @@ export class BrowserControl {
 	 * asks the user (`askSite`), and later ones are refused: a call that
 	 * moved to another site does not ask there. `only` overrides the turn's
 	 * need for a check that only reads (a snapshot after or instead of the
-	 * steps: review of PR 348).
+	 * steps: review of PR 348). `describe`: what the page says of the call's
+	 * steps, for the question to show them; then the answer allows them too
+	 * (`allowed`: the page's token). What it finds goes to the user only,
+	 * never to the AI app before the answer.
 	 */
 	async check(
 		tab: TargetTab,
 		only?: Need,
-	): Promise<{ origin: string; ask: AskMode; since: number }> {
+		describe?: (origin: string) => Promise<Described>,
+	): Promise<{
+		origin: string;
+		ask: AskMode;
+		since: number;
+		allowed?: string;
+	}> {
 		const deps = this.#deps;
 		const turn = this.#turns.get(tab.id);
 		const asker = turn?.asker;
@@ -494,6 +530,14 @@ export class BrowserControl {
 		if (gate(level, need, false) === "ask") {
 			if (asker === undefined || deps.askSite === undefined || !turn)
 				throw new ControlError(belowLevel(host, need));
+			// Without the browser's access to the site the page cannot be read yet.
+			const described =
+				describe !== undefined && (await deps.granted(origin))
+					? await describe(origin)
+					: undefined;
+			if (described !== undefined && "refused" in described)
+				// Only where AI apps may read the page: which rule, so what is on it.
+				throw new ControlError(level >= 2 ? described.refused : NEVER_DONE);
 			this.#asking.add(tab.id);
 			let answer: SiteAnswer;
 			try {
@@ -506,6 +550,7 @@ export class BrowserControl {
 						tool: asker.tool,
 						...(asker.client === undefined ? {} : { client: asker.client }),
 						call: asker.call,
+						...(described === undefined ? {} : { steps: described.steps }),
 					},
 					asker.call,
 				);
@@ -521,7 +566,10 @@ export class BrowserControl {
 				if (answer.release) turn.releases.push(answer.release);
 			}
 			// The site (or the call) at its new level: checked again.
-			return this.check(tab, only);
+			return {
+				...(await this.check(tab, only)),
+				...(described === undefined ? {} : { allowed: described.token }),
+			};
 		}
 		if (!(await deps.granted(origin)))
 			throw new ControlError(
@@ -758,13 +806,14 @@ export class BrowserControl {
 		);
 		// Stop came while the call was checking: nothing more reaches the page.
 		ends.throwIfAborted();
-		const app = call?.app;
+		// The page's steps only described for a question: no frame yet.
+		const app = request.describe ? undefined : call?.app;
 		if (call) call.origin = request.origin;
 		if (app !== undefined)
 			this.#framed.set(tab.id, { origin: request.origin, app });
 		const run = crypto.randomUUID();
 		const deadline =
-			request.steps.length === 0
+			request.steps.length === 0 || request.describe
 				? READ_DEADLINE_MS
 				: (request.budget ?? ACT_BUDGET_MS) + RUN_MARGIN_MS;
 		const gaveUp = new AbortController();
@@ -1170,6 +1219,8 @@ export class BrowserControl {
 		let allowed: RunRequest["allowed"];
 		/** `allowed` is the user's Allow for the whole batch (level 3 ("Also click and type, with your OK")). */
 		let allowedBatch = false;
+		/** `allowed` came with the site's question, whose steps no run has begun yet. */
+		let withSite = false;
 		/** Address moves in a row with no step done. */
 		let moves = 0;
 		/** The time the steps took so far, the user's answers not counted. */
@@ -1182,7 +1233,9 @@ export class BrowserControl {
 			}
 			let checked: Awaited<ReturnType<BrowserControl["check"]>>;
 			try {
-				checked = await this.check(tab);
+				checked = await this.check(tab, undefined, (origin) =>
+					this.#describe(tab, page, key, origin, options, signal),
+				);
 			} catch (error) {
 				// Where the page moved to, browser control may be off: stop there.
 				if (outcome.wentTo === undefined || !(error instanceof ControlError))
@@ -1191,6 +1244,11 @@ export class BrowserControl {
 				return outcome;
 			}
 			const { origin, ask, since } = checked;
+			if (checked.allowed !== undefined) {
+				allowed = { index: 0, token: checked.allowed, offset: 0 };
+				allowedBatch = true;
+				withSite = true;
+			}
 			const request: RunRequest = {
 				...(key === undefined ? {} : { key }),
 				origin,
@@ -1256,6 +1314,15 @@ export class BrowserControl {
 				);
 			}
 			const result = ran.result;
+			// The page changed while the user was asked about the site and the
+			// steps: asked again about the steps, as they are now.
+			if (withSite && result.error?.changed) {
+				withSite = false;
+				allowed = undefined;
+				allowedBatch = false;
+				continue;
+			}
+			withSite = false;
 			// Only the fragment moved (a hash router's `#/listings`): the same
 			// checks hold, and the answer names the new address.
 			if (
@@ -1394,6 +1461,49 @@ export class BrowserControl {
 			}
 			return outcome;
 		}
+	}
+
+	/**
+	 * What the page says of the call's steps, for the question that also
+	 * moves the site up: nothing runs there. Whatever goes wrong (a stale
+	 * page or reference, an element not found, no answer) is not known here,
+	 * so that the AI app hears it only after the user's Allow.
+	 */
+	async #describe(
+		tab: TargetTab,
+		page: PageTarget | undefined,
+		key: string | undefined,
+		origin: string,
+		options: ActOptions,
+		signal: AbortSignal,
+	): Promise<Described> {
+		let result: RunResult;
+		try {
+			({ result } = await this.#run(
+				tab,
+				page,
+				{
+					...(key === undefined ? {} : { key }),
+					origin,
+					href: tab.url,
+					ask: "every",
+					since: Date.now(),
+					steps: options.steps,
+					describe: true,
+				},
+				signal,
+			));
+		} catch {
+			signal.throwIfAborted();
+			return undefined;
+		}
+		if (result.error?.refused) return { refused: result.error.message };
+		if (result.ask === undefined) return undefined;
+		const { token, index: _, ...steps } = result.ask;
+		return {
+			steps: { ...steps, said: options.steps.map((s) => options.element?.(s)) },
+			token,
+		};
 	}
 
 	/**

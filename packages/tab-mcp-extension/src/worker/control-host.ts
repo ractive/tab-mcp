@@ -24,6 +24,7 @@ import { EVERYWHERE, getTab, type TargetTab } from "../tabs.ts";
 import { allowable } from "./allowed.ts";
 import { type BlockedContext, blockedKind } from "./blocked.ts";
 import {
+	type AskedSteps,
 	BrowserControl,
 	type ControlDeps,
 	ControlError,
@@ -79,12 +80,13 @@ export interface ControlHostDeps {
 	): Promise<Answer | "timeout" | "busy">;
 	/**
 	 * Put a site's question to the user (`Questions.askAccess`, iteration
-	 * 61). Without it, a call below its site's level is refused.
+	 * 61); `action`: the steps the answer allows with it. Without it, a call below its site's level is refused.
 	 */
 	askSite?(
 		question: SiteQuestion,
 		access: AccessView,
 		signal: AbortSignal,
+		action?: ActionView,
 	): Promise<Answer | "timeout" | "busy">;
 	/** The names of the WebMCP tools the page in `tab` offers, if known. */
 	pageTools?(tab: TargetTab): Promise<string[] | undefined>;
@@ -116,7 +118,7 @@ const risky = (question: ControlQuestion) =>
  * element; `stopAsking`: offer "Stop asking on <host>".
  */
 export function actionView(
-	question: ControlQuestion,
+	question: AskedSteps,
 	stopAsking: boolean,
 ): ActionView {
 	const said = (index: number) => {
@@ -272,7 +274,8 @@ export class ControlHost {
 	 * screenshot, the access to all sites), the panel asks the browser for
 	 * it from the answer's click; an access asked for a call allowed once
 	 * goes back when the call ends. "Allow on <host>" puts the site at the
-	 * level the call needs.
+	 * level the call needs. With `question.steps` either Allow is also the
+	 * one for those steps (the gate sends their token with the run).
 	 */
 	async #askSite(
 		question: SiteQuestion,
@@ -292,6 +295,7 @@ export class ControlHost {
 			question,
 			{ need, ...(grant === undefined ? {} : { grant }) },
 			signal,
+			question.steps && actionView(question.steps, false),
 		);
 		if (answer === "busy") throw new ControlError(TOO_MANY_QUESTIONS);
 		if (answer === "timeout") return { answer: "unanswered" };

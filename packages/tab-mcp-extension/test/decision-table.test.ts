@@ -31,9 +31,14 @@
  * already wires; the page tools' and the navigation's are the brief's.
  *
  * Words: "runs"; "asks" (the question about the call or the step);
- * "asks level, then …" (first "Let AI apps read / click and type on
- * <host>?", then what the raised level does); "refused" (whatever the user
- * says).
+ * "asks level, then runs" ("Let AI apps read <host>?"); "asks once: site +
+ * step" ("Let AI apps click and type on <host>?" with the call's steps and
+ * why they look risky, one Allow for both: owner, 2026-12-22); "refused"
+ * (whatever the user says, and without asking). That one question, and the
+ * refusal before it, are the worker's (`control-host.test.ts`, "one
+ * question for the site and the steps"). Where the browser has not given
+ * the site's access yet the page cannot be read: the site's question comes
+ * alone, then the step's question or its refusal.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -91,22 +96,22 @@ const TABLE: Record<string, Record<Column, string>> = {
 		YOLO: "runs",
 	},
 	"hover / click at a point / drag": {
-		"1": "asks level, then asks",
-		"2": "asks level, then asks",
+		"1": "asks once: site + step",
+		"2": "asks once: site + step",
 		"3": "asks",
 		"4": "runs",
 		YOLO: "runs",
 	},
 	"click / type / key / scroll / select": {
-		"1": "asks level, then asks",
-		"2": "asks level, then asks",
+		"1": "asks once: site + step",
+		"2": "asks once: site + step",
 		"3": "asks",
 		"4": "runs",
 		YOLO: "runs",
 	},
 	"risky step": {
-		"1": "asks level, then asks",
-		"2": "asks level, then asks",
+		"1": "asks once: site + step",
+		"2": "asks once: site + step",
 		"3": "asks",
 		"4": "asks",
 		YOLO: "runs",
@@ -119,8 +124,8 @@ const TABLE: Record<string, Record<Column, string>> = {
 		YOLO: "runs",
 	},
 	"typing into a password or card field": {
-		"1": "asks level, then refused",
-		"2": "asks level, then refused",
+		"1": "refused",
+		"2": "refused",
 		"3": "refused",
 		"4": "refused",
 		YOLO: "refused",
@@ -232,7 +237,7 @@ function reading(level: Level, yolo: boolean): string {
 	return gate(level, 2, yolo) === "go" ? "runs" : "asks level, then runs";
 }
 
-/** A step (need 3): the level's gate, then `decide()` at the level the user's Allow gives. */
+/** A step (need 3): the level's gate, with what `decide()` says at the level the user's Allow gives. */
 function step(level: Level, yolo: boolean, risk: Risk): string {
 	const need: Need = 3;
 	const asked = gate(level, need, yolo) === "ask";
@@ -251,7 +256,10 @@ function step(level: Level, yolo: boolean, risk: Risk): string {
 				: decision.do === "refuse"
 					? "refused"
 					: decision.do;
-	return asked ? `asks level, then ${does}` : does;
+	if (!asked || does === "refused") return does;
+	return does === "asks"
+		? "asks once: site + step"
+		: `asks level, then ${does}`;
 }
 
 /** Every finding of a kind gives one cell, or the row would not be one. */

@@ -62,6 +62,7 @@ async function open(request: ControlPermissions["request"] = async () => true) {
 	const sent: ControlCommand[] = [];
 	const problems: string[] = [];
 	const requests: chrome.permissions.Permissions[] = [];
+	const removed: chrome.permissions.Permissions[] = [];
 	const elements: ControlElements = {
 		box: $("control"),
 		legend: $("control-legend"),
@@ -87,6 +88,10 @@ async function open(request: ControlPermissions["request"] = async () => true) {
 				requests.push(permissions);
 				return request(permissions);
 			},
+			remove: async (permissions) => {
+				removed.push(permissions);
+				return true;
+			},
 		},
 	);
 	const radio = (level: Level) =>
@@ -97,6 +102,7 @@ async function open(request: ControlPermissions["request"] = async () => true) {
 		sent,
 		problems,
 		requests,
+		removed,
 		radio,
 		/** The level checked now. */
 		checked: () => elements.levels.findIndex((r) => r.checked) + 1,
@@ -226,6 +232,58 @@ describe("the levels in the panel", () => {
 		expect(p.sent).toEqual([
 			{ type: "set-control", origin: ORIGIN, level: 4, requested: true },
 		]);
+	});
+
+	test("back to the first level while the browser asks: the access its prompt gave goes back, nothing is sent", async () => {
+		for (const pushed of [false, true]) {
+			const answer = Promise.withResolvers<boolean>();
+			const p = await open(() => answer.promise);
+			p.show(state(view()));
+			p.choose(3);
+			p.choose(1);
+			// A state that comes meanwhile shows the first level, as chosen.
+			if (pushed) p.show(state(view()));
+			answer.resolve(true);
+			await p.settle();
+			expect(p.sent).toEqual([]);
+			expect(p.removed).toEqual([{ origins: [`${ORIGIN}/*`] }]);
+			expect(p.checked()).toBe(1);
+			expect(p.el.declined.hidden).toBe(true);
+		}
+	});
+
+	test("back to the first level while the browser asks, then up again: the access stays with the choice", async () => {
+		const answer = Promise.withResolvers<boolean>();
+		const p = await open(() => answer.promise);
+		p.show(state(view()));
+		p.choose(3);
+		p.choose(1);
+		p.show(state(view()));
+		p.choose(2);
+		expect(p.requests).toHaveLength(1);
+		answer.resolve(true);
+		await p.settle();
+		expect(p.removed).toEqual([]);
+		expect(p.sent).toEqual([
+			{ type: "set-control", origin: ORIGIN, level: 2, requested: true },
+		]);
+	});
+
+	test("back to the first level while the browser asks, an answer put the site higher meanwhile: its access stays", async () => {
+		const answer = Promise.withResolvers<boolean>();
+		const p = await open(() => answer.promise);
+		p.show(state(view()));
+		p.choose(3);
+		p.choose(1);
+		p.show(
+			state(view({ level: 2 }), {
+				controlSites: [{ origin: ORIGIN, level: 2 }],
+			}),
+		);
+		answer.resolve(true);
+		await p.settle();
+		expect(p.removed).toEqual([]);
+		expect(p.sent).toEqual([]);
 	});
 
 	test("when the browser refuses: nothing is sent, the first level comes back, and a line says why", async () => {

@@ -26,6 +26,7 @@ import {
 	actsInAHiddenTab,
 	actsInThePage,
 	asksInThePanel,
+	asksOnceForSiteAndSteps,
 	stopInTheFrame,
 } from "./acting.ts";
 import { findFirefox } from "./firefox.ts";
@@ -98,9 +99,10 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 		await stack?.stop();
 	});
 
-	test("the first level by default with the three tools; a new site asks (Don't allow, Allow once); the fourth level chosen in the panel", async () => {
+	test("the first level by default with the three tools; a new site asks (Don't allow, Allow once), its steps in the same question; the fourth level chosen in the panel", async () => {
 		await firstLevel(h());
 		await asksOnANewSite(h());
+		await asksOnceForSiteAndSteps(h());
 		await chooseLevel(h(), 4);
 	});
 

@@ -98,7 +98,9 @@ page's own tools (the default), also read the page, also click and type with a q
 before every step, or also click and type with a question only before steps that look
 risky. A call on a site below the level it needs asks the user first, in the side panel
 or a notification ("Allow once" for that call, or "Allow on <host>"); without the user's
-yes nothing of the page is read. On a site at the second level or higher (or allowed
+yes nothing of the page goes to the AI app. For a call that wants to click or type, the
+extension reads in the page, if it has the site's access, what the steps act on, to show
+them to the user in that question. On a site at the second level or higher (or allowed
 once), and only while AI access is on, the extension reads the page when the AI app asks:
 the text and elements you can see (buttons, links, form fields and what is in them; the
 values of the fields it recognises as password, payment card or one-time code fields

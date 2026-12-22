@@ -283,7 +283,8 @@ export interface QuestionView {
 	action?: ActionView;
 	/**
 	 * Not a tool's own question: a `browser_*` tool (`tool`) on a site below
-	 * the level it needs (iteration 61); `args` is "".
+	 * the level it needs (iteration 61); `args` is "". With `action`, the
+	 * call's steps, which either Allow is for too.
 	 */
 	access?: AccessView;
 	/** The arguments as JSON, invisible characters written as `\uXXXX`. */

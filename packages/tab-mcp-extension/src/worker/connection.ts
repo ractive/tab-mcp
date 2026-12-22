@@ -581,8 +581,8 @@ export class Connection {
 			},
 			askAction: (question, action, signal) =>
 				this.#askAction(question, action, signal),
-			askSite: (question, access, signal) =>
-				this.#askSite(question, access, signal),
+			askSite: (question, access, signal, action) =>
+				this.#askSite(question, access, signal, action),
 			pageTools: async (tab) => pageToolNames(this.#bridge, tab),
 			working: () => this.#tellPanels(),
 		});
@@ -868,6 +868,7 @@ export class Connection {
 		question: Pick<SiteQuestion, "client" | "call" | "tab" | "origin" | "tool">,
 		access: AccessView,
 		signal: AbortSignal,
+		action?: ActionView,
 	): Promise<Answer | "timeout" | "busy"> {
 		const { client, call, tab, origin, tool } = question;
 		if (client === undefined) return "deny";
@@ -879,6 +880,7 @@ export class Connection {
 			tool,
 			access,
 			signal,
+			action,
 		);
 		const fact = actionAnswerFact(answer, signal.aborted);
 		if (fact) this.#recent.note(call, fact);

@@ -220,8 +220,13 @@ function actionText(view: QuestionView, action: ActionView): NotificationText {
  * A site's question (iteration 61) as a notification: what the AI app
  * wants and what it asks. Where the answer needs the browser's own prompt
  * (`grant`), only the panel can ask it: no button, a click opens the panel.
+ * `steps`: the message of the steps the answer allows too.
  */
-function accessText(view: QuestionView, access: AccessView): NotificationText {
+function accessText(
+	view: QuestionView,
+	access: AccessView,
+	steps?: string,
+): NotificationText {
 	const host = hostOf(view.origin) ?? "";
 	const other = view.inTab === undefined ? "" : " In another tab.";
 	const where =
@@ -230,7 +235,11 @@ function accessText(view: QuestionView, access: AccessView): NotificationText {
 			: ` Click here to answer in the tab-mcp ${PANEL}.`;
 	return {
 		title: cut(accessAsk(access, host), 100),
-		message: cut(`${accessWants(view.app, view.tool)}${other}${where}`, 300),
+		// The steps' own message says who asks, and that it is another tab.
+		message:
+			steps === undefined
+				? cut(`${accessWants(view.app, view.tool)}${other}${where}`, 300)
+				: `${cut(steps, 300 - where.length)}${where}`,
 		contextMessage: `On ${host} · ${CLOSE_NOTE}`,
 		buttons: access.grant === undefined ? [...NOTIFICATION_BUTTONS] : [],
 	};
@@ -263,8 +272,13 @@ export function notificationText(
 	argsCut = false,
 ): NotificationText {
 	if (view.pairing) return pairingText(view);
+	if (view.access)
+		return accessText(
+			view,
+			view.access,
+			view.action && actionText(view, view.action).message,
+		);
 	if (view.action) return actionText(view, view.action);
-	if (view.access) return accessText(view, view.access);
 	const what = cut(view.title ?? view.tool, MAX_NOTIFICATION_TITLE);
 	const site = hostOf(view.origin);
 	// The note stays whole, however long the rest.
@@ -324,6 +338,22 @@ interface Pending {
 	shownAt: number;
 	settle(answer: Answer | "timeout"): void;
 }
+
+/** A question's step, the page's and the AI app's text through `visible()`. */
+const cleanStep = (step: ActionStepView): ActionStepView => ({
+	verb: visible(step.verb),
+	target: visible(step.target),
+	reasons: step.reasons.map(visible),
+	...(step.said === undefined ? {} : { said: visible(step.said) }),
+	...(step.text === undefined ? {} : { text: visible(step.text) }),
+});
+
+const cleanAction = (action: ActionView): ActionView => ({
+	...cleanStep(action),
+	...(action.steps ? { steps: action.steps.map(cleanStep) } : {}),
+	...(action.stopsAfter === undefined ? {} : { stopsAfter: action.stopsAfter }),
+	stopAsking: action.stopAsking,
+});
 
 export class Questions {
 	readonly #host: QuestionsHost;
@@ -464,27 +494,13 @@ export class Questions {
 		action: ActionView,
 		signal: AbortSignal,
 	): Promise<Answer | "timeout" | "busy"> {
-		const clean = (step: ActionStepView): ActionStepView => ({
-			verb: visible(step.verb),
-			target: visible(step.target),
-			reasons: step.reasons.map(visible),
-			...(step.said === undefined ? {} : { said: visible(step.said) }),
-			...(step.text === undefined ? {} : { text: visible(step.text) }),
-		});
 		const view: QuestionView = {
 			id: crypto.randomUUID(),
 			app: appName(client),
 			host: client.host,
 			tool: "browser_act",
 			origin: where.origin,
-			action: {
-				...clean(action),
-				...(action.steps ? { steps: action.steps.map(clean) } : {}),
-				...(action.stopsAfter === undefined
-					? {}
-					: { stopsAfter: action.stopsAfter }),
-				stopAsking: action.stopAsking,
-			},
+			action: cleanAction(action),
 			...(where.inTab
 				? {
 						inTab: {
@@ -511,7 +527,8 @@ export class Questions {
 	 * `tool` of `client` in tab `tabId` (iteration 61, "ask on a new site"):
 	 * Don't allow, Allow once, "Allow on <host>" (answer `site`); for a
 	 * screenshot's access to all sites alone, Don't allow or "Allow
-	 * screenshots" (`site`).
+	 * screenshots" (`site`). `action`: the call's steps, which either Allow
+	 * is for too.
 	 */
 	askAccess(
 		client: RelayClient,
@@ -523,6 +540,7 @@ export class Questions {
 		tool: string,
 		access: AccessView,
 		signal: AbortSignal,
+		action?: ActionView,
 	): Promise<Answer | "timeout" | "busy"> {
 		const view: QuestionView = {
 			id: crypto.randomUUID(),
@@ -531,6 +549,7 @@ export class Questions {
 			tool,
 			origin: where.origin,
 			access: { ...access },
+			...(action === undefined ? {} : { action: cleanAction(action) }),
 			...(where.inTab
 				? {
 						inTab: {

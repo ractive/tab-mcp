@@ -685,7 +685,7 @@ describe("the gate, in order", () => {
 				ask: {
 					index: 0,
 					verb: "do",
-					target: "3 actions",
+					target: "3 steps",
 					reasons: [],
 					steps: [
 						{ verb: "click", target: "button “A”", reasons: [] },
@@ -733,7 +733,7 @@ describe("the gate, in order", () => {
 		const question = {
 			index: 0,
 			verb: "do",
-			target: "1 action",
+			target: "1 step",
 			reasons: [],
 			steps: [{ verb: "click", target: "button “Archive”", reasons: [] }],
 		};

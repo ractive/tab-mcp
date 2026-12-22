@@ -25,11 +25,11 @@ export function gerund(verb: string): string {
 export const stepPhrase = (step: Pick<ActionStepView, "verb" | "target">) =>
 	`${step.verb} ${step.target}`;
 
-/** The question's title: "Allow clicking button “Place order”?", "Allow these 6 actions on shop.example?". */
+/** The question's title: "Allow clicking button “Place order”?", "Allow these 6 steps on shop.example?". */
 export function actionTitle(action: ActionView, host: string): string {
 	if (action.steps !== undefined)
-		return action.target === "1 action"
-			? `Allow this action on ${host}?`
+		return action.target === "1 step"
+			? `Allow this step on ${host}?`
 			: `Allow these ${action.target} on ${host}?`;
 	return `Allow ${gerund(action.verb)} ${action.target}?`;
 }
@@ -88,8 +88,12 @@ export function accessWants(app: string, tool: string): string {
 	return `${app} wants to read the page in the tab.`;
 }
 
-/** What the answer that keeps does (`Allow on <host>`), and what the browser asks next. */
-export function accessNote(access: AccessView, host: string): string {
+/** What the answer that keeps does (`Allow on <host>`; `steps`: the question shows the call's steps), and what the browser asks next. */
+export function accessNote(
+	access: AccessView,
+	host: string,
+	steps = false,
+): string {
 	const browser =
 		access.grant === "all"
 			? `${BROWSER} then asks you to give tab-mcp access to all sites, which screenshots need.`
@@ -101,7 +105,7 @@ export function accessNote(access: AccessView, host: string): string {
 	const keeps =
 		access.need === 2
 			? `Allow on ${host}: from now on AI apps may also read its pages there (“${LEVEL_NAMES[1]}”).`
-			: `Allow on ${host}: from now on AI apps may also click and type there, and tab-mcp asks you before every step (“${LEVEL_NAMES[2]}”).`;
+			: `Allow on ${host}: ${steps ? "allows this too, and from" : "from"} now on AI apps may also click and type there, and tab-mcp asks you before every step (“${LEVEL_NAMES[2]}”).`;
 	return browser === "" ? keeps : `${keeps} ${browser}`;
 }
 

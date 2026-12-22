@@ -55,6 +55,7 @@ import {
 	actsInAHiddenTab,
 	actsInThePage,
 	asksInThePanel,
+	asksOnceForSiteAndSteps,
 	stopInTheFrame,
 } from "./acting.ts";
 import {
@@ -3735,6 +3736,9 @@ describe.skipIf(chrome === undefined)(
 
 		test("a new site asks: Don't allow refuses, Allow once reads and keeps the first level", () =>
 			asksOnANewSite(h()));
+
+		test("steps on a new site: one question for the site and the steps; a password field refused without one", () =>
+			asksOnceForSiteAndSteps(h()));
 
 		test("the fourth level chosen in the panel: checked; Settings lists the site", () =>
 			chooseLevel(h(), 4));

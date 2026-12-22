@@ -11,7 +11,7 @@
 
 import { expect } from "bun:test";
 import { STOPPED } from "../src/control/protocol.ts";
-import { declinedLevel } from "../src/worker/control.ts";
+import { declinedLevel, NEVER_DONE } from "../src/worker/control.ts";
 import {
 	checkedLevel,
 	chooseLevel,
@@ -116,6 +116,50 @@ export async function actsInThePage(h: Acting): Promise<void> {
 	expect(textOf(bad)).toContain(
 		"Step 1: it names click and type; one kind per step.",
 	);
+}
+
+/**
+ * Steps on a site at the first level (iteration 61; owner, 2026-12-22): one
+ * question for the site and the steps. A password field is refused without
+ * one; Allow once runs the steps and keeps the level; Allow on <host> runs
+ * them and puts the site at the third level, with no second question.
+ */
+export async function asksOnceForSiteAndSteps(h: Acting): Promise<void> {
+	const host = new URL(h.site).host;
+	const reading = snapshot(h);
+	await h.answer("allow");
+	const { page, text } = await reading;
+	const before = (await state(h)).count;
+	const act = (step: Record<string, unknown>) =>
+		h.call("browser_act", { page, steps: [step] });
+	const secret = await act({ type: refOf(text, "Password"), text: "x" });
+	expect(secret.isError).toBe(true);
+	expect(textOf(secret)).toContain(NEVER_DONE);
+	const card = `[...document.querySelectorAll("[data-question]")].at(-1)?.textContent ?? ""`;
+	for (const [answer, level, count] of [
+		["allow", 1, before + 1],
+		["site", 3, before + 2],
+	] as const) {
+		const call = act({ click: refOf(text, "Add one") });
+		const shown = await until(
+			"the question",
+			() => h.panel<string>(card),
+			(seen) => seen !== "",
+		);
+		expect(shown).toContain(`Let AI apps click and type on ${host}?`);
+		expect(shown).toContain("click button “Add one”");
+		expect((await state(h)).count).toBe(count - 1);
+		await h.answer(answer);
+		const done = await call;
+		expect(done.isError).toBeFalsy();
+		expect(textOf(done)).toContain("Done: 1 of 1 step.");
+		expect((await state(h)).count).toBe(count);
+		await until(
+			"the site's level",
+			() => checkedLevel(h),
+			(seen) => seen === level,
+		);
+	}
 }
 
 /**

@@ -1,6 +1,8 @@
 /** Browser control's place in the worker: the sites' levels, their access, the site's question, what the panel is shown (iterations 57, 61). */
 
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { Engine } from "../src/control/engine.ts";
 import type {
 	AskAnswer,
 	AskMode,
@@ -12,6 +14,7 @@ import type { AccessView, ActionView, Answer } from "../src/protocol.ts";
 import {
 	type ControlQuestion,
 	declinedLevel,
+	NEVER_DONE,
 	POLICY_OFF,
 	type SiteQuestion,
 } from "../src/worker/control.ts";
@@ -38,6 +41,8 @@ function setup(
 		uses?: (pattern: string) => boolean;
 		appHosts?: string[];
 		run?: (request: RunRequest) => RunResult;
+		/** The page's own engine answers every run (`${SHOP}/form`). */
+		engine?: () => Engine;
 	} = {},
 ) {
 	const granted = new Set(options.granted ?? []);
@@ -51,7 +56,11 @@ function setup(
 		| "busy"
 		| Promise<Answer | "timeout" | "busy">
 	)[] = [];
-	const siteAsked: { question: SiteQuestion; access: AccessView }[] = [];
+	const siteAsked: {
+		question: SiteQuestion;
+		access: AccessView;
+		action?: ActionView | undefined;
+	}[] = [];
 	/** The answers to the sites' questions; what the panel's click gives the browser first. */
 	const siteAnswers: {
 		answer: Answer | "timeout" | "busy";
@@ -88,8 +97,8 @@ function setup(
 				asked.push({ question, action });
 				return await (answers.shift() ?? "deny");
 			},
-			askSite: async (question, access) => {
-				siteAsked.push({ question, access });
+			askSite: async (question, access, _signal, action) => {
+				siteAsked.push({ question, access, action });
 				const next = siteAnswers.shift() ?? { answer: "deny" as const };
 				await next.meanwhile?.();
 				for (const g of next.grants ?? []) granted.add(g);
@@ -100,6 +109,8 @@ function setup(
 			browser: {
 				run: async (_page, request) => {
 					runs.push(request);
+					if (options.engine)
+						return { result: await options.engine().run(request) };
 					// A snapshot: the page's outline, with its key.
 					if (request.steps.length === 0)
 						return {
@@ -394,7 +405,7 @@ describe("browser control's questions (PR 4b)", () => {
 	const batchAsk: AskAnswer = {
 		index: 0,
 		verb: "do",
-		target: "2 actions",
+		target: "2 steps",
 		reasons: [],
 		steps: [
 			{
@@ -639,17 +650,13 @@ describe("browser control's questions (PR 4b)", () => {
 		const view = actionView(
 			{
 				...batchAsk,
-				tab: { id: 1, url: SHOP, title: "" },
-				origin: SHOP,
-				step: STEPS[0] as Step,
 				said: [undefined, "go on"],
-				call: new AbortController().signal,
 			},
 			false,
 		);
 		expect(view).toEqual({
 			verb: "do",
-			target: "2 actions",
+			target: "2 steps",
 			reasons: [],
 			steps: [
 				{
@@ -759,10 +766,8 @@ describe("ask on a new site (iteration 61)", () => {
 		expect(runs).toEqual([]);
 	});
 
-	test("a click on a level 2 site asks to click and type; Allow on <host> puts it at level 3, whose question comes next", async () => {
+	test("a step on a site the browser gave no access to yet: the site's question alone, then the step's", async () => {
 		const { host, siteAsked, siteAnswers, asked, answers, runs } = setup({
-			sites: { [SHOP]: site(true, "read") },
-			granted: [patternOf(SHOP)],
 			run: (request) =>
 				request.allowed === undefined
 					? {
@@ -784,11 +789,12 @@ describe("ask on a new site (iteration 61)", () => {
 							steps: [{ notes: [] }],
 						},
 		});
-		siteAnswers.push({ answer: "site" });
+		siteAnswers.push({ answer: "site", grants: [patternOf(SHOP)] });
 		answers.push("allow");
 		const outcome = await act(host);
-		// The access is the site's already: nothing for the browser to ask.
-		expect(siteAsked[0]?.access).toEqual({ need: 3 });
+		expect(siteAsked[0]?.access).toEqual({ need: 3, grant: "site" });
+		expect(siteAsked[0]?.action).toBeUndefined();
+		expect(runs[0]?.describe).toBeUndefined();
 		expect(host.levelAt(SHOP)).toBe(3);
 		expect(runs[0]?.ask).toBe("every");
 		expect(asked).toHaveLength(1);
@@ -837,5 +843,329 @@ describe("ask on a new site (iteration 61)", () => {
 		});
 		expect(origin).toBe(SHOP);
 		expect(siteAsked[0]?.access).toEqual({ need: 2, grant: "all" });
+	});
+});
+
+describe("one question for the site and the steps (owner, 2026-12-22)", () => {
+	const CLIENT = {
+		kind: "relay" as const,
+		grantId: "g1",
+		id: "https://claude.ai/oauth",
+		name: "Claude",
+		host: "claude.ai",
+	};
+	const FORM = `
+		<form id="f"><input id="qty" aria-label="Qty" name="qty" value="1">
+			<input id="pw" type="password" aria-label="Password" name="pw">
+			<button id="order">Place order</button></form>
+		<label role="button" tabindex="0" for="file">Receipt</label><input type="file" id="file">
+		<button type="button" id="more">More</button>`;
+	const waits = {
+		reaction: 5,
+		late: 20,
+		quiet: 5,
+		cap: 100,
+		scroll: 1,
+		ready: 100,
+		poll: 2,
+	};
+
+	/** A site at `level`, its page read before (the AI app has the key and references). */
+	async function shop(level: 1 | 2, html = FORM) {
+		const window = new Window({ url: `${SHOP}/form` });
+		window.document.body.innerHTML = html;
+		const document = window.document as unknown as Document;
+		const done: string[] = [];
+		const framed: string[] = [];
+		const listen = () => {
+			for (const id of ["order", "more"])
+				document.getElementById(id)?.addEventListener("click", (e) => {
+					e.preventDefault();
+					done.push(id);
+					document.body.append(document.createElement("hr"));
+				});
+		};
+		listen();
+		const make = () =>
+			new Engine(document, {
+				layout: false,
+				waits,
+				onRun: (request) => void (request.frame && framed.push(request.frame)),
+			});
+		let engine = make();
+		const s = setup({
+			granted: [patternOf(SHOP)],
+			sites: { [SHOP]: site(false, "read") },
+			engine: () => engine,
+		});
+		const { snapshot } = await s.host.control.snapshot({});
+		// Only the entry goes: the access stays (`requested: false`).
+		if (level === 1) await s.host.setLevel(SHOP, 1);
+		s.runs.length = 0;
+		framed.length = 0;
+		const ref = (name: string) => {
+			const line = snapshot.outline
+				.split("\n")
+				.find((l) => l.includes(`"${name}"`));
+			const found = /\[(e\d+)\]/.exec(line ?? "")?.[1];
+			if (!found) throw new Error(`no ref for ${name} in\n${snapshot.outline}`);
+			return found;
+		};
+		return {
+			...s,
+			document,
+			done,
+			framed,
+			ref,
+			field: (id: string) => document.getElementById(id) as HTMLInputElement,
+			/** The page's script starts again, as after a reload. */
+			reload: () => {
+				engine = make();
+			},
+			act: (steps: Step[], element?: (step: Step) => string | undefined) =>
+				s.host.control.act(
+					{
+						page: snapshot.key,
+						steps,
+						client: CLIENT,
+						app: "Claude (claude.ai)",
+						...(element ? { element } : {}),
+					},
+					new AbortController().signal,
+				),
+		};
+	}
+	const RISKY = ["it submits a form", "its words say “place order”"];
+
+	test("the question shows the steps with why; Allow on <host> raises the site and runs them, no second question", async () => {
+		for (const level of [1, 2] as const) {
+			const s = await shop(level);
+			s.siteAnswers.push({ answer: "site" });
+			const outcome = await s.act(
+				[
+					{ op: "type", ref: s.ref("Qty"), text: "2" },
+					{ op: "click", ref: s.ref("Place order") },
+				],
+				(step) => (step.op === "click" ? "the order button" : undefined),
+			);
+			expect(s.siteAsked).toHaveLength(1);
+			expect(s.siteAsked[0]?.access).toEqual({ need: 3 });
+			expect(s.siteAsked[0]?.action).toMatchObject({
+				target: "2 steps",
+				steps: [
+					{ verb: "type into", target: "textbox “Qty”", text: "2" },
+					{
+						verb: "click",
+						target: "button “Place order”",
+						reasons: expect.arrayContaining([RISKY[1]]),
+						said: "the order button",
+					},
+				],
+				stopAsking: false,
+			});
+			expect(s.asked).toEqual([]);
+			expect(outcome.error).toBeUndefined();
+			expect(outcome.steps).toHaveLength(2);
+			expect(s.done).toEqual(["order"]);
+			expect(s.field("qty").value).toBe("2");
+			expect(s.host.levelAt(SHOP)).toBe(3);
+		}
+	});
+
+	test("Allow once runs what was shown and leaves the level alone", async () => {
+		for (const level of [1, 2] as const) {
+			const s = await shop(level);
+			s.siteAnswers.push({ answer: "allow" });
+			const steps: Step[] = [{ op: "click", ref: s.ref("More") }];
+			const outcome = await s.act(steps);
+			expect(outcome.steps).toHaveLength(1);
+			expect(s.done).toEqual(["more"]);
+			expect(s.asked).toEqual([]);
+			expect(s.host.levelAt(SHOP)).toBe(level);
+			// The next call asks again.
+			s.siteAnswers.push({ answer: "deny" });
+			await expect(s.act(steps)).rejects.toThrow("did not allow");
+			expect(s.siteAsked).toHaveLength(2);
+			expect(s.done).toEqual(["more"]);
+		}
+	});
+
+	test("until the answer nothing runs and no frame shows; Don't allow and no answer do nothing", async () => {
+		for (const answer of ["deny", "timeout"] as const) {
+			const s = await shop(1);
+			s.siteAnswers.push({
+				answer,
+				meanwhile: async () => {
+					expect(s.runs.map((r) => r.describe)).toEqual([true]);
+					expect(s.framed).toEqual([]);
+				},
+			});
+			await expect(
+				s.act([{ op: "click", ref: s.ref("Place order") }]),
+			).rejects.toThrow(
+				declinedLevel("shop.example", 3, 1, answer === "timeout"),
+			);
+			expect(s.runs).toHaveLength(1);
+			expect(s.done).toEqual([]);
+			expect(s.framed).toEqual([]);
+		}
+	});
+
+	test("the page changed while asked (a value, the address of the form, the button, a reload): asked again, about the steps as they are now", async () => {
+		const changes: ((s: Awaited<ReturnType<typeof shop>>) => void)[] = [
+			(s) => {
+				s.field("qty").value = "100";
+			},
+			(s) =>
+				s.document.getElementById("f")?.setAttribute("action", "/elsewhere"),
+			(s) => {
+				s.document.getElementById("order")?.setAttribute("formaction", "/x");
+			},
+		];
+		for (const change of changes)
+			for (const answer of ["site", "allow"] as const) {
+				const s = await shop(1);
+				s.siteAnswers.push({ answer, meanwhile: async () => change(s) });
+				s.answers.push("deny");
+				const outcome = await s.act([
+					{ op: "click", ref: s.ref("Place order") },
+				]);
+				expect(s.siteAsked).toHaveLength(1);
+				expect(s.asked).toHaveLength(1);
+				expect(s.asked[0]?.action.steps?.[0]?.target).toBe(
+					"button “Place order”",
+				);
+				expect(outcome.declined).toMatchObject({ step: 0 });
+				expect(s.done).toEqual([]);
+				expect(s.host.levelAt(SHOP)).toBe(answer === "site" ? 3 : 1);
+			}
+	});
+
+	test("a reload while asked: an Allow of the page before allows nothing in the new one", async () => {
+		const s = await shop(1);
+		s.siteAnswers.push({
+			answer: "site",
+			meanwhile: async () => s.reload(),
+		});
+		const outcome = await s.act([{ op: "click", ref: s.ref("Place order") }]);
+		expect(outcome.stale).toBe("page");
+		expect(s.done).toEqual([]);
+		// Without a page key (a key where the focus is): the Allow is not known, so asked again.
+		const k = await shop(1);
+		k.field("qty").focus();
+		k.siteAnswers.push({
+			answer: "site",
+			meanwhile: async () => k.reload(),
+		});
+		k.answers.push("deny");
+		const pressed = await k.host.control.act(
+			{ steps: [{ op: "key", key: "Enter" }], client: CLIENT },
+			new AbortController().signal,
+		);
+		expect(k.siteAsked[0]?.action?.steps?.[0]?.verb).toBe("press Enter in");
+		expect(k.asked).toHaveLength(1);
+		expect(pressed.declined).toBeDefined();
+	});
+
+	test("a reason the question did not show asks again, before its step", async () => {
+		const s = await shop(1);
+		s.document.getElementById("more")?.addEventListener("click", () => {
+			const button = s.document.createElement("button");
+			button.id = "gone";
+			button.type = "button";
+			button.textContent = "Delete";
+			button.addEventListener("click", () => s.done.push("gone"));
+			s.document.body.append(button);
+		});
+		s.siteAnswers.push({ answer: "site" });
+		s.answers.push("deny");
+		const outcome = await s.act([
+			{ op: "click", ref: s.ref("More") },
+			{ op: "click", ref: { role: "button", name: "Delete" } },
+		]);
+		expect(s.siteAsked[0]?.action?.steps?.[1]?.reasons).toEqual([]);
+		expect(s.asked).toHaveLength(1);
+		expect(s.asked[0]?.action.reasons).toEqual(["its words say “delete”"]);
+		expect(outcome.declined).toMatchObject({ step: 1 });
+		expect(s.done).toEqual(["more"]);
+	});
+
+	test("a step a hard rule refuses: refused before anything is asked; which rule only where the page may be read", async () => {
+		for (const level of [1, 2] as const)
+			for (const refused of ["Password", "Receipt"]) {
+				const s = await shop(level);
+				const steps: Step[] = [
+					{ op: "click", ref: s.ref("More") },
+					refused === "Password"
+						? { op: "type", ref: s.ref(refused), text: "x" }
+						: { op: "click", ref: s.ref(refused) },
+				];
+				const error = await s.act(steps).then(
+					() => undefined,
+					(e: Error) => e.message,
+				);
+				if (level === 1) expect(error).toBe(NEVER_DONE);
+				else
+					expect(error).toBe(
+						refused === "Password"
+							? "The user must type into this field themselves."
+							: "Choosing a file is for the user to do.",
+					);
+				expect(s.siteAsked).toEqual([]);
+				expect(s.done).toEqual([]);
+			}
+	});
+
+	test("what the page would answer (a reference gone, no such element, another page) stays from the AI app until the Allow", async () => {
+		const cases: ((s: Awaited<ReturnType<typeof shop>>) => Step[])[] = [
+			(s) => {
+				s.document.getElementById("more")?.remove();
+				return [{ op: "click", ref: s.ref("More") }];
+			},
+			() => [{ op: "click", ref: { role: "button", name: "Nowhere" } }],
+			(s) => {
+				s.reload();
+				return [{ op: "click", ref: s.ref("More") }];
+			},
+			() => [{ op: "wait_for", text: "Place order" }],
+		];
+		for (const make of cases) {
+			const s = await shop(1);
+			const steps = make(s);
+			s.siteAnswers.push({ answer: "deny" });
+			await expect(s.act(steps)).rejects.toThrow(
+				declinedLevel("shop.example", 3, 1, false),
+			);
+			expect(s.siteAsked).toHaveLength(1);
+			// Nobody can ask: the same words whatever is on the page.
+			await expect(
+				s.host.control.act(
+					{ steps, page: "zzzzzz" },
+					new AbortController().signal,
+				),
+			).rejects.toThrow("Ask the user to allow it in the tab-mcp");
+		}
+	});
+
+	test("a page that does not answer: the site's question alone, then the step's", async () => {
+		const s = setup({
+			granted: [patternOf(SHOP)],
+			run: (request) => {
+				if (request.describe) throw new Error("Cannot access contents");
+				return {
+					key: "k3f9x2",
+					url: `${SHOP}/form`,
+					steps: request.steps.map(() => ({ notes: [] })),
+				};
+			},
+		});
+		s.siteAnswers.push({ answer: "allow" });
+		const outcome = await s.host.control.act(
+			{ steps: [{ op: "scroll", direction: "down" }], client: CLIENT },
+			new AbortController().signal,
+		);
+		expect(s.siteAsked[0]?.action).toBeUndefined();
+		expect(s.runs.at(-1)?.allowed).toBeUndefined();
+		expect(outcome.steps).toHaveLength(1);
 	});
 });

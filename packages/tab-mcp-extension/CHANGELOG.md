@@ -61,13 +61,16 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   <host>?", with Don't allow, Allow once and "Allow on <host>"; where the browser has to
   give the site's access (or, for a screenshot, the access to all sites: "Let tab-mcp
   take screenshots?", "Allow screenshots"), the answer's click in the panel asks for it.
-  A clicking call on a site at the first or second level asks twice: about the site,
-  then about its steps. The `browser_*` tools are offered whenever AI access is on and
+  A clicking call on a site at the first or second level shows its steps, and why any
+  looks risky, in the same question, and the Allow counts for them; where the browser has
+  not given the site's access yet, the steps' question comes after it. A step that is
+  never done (a password or card field, a file) is refused without a question. The `browser_*` tools are offered whenever AI access is on and
   the policy allows browser control, not only once a site is on. Settings' list is "Sites
   AI apps can do more on", each site with its level. Stored settings keep their meaning:
   a site switched on in 0.6 is at the fourth level, one with "Ask before every action"
   at the third; nothing is migrated. Going back to an older version drops sites at the
-  second level.
+  second level. The question about a call's steps says "steps", not "actions", and
+  counts the waits it lists.
 
 - **The side panel in the order of use (iteration 61).** A sticky bar "AI access" with its
   switch and the connection's sentence ("Connected · Claude, ChatGPT") is always on top.
