@@ -249,6 +249,9 @@ describe("the style sheet's rules", () => {
 			".grants .app.stacked",
 			".setup .command",
 			".tools .why",
+			// The short list of calls (iteration 61): rows and their parts.
+			".calls-list[data-short] .call-head",
+			".calls-list[data-short] .call-by",
 		];
 		const heavier = plain
 			.filter((r) => /(^|[;\s])display:\s*(?!none)\S/.test(r.body))

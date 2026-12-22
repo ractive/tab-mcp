@@ -12,21 +12,23 @@
 	<dialog id="questions" class="questions" aria-label="Questions from AI apps"><p id="question-status-modal" class="visually-hidden" role="status"></p><p id="focus-hint" class="muted small" hidden>Click into the side panel to answer.</p></dialog>
 	<div id="question-notices" class="question-notices"></div>
 
-	<section class="card" aria-labelledby="ai-heading">
-		<div class="card-head">
+	<!-- The bar (iteration 61): AI access and the connection's sentence, always in sight. -->
+	<header id="bar" class="bar">
+		<div class="bar-head">
 			<h2 id="ai-heading">AI access</h2>
 			<label class="switch">
 				<input id="ai-switch" type="checkbox" role="switch" aria-checked="false" aria-labelledby="ai-heading">
 			</label>
 		</div>
-		<p id="intro" class="muted small" hidden></p>
 		<p id="state" class="state" data-state="off" role="status">
 			<span class="dot" aria-hidden="true"></span><span id="state-text">AI access is off</span>
 		</p>
-		<!-- Parallel to "Your browsers": only with an AI app listed. -->
-		<h2 id="grants-heading" hidden>Your AI apps</h2>
-		<ul id="grants" class="grants" aria-label="Connected AI apps"></ul>
-		<p id="grants-note" class="muted small" hidden></p>
+	</header>
+
+	<!-- What comes first until it is done: what tab-mcp is, turning it on, connecting an AI app; and problems. -->
+	<section id="start" class="start" aria-label="Getting started">
+		<p id="intro" class="muted small" hidden></p>
+		<p id="stays" class="muted small" hidden>AI access stays on when you close this panel, until you turn it off.</p>
 		<p id="fill-notice" class="muted small" role="status" hidden></p>
 		<p id="problem" class="problem" role="alert" hidden></p>
 		<p id="local-problem" class="problem" role="alert" hidden></p>
@@ -36,11 +38,9 @@
 				<button id="replaced-disconnect-all" type="button">Disconnect all AI apps</button>
 			</div>
 		</div>
-		<div class="buttons">
+		<div id="connect-row" class="buttons">
 			<button id="connect" type="button" class="strong">Turn on AI access</button>
 		</div>
-		<p><button id="add-app" type="button" class="link" hidden>+ Connect another AI app</button></p>
-
 		<!-- Where the relay offers sign-in (DEC-233), signed out: the sign-in, a box of its own before the code's. -->
 		<div id="sign-in-box" class="pairing" hidden>
 			<h3>Sign in for all your browsers</h3>
@@ -89,18 +89,121 @@
 			</div>
 			<p id="disconnect-all-note" class="muted small" hidden></p>
 		</div>
-		<p class="muted small">AI access stays on when you close this panel, until you turn it off.</p>
-		<details id="calls" class="calls">
-			<summary id="calls-summary">Recent activity (0)</summary>
-			<p id="calls-note" class="muted small">The last 100 things your AI apps did, newest first, with long input cut short. Not saved anywhere.</p>
-			<p id="calls-empty" class="muted small">No AI app has done anything yet.</p>
-			<ol id="calls-list" class="calls-list" aria-labelledby="calls-summary" hidden></ol>
+	</section>
+
+	<!-- The tab AI apps work in (DEC-230): the pinned tab, else the tab in front; what AI apps may do on its site. -->
+	<section id="tab-card" class="tab-card" aria-labelledby="tab-title">
+		<div class="where">
+			<p id="pin-state" class="where-line muted"></p>
+			<!-- Named for what a click does ("Pin this tab" / "Unpin"), the word in sight; not a pressed toggle. -->
+			<button id="pin" type="button" class="pin" data-pinned="false" aria-label="Pin this tab" aria-describedby="pin-state"><svg class="pin-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><g class="pin-shape"><path class="pin-head" d="M8 3h8l-1.5 6.5L18 13v2H6v-2l3.5-3.5z"/><path d="M12 15v6"/></g></svg><span id="pin-word">Pin</span></button>
+		</div>
+		<h2 id="tab-title" class="tab-title"><span id="tab-title-text">–</span><button id="go-pinned" type="button" class="link tab-title-link" aria-describedby="go-pinned-hint" hidden></button></h2>
+		<!-- What the title does while it is the link to the pinned tab: its description, its name being the title. -->
+		<span id="go-pinned-hint" hidden>Go to the pinned tab</span>
+		<p id="tab-host" class="muted"></p>
+		<p id="tab-badges" class="badges"></p>
+		<p id="pin-status" class="visually-hidden" role="status"></p>
+		<div id="target" class="target">
+			<p id="pin-note" class="muted small"></p>
+			<!-- A tab pinned and another in front: which one the user is on. -->
+			<div id="front-other" class="front-other" hidden>
+				<p id="front-line" class="front-line"></p>
+				<div class="buttons">
+					<button id="pin-instead" type="button" hidden>Pin this tab instead</button>
+				</div>
+			</div>
+		</div>
+		<!-- Nothing pinned, and the tab in front is a connected AI app's own website (its chat): which tab to pin. -->
+		<div id="own-site" class="tab-note" hidden>
+			<p><strong>This is your AI app's own website.</strong></p>
+			<p class="muted small">Here it sees only its own chat. Go to the tab it should work in and click “Pin” there.</p>
+		</div>
+		<p id="tab-access" class="tab-access" role="status"></p>
+		<p id="tab-library" class="muted small" hidden><span data-subject="start">This page</span> has tab-mcp built in.</p>
+		<p id="tab-both" class="small" hidden></p>
+		<!-- The first sentences say what is and what still works; how it comes about is behind "Why?" (owner, 2026-12-06). -->
+		<div id="no-webmcp" class="muted small" hidden>
+			<p><span data-subject="start">This page</span> cannot offer tools. AI apps can still see its address and title, and navigate the tab.</p>
+			<details class="why">
+				<summary>Why?</summary>
+				<p>While AI access is on, tab-mcp lets https pages (and localhost) offer tools. If a page's tools still do not show, give access to all sites and reload the page.</p>
+			</details>
+		</div>
+		<div id="late-webmcp" class="muted small" hidden>
+			<p><span data-subject="start">This page</span> offered no tools. If it should have some, give access to all sites, then reload <span data-subject="inside">this page</span>. AI apps can still see its address and title, and navigate the tab.</p>
+			<details class="why">
+				<summary>Why?</summary>
+				<p>tab-mcp was ready only after the page had loaded, which is too late for some pages. With access to all sites it is ready from the start.</p>
+			</details>
+		</div>
+		<div id="host-access" class="host-access" hidden>
+			<div class="buttons">
+				<!-- Its label: `allSitesButton` in browser.ts, the one place. -->
+				<button id="allow-all" type="button"></button>
+			</div>
+			<p id="host-access-note" class="muted small">This lets tab-mcp read every tab without a click. Your browser asks you first.</p>
+		</div>
+		<!-- Browser control (iteration 57): per site, off by default; the switch asks the browser for the site's access first. -->
+		<section id="control" class="control" aria-labelledby="control-label" hidden>
+			<label class="allow-switch"><input id="control-switch" type="checkbox" role="switch" aria-checked="false" aria-describedby="control-text control-prompt control-blocked"><span id="control-label">Let AI apps control this site</span></label>
+			<p id="control-blocked" class="muted small" hidden></p>
+			<p id="control-prompt" class="muted small" hidden></p>
+			<p id="control-money" class="control-money small" hidden></p>
+			<p id="control-lost" class="problem" role="alert" hidden></p>
+			<div id="control-on" class="control-on" hidden>
+				<label class="allow-switch"><input id="control-every" type="checkbox" role="switch" aria-checked="false"><span>Ask before every action</span></label>
+				<div id="control-picture" class="control-picture">
+					<p id="control-picture-text" class="muted small"></p>
+					<div class="buttons"><button id="control-picture-allow" type="button" aria-describedby="control-picture-text"></button></div>
+				</div>
+			</div>
+			<p id="control-new" class="muted small" role="status" hidden></p>
+			<!-- What it allows: open until a site was switched on, closed from then on (iteration 61). -->
+			<details id="control-why" class="why">
+				<summary>What does this allow?</summary>
+				<p id="control-text" class="muted small"></p>
+			</details>
+		</section>
+		<!-- The page's tools, folded (iteration 61): the line says how many and how they run. -->
+		<p id="no-tools" class="muted small" hidden><span data-subject="start">This page</span> offers no tools of its own.</p>
+		<details id="tools-fold" class="tools-fold" hidden>
+			<summary><span id="tools-title" class="fold-title">This page's tools</span><span id="tools-value" class="fold-value"></span></summary>
+		<div id="tools-head" class="tools-head" hidden>
+			<p id="tools-note" class="muted small" hidden></p>
+			<!-- The whole site, its consequential and later tools too (DEC-237, DEC-245). -->
+			<div id="allow-site-row" class="allow-site" hidden>
+				<label class="allow-switch"><input id="allow-site" type="checkbox" role="switch" aria-checked="false" aria-describedby="allow-site-note tools-note"><span id="allow-site-label">Always allow all tools on this site</span></label>
+				<p id="allow-site-note" class="muted small">Also the tools this site marks to confirm, such as an order or a payment, and the tools it offers later.</p>
+			</div>
+		</div>
+			<ul id="tools" class="tools" aria-label="The page's WebMCP tools"></ul>
 		</details>
 	</section>
 
-	<section id="account" class="card" aria-labelledby="account-heading" hidden>
+	<!-- Recent activity (DEC-226): the last three calls; "All" shows the whole list. -->
+	<section id="calls" class="calls" aria-labelledby="calls-title">
+		<div class="calls-head">
+			<h2 id="calls-title">Recent activity</h2>
+			<button id="calls-all" type="button" class="link" aria-expanded="false" aria-controls="calls-list" hidden></button>
+		</div>
+		<p id="calls-note" class="muted small" hidden>The last 100 things your AI apps did, newest first, with long input cut short. Not saved anywhere.</p>
+		<p id="calls-empty" class="muted small">No AI app has done anything yet.</p>
+		<ol id="calls-list" class="calls-list" aria-labelledby="calls-title" data-short hidden></ol>
+	</section>
+
+	<!-- Set up once (iteration 61): folded at the end, each line saying what it holds; opening one moves nothing above it. -->
+	<div class="folds">
+		<details id="apps-fold" class="fold">
+			<summary><span class="fold-title">AI apps</span><span id="apps-value" class="fold-value"></span></summary>
+			<ul id="grants" class="grants" aria-label="Connected AI apps"></ul>
+			<p id="grants-note" class="muted small" hidden></p>
+			<p id="apps-none" class="muted small" hidden>No AI app is connected yet.</p>
+			<p><button id="add-app" type="button" class="link" hidden>+ Connect another AI app</button></p>
+		</details>
+		<details id="account" class="fold" hidden>
+			<summary><span id="account-heading" class="fold-title">Your browsers</span><span id="account-value" class="fold-value"></span></summary>
 		<!-- Signed in (DEC-233): the browsers of the e-mail address (DEC-239); signing in is under "Connect your AI app". -->
-		<h2 id="account-heading">Your browsers</h2>
 		<p id="signed-in" class="signed-in" role="status" hidden></p>
 		<p id="address-note" class="muted small" hidden></p>
 		<!-- Signed in before groups were e-mail addresses (DEC-239): signing in again joins the address's group. -->
@@ -120,101 +223,9 @@
 		<div class="buttons">
 			<button id="sign-out" type="button" class="quiet" hidden>Sign out</button>
 		</div>
-	</section>
-
-	<section id="tab-card" class="card" aria-labelledby="tab-heading">
-		<!-- The tab AI apps work in (DEC-230): the pinned tab, else the tab in front. -->
-		<h2 id="tab-heading">AI apps work in</h2>
-		<div class="tab-line">
-			<!-- A button before the title, named for what a click does ("Pin this tab" / "Unpin"): not a pressed toggle, whose name must stay (else "Unpin, pressed"). The icon crossed out or filled (`data-pinned`); the line under the title says the state in words. -->
-			<button id="pin" type="button" class="pin" data-pinned="false" aria-label="Pin this tab" title="Pin this tab" aria-describedby="pin-state"><svg class="pin-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><mask id="pin-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff"/><path d="M3 3l18 18" stroke="#000" stroke-width="5"/></mask><g class="pin-shape"><path class="pin-head" d="M8 3h8l-1.5 6.5L18 13v2H6v-2l3.5-3.5z"/><path d="M12 15v6"/></g><path class="pin-slash" d="M3 3l18 18"/></svg></button>
-			<p id="tab-title" class="tab-title"><span id="tab-title-text">–</span><button id="go-pinned" type="button" class="link tab-title-link" aria-describedby="go-pinned-hint" hidden></button></p>
-		</div>
-		<p id="pin-state" class="muted small"></p>
-		<!-- What the title does while it is the link to the pinned tab: its description, its name being the title. -->
-		<span id="go-pinned-hint" hidden>Go to the pinned tab</span>
-		<p id="tab-host" class="muted"></p>
-		<p id="tab-badges" class="badges"></p>
-		<!-- Nothing pinned, and the tab in front is a connected AI app's own website (its chat): which tab to pin. -->
-		<div id="own-site" class="tab-note" hidden>
-			<p><strong>This is your AI app's own website.</strong></p>
-			<p class="muted small">Here it sees only its own chat. Go to the tab it should work in and click the pin next to its title.</p>
-		</div>
-		<p id="tab-access" class="tab-access" role="status"></p>
-		<p id="tab-library" class="muted small" hidden><span data-subject="start">This page</span> has tab-mcp built in.</p>
-		<p id="tab-both" class="small" hidden></p>
-		<div id="no-tools" class="tab-note" hidden>
-			<p><strong><span data-subject="start">This page</span> offers no tools.</strong></p>
-			<p class="muted small">AI apps can still see its address and title, and navigate the tab.</p>
-		</div>
-		<!-- The first sentences say what is and what still works; how it comes about is behind "Why?" (owner, 2026-12-06). -->
-		<div id="no-webmcp" class="muted small" hidden>
-			<p><span data-subject="start">This page</span> cannot offer tools. AI apps can still see its address and title, and navigate the tab.</p>
-			<details class="why">
-				<summary>Why?</summary>
-				<p>While AI access is on, tab-mcp lets https pages (and localhost) offer tools. If a page's tools still do not show, give access to all sites and reload the page.</p>
-			</details>
-		</div>
-		<div id="late-webmcp" class="muted small" hidden>
-			<p><span data-subject="start">This page</span> offered no tools. If it should have some, give access to all sites, then reload <span data-subject="inside">this page</span>. AI apps can still see its address and title, and navigate the tab.</p>
-			<details class="why">
-				<summary>Why?</summary>
-				<p>tab-mcp was ready only after the page had loaded, which is too late for some pages. With access to all sites it is ready from the start.</p>
-			</details>
-		</div>
-		<div id="tools-head" class="tools-head" hidden>
-			<h3>Tools</h3>
-			<p id="tools-note" class="muted small" hidden></p>
-			<!-- The whole site, its consequential and later tools too (DEC-237, DEC-245). -->
-			<div id="allow-site-row" class="allow-site" hidden>
-				<label class="allow-switch"><input id="allow-site" type="checkbox" role="switch" aria-checked="false" aria-describedby="allow-site-note tools-note"><span id="allow-site-label">Always allow all tools on this site</span></label>
-				<p id="allow-site-note" class="muted small">Also the tools this site marks to confirm, such as an order or a payment, and the tools it offers later.</p>
-			</div>
-		</div>
-		<ul id="tools" class="tools" aria-label="The page's WebMCP tools"></ul>
-		<div id="host-access" class="host-access" hidden>
-			<div class="buttons">
-				<!-- Its label: `allSitesButton` in browser.ts, the one place. -->
-				<button id="allow-all" type="button"></button>
-			</div>
-			<p id="host-access-note" class="muted small">This lets tab-mcp read every tab without a click. Your browser asks you first.</p>
-		</div>
-		<p id="allowed-all" class="muted small" hidden>
-			tab-mcp has access to all sites. <button id="disallow-all" type="button" class="link">Remove access to all sites</button>
-		</p>
-		<p id="pin-status" class="visually-hidden" role="status"></p>
-		<div id="target" class="target">
-			<p id="pin-note" class="muted small"></p>
-			<!-- A tab pinned and another in front: which one the user is on. -->
-			<div id="front-other" class="front-other" hidden>
-				<p id="front-line" class="front-line"></p>
-				<div class="buttons">
-					<button id="pin-instead" type="button" hidden>Pin this tab instead</button>
-				</div>
-			</div>
-		</div>
-		<!-- Browser control (iteration 57): per site, off by default; the switch asks the browser for the site's access first. -->
-		<section id="control" class="control" aria-labelledby="control-heading" hidden>
-			<h3 id="control-heading">Browser control</h3>
-			<p id="control-text" class="muted small"></p>
-			<label class="allow-switch"><input id="control-switch" type="checkbox" role="switch" aria-checked="false" aria-describedby="control-text control-prompt control-blocked"><span id="control-label">Let AI apps control this site</span></label>
-			<p id="control-blocked" class="muted small" hidden></p>
-			<p id="control-prompt" class="muted small" hidden></p>
-			<p id="control-money" class="control-money small" hidden></p>
-			<p id="control-lost" class="problem" role="alert" hidden></p>
-			<div id="control-on" class="control-on" hidden>
-				<label class="allow-switch"><input id="control-every" type="checkbox" role="switch" aria-checked="false"><span>Ask before every action</span></label>
-				<div id="control-picture" class="control-picture">
-					<p id="control-picture-text" class="muted small"></p>
-					<div class="buttons"><button id="control-picture-allow" type="button" aria-describedby="control-picture-text"></button></div>
-				</div>
-			</div>
-			<p id="control-new" class="muted small" role="status" hidden></p>
-		</section>
-	</section>
-
-	<details class="settings">
-		<summary>Settings</summary>
+		</details>
+		<details id="settings" class="fold settings">
+			<summary><span class="fold-title">Settings</span><span id="settings-value" class="fold-value"></span></summary>
 		<form id="relay-form">
 			<label for="relay">Server (relay)</label>
 			<div class="field">
@@ -255,13 +266,30 @@
 			<p id="trust-pending" class="muted small" role="status" hidden></p>
 			<p id="trust-problem" class="problem" role="alert" hidden></p>
 		</section>
+		<!-- The browser's one permission for every site (`<all_urls>`, DEC-244), said once (iteration 61). -->
+		<section id="all-sites" class="all-sites" aria-labelledby="all-sites-heading">
+			<h3 id="all-sites-heading">Access to all sites</h3>
+			<p id="all-sites-note" class="muted small"></p>
+			<div id="all-sites-give" class="buttons"><button id="allow-all-settings" type="button"></button></div>
+			<p id="allowed-all" class="muted small" hidden>
+				tab-mcp has access to all sites. <button id="disallow-all" type="button" class="link">Remove access to all sites</button>
+			</p>
+		</section>
 		<!-- Browser control (iteration 57): the sites switched on, each with Remove; or the organisation's policy. -->
 		<section id="control-sites" class="control-sites" aria-labelledby="control-sites-heading" hidden>
 			<h3 id="control-sites-heading">Sites AI apps can control</h3>
 			<ul id="control-sites-list" class="grants" aria-labelledby="control-sites-heading"></ul>
 		</section>
 		<p id="control-policy" class="muted small" hidden></p>
-	</details>
+		</details>
+	</div>
+
+	<!-- While an AI app works (iteration 61): who and where, and Stop, at the panel's lower edge. -->
+	<p id="dock-status" class="visually-hidden" role="status"></p>
+	<div id="dock" class="dock" hidden>
+		<p id="dock-text" class="dock-text"><strong id="dock-title"></strong> <span id="dock-note" class="muted small"></span></p>
+		<button id="dock-stop" type="button" aria-describedby="dock-note">Stop</button>
+	</div>
 </main>
 <script type="module" src="./main.ts"></script>
 </body>

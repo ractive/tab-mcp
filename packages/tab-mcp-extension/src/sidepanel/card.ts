@@ -328,6 +328,35 @@ export function allowSiteView(tab: TabView | undefined): {
 export const toolsNote = (site: string): string =>
 	`Offer, off: tab-mcp leaves the tool out on ${site}, for every connected AI app. tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides.`;
 
+/** The tools fold's line (iteration 61): "This page's tools (5)". */
+export const toolsTitle = (count: number): string =>
+	`This page's tools (${count})`;
+
+/**
+ * What the tools fold says at its end without being opened: how many ask
+ * first, how many are left out (DEC-245); every one runs without asking
+ * while "Always allow all tools on <host>" is on.
+ */
+export function toolsValue(tab: TabView | undefined): string {
+	const tools = tab?.tools ?? [];
+	if (tools.length === 0) return "";
+	const leftOut = tools.filter(
+		(t) => t.problem !== undefined || !t.offered,
+	).length;
+	const asks = tools.filter(
+		(t) => t.problem === undefined && t.offered && t.consequential,
+	).length;
+	const parts = [
+		tab?.canAllow === true && tab.siteAllowed === true
+			? "all run without asking"
+			: asks > 0
+				? `${asks} ask${asks === 1 ? "s" : ""} first`
+				: "none ask first",
+		...(leftOut > 0 ? [`${leftOut} left out`] : []),
+	];
+	return parts.join(" · ");
+}
+
 /** A consequential tool's badge (DEC-245). */
 export const ALWAYS_ASKS = "always asks";
 /** Its badge while "Always allow all tools on <host>" is on. */

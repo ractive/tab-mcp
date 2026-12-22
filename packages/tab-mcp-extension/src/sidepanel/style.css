@@ -649,32 +649,77 @@ main.signin-page {
 	cursor: pointer;
 }
 
-/* On paper: space, and a rule between them. */
-main > .card,
-.settings {
-	padding: var(--s4) var(--s4) 20px;
-}
-
-main > .card {
+/*
+ * Direction A, "the tab first" (iteration 61): the bar, what comes first
+ * until it is done, the tab, the last calls, and the folds of what is set
+ * up once, at the end, so that opening one moves nothing above it. On
+ * paper: space, and a rule between them. The panel is at least as high as
+ * its window, so the folds sit at the lower edge (`.folds`' auto margin).
+ */
+main:not(.signin-page) {
 	display: flex;
 	flex-direction: column;
-	gap: var(--s2);
-}
-
-main > .card ~ .card,
-main > .card ~ .settings {
-	border-top: 1px solid var(--rule);
+	min-height: 100vh;
 }
 
 /*
- * "Your AI apps", as "Your browsers": with space above, so it does not
- * read as one title with "AI access" right over it.
+ * The sticky bar and the dock never cover what has the focus (WCAG 2.4.11):
+ * their heights, as the panel measures them (they wrap where it is narrow).
  */
-#grants-heading {
-	margin-top: var(--s2);
+html {
+	--bar-height: 68px;
+	--dock-height: 76px;
+}
+
+html:has(.bar) {
+	scroll-padding-top: calc(var(--bar-height) + 8px);
+}
+
+html:has(body[data-docked]) {
+	scroll-padding-bottom: calc(var(--dock-height) + 8px);
+}
+
+main > .start,
+main > .tab-card,
+main > .calls {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+	padding: var(--s4) var(--s4) 20px;
+}
+
+/* Nothing to do first: no section, and no rule over nothing. */
+main > .start:not(:has(> :not([hidden], .visually-hidden, p:empty))) {
+	display: none;
+}
+
+main > .tab-card,
+main > .calls {
+	border-top: 1px solid var(--rule);
+}
+
+main
+	> .start:not(:has(> :not([hidden], .visually-hidden, p:empty)))
+	+ .tab-card {
+	border-top: 0;
+}
+
+/* The bar: AI access, its switch, the connection's sentence; it stays in sight. */
+.bar {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	padding: var(--s3) var(--s4) 10px;
+	background: var(--paper);
+	border-bottom: 1px solid var(--rule);
+}
+
+.bar .state {
+	margin: 2px 0 0;
 }
 
 /* The section's heading with the AI access switch beside it. */
+.bar-head,
 .card-head {
 	display: flex;
 	align-items: center;
@@ -843,8 +888,8 @@ html:has(#questions[open]) {
 	gap: var(--s2);
 }
 
-.state[data-state="on"] {
-	font-weight: 600;
+.state {
+	color: var(--ink-2);
 }
 
 .dot {
@@ -1283,22 +1328,31 @@ button.info[aria-expanded="true"] {
 }
 
 /*
- * Where AI apps work (DEC-230). The card's title with the pin button before
- * it, on one line; the button is an icon of fixed size, so pinning moves
- * nothing below. The card's last part, under a rule, so that its changes
- * move nothing that allows something: what the button does, and with a tab
- * pinned the tab the user is on, with "Pin this tab instead".
+ * Where AI apps work (DEC-230), as a sentence with "Pin" or "Unpin" beside
+ * it (iteration 61), then the tab's title and its site. With a tab pinned
+ * and another in front: the tab the user is on, with "Pin this tab instead".
  */
-.tab-line {
+.where {
 	display: flex;
 	align-items: flex-start;
+	justify-content: space-between;
 	gap: var(--s2);
 }
 
-.tab-line .tab-title {
+.where-line {
 	min-width: 0;
-	padding-top: 3px;
+	margin: 0;
+	padding-top: 4px;
+}
+
+.tab-card .tab-title {
+	min-width: 0;
+	margin: var(--s1) 0 0;
 	overflow-wrap: anywhere;
+}
+
+.tab-card .tab-title ~ #tab-host {
+	margin-top: -6px;
 }
 
 /* The pinned tab's title, while another tab is in front: it goes there. */
@@ -1312,9 +1366,6 @@ button.tab-title-link {
 	flex-direction: column;
 	align-items: flex-start;
 	gap: var(--s2);
-	margin-top: var(--s3);
-	padding-top: var(--s3);
-	border-top: 1px solid var(--rule);
 }
 
 .front-other {
@@ -1329,20 +1380,16 @@ button.tab-title-link {
 }
 
 /*
- * The pin toggle: an icon in the text's colour, a crossed-out pin while
- * nothing is pinned and a filled pin while the tab is (owner, 2026-11-29),
- * so the state is never a colour alone; the line under the title says it in
- * words. The stroke through the pin cuts a gap into it (the mask), as the
- * common "no pin" icon does.
+ * The pin: the word ("Pin", "Unpin") with an icon before it, an outlined pin
+ * while nothing is pinned and a filled one while the tab is (iteration 61);
+ * the sentence beside it says the state in words.
  */
 button.pin {
 	display: inline-flex;
 	flex: none;
 	align-items: center;
 	justify-content: center;
-	width: 26px;
-	min-height: 26px;
-	padding: 0;
+	gap: 6px;
 }
 
 .pin-icon {
@@ -1354,27 +1401,21 @@ button.pin {
 	stroke-linejoin: round;
 }
 
-button.pin[data-pinned="false"] .pin-shape {
-	mask: url(#pin-cut);
-}
-
 button.pin[data-pinned="true"] .pin-head {
 	fill: currentColor;
 }
 
-button.pin[data-pinned="true"] .pin-slash {
-	display: none;
-}
-
-/* Browser control (iteration 57): under the tools, between rules as they are. */
+/* Browser control (iteration 57): a sheet under the tab (iteration 61). */
 .control {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
 	gap: var(--s2);
 	margin-top: var(--s2);
-	padding-top: var(--s3);
-	border-top: 1px solid var(--rule);
+	padding: var(--s3);
+	border: 1px solid var(--edge);
+	border-radius: var(--r-card);
+	background: var(--sheet);
 }
 
 .control h3,
@@ -1389,7 +1430,7 @@ button.pin[data-pinned="true"] .pin-slash {
 	gap: var(--s2);
 }
 
-/* Until pictures work: why, and "Allow pictures" under it (DEC-244). */
+/* Until screenshots work: why, and "Allow screenshots" under it (DEC-244). */
 .control-picture {
 	display: flex;
 	flex-direction: column;
@@ -1419,33 +1460,29 @@ button.pin[data-pinned="true"] .pin-slash {
 }
 
 /*
- * "Recent activity" (DEC-226): a folding sheet as "How do I add it?", the calls
- * in rows between rules as the AI apps are. Each row: the tool (monospace)
+ * "Recent activity" (DEC-226): under the tab (iteration 61), the last three
+ * calls one line each (the tool, how it went and the AI app, the time);
+ * "All N" shows the whole list, each row as before: the tool (monospace)
  * and the time, how it went, the AI app and the site, the arguments on one
  * line (cut with an ellipsis; a longer one unfolds to the whole, wrapped,
  * with a click or the keyboard: nothing is said in a `title` alone).
  */
-.calls {
-	margin-top: var(--s3);
-	padding: 0 10px;
-	border: 1px solid var(--rule);
-	border-radius: var(--r-control);
-	background: var(--paper);
+.calls-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--s2);
 }
 
-.calls > summary {
-	padding: 6px 0;
-	font-weight: 600;
-	cursor: pointer;
-}
-
-.calls[open] {
-	padding-bottom: 10px;
+.calls-head h2 {
+	font-size: 13px;
+	line-height: 19px;
+	color: var(--ink-2);
 }
 
 .calls-list {
 	list-style: none;
-	margin: var(--s2) 0 0;
+	margin: 0;
 	padding: 0;
 }
 
@@ -1457,6 +1494,226 @@ button.pin[data-pinned="true"] .pin-slash {
 	padding: var(--s2) 0;
 	border-top: 1px solid var(--rule);
 	overflow-wrap: anywhere;
+}
+
+.call-by {
+	display: none;
+}
+
+/* The short list: three rows of one line. */
+.calls-list[data-short] > li:nth-child(n + 4) {
+	display: none;
+}
+
+/*
+ * The tool, how it went and when, on one line; where the panel is narrow
+ * (Firefox's sidebar) how it went drops to a second line with the time.
+ */
+.calls-list[data-short] > li {
+	flex-flow: row wrap;
+	align-items: baseline;
+	gap: 0 var(--s2);
+	padding: 6px 0;
+}
+
+.calls-list[data-short] .call-head {
+	display: contents;
+}
+
+.calls-list[data-short] :is(.call-tool, .call-outcome) {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.calls-list[data-short] .call-tool {
+	flex: 0 1 auto;
+	font-weight: 700;
+}
+
+.calls-list[data-short] .call-outcome {
+	flex: 1 1 6em;
+	order: 2;
+	margin: 0;
+	color: var(--ink-2);
+}
+
+.calls-list[data-short] time {
+	order: 3;
+	margin-inline-start: auto;
+}
+
+.calls-list[data-short] .call-by {
+	display: inline;
+}
+
+.calls-list[data-short] :is(.call-who, .call-args) {
+	display: none;
+}
+
+/* The page's tools (iteration 61): one line, folded; opened, the list. */
+.tools-fold {
+	border: 1px solid var(--rule);
+	border-radius: var(--r-card);
+	background: var(--sheet);
+}
+
+.tools-fold > summary {
+	--summary-top: 10px;
+	--summary-start: var(--s3);
+	padding: 10px var(--s3) 10px calc(var(--s3) + 20px);
+}
+
+.tools-fold[open] > summary {
+	border-bottom: 1px solid var(--rule);
+}
+
+.tools-fold > :not(summary) {
+	margin: var(--s2) var(--s3);
+}
+
+/*
+ * A fold's line (the tools, AI apps, Your browsers, Settings): a chevron,
+ * the title, and at the end what it holds: under the title where the panel
+ * is narrow, cut with an ellipsis (the whole of it is inside).
+ */
+:is(.fold, .tools-fold) > summary {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0 var(--s2);
+	list-style: none;
+	cursor: pointer;
+}
+
+:is(.fold, .tools-fold) > summary::-webkit-details-marker {
+	display: none;
+}
+
+/* The chevron, beside the first line: out of the flow, so the title never wraps under it. */
+:is(.fold, .tools-fold) > summary::before {
+	content: "";
+	position: absolute;
+	inset-inline-start: calc(var(--summary-start) + 2px);
+	top: calc(var(--summary-top) + 0.5lh - 4px);
+	width: 6px;
+	height: 6px;
+	border-right: 1.5px solid var(--ink-2);
+	border-bottom: 1.5px solid var(--ink-2);
+	transform: rotate(-45deg);
+}
+
+:is(.fold, .tools-fold)[open] > summary::before {
+	transform: translateY(-2px) rotate(45deg);
+}
+
+.fold-title {
+	flex: 0 1 auto;
+	min-width: 0;
+	font-weight: 600;
+}
+
+/* Where the title leaves too little room, it goes to the next line. */
+.fold-value {
+	flex: 1 1 5em;
+	min-width: 0;
+	overflow: hidden;
+	text-align: end;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--ink-2);
+}
+
+/* At the end: what is set up once, one fold under the other. */
+.folds {
+	margin-top: auto;
+	border-top: 1px solid var(--rule);
+}
+
+.fold {
+	padding: 0 var(--s4);
+}
+
+.fold + .fold {
+	border-top: 1px solid var(--rule);
+}
+
+.fold > summary {
+	--summary-top: var(--s3);
+	--summary-start: 0px;
+	padding: var(--s3) 0 var(--s3) 20px;
+}
+
+.fold[open] {
+	padding-bottom: var(--s4);
+}
+
+.fold[open] > summary {
+	padding-bottom: var(--s1);
+}
+
+/* Opened: its parts one under the other, as a section's. */
+.fold > :not(summary) {
+	margin: var(--s2) 0 0;
+}
+
+/* Settings > Access to all sites (iteration 61): the one place for the permission. */
+.all-sites {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+	margin-top: var(--s4);
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
+}
+
+.all-sites h3,
+.all-sites p {
+	margin: 0;
+}
+
+/*
+ * The dock (iteration 61): while an AI app works, who and where, and Stop,
+ * at the panel's lower edge, over a line in the colours of the switch's
+ * glow (DEC-225), which does not move.
+ */
+.dock {
+	position: sticky;
+	bottom: 0;
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: var(--s2) var(--s3);
+	padding: var(--s3) var(--s4);
+	border-top: 3px solid transparent;
+	border-image: linear-gradient(
+			90deg,
+			var(--glow-1),
+			var(--glow-2),
+			var(--glow-3),
+			var(--glow-4),
+			var(--glow-5),
+			var(--glow-6)
+		)
+		1;
+	background: var(--sheet);
+}
+
+.dock-text {
+	display: flex;
+	flex: 1 1 9em;
+	flex-direction: column;
+	min-width: 0;
+	margin: 0;
+	overflow-wrap: break-word;
+}
+
+.dock button {
+	flex: none;
 }
 
 .call-head {
@@ -1586,14 +1843,6 @@ button.pin[data-pinned="true"] .pin-slash {
 }
 
 /* --- settings ----------------------------------------------------------------- */
-
-.settings summary {
-	font-size: 12px;
-	line-height: 16px;
-	font-weight: 600;
-	color: var(--ink-2);
-	cursor: pointer;
-}
 
 .settings form {
 	display: flex;
@@ -1794,5 +2043,11 @@ html [hidden] {
 
 	.switch[data-calling]::after {
 		display: none;
+	}
+
+	/* The dock's line has no gradient: a line in the text's colour. */
+	.dock {
+		border-image: none;
+		border-top-color: CanvasText;
 	}
 }

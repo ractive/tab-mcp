@@ -78,6 +78,9 @@ the decision; this file is the reference for new texts.
 | 29 | A question that ran out | "Not answered in time" |
 | 30 | The extension's setting that fills in its code on the sign-in page | switch **Fill in the code for me** (DEC-210); the line under it: "While this is on, tab-mcp asks you and fills in the code when an AI app opens the sign-in page of <host> …" |
 | 31 | Filling in the code for an AI app's host without asking from now on | label **Always allow** beside "Don't allow" and "Allow once" (DEC-213); the hosts listed under "Filled in without asking for:", each with **Remove**; after each such fill: "Filled in the code for <name> (<host>)." |
+| 32 | A picture of the page a tab shows (`browser_screenshot`) | **screenshot**: "Take screenshots", button **Allow screenshots**, "Screenshots are not allowed yet." Never "picture" (iteration 61) |
+| 33 | Where AI apps work | the sentence "AI apps work in this tab, the one in front." (pinned: "…, also when you switch to another."), with the button **Pin** / **Unpin** (iteration 61) |
+| 34 | The browser's one permission for every site (`<all_urls>`) | **access to all sites**: "Give access to all sites" / "Remove access to all sites", said once, in Settings, "Access to all sites" (iteration 61) |
 
 ## Differences that stay
 

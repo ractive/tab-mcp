@@ -179,7 +179,7 @@ describe("browser control in the panel", () => {
 		]);
 	});
 
-	test("pictures: until <all_urls> is granted, the hint and Allow pictures, which asks for it from the click; then neither", async () => {
+	test("pictures: until <all_urls> is granted, the hint and Allow screenshots, which asks for it from the click; then neither", async () => {
 		const p = await open();
 		const on = view({ on: true, granted: true });
 		p.show(state(on, { controlSites: [ORIGIN], allSites: true }));
@@ -187,10 +187,10 @@ describe("browser control in the panel", () => {
 		expect(p.el.picture.hidden).toBe(false);
 		expect(p.el.pictureText.textContent).toBe(PICTURE_HINT);
 		expect(PICTURE_HINT).toBe(
-			"To take pictures of pages, tab-mcp needs access to all sites. Your browser asks you first.",
+			"To take screenshots of pages, tab-mcp needs access to all sites. Your browser asks you first.",
 		);
 		expect(p.el.pictureButton.textContent).toBe(PICTURE_BUTTON);
-		expect(PICTURE_BUTTON).toBe("Allow pictures");
+		expect(PICTURE_BUTTON).toBe("Allow screenshots");
 		expect(PICTURE_HINT).not.toContain("icon");
 		p.el.pictureButton.click();
 		// At once, in the click's gesture.
@@ -249,7 +249,7 @@ describe("browser control in the panel", () => {
 			}),
 		);
 		expect(p.el.text.textContent).toBe(
-			"Let AI apps read this site's pages, take pictures of them, click, type and scroll. What they read goes through the relay to your AI app. tab-mcp asks you before actions that look risky. It cannot recognise all of them.",
+			"Let AI apps read this site's pages, take screenshots of them, click, type and scroll. What they read goes through the relay to your AI app. tab-mcp asks you before actions that look risky. It cannot recognise all of them.",
 		);
 		expect(p.el.money.hidden).toBe(false);
 		expect(p.el.money.textContent).toBe(MONEY_LINE);

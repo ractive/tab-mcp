@@ -67,6 +67,12 @@ export type PanelCommand =
 	| { type: "connect" }
 	/** AI access off. */
 	| { type: "stop" }
+	/**
+	 * Stop in the panel's dock (iteration 61): the browser-control call in
+	 * tab `tabId` ends and browser control goes off for its site, as Stop
+	 * in the page's frame does.
+	 */
+	| { type: "stop-tab"; tabId: number }
 	/** The pairing view opened (`on`) or closed: codes only while it is open. */
 	| { type: "pair"; on: boolean }
 	/**
@@ -439,6 +445,11 @@ export interface PanelState {
 	/** Where AI apps' calls go (DEC-230). */
 	target?: TargetView;
 	/**
+	 * Browser-control calls running now, one per tab (iteration 61): the
+	 * panel's dock names the AI app and the site, with Stop.
+	 */
+	working?: WorkingView[];
+	/**
 	 * Signing in at the relay and the group of browsers (DEC-233): only
 	 * where the relay offers it, or while signed in.
 	 */
@@ -451,6 +462,15 @@ export interface PanelState {
 	questions: QuestionSummary[];
 	/** The questions that ran out unanswered in the last few seconds (EQ 13). */
 	expired: string[];
+}
+
+/** A browser-control call running in a tab, as the panel's dock shows it. */
+export interface WorkingView {
+	tabId: number;
+	/** The AI app's name ("" if the call named none). */
+	app: string;
+	origin: string;
+	host: string;
 }
 
 /** A question as the repeated state lists it: all but its arguments. */
@@ -691,6 +711,10 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 		case "calls":
 			return typeof m["open"] === "boolean"
 				? { type: "calls", open: m["open"] }
+				: undefined;
+		case "stop-tab":
+			return Number.isInteger(m["tabId"])
+				? { type: "stop-tab", tabId: m["tabId"] as number }
 				: undefined;
 		case "revoke":
 			return isString(m["grantId"])

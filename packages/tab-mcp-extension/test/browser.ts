@@ -967,9 +967,11 @@ export class Page extends Target {
 	async click(selector: string): Promise<void> {
 		// Not before the element has a box and the page a size: a click on a
 		// page Chrome has yet to lay out (a side panel still 0×0) lands on
-		// nothing and is lost without a word.
+		// nothing and is lost without a word. In a closed fold (the panel's
+		// "AI apps", "Your browsers", "Settings", iteration 61) the fold is
+		// opened first, as the user would.
 		const box = await this.waitFor<{ x: number; y: number }>(
-			`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) throw new Error("no element " + ${JSON.stringify(selector)}); e.scrollIntoView({ block: "center", inline: "center" }); const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && innerWidth > 0 && innerHeight > 0 && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+			`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) throw new Error("no element " + ${JSON.stringify(selector)}); for (let d = e.closest("details:not([open])"); d; d = d.parentElement?.closest("details:not([open])") ?? null) if (!d.querySelector(":scope > summary")?.contains(e)) d.open = true; e.scrollIntoView({ block: "center", inline: "center" }); const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && innerWidth > 0 && innerHeight > 0 && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
 			5_000,
 		);
 		await this.clickAt(box.x, box.y);

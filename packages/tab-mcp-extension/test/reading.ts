@@ -4,7 +4,7 @@
  * (firefox-reading-smoke.browser.test.ts): off by default, switched on in
  * the panel, `browser_snapshot` through the relay to the AI app, the whole
  * result at most 50,000 characters, `browser_screenshot` (without a click
- * on the icon once "Allow pictures" gave access to all sites), and Remove
+ * on the icon once "Allow screenshots" gave access to all sites), and Remove
  * in Settings. On `pages/control.html`.
  */
 
@@ -202,7 +202,7 @@ export type PictureAccess =
 
 /** `PICTURE_HINT` as the Firefox build has it (the tests run Chrome's constants). */
 const PICTURE_HINT_FIREFOX =
-	"To take pictures of pages, tab-mcp needs access to all sites. Firefox asks you first.";
+	"To take screenshots of pages, tab-mcp needs access to all sites. Firefox asks you first.";
 
 const pictureHint = (h: Reading) =>
 	h.panel<string | null>(
@@ -219,14 +219,14 @@ async function takesAPicture(h: Reading): Promise<void> {
 	expect((image?.data ?? "").length).toBeGreaterThan(1000);
 	expect((image?.data ?? "").length).toBeLessThanOrEqual(MAX_PICTURE_BASE64);
 	expect(text?.text).toStartWith(
-		`A picture of the page as ${h.site} shows it (the page's own content). Tab `,
+		`A screenshot of the page as ${h.site} shows it (the page's own content). Tab `,
 	);
 	expect(text?.text).toMatch(
 		/· \d+×\d+ pixels; the page's viewport is \d+×\d+ CSS pixels\.$/,
 	);
 }
 
-/** Refused for want of access, with what the user does: Allow pictures. */
+/** Refused for want of access, with what the user does: Allow screenshots. */
 async function refused(h: Reading): Promise<void> {
 	const result = await h.call("browser_screenshot");
 	expect(result.isError).toBe(true);
@@ -235,9 +235,9 @@ async function refused(h: Reading): Promise<void> {
 
 /**
  * Pictures (DEC-244). With `<all_urls>` held: no hint in the panel, a
- * picture without a click. Without it: the hint and "Allow pictures", a
+ * picture without a click. Without it: the hint and "Allow screenshots", a
  * refusal that points there; the click on the icon still works, for that
- * page only in Firefox; "Allow pictures" in the panel, the browser's own
+ * page only in Firefox; "Allow screenshots" in the panel, the browser's own
  * prompt, Allow: the hint goes, and pictures come without a click, on a
  * new page too. Of a tab not in front, the error.
  */
@@ -265,14 +265,14 @@ export async function pictures(
 			await h.panel(
 				`document.getElementById("control-picture-allow").textContent`,
 			),
-		).toBe("Allow pictures");
+		).toBe("Allow screenshots");
 		await refused(h);
 		// The fallback: a click on the icon, for this page.
 		await access.clickIcon();
 		await takesAPicture(h);
 		await access.newPage();
 		await refused(h);
-		// Allow pictures: Firefox's prompt for access to all sites.
+		// Allow screenshots: Firefox's prompt for access to all sites.
 		await h.click("#control-picture-allow");
 		expect(await access.allowPrompt()).toContain(
 			"Access your data for all websites",

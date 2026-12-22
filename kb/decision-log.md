@@ -7164,3 +7164,49 @@ before it runs, the arguments checked, results cut and marked).
   destructiveHint` (DEC-209), so a tool that asks there asks through the extension.
 - **Backwards compatibility:** none beyond the draft. The older flat registration is read
   as before; its hints mean what the draft says.
+
+## DEC-246: the side panel in the order of use, "the tab first" (owner)
+
+2026-12-21, [iteration 61](/iterations/iteration-61-side-panel-redesign.md), PR 1. The
+owner on extension 0.6.0's panel: its order is the order of setting up, not of use, and
+rare actions hold the first screen (the control switch sat 1113 px from the top). Of three
+designs the owner chose direction A, "the tab first". **Supersedes DEC-234** (the framed
+note "This page offers no tools."), **amends DEC-226** ("Recent activity" is no longer a
+fold of the AI access card) **and DEC-230** (how the panel says where AI apps work).
+
+- **The bar**, sticky at the top: "AI access", its switch, and the connection's sentence,
+  always shown, naming the AI apps ("Connected · Claude, ChatGPT"). Before, the sentence
+  hid once the list of apps showed it.
+- **First, only until done:** what tab-mcp is, "Turn on AI access", "Connect your AI app",
+  and the problems. "AI access stays on when you close this panel…" shows only there.
+- **The tab:** a sentence, "AI apps work in this tab, the one in front." (pinned: "…, also
+  when you switch to another."), with the button "Pin" or "Unpin", a word with its icon
+  (its name stays "Pin this tab" / "Unpin"). The sentence never names one AI app. Then
+  the tab's title, the card's heading, and its host. The note "Pinned until you unpin
+  it…" and the icon crossed out went: the sentence says it.
+- **Browser control** under the tab, a sheet without its own heading; its explanation is
+  behind "What does this allow?", open until a site is on, closed from then on.
+- **The page's tools fold:** "This page's tools (5)", its line "1 asks first · 1 left out"
+  or "all run without asking"; opened, the list as before. The badge "5 tools" went. A
+  page without tools is one muted line, "This page offers no tools of its own.": with
+  browser control it is no dead end, and no frame points at it.
+- **Recent activity** under the tab: the last three calls one line each, "All N" for the
+  whole list (up to 100, as before). The panel asks the worker for the list as it opens.
+- **Folds at the end:** "AI apps" (its line names them, or "None yet"), "Your browsers"
+  ("2 · <address>"), "Settings". At the end, so opening one moves nothing above it; a
+  fold with a notice or a problem opens by itself.
+- **Access to all sites** (`<all_urls>`, DEC-244) has its one place in Settings, with what
+  it is for ("To take screenshots, and to read every tab without a click on tab-mcp's
+  icon."); in the tab's part only where it is the way out (a tab tab-mcp may not read,
+  tools that did not come or came too late).
+- **The dock** at the lower edge while an AI app runs browser control in a page, as long
+  as the page's frame shows (between calls too, `FRAME_HOLD_MS`): "<AI app> is working
+  in this tab" (or "on <host>"), "Stop also turns off browser control for this site.",
+  and Stop, which does what the page's frame's Stop does and takes the frame away
+  (panel command `stop-tab`). Announced once per run (`role="status"`), after Stop
+  "Stopped. Browser control is off for <host>."; the focus moves to the tab part. Its
+  line in the glow's colours does not move; the sticky bar and dock keep the focused
+  element in sight (`scroll-padding` from their measured heights).
+- **"Screenshot", not "picture"** (owner): "Allow screenshots", the tool's title
+  "Screenshot of the tab", its description and refusals, the docs. Names in the code
+  (`picture.ts`, `pictures` in the state) stay.

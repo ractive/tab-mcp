@@ -98,11 +98,11 @@ on, and only while AI access is on, the extension reads the page when the AI app
 the text and elements you can see (buttons, links, form fields and what is in them; the
 values of the fields it recognises as password, payment card or one-time code fields
 left out, as are, in the tab addresses it reports, the values of query parameters named
-as passwords or card numbers) and, once the user clicked "Allow pictures" in the side
-panel (or on a tab the user clicked the extension's icon on), a picture of the part of
+as passwords or card numbers) and, once the user clicked "Allow screenshots" in the side
+panel (or on a tab the user clicked the extension's icon on), a screenshot of the part of
 the page the tab shows, which shows everything visible there, card fields included.
-"Allow pictures" gives the extension access to all sites, as "Give access to all sites"
-does: the browsers let an extension take pictures with no narrower access. Pictures are
+"Allow screenshots" gives the extension access to all sites, as "Give access to all sites"
+does: the browsers let an extension take screenshots with no narrower access. Screenshots are
 still taken only on sites where browser control is on, when the AI app asks.
 That is whatever the page shows, personal or not.
 
@@ -196,7 +196,7 @@ To the relay the user chose, and only while AI access is on:
   other tabs only how many there are. The browser gives the extension nothing else of
   a tab it may not read, and nothing of such a tab is sent;
 - on a site with browser control on (above): what the AI app asks to read there (the
-  page's elements and, after "Allow pictures" or a click on the icon, a picture of the tab), and after an
+  page's elements and, after "Allow screenshots" or a click on the icon, a screenshot of the tab), and after an
   action what each step did and what changed in the page.
 
 The AI app can open pages in the tab AI apps work in, or in another tab the extension

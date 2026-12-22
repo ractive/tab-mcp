@@ -63,6 +63,8 @@ export interface ControlHostDeps {
 	usesPattern(pattern: string): boolean;
 	/** The sites or the policy changed: the tools and the panels follow. */
 	changed(): void;
+	/** A call began or ended in a tab: the panels' dock follows. */
+	working?(): void;
 	/** Put an action's question to the user (`Questions.askAction`). */
 	askAction(
 		question: ControlQuestion,
@@ -237,6 +239,7 @@ export class ControlHost {
 			// Stop in a page's frame: off for the site, and the panel told (the
 			// gate ended the site's runs itself).
 			switchOff: (origin) => this.#serial(() => this.#switchOff(origin)),
+			working: () => deps.working?.(),
 		});
 	}
 
