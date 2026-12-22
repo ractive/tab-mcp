@@ -35,6 +35,7 @@ import {
 	type PageContext,
 	parseKey,
 	type Risk,
+	SHORTCUT,
 	scrollRisk,
 	selectRisk,
 	typeRisk,
@@ -100,13 +101,15 @@ export interface StepPage {
 	/** The options `values` name in `select`, or a step error. */
 	chosen(select: HTMLSelectElement, values: string[]): HTMLOptionElement[];
 	/** A click on `element`, at `point` where the step gave one (else where `reach` puts it). */
-	click(element: Element, double: boolean, point?: Point): StepResult;
+	click(element: Element, double: boolean, point?: Point): Promise<StepResult>;
 	type(
 		resolved: Resolved,
 		text: string,
 		clear: boolean,
 		submit: boolean,
 	): Promise<StepResult>;
+	/** Whether typing at a point may send keys to the page itself: it found no field after such a click here before. */
+	keysToPage(): boolean;
 	/** A click at `resolved`'s point, then `text` key by key where the focus is. */
 	typeKeys(resolved: Resolved, text: string, run: StepRun): Promise<StepResult>;
 	select(select: HTMLSelectElement, chosen: HTMLOptionElement[]): StepResult;
@@ -130,6 +133,8 @@ export interface StepRun {
 	href: string;
 	started: number;
 	until: number;
+	/** Characters may go to the page itself, where each may be a shortcut: the user was asked so, or never wants to be asked (YOLO). */
+	shortcuts: boolean;
 }
 
 /** One kind of step, as the page runs it. */
@@ -249,9 +254,9 @@ function focusOfClick(
 
 const click: PageKind<"click"> = {
 	risk: (step, page, context) => pressRisk(page.resolve(step.ref), context),
-	run(step, page) {
+	async run(step, page) {
 		const resolved = page.resolve(step.ref);
-		const done = page.click(
+		const done = await page.click(
 			resolved.element,
 			step.double === true,
 			resolved.point,
@@ -294,6 +299,10 @@ const type: PageKind<"type"> = {
 			pressRisk(resolved, context),
 			typeRisk(resolved.element, context),
 			{ reasons: /[\r\n]/.test(step.text) ? [ENTER_IN_FIELD] : [] },
+			{
+				reasons:
+					page.keysToPage() && !isTextField(resolved.element) ? [SHORTCUT] : [],
+			},
 		]);
 	},
 	async run(step, page, run) {

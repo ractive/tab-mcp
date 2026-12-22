@@ -315,6 +315,8 @@ export interface RunRequest {
 	frame?: string;
 	/** The document is a frame in a page that is a checkout or an account's settings: its clicks weigh as that page's do. */
 	inCheckout?: true;
+	/** Where the document is in the tab (`control/frame-path.ts`), if it is a frame. */
+	path?: string;
 	/**
 	 * When the user switched browser control on for the site (ms since the
 	 * epoch): a document where the user pressed Stop after that refuses

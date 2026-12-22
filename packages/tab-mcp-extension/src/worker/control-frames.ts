@@ -14,6 +14,8 @@ import type { FrameBox, FrameView, TargetTab } from "../tabs.ts";
 /** A frame's own frame, as its page draws it: the content box's corner in the page's viewport, and the scale. */
 export interface FrameChild extends FrameBox {
 	index: number;
+	/** The browser's number for it, where a page can ask (Firefox's `runtime.getFrameId`). */
+	frameId?: number;
 	/** Turned or skewed: where its points are is not known. */
 	turned: boolean;
 }
@@ -34,8 +36,12 @@ export interface FrameSeen {
 	children: FrameChild[];
 }
 
+/** Firefox's own, not in Chrome's types (nor in Chrome 156). */
+type FrameIds = { getFrameId?: (frame: Element) => number };
+
 /** Runs in every frame, in the extension's isolated world: no closure, its argument only. */
 function look(engine: string) {
+	const ids = chrome.runtime as unknown as FrameIds;
 	const path: number[] = [];
 	try {
 		let inner: Window = window;
@@ -98,6 +104,7 @@ function look(engine: string) {
 		}
 		children.push({
 			index,
+			frameId: ids.getFrameId?.(frame) ?? null,
 			x: rect.left + (frame.clientLeft + left) * scaleX,
 			y: rect.top + (frame.clientTop + top) * scaleY,
 			scaleX,
@@ -117,7 +124,29 @@ function look(engine: string) {
 		state: document.readyState,
 		key: installed?.key ?? null,
 		children,
+		ids: ids.getFrameId !== undefined,
 	};
+}
+
+/**
+ * `frames` with each one's path as the page around it says it, from the top
+ * page down: a frame's own word can name another one in Firefox, which
+ * counts a page's frames in shadow roots for a frame of another site and
+ * not for the page. A frame no page here shows has none and is left out.
+ */
+export function fromThePage(frames: readonly FrameSeen[]): FrameSeen[] {
+	const placed: FrameSeen[] = [];
+	const place = (frame: FrameSeen, path: string) => {
+		placed.push({ ...frame, path });
+		for (const child of frame.children) {
+			const inner = frames.find((one) => one.frameId === child.frameId);
+			if (inner && inner.frameId !== 0 && placed.length < frames.length)
+				place(inner, path === "" ? `${child.index}` : `${path}.${child.index}`);
+		}
+	};
+	const top = frames.find((frame) => frame.frameId === 0);
+	if (top) place(top, "");
+	return placed;
 }
 
 /** Every document in the tab the extension may read, the top page's too: as it is now, one still loading does not hold it up. */
@@ -129,17 +158,23 @@ export async function framesIn(tabId: number): Promise<FrameSeen[]> {
 		injectImmediately: true,
 	});
 	const frames: FrameSeen[] = [];
+	let fromPage = false;
 	for (const { frameId, documentId, result } of results) {
 		if (!result) continue;
-		const { key, ...seen } = result;
+		const { key, ids, children, ...seen } = result;
+		fromPage ||= ids;
 		frames.push({
 			...seen,
+			children: children.map(({ frameId: inner, ...child }) => ({
+				...child,
+				...(inner === null ? {} : { frameId: inner }),
+			})),
 			frameId,
 			...(documentId === undefined ? {} : { documentId }),
 			...(key === null ? {} : { key }),
 		});
 	}
-	return frames;
+	return fromPage ? fromThePage(frames) : frames;
 }
 
 /** Runs in a page: whether what it shows at each of `points` is its frame `index`, not something over it. */

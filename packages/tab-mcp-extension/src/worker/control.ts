@@ -655,6 +655,7 @@ export class BrowserControl {
 		since: number;
 		neverAsk?: true;
 		inCheckout?: true;
+		path?: string;
 		allowed?: string;
 	}> {
 		const deps = this.#deps;
@@ -776,6 +777,7 @@ export class BrowserControl {
 			...(around.some((url) => checkoutPage(url))
 				? { inCheckout: true as const }
 				: {}),
+			...(tab.frame === undefined ? {} : { path: tab.frame.path }),
 			// Level 1 under "Never ask" has none: the least there is.
 			ask: level === 1 ? "read" : askOf(level),
 			// Turned on after Stop in the page: the user wants it to work again.

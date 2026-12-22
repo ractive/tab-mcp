@@ -734,6 +734,8 @@ const printable = (key: string) => [...key].length === 1;
 
 /** Why Enter in a field asks: a message may go, a form be sent. */
 export const ENTER_IN_FIELD = "it may send or act: Enter in a field";
+/** Why a character or a modified key outside a field asks. */
+export const SHORTCUT = "it may be a keyboard shortcut";
 
 /** Whether the focus is in a search field. */
 function searchField(element: Element): boolean {
@@ -812,7 +814,7 @@ function fieldKeyRisk(
 		}
 		if (focused && focused !== focused.ownerDocument.body)
 			return press(focused, "Enter");
-		return { reasons: ["it may be a keyboard shortcut"] };
+		return { reasons: [SHORTCUT] };
 	}
 	if (
 		key.key === " " &&
@@ -833,6 +835,6 @@ function fieldKeyRisk(
 		key.key === "Backspace" ||
 		key.key === "Delete"
 	)
-		return { reasons: ["it may be a keyboard shortcut"] };
+		return { reasons: [SHORTCUT] };
 	return { reasons: [] };
 }

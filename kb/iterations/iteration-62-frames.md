@@ -29,6 +29,28 @@ In Excel for the web, in Firefox, with a small trial add-on:
 - Text put in as one piece is not taken. A paste event an add-on makes reaches Excel,
   which cancels it and inserts nothing.
 
+## Public pages tried
+
+The owner: "Find other pages that you can use for testing browser control." Tried on
+2026-12-22 in the pinned test Firefox with the extension, a local relay, no account and
+nothing sent.
+
+| Page | What it tests | Result |
+| --- | --- | --- |
+| myliang.github.io/x-spreadsheet | canvas grid, no field until a key | typing was refused; fixed |
+| grid.glideapps.com | canvas grid with a table for screen readers | the outline reads the cells; typing as above, fixed |
+| tldraw.com, excalidraw.com | drags on a canvas, text at a point | nothing was drawn in Firefox (pointer capture), no text field after a click (the page had no turn between press and release); both fixed |
+| developer.mozilla.org (`<input type="date">`) | a frame of another site in a shadow root | it was read by a wrong count; no name now, not reached |
+| the-internet.herokuapp.com/nested_frames | frames in frames | read |
+| playground.lexical.dev, Monaco's playground | rich text and code editors | typing works |
+| toptal.com/developers/keycode | what a key's event says | as from a keyboard |
+| stripe-payments-demo.appspot.com | card fields in a frame | the frame is named; typing not tried |
+| view.officeapps.live.com | Excel's viewer | takes no address of a public file tried; not tested |
+
+Open: frames in shadow roots (MDN's examples, and probably ServiceNow and Salesforce); a
+page that failed to load answers with Firefox's own words ("Missing host permission for the
+tab").
+
 ## Tasks
 
 - [x] `browser_snapshot` with `frame`; the frame's own page key for `browser_act`

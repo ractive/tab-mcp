@@ -19,7 +19,7 @@ import {
 	formFields,
 	inFlat,
 } from "./flat.ts";
-import { frameNameOf, framePath } from "./frame-path.ts";
+import { frameNameOf, framePath, setOwnPath } from "./frame-path.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
 import { keyEvents } from "./keys.ts";
 import {
@@ -81,6 +81,7 @@ import {
 	type PageContext,
 	parseKey,
 	type Risk,
+	SHORTCUT,
 } from "./risk.ts";
 import {
 	kindOf,
@@ -100,6 +101,9 @@ const SELECTION_WAIT_MS = 100;
 const KEYS_AFTER_CLICK_MS = 100;
 const BETWEEN_KEYS_MS = 10;
 const AFTER_MOVE_KEY_MS = 60;
+/** How long a page may take to open a field for a click or a character. */
+const FIELD_OPENS_MS = 500;
+const FIELD_POLL_MS = 25;
 
 /** The user's own click or key in the page during a run ends it (decision 10). */
 export const USER_ACTED = "The user is using the page; nothing more was done.";
@@ -248,6 +252,13 @@ function onCanvas(step: Step, target: Element | undefined): boolean {
 		.elementsFromPoint(at.x, at.y)
 		.some((element) => element.localName === "canvas");
 }
+
+/** A text field that takes text now. */
+const takesText = (element: Element | null): boolean =>
+	element !== null &&
+	isTextField(element) &&
+	(element as HTMLInputElement).readOnly !== true &&
+	!isDisabled(element);
 
 /** The focused element, through open shadow roots and same-origin frames. */
 function deepActive(document: Document): Element | null {
@@ -638,6 +649,8 @@ export class Engine {
 	#executing: string | undefined;
 	/** Runs the worker cancelled (`cancel`), the last few. */
 	readonly #cancelled = new Set<string>();
+	/** A click for typing at a point put the focus in no field here before: such typing is weighed as shortcuts from then on. */
+	#noField = false;
 	/** What the step kinds' rows (`steps.ts`) do in the page: the engine's own lookups and actions. */
 	readonly #page: StepPage = {
 		resolve: (spot, use) => this.#resolve(spot, use),
@@ -651,6 +664,7 @@ export class Engine {
 		click: (element, double, point) => this.#click(element, double, point),
 		type: (resolved, text, clear, submit) =>
 			this.#type(resolved, text, clear, submit),
+		keysToPage: () => this.#noField,
 		typeKeys: (resolved, text, run) => this.#typeKeys(resolved, text, run),
 		select: (select, chosen) => this.#select(select, chosen),
 		press: (key, element, href) => this.#press(key, element, href),
@@ -903,6 +917,7 @@ export class Engine {
 				},
 			};
 		this.#inCheckout = request.inCheckout === true;
+		setOwnPath(this.#document.defaultView, request.path);
 		// Stop holds in this document until the site is switched on again after it.
 		if (
 			this.#stoppedAt > 0 &&
@@ -1142,8 +1157,12 @@ export class Engine {
 						request.budget === undefined
 							? Number.POSITIVE_INFINITY
 							: started + request.budget,
+						yolo || risk.reasons.includes(SHORTCUT),
 					);
 					result.steps.push(done);
+					// Keys to the page itself, which only the step found out: asked about otherwise.
+					if (yolo && this.#noField && real.op === "type" && isPoint(real.ref))
+						result.unasked = true;
 					if (!done.left && !this.#going()) {
 						const waited = await this.#wait(
 							real,
@@ -2346,18 +2365,12 @@ export class Engine {
 		href: string,
 		started: number,
 		until: number,
+		shortcuts: boolean,
 	): Promise<StepResult> {
 		const near = this.#target(step) ?? this.#document.documentElement;
-		return guardSubmit(near, () => this.#step(step, href, started, until));
-	}
-
-	#step(
-		step: Step,
-		href: string,
-		started: number,
-		until: number,
-	): StepResult | Promise<StepResult> {
-		return kindOf(step).run(step, this.#page, { href, started, until });
+		return guardSubmit(near, () =>
+			kindOf(step).run(step, this.#page, { href, started, until, shortcuts }),
+		);
 	}
 
 	/**
@@ -2551,7 +2564,11 @@ export class Engine {
 		return { role, name: nameOf(element, role) };
 	}
 
-	#click(element: Element, double: boolean, at?: Point): StepResult {
+	async #click(
+		element: Element,
+		double: boolean,
+		at?: Point,
+	): Promise<StepResult> {
 		// The events go to the element; their point is where the pointer is
 		// (its row's, while hidden), or the step's point, where it hit `element`.
 		const { point } =
@@ -2563,7 +2580,7 @@ export class Engine {
 		// The address the risk check saw: a handler may rewrite it during the click.
 		const checked = addressOf(activated(element));
 		/** The page let the click's default happen. */
-		const followed = this.#pointer.click(element, point, double);
+		const followed = await this.#pointer.click(element, point, double);
 		const opens = followed ? opensElsewhere(activated(element)) : undefined;
 		if (opens === undefined) return { notes: [] };
 		return opens === checked
@@ -2721,6 +2738,12 @@ export class Engine {
 	 * Tab. Each key is checked where it goes: only into a field, never one
 	 * for a password, a card or a code, and an Enter that weighs more than
 	 * the question said ends the typing.
+	 *
+	 * Some grids have no field until a character comes: the page takes the
+	 * first key itself and opens the cell's editor with it (Glide Data
+	 * Grid, x-spreadsheet). There a character may be a shortcut instead, so
+	 * it is sent only where the user allowed that (`run.shortcuts`), and
+	 * each one has to bring up a field: at most one goes astray.
 	 */
 	async #typeKeys(
 		resolved: Resolved,
@@ -2732,8 +2755,10 @@ export class Engine {
 			throw new StepError(
 				`At a point at most ${MAX_KEYED_TEXT.toLocaleString("en")} characters are typed in one step, key by key; nothing was typed.`,
 			);
-		this.#click(resolved.element, false, resolved.point);
+		await this.#click(resolved.element, false, resolved.point);
 		await this.#tick(KEYS_AFTER_CLICK_MS);
+		// A whiteboard's text tool opens its field a moment after the click.
+		await this.#fieldOpens();
 		let typed = 0;
 		const ended = (why: string) =>
 			new StepError(
@@ -2747,17 +2772,14 @@ export class Engine {
 				throw ended(this.#stoppedAt >= run.started ? STOPPED : USER_ACTED);
 			if (Date.now() >= run.until) throw ended(TIME_UP);
 			const field = deepActive(this.#document);
-			if (
-				!field ||
-				!isTextField(field) ||
-				(field as HTMLInputElement).readOnly === true ||
-				isDisabled(field)
-			)
-				throw ended(
-					typed === 0
-						? "The click there put the focus in no field that takes text."
-						: "The focus is no longer in a field that takes text.",
-				);
+			const open = takesText(field);
+			if (!open) {
+				this.#noField = true;
+				if (!run.shortcuts)
+					throw ended(
+						`${typed === 0 ? "The click there put the focus in no field that takes text" : "The focus is no longer in a field that takes text"}. A page may take the keys itself: the same step again sends them, once the user allows it.`,
+					);
+			}
 			const key: Key = {
 				key: char === "\n" ? "Enter" : char === "\t" ? "Tab" : char,
 				shift: false,
@@ -2765,27 +2787,38 @@ export class Engine {
 				alt: false,
 				meta: false,
 			};
-			const { name } = this.#describe(field);
+			const name = field ? this.#describe(field).name : "";
 			const context = this.#context();
 			// A field for a secret takes nothing here, Tab neither: what comes next is not for it.
 			const risk =
-				secretKind(field) === undefined
+				!field || secretKind(field) === undefined
 					? keyRisk(key, field, context, name)
 					: {
 							refuse: "The focus is in a field for a password, card or code.",
 							reasons: [],
 						};
 			if (risk.refuse !== undefined) throw ended(risk.refuse);
-			const more = risk.reasons.find((reason) => reason !== ENTER_IN_FIELD);
+			const more = risk.reasons.find(
+				(reason) => reason !== ENTER_IN_FIELD && (open || reason !== SHORTCUT),
+			);
 			if (more !== undefined)
 				throw ended(
 					`${key.key} there needs its own step, a key step, so that it is weighed (${more}).`,
 				);
 			const pressed = await this.#press(key, undefined, context.href);
 			// Neither the page nor the field did anything with a character.
-			if (pressed.explained && risk.reasons.length === 0 && char.trim() !== "")
+			if (
+				open &&
+				pressed.explained &&
+				risk.reasons.length === 0 &&
+				char.trim() !== ""
+			)
 				throw ended(`The field that has the focus did not take “${char}”.`);
 			typed++;
+			if (!open && key.key === char && !(await this.#fieldOpens()))
+				throw ended(
+					`The page itself got “${char}”, a shortcut if it has one, and opened no field for it.`,
+				);
 			await this.#tick(
 				key.key === "Enter" || key.key === "Tab"
 					? AFTER_MOVE_KEY_MS
@@ -2793,6 +2826,15 @@ export class Engine {
 			);
 		}
 		return { notes: [] };
+	}
+
+	/** Whether the page puts the focus in a field, now or a moment later (an editor it draws for a click, or for a key it took itself). */
+	async #fieldOpens(): Promise<boolean> {
+		for (let waited = 0; ; waited += FIELD_POLL_MS) {
+			if (takesText(deepActive(this.#document))) return true;
+			if (waited >= FIELD_OPENS_MS || this.#left || this.#leaving) return false;
+			await this.#tick(FIELD_POLL_MS);
+		}
 	}
 
 	/**
@@ -2886,8 +2928,8 @@ export class Engine {
 	 * it), never one for a password, a card or a code.
 	 */
 	#movedTo(target: Element): Element {
-		if (!isTextField(target) || hasFocus(target)) return target;
 		const now = deepActive(target.ownerDocument);
+		if (now === target) return target;
 		return now && isTextField(now) && secretKind(now) === undefined
 			? now
 			: target;
@@ -2954,7 +2996,7 @@ export class Engine {
 					target.getAttribute("role") ?? "",
 				)
 			) {
-				this.#click(target, false);
+				await this.#click(target, false);
 				return true;
 			}
 		}

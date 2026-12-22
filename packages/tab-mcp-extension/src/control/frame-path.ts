@@ -4,7 +4,20 @@
  * them. The page that shows a frame and the frame itself find the same one,
  * whatever sites they are of (`parent` and `length` can be read across
  * sites), so the outline can name a frame that only the worker may read.
+ * But Firefox counts the frames in shadow roots too for a page of another
+ * site (Firefox 160), and not for the page itself: there the worker goes
+ * from the page down (`worker/control-frames.ts`) and tells the engine in a
+ * frame which one it is in (`setOwnPath`). A frame in a shadow root has no
+ * path.
  */
+
+/** The page this engine runs in, where it is a frame: its window and its path. */
+let own: { view: Window; path: string } | undefined;
+
+/** The worker's word for where `view` is in the tab; undefined: the top page. */
+export function setOwnPath(view: Window | null, path?: string): void {
+	own = view && path !== undefined ? { view, path } : undefined;
+}
 
 /** The index of `inner` among `outer`'s frames; undefined: not one (a frame in a shadow root is not counted). */
 function indexIn(outer: Window, inner: unknown): number | undefined {
@@ -36,6 +49,7 @@ export function framePath(frame: Element): string | undefined {
 			const index = indexIn(outer, inner);
 			if (index === undefined) return undefined;
 			path.unshift(index);
+			if (outer === own?.view) return [own.path, ...path].join(".");
 			if (outer.parent === outer) return path.join(".");
 			inner = outer;
 			outer = outer.parent;

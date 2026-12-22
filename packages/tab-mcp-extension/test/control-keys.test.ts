@@ -206,9 +206,94 @@ describe("typing at a point, key by key", () => {
 		const engine = new Engine(document, fast);
 		const none = await run(engine, [type("1")]);
 		expect(none.error?.message).toBe(
-			"The click there put the focus in no field that takes text. Nothing was typed.",
+			"The click there put the focus in no field that takes text. A page may take the keys itself: the same step again sends them, once the user allows it. Nothing was typed.",
 		);
-		const long = await run(engine, [type("1".repeat(1_001))]);
+		const long = await run(new Engine(document, fast), [
+			type("1".repeat(1_001)),
+		]);
 		expect(long.error?.message).toContain("at most 1,000 characters");
+	});
+
+	/** A grid without a field: a character's keydown opens the cell's editor with it, `later` ms after; Tab ends it. */
+	function bare(later = 0) {
+		const document = page(
+			`<div id="grid" tabindex="0">Grid</div><textarea id="editor" hidden></textarea>`,
+		);
+		const cells: string[] = [];
+		const downs: string[] = [];
+		const editor = $(document, "#editor") as HTMLTextAreaElement;
+		document.elementsFromPoint = () => [$(document, "#grid")];
+		document.execCommand = (_command, _ui, text) => {
+			editor.value += text;
+			return true;
+		};
+		document.addEventListener("keydown", (event) => {
+			downs.push(event.key);
+			if (event.key === "Tab") {
+				event.preventDefault();
+				cells.push(editor.value);
+				editor.value = "";
+				editor.blur();
+				editor.hidden = true;
+			} else if (document.activeElement !== editor && event.key !== "x") {
+				event.preventDefault();
+				const { key } = event;
+				const open = () => {
+					editor.hidden = false;
+					editor.value = key;
+					editor.focus();
+				};
+				if (later === 0) open();
+				else setTimeout(open, later);
+			}
+		});
+		return { document, cells, downs };
+	}
+
+	test("a grid without a field: said at first, then asked about as shortcuts, then typed cell by cell", async () => {
+		const { document, cells, downs } = bare(40);
+		const engine = new Engine(document, fast);
+		const steps = [type("12\t30\t")];
+		const first = await run(engine, steps);
+		expect(first.error?.message).toContain("the same step again sends them");
+		expect(downs).toEqual([]);
+		const second = await run(engine, steps);
+		expect(second.ask?.reasons).toEqual(["it may be a keyboard shortcut"]);
+		expect(downs).toEqual([]);
+		const third = await run(engine, steps, {
+			allowed: { index: 0, token: second.ask?.token ?? "" },
+		});
+		expect(third.error).toBeUndefined();
+		expect(cells).toEqual(["12", "30"]);
+		// Known by now: the next one asks at once, wherever the focus is.
+		($(document, "#editor") as HTMLElement).focus();
+		const next = await run(engine, steps);
+		expect(next.ask?.reasons).toEqual(["it may be a keyboard shortcut"]);
+	});
+
+	test("a page that opens no field for a character gets one of them, not the rest", async () => {
+		const { document, downs } = bare();
+		const engine = new Engine(document, fast);
+		const ran = await run(engine, [type("xyz")], { neverAsk: true });
+		expect(ran.error?.message).toBe(
+			"The page itself got “x”, a shortcut if it has one, and opened no field for it. Typed so far: 1 of 3 characters.",
+		);
+		expect(downs).toEqual(["x"]);
+	});
+
+	test("without a field a key on a button is no typing: Enter and Space there need their own step", async () => {
+		const document = page(`<button id="send">Send</button>`);
+		const send = $(document, "#send") as HTMLButtonElement;
+		document.elementsFromPoint = () => [document.body];
+		let clicks = 0;
+		send.addEventListener("click", () => clicks++);
+		document.addEventListener("click", () => send.focus());
+		for (const text of [" a", "\na"]) {
+			const ran = await run(new Engine(document, fast), [type(text)], {
+				neverAsk: true,
+			});
+			expect(ran.error?.message).toContain("needs its own step");
+		}
+		expect(clicks).toBe(0);
 	});
 });

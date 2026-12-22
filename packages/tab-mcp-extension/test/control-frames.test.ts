@@ -9,9 +9,11 @@ import { insideText } from "../src/action-text.ts";
 import {
 	frameLine,
 	frameNameOf,
+	framePath,
 	hasUnnamedFrames,
 	nameFrames,
 	pathOfName,
+	setOwnPath,
 } from "../src/control/frame-path.ts";
 import type {
 	AskMode,
@@ -37,6 +39,7 @@ import {
 	type FrameChild,
 	type FrameSeen,
 	frameTab,
+	fromThePage,
 } from "../src/worker/control-frames.ts";
 import { insidePage } from "../src/worker/control-host.ts";
 
@@ -69,6 +72,47 @@ const seen = (
 	state: "complete",
 	children: [],
 	...more,
+});
+
+describe("a frame's path", () => {
+	test("in Firefox: from the page down, whatever a frame says itself; one in a shadow root has none", () => {
+		// The page shows 7 and, in a shadow root, 5, which it does not count; from inside, 5 is the first.
+		const frames = [
+			seen(0, "", TOP.url, { children: [child(0, { frameId: 7 })] }),
+			seen(5, "0", `${DRIVE}/shadow`),
+			seen(7, "1", `${GRID}/app`, { children: [child(0, { frameId: 9 })] }),
+			seen(9, "1.1", `${GRID}/inner`),
+		];
+		expect(fromThePage(frames).map((f) => [f.frameId, f.path])).toEqual([
+			[0, ""],
+			[7, "0"],
+			[9, "0.0"],
+		]);
+		// The page around 9 does not answer (no access): neither it nor 9 is known.
+		expect(
+			fromThePage(frames.filter((f) => f.frameId !== 7)).map((f) => f.frameId),
+		).toEqual([0]);
+	});
+
+	test("an engine in a frame starts its frames' paths at its own, as the worker says it", () => {
+		const top: Record<string | number, unknown> = { length: 1 };
+		const view: Record<string | number, unknown> = { length: 2, parent: top };
+		top["parent"] = top;
+		// What the page around counts from inside: another number.
+		top[0] = {};
+		const inner = {};
+		view[0] = {};
+		view[1] = inner;
+		const frame = {
+			contentWindow: inner,
+			ownerDocument: { defaultView: view },
+		} as unknown as Element;
+		expect(framePath(frame)).toBeUndefined();
+		setOwnPath(view as unknown as Window, "0");
+		expect(framePath(frame)).toBe("0.1");
+		setOwnPath(view as unknown as Window);
+		expect(framePath(frame)).toBeUndefined();
+	});
 });
 
 describe("a frame's name", () => {

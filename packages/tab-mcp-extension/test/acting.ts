@@ -413,6 +413,32 @@ export async function worksInAFrame(h: Acting): Promise<void> {
 	await chooseLevel(h, 4);
 }
 
+/**
+ * A slider that captures the pointer (`pages/pointer.html`), dragged with
+ * the pointer beside it, while the user's own mouse is nowhere near: its
+ * own events go on, and the page has its own functions again after it.
+ * Firefox only: Chrome gives no capture to a press that is not the user's,
+ * and without `exportFunction` (the engine's own tests) there is no way.
+ */
+export async function dragsACapturingSlider(h: Acting): Promise<void> {
+	await opened(h, "pointer.html");
+	const { page, text } = await snapshot(h);
+	const to = await h.page<{ x: number; y: number }>(
+		`(() => { const r = document.getElementById("wire").getBoundingClientRect(); return { x: r.left + 95, y: r.top - 8 }; })()`,
+	);
+	const slider = /slider \(label\) "Balance" \[(e\d+)\]/.exec(text)?.[1];
+	const done = textOf(
+		await h.call("browser_act", { page, steps: [{ drag: slider, to }] }),
+	);
+	expect(done).toContain("Done: 1 of 1 step.");
+	expect(await h.page<unknown>("window.plugState()")).toEqual({
+		left: 76,
+		seen: ["down", "gotpointercapture", "pointerup", "lostpointercapture"],
+		restored: true,
+	});
+	await opened(h, "control.html");
+}
+
 /** The page's tab at the test page `name`, loaded. */
 async function opened(h: Acting, name: string): Promise<void> {
 	await h.page(`(() => { location.href = "/${name}"; })()`).catch(() => {});

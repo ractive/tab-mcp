@@ -56,7 +56,16 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Browser control: `type` at a point (iteration 62).** `{"type": {"x": 412, "y": 230},
   "text": "=A1+A2\t"}` clicks there and types key by key where the page puts the focus,
   for an app that draws its page itself and takes only keys (a spreadsheet's grid): a tab
-  is Tab, a line break Enter, which asks. At most 1,000 characters.
+  is Tab, a line break Enter, which asks. At most 1,000 characters. A grid that has no
+  field until a character opens its cell's editor (Glide Data Grid, x-spreadsheet) works
+  too; there the user is asked first, as a page without a field may take a character as a
+  shortcut, and the typing ends where a character opens no field.
+- **Browser control: clicks and drags that whiteboards take (iteration 62).** The page's
+  own code runs between the press, the release and the click, as it does for a mouse, so an
+  app that draws its state in between has seen the press (Excalidraw's text tool). In
+  Firefox a drag works on a page that captures the pointer (tldraw, Excalidraw, sliders).
+  In Chrome a page that asks `hasPointerCapture` before it moves something still ignores
+  a drag.
 - **"Never ask (YOLO)" (iteration 61, PR 3, DEC-248).** One switch in Settings: "AI apps
   may do anything on every site, without asking.", the same idea as
   `--dangerously-skip-permissions` in Claude Code. While it is on, every tool a page offers

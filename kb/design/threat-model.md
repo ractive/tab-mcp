@@ -869,7 +869,17 @@ what an injected instruction can reach:
   goes: into a text field only, never one recognised as for a password, a card or a code,
   also when the page moves the focus between two keys or between a key's events; a line
   break is Enter and asks as one; a key that weighs more than the question said ends the
-  typing.
+  typing. A page that has no field after the click gets no key: only the same step again,
+  which asks because each character may be a shortcut (not while "Never ask" is on), and
+  then each one has to bring up a field, so at most one goes astray.
+- **Pointer capture (iteration 62, Firefox)**: from the press to the release the page's
+  `setPointerCapture`, `releasePointerCapture` and `hasPointerCapture` are stood in for
+  (`exportFunction`), for the engine's pointer id only, and put back after it. The page
+  can see that, and call them; they only say which of its own elements gets the moves.
+- **Which frame a name means (iteration 62)**: in Firefox a frame of another site counts
+  the frames in shadow roots, the page does not, so a frame's own word could name another
+  one. There the worker goes from the page down by the browser's frame ids. A frame in a
+  shadow root has no name and is not reached, in both browsers.
 - **Drag (iteration 59, PR 7)**: a press on the element, moves along a path and a release
   (no click is sent, so nothing it presses follows a link or submits), or HTML drag and
   drop with a new `DataTransfer` that carries only what the page's own `dragstart` puts
