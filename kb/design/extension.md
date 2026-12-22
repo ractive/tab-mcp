@@ -63,12 +63,11 @@ AI app ──MCP──▶ relay ◀──WebSocket── service worker (tab-mcp
 - Pairing, grants and the relay are tab-mcp's as they are; the side panel shows them
   with its own pairing view (the address, the code, the connected apps, "Disconnect all
   apps"), since the library's dialog would draw into no page. The extension sets its app
-  id itself (`APP_ID` in `src/protocol.ts`: `tab-mcp-extension`, and
-  `tab-mcp-extension-firefox` in the Firefox build, as its server name there is longer
-  than an app id may be), so its address `<relay>/s/tab-mcp-extension/mcp` is the same
+  id itself (`APP_ID` in `src/protocol.ts`: `tab-mcp-extension`, in every
+  browser since DEC-249), so its address `<relay>/s/tab-mcp-extension/mcp` is the same
   for everyone who has it, and the code pairs an AI app with one installation (DEC-196).
-  A relay can reserve the first id for the extension's origins; the Firefox id stays
-  unreserved, as no list can name a Firefox extension (DEC-197). Commands reach the worker only
+  A relay that admits Firefox leaves the id unreserved, as no list can name a Firefox
+  extension (DEC-197). Commands reach the worker only
   over the panel's port (threat model A13).
 - A page with the client library registers its tools with WebMCP too (client 0.13.0 with
   `webmcp: true`, DEC-115, DEC-119; by default since DEC-222, unless `webmcp: false`). The extension offers them like any other page

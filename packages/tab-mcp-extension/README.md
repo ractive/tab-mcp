@@ -592,7 +592,7 @@ When an AI app opens the relay's pairing page (`<relay>/authorize`) in the brows
 that has the extension, and filling in is on (above), its content script for that page
 reads the form's `data-tab-mcp-*` attributes (the app the AI app asks for, its name and
 its verified host) and the form's hidden request id. It reads nothing else of the page. Only for
-the extension's own app (`tab-mcp-extension`; `tab-mcp-extension-firefox` in Firefox),
+the extension's own app (`tab-mcp-extension`),
 only in the tab's top frame, only on a form with a code field (a relay that pairs by
 sign-in alone has none) and only while AI access is on, the service worker asks:
 "Connect <name> (<host>) to the tab-mcp browser extension?", with "AI app's site (verified)
@@ -832,12 +832,12 @@ extensions" in `docs/configuration.md`). An unpacked extension's id comes from t
 key in its manifest, or, without one, from the folder it was loaded from.
 
 The extension names its app to the relay (`APP_ID` in `src/protocol.ts`):
-`tab-mcp-extension`, and `tab-mcp-extension-firefox` in the Firefox build. Its MCP
+`tab-mcp-extension`, in every browser (DEC-249). Its MCP
 address is therefore `<relay>/s/tab-mcp-extension/mcp` for every installation; the
-pairing code says which installation an AI app is paired with. A relay can reserve
-`tab-mcp-extension` for the extension's origin (`apps` of its entry in `TAB_MCP_SITES`),
-so that no other origin the relay allows can serve that address. The Firefox build's id
-cannot be reserved for it: no list can name one Firefox extension.
+pairing code says which installation an AI app is paired with. A relay that reserves
+`tab-mcp-extension` for the Chrome and Edge origins (`apps` of their entries in
+`TAB_MCP_SITES`) refuses the Firefox build, as no list can name one Firefox extension:
+leave the app unreserved there and give the relay's websites `apps` lists of their own.
 
 - `bun run build` writes the Chrome Web Store item's public key, `manifest-key.txt`, into
   the manifest, so the development build has the store's id,
@@ -1006,7 +1006,7 @@ for a relay of your own.
    every page get WebMCP as it loads; a click on the icon comes after the page looked for it
    (except for a page with the tab-mcp client library, which looks again, DEC-223).
 5. Reload the page with the tools, turn on AI access, and add the address the sidebar shows
-   (`<relay>/s/tab-mcp-extension-firefox/mcp`) to your AI app
+   (`<relay>/s/tab-mcp-extension/mcp`) to your AI app
    (`claude mcp add --transport http tab-mcp-browser-extension-firefox <address>`), with the
    pairing code from the sidebar.
    The "Fill in the code for me" switch works as in Chrome (Firefox asks for the relay's site);

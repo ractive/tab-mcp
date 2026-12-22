@@ -177,8 +177,10 @@ TAB_MCP_SITES='[{"origin":"chrome-extension://abcdefghijklmnopabcdefghijklmnop",
   always paired by code, and is not allowed in `TAB_MCP_SITES` (its name would go to
   every Firefox extension). Such a page can serve only apps that no site lists: an app
   reserved for the Chrome extension's origin cannot also be served by the extension's
-  Firefox build, which therefore needs an app id of its own that stays unreserved (the
-  tab-mcp browser extension uses `tab-mcp-extension` and `tab-mcp-extension-firefox`).
+  Firefox build. For an extension with one address in every browser (the tab-mcp browser
+  extension's `tab-mcp-extension`), put its Chrome and Edge origins in
+  `TAB_MCP_ALLOWED_ORIGINS` too, or in a site without `apps`, and give each website on the
+  relay its own `apps` list: such a site cannot serve any other app.
   `TAB_MCP_ALLOWED_ORIGINS=*` admits Safari's too (see [Open relay](#open-relay)).
 - **Pairing.** Pair by code. Identity binding (`pairing: "oidc"`) works only if a backend
   signs tab assertions for the extension's user (see [Identity binding](#identity-binding)),

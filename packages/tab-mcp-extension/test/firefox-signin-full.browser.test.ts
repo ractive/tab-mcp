@@ -277,7 +277,7 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox, full)", () => {
 	test("Rename in the first names it so in the second and for the AI app; Remove there signs the second out, and the AI app no longer reaches it", async () => {
 		const other = second;
 		if (other === undefined) throw new Error("no second Firefox");
-		const app = await groupClient(relay, "tab-mcp-extension-firefox");
+		const app = await groupClient(relay, "tab-mcp-extension");
 		try {
 			const self = await side.panel.eval<string>(SELF_ID);
 			const otherId = await other.panel.eval<string>(SELF_ID);

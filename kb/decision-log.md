@@ -7327,3 +7327,26 @@ Risks and limits: [threat model, A19](/design/threat-model.md).
   "Always allow" (DEC-213): a connection made unseen would have the whole browser.
 - **Left as is, for the owner to decide:** the access to all sites stays after it goes off;
   "Disconnect all AI apps" does not turn it off; the AI app is not told that it is on.
+
+## DEC-249: The extension has one address in every browser (owner)
+
+2026-12-22. The owner asked whether Firefox needs `/s/tab-mcp-extension-firefox/mcp`. It
+does not. **Amends DEC-189, DEC-196 and DEC-197** for the extension.
+
+- `APP_ID` is `tab-mcp-extension` in every build. The Firefox build had its own only
+  because the hosted relay reserved `tab-mcp-extension` for the Chrome and Edge ids, and a
+  reserved app refuses Firefox, whose origin no list can name.
+- **The app is left unreserved** instead, as Sitegloss's is. No relay code changes. The
+  hosted relay's websites all have an `apps` list, so none can serve it; what is left are
+  the other extensions the relay admits, which could already serve the Firefox id. The
+  codes and sign-ins they could show are their own (A10, A11).
+- Not built: a site entry `moz-extension://*` with `apps`. It would admit the same
+  extensions and cost a relay release.
+- **What the change costs:** the address id is made of the app and the secret (DEC-196),
+  so a Firefox installation is a new page to the relay: its sign-in and the AI apps paired
+  by code are gone. Before the Chrome and Edge releases, while few have it.
+- **The old address stays** in `TAB_MCP_SIGN_IN_APPS` and `EXTENSION_APPS`, for Firefox
+  0.7.0 and older, and for AI apps signed in there: the group is the e-mail address, not
+  the app.
+- Two browsers paired by code have the same address now, as Chrome and Edge had: an AI app
+  that takes an address only once needs the sign-in to reach both.

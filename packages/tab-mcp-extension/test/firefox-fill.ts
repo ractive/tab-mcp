@@ -52,7 +52,7 @@ export interface FillStack {
 /** Firefox with the test build, its panel set to a relay with OAuth and connected. */
 export async function startFill(): Promise<FillStack> {
 	const dir = browserTempDir("firefox-fill-build-");
-	const oauth = await startOAuth("tab-mcp-extension-firefox");
+	const oauth = await startOAuth("tab-mcp-extension");
 	let firefox: Firefox | undefined;
 	const stop = async () => {
 		await firefox?.close();
