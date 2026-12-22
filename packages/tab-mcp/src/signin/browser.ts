@@ -134,6 +134,8 @@ export interface SignInHost {
 	): void;
 	/** Which browser of the group answers may have changed: its listen streams follow (DEC-250). */
 	answererChanged?(group: string): void;
+	/** The open listen streams the relay holds, each with its group and grant (DEC-250). */
+	listening?(): Iterable<{ readonly group: string; readonly grantId: string }>;
 	/** A group became part of another (`mergeLegacy`): its AI apps' grants are that one's now. */
 	groupMerged?(from: string, to: string): void;
 	/**
@@ -1306,6 +1308,9 @@ export class BrowserSignIn {
 		// keep their order.
 		this.#focusClock = Math.max(Date.now(), this.#focusClock + 1);
 		state.focusAt.set(member.memberId, this.#focusClock);
+		// Not only with the announcement: after one the store failed, the
+		// focus shown is an older one, and going back to it announces nothing.
+		this.#host.answererChanged?.(member.group);
 		const now = this.target(member.group)?.member;
 		if (now !== state.shownFocus) void this.#announce(member.group);
 	}
@@ -1374,14 +1379,26 @@ export class BrowserSignIn {
 	/**
 	 * The sweep's part for group grants: a grant whose tokens all ran out
 	 * ends for the group, with its requests in flight, and the members get
-	 * `group` without it.
+	 * `group` without it. A listen stream the relay holds ends so also while
+	 * none of the group's browsers is online (DEC-250).
 	 */
 	async sweepGroupGrants(now: number): Promise<void> {
-		for (const group of [...this.#online.keys()]) {
+		const listening = () => [...(this.#host.listening?.() ?? [])];
+		const groups = new Set([
+			...this.#online.keys(),
+			...listening().map((l) => l.group),
+		]);
+		for (const group of groups) {
 			const state = this.#groups.get(group);
-			// Only grants the members knew before the read, as for pages.
-			const known = [...(state?.grantIds ?? [])];
-			if (state === undefined || known.length === 0) continue;
+			const knownNow = () =>
+				new Set([
+					...(state?.grantIds ?? []),
+					...listening().flatMap((l) => (l.group === group ? [l.grantId] : [])),
+				]);
+			// Only grants the members knew before the read, as for pages, and
+			// those of the streams open then.
+			const known = knownNow();
+			if (known.size === 0) continue;
 			let live: Set<string>;
 			try {
 				live = new Set(
@@ -1401,10 +1418,10 @@ export class BrowserSignIn {
 			if (this.#groups.get(group) !== state) continue;
 			for (const grantId of known) {
 				// Revoked meanwhile (no longer the group's): not an expiry.
-				if (live.has(grantId) || state.grantIds?.includes(grantId) !== true)
-					continue;
+				if (live.has(grantId) || !knownNow().has(grantId)) continue;
 				// Reported once, also if the announcement after it fails.
-				state.grantIds = state.grantIds.filter((id) => id !== grantId);
+				if (state?.grantIds !== undefined)
+					state.grantIds = state.grantIds.filter((id) => id !== grantId);
 				this.#host.groupGrantRemoved(group, grantId, "expired");
 			}
 		}

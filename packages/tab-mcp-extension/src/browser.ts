@@ -169,6 +169,25 @@ export function sidebarAction(): SidebarAction | undefined {
 }
 
 /**
+ * The panel pages Firefox shows in the sidebar of window `windowId`: one, or
+ * none while the sidebar is closed, still loading or empty. The worker's own
+ * list of panels cannot say so: Firefox may end the event page without
+ * telling the panel, which then connects again only when it notices
+ * (`liveness.ts`), and not at all while hidden.
+ */
+export function sidebarViews(windowId: number): Window[] {
+	if (!FIREFOX) return [];
+	const { browser } = globalThis as unknown as {
+		browser?: {
+			extension?: {
+				getViews(filter: { type: "sidebar"; windowId: number }): Window[];
+			};
+		};
+	};
+	return browser?.extension?.getViews({ type: "sidebar", windowId }) ?? [];
+}
+
+/**
  * Open Firefox's sidebar: `open()` takes no window and opens it in the
  * window in front, which need not be `windowId` (a question's notification
  * clicked while another window is in front). Rejects unless `windowId`'s

@@ -7378,6 +7378,12 @@ connected again by hand. **Amends iteration 57's "accepted"** for group grants.
   SDK does not open an ended stream again.
 - **It can outlast the access token**, as before, and now a session too: the grant is looked
   up in the store before another member gets the stream.
+- **Bounded, because no browser's slots bound it** (review of PR 360): 64 held streams per
+  group and `maxSessions` in all, those not yet answered counted; a stream is opened on
+  another member only if a slot stays free for calls; a listen request over 16 KiB is not
+  followed (the relay would keep it for as long as the stream). The sweep looks up the
+  grants of held streams too, also of a group with no member online; a store that fails
+  ends none.
 - Not chosen: ending the stream at each change (Claude Code opens it again and lists the
   tools, a client on the SDK does not); comparing the members' lists to say less (a page's
   tools differ nearly always).

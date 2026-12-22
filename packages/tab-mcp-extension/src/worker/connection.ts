@@ -32,6 +32,7 @@ import {
 	PRODUCT,
 	questionNotification,
 	sidebarAction,
+	sidebarViews,
 } from "../browser.ts";
 import { alwaysAllowable, fillAccess } from "../fill.ts";
 import { BADGE_LOOK } from "../look.ts";
@@ -42,6 +43,7 @@ import {
 	type Answer,
 	APP_ID,
 	type CallView,
+	CONNECT_EVENT,
 	type GrantView,
 	PANEL_PATH,
 	type PanelCommand,
@@ -360,6 +362,11 @@ export class Connection {
 			(await chrome.windows.getAll({ windowTypes: ["normal"] })).flatMap((w) =>
 				w.id === undefined ? [] : [w.id],
 			),
+		filled: (windowId) => sidebarViews(windowId).length > 0,
+		reconnect: (windowId) => {
+			for (const view of sidebarViews(windowId))
+				view.dispatchEvent(new Event(CONNECT_EVENT));
+		},
 		connected: (windowId) =>
 			[...this.#panels].some(
 				(p) =>

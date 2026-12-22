@@ -210,7 +210,9 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Firefox: an empty sidebar fills itself again.** When Firefox's process for extensions
   ends (a crash), Firefox starts the extension again but leaves the open sidebar blank
   under its title. The extension now notices and has Firefox load the panel again, after
-  about 3 seconds, and also when you click a notification or come back to the window.
+  about 3 seconds, and also when you click a notification or come back to the window. A
+  sidebar that only lost its connection to the extension is not loaded again; it connects
+  at once when you click a notification.
 - **The panel works without `localStorage`.** Where the browser gives it none (Firefox with
   `dom.storage.enabled` off), it stopped as it opened and always said that AI access was off.
 - **The folds open downwards.** "AI apps", "Your browsers" and "Settings" sat at the

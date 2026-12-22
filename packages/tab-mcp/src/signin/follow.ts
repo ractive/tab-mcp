@@ -17,6 +17,14 @@ export const ACK_WAIT_MS = 5_000;
 /** The stream on the browser that answers ended or was refused: tried again after this, twice as long each time. */
 export const RETRY_MS = 5_000;
 const MAX_RETRY_MS = 300_000;
+/** A stream that lasted this long was no failed try: the next one waits `RETRY_MS` again. */
+export const STEADY_MS = 60_000;
+/**
+ * The largest listen request the relay follows: it keeps the request for as
+ * long as the stream, to send it to the next browser. One with only the
+ * wanted notifications is a few hundred bytes.
+ */
+export const MAX_FOLLOWED_BODY_BYTES = 16_384;
 
 const ACKNOWLEDGED = "notifications/subscriptions/acknowledged";
 const SUBSCRIPTION_META = "io.modelcontextprotocol/subscriptionId";
@@ -34,8 +42,8 @@ export interface FollowHost {
 	target(group: string): TabSession | undefined;
 	/** The AI app's request sent to this browser, or `undefined` if it has no room. */
 	open(session: TabSession): Exchange | undefined;
-	/** Whether the grant still exists; rejects if the store cannot say. */
-	granted(group: string): Promise<boolean>;
+	/** Whether the grant still exists; `undefined` if the store cannot say. */
+	granted(group: string): Promise<boolean | undefined>;
 	/** The grant is gone: end the AI app's stream. */
 	refuse(client: Exchange): void;
 	/** At most this much of one event is held. */
@@ -71,6 +79,7 @@ export class FollowedListen {
 	#untold = false;
 	#ackTimer: Timer | undefined;
 	#retryTimer: Timer | undefined;
+	#steadyTimer: Timer | undefined;
 	#retryMs = RETRY_MS;
 
 	/**
@@ -103,9 +112,9 @@ export class FollowedListen {
 		void this.#read(this.#upstream, first.response);
 	}
 
-	/** No browser has a stream of it: it counts against the grant's limit here. */
-	get detached(): boolean {
-		return this.#upstream === undefined;
+	/** This browser has a stream of it, which counts there. */
+	on(session: TabSession): boolean {
+		return this.#upstream?.session === session;
 	}
 
 	/** Who answers may have changed: follow. */
@@ -132,6 +141,7 @@ export class FollowedListen {
 	#drop(): void {
 		clearTimeout(this.#ackTimer);
 		clearTimeout(this.#retryTimer);
+		clearTimeout(this.#steadyTimer);
 		const upstream = this.#upstream;
 		this.#upstream = undefined;
 		upstream?.exchange.clientClosed();
@@ -140,8 +150,14 @@ export class FollowedListen {
 	async #open(session: TabSession): Promise<void> {
 		// It may outlast its token and a revocation on another instance: the
 		// grant is looked up before another browser gets it.
-		const granted = await this.#host.granted(this.group).catch(() => undefined);
-		if (this.client.done || this.#session !== session) return;
+		let group: string;
+		let granted: boolean | undefined;
+		do {
+			group = this.group;
+			granted = await this.#host.granted(group);
+			if (this.client.done || this.#session !== session) return;
+			// A merge moved it meanwhile: the grant is in the other group.
+		} while (granted === false && this.group !== group);
 		if (granted === false) {
 			this.#host.refuse(this.client);
 			return;
@@ -203,6 +219,9 @@ export class FollowedListen {
 			if (upstream.acknowledged) return;
 			upstream.acknowledged = true;
 			clearTimeout(this.#ackTimer);
+			this.#steadyTimer = setTimeout(() => {
+				this.#retryMs = RETRY_MS;
+			}, STEADY_MS);
 			if (this.#acknowledged) {
 				// Another browser's, or the same one's after a gap.
 				this.#untold = true;

@@ -399,8 +399,12 @@ itself, keeps one of its own on that member (closed with `http.cancel` on the me
 before), and sends the AI app `notifications/tools/list_changed` when another member
 answers from now on (its window had the focus last, a pin, a member went offline or came
 back). It stays open while no member is online, and ends with the AI app, its grant
-(`-31009`) or the relay (`-31010`). Members see ordinary listen requests. Older relays
-leave the stream on the member it was opened on. Two exceptions:
+(`-31009`; a grant that ran out ends it at the relay's next sweep) or the relay
+(`-31010`). The relay holds at most 64 such streams for one group and `maxSessions` in all;
+one more gets 429 (`-31004`). It opens one on another member only where that leaves a slot
+free for calls; the AI app hears of the change without it. A listen request over 16 KiB
+stays on the member it went to. Members see ordinary listen requests. Older relays leave
+every stream on the member it was opened on. Two exceptions:
 
 - `list_tabs` goes to every member online: the relay sends each of them the same
   request (tunnelled requests it makes itself, with the AI app's grant) and joins the
@@ -821,6 +825,7 @@ WebSocket protocol pings, so proxies keep the connection open.
 | Keep-alive interval | 20 s | relay |
 | Concurrent requests per session | 8 | relay (429) |
 | Listen streams per grant and session | 2 | relay (429) |
+| Listen streams the relay holds for group grants, per group / in total | 64 / 500 (`maxSessions`) | relay (429) |
 | Idle timeout | 60 min | relay (close 4002) |
 | Session lifetime | 12 h | relay (close 4001) |
 | Sessions per IP / in total | 5 / 500 | relay (HTTP 429 on upgrade) |

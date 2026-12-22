@@ -18,6 +18,7 @@ import {
 } from "../browser.ts";
 import {
 	type Answer,
+	CONNECT_EVENT,
 	PANEL_PORT,
 	type PanelCommand,
 	type PanelState,
@@ -233,18 +234,24 @@ function checkPort(soon = false): void {
 	if (port === undefined || document.visibilityState !== "visible") return;
 	const step = liveness.check(Date.now(), soon);
 	if (step === "ask") send({ type: "sync" });
-	else if (step === "reconnect") {
-		const dead = port;
-		abandoned.add(dead);
-		port = undefined;
-		try {
-			dead.disconnect();
-		} catch {
-			// Gone already.
-		}
-		connect();
-	}
+	else if (step === "reconnect") reconnect();
 }
+
+/** Give up on the port and open another; without one, that is under way. */
+function reconnect(): void {
+	const dead = port;
+	if (dead === undefined) return;
+	abandoned.add(dead);
+	port = undefined;
+	try {
+		dead.disconnect();
+	} catch {
+		// Gone already.
+	}
+	connect();
+}
+// Firefox: a worker that started again has no port of this panel.
+addEventListener(CONNECT_EVENT, reconnect);
 setInterval(() => checkPort(), 1_000);
 document.addEventListener("visibilitychange", () => checkPort(true));
 

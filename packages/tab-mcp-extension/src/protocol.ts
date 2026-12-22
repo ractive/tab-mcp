@@ -36,6 +36,9 @@ export const PANEL_PORT = "panel";
 /** The side panel's page in the build. */
 export const PANEL_PATH = "/sidepanel/index.html";
 
+/** The worker's event on a sidebar's window (Firefox): it has no port of this panel, connect again now. */
+export const CONNECT_EVENT = "tab-mcp-connect";
+
 /** A question nobody answers in this time is Don't allow. */
 export const QUESTION_TIMEOUT_MS = 60_000;
 

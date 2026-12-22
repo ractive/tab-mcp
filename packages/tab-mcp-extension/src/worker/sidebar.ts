@@ -16,16 +16,21 @@ export interface SidebarApi {
 	isOpen(windowId: number): Promise<boolean>;
 	/** The browser's normal windows. */
 	windows(): Promise<number[]>;
+	/** The sidebar of window `windowId` holds the panel's page, connected or not. */
+	filled(windowId: number): boolean;
 	/** The sidebar's panel in window `windowId` is connected to the worker (or one that has yet to say its window). */
 	connected(windowId: number): boolean;
+	/** Tell the panel's page there to connect again now, not only once it notices. */
+	reconnect(windowId: number): void;
 	/** Give the sidebar of window `windowId` another address of the panel, so that Firefox loads it. */
 	load(windowId: number): Promise<void>;
 }
 
 /**
- * An open sidebar whose panel has not connected in this long is empty: a
- * panel connects again 250 ms after the worker started, a new one as fast
- * as its page loads.
+ * An open sidebar without the panel's page for this long is empty, not
+ * loading. A page that is there but not connected is no empty one: Firefox
+ * can end the event page without telling it. It is never loaded again (what
+ * the user has open in it would be lost).
  */
 export const EMPTY_AFTER_MS = 3_000;
 /** The same for a click that waits for it. */
@@ -55,7 +60,7 @@ export class Sidebars {
 		this.#tried.clear();
 	}
 
-	/** Load the panel again where a sidebar is open and stays empty; checks at once share one. */
+	/** Load the panel where a sidebar is open and stays empty; checks at once share one. */
 	check(): Promise<void> {
 		this.#checking ??= this.#check().finally(() => {
 			this.#checking = undefined;
@@ -69,24 +74,27 @@ export class Sidebars {
 		for (const id of await this.#empty()) await this.#load(id);
 	}
 
-	/** The windows whose sidebar is open without its panel, not yet loaded again. */
+	/** The windows whose sidebar is open without the panel's page, not yet loaded again. */
 	async #empty(): Promise<number[]> {
 		const windows = await this.#api.windows().catch(() => []);
 		const open = await Promise.all(windows.map((id) => this.#isOpen(id)));
 		return windows.filter(
-			(id, i) => open[i] && !this.#api.connected(id) && !this.#tried.has(id),
+			(id, i) => open[i] && !this.#api.filled(id) && !this.#tried.has(id),
 		);
 	}
 
 	/**
 	 * Whether the sidebar shows the panel in window `windowId`: open there,
-	 * with its panel connected. An empty one is loaded again first.
+	 * with the panel's page in it. An empty one is loaded again first; a
+	 * page that lost the worker is told, so that it shows the question now.
 	 */
 	async shows(windowId: number): Promise<boolean> {
 		if (!(await this.#isOpen(windowId))) return false;
 		if (await this.#comes(windowId, CLICK_EMPTY_AFTER_MS)) return true;
-		await this.#load(windowId);
-		return this.#comes(windowId, LOAD_WAIT_MS);
+		if (this.#api.filled(windowId)) this.#api.reconnect(windowId);
+		else await this.#load(windowId);
+		await this.#comes(windowId, LOAD_WAIT_MS);
+		return this.#api.filled(windowId);
 	}
 
 	async #load(windowId: number): Promise<void> {

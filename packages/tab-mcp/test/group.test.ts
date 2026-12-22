@@ -104,6 +104,14 @@ class FlakyStore extends MemoryTokenStore {
 	/** One address whose grants cannot be listed. */
 	failGrantsOf: string | undefined;
 	failGetBinding = false;
+	failListBindings = false;
+	override async listBindings(
+		group: string,
+		now: number,
+	): ReturnType<MemoryTokenStore["listBindings"]> {
+		if (this.failListBindings) throw new Error("the store is down");
+		return super.listBindings(group, now);
+	}
 	override async listGrants(
 		addressId: string,
 		now: number,
@@ -235,6 +243,14 @@ class Member {
 					]
 				: [];
 		});
+	}
+
+	/** This browser ends its listen streams, and takes no more for now. */
+	endListens(): void {
+		this.refuseListen = true;
+		for (const id of this.listens.keys())
+			this.tab.send({ type: "http.response.end", id });
+		this.listens.clear();
 	}
 
 	/** This browser's tools changed: its listen streams hear it. */
@@ -631,12 +647,13 @@ describe("routing a group grant's calls", () => {
 });
 
 /** An AI app's listen stream: what it was sent, and whether it is still open. */
-async function listen(ctx: Ctx, token: string, id = 77) {
+async function listen(ctx: Ctx, token: string, id = 77, padding = "") {
 	const abort = new AbortController();
 	const res = await mcpPost(
 		ctx.address,
 		rpc(id, "subscriptions/listen", {
 			notifications: { toolsListChanged: true },
+			...(padding === "" ? {} : { padding }),
 		}),
 		{ token, signal: abort.signal },
 	);
@@ -780,8 +797,154 @@ describe("a listen stream follows the browser that answers", () => {
 		await ctx.store.revoke({ grantId: "g_held" }, { now: 0, keepUntil: 1 });
 		const back = await member(ctx, "back");
 		await waitFor(() => stream.ended, "the end");
-		expect(stream.events.at(-1)).toMatchObject({ error: { code: -31009 } });
+		// It may as well have run out: the relay cannot tell.
+		expect(stream.events.at(-1)).toMatchObject({
+			error: {
+				code: -31009,
+				message: "The connection to this page has expired.",
+			},
+		});
 		expect(back.listens.size).toBe(0);
+	});
+
+	test("the sweep ends the streams of a grant that is gone, also with no browser online; a store that fails ends none", async () => {
+		const ctx = start({ sweepIntervalMs: 50 });
+		const a = await member(ctx, "A");
+		const group = await groupOf(ctx, a);
+		const gone = await listen(ctx, await groupToken(ctx, group, "g_gone"));
+		const stays = await listen(ctx, await groupToken(ctx, group, "g_stays"));
+		a.tab.close();
+		await a.tab.closed;
+		ctx.store.failGroupGrants = true;
+		await ctx.store.revoke({ grantId: "g_gone" }, { now: 0, keepUntil: 1 });
+		await Bun.sleep(200);
+		expect([gone.ended, stays.ended]).toEqual([false, false]);
+		ctx.store.failGroupGrants = false;
+		await waitFor(() => gone.ended, "the end");
+		expect(gone.events.at(-1)).toMatchObject({
+			error: {
+				code: -31009,
+				message: "The connection to this page has expired.",
+			},
+		});
+		await Bun.sleep(150);
+		expect(stays.ended).toBe(false);
+		expect(ctx.logs.events("grant.expired")).toHaveLength(1);
+		stays.close();
+	});
+
+	test("the store down at a change: back to the browser before, the stream goes back too", async () => {
+		const ctx = start();
+		const a = await member(ctx, "A");
+		const b = await member(ctx, "B");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		a.tab.send({ type: "focus" });
+		await b.group((g) => g.focus === a.memberId);
+		const stream = await listen(ctx, token);
+		ctx.store.failListBindings = true;
+		b.tab.send({ type: "focus" });
+		await waitFor(() => b.listens.size === 1, "the stream on B");
+		ctx.store.failListBindings = false;
+		a.tab.send({ type: "focus" });
+		await waitFor(() => a.listens.size === 1, "the stream on A");
+		await waitFor(() => stream.changes.length === 2, "both changes");
+		expect(await toolsOf(ctx, token)).toContain("only_A");
+		stream.close();
+	});
+
+	test("the grants cannot be read at a change: logged, the AI app hears of it, the stream stays", async () => {
+		const ctx = start();
+		const a = await member(ctx, "A");
+		const b = await member(ctx, "B");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		a.tab.send({ type: "focus" });
+		await b.group((g) => g.focus === a.memberId);
+		const stream = await listen(ctx, token);
+		ctx.store.failGroupGrants = true;
+		b.tab.send({ type: "focus" });
+		await waitFor(() => stream.changes.length === 1, "the change");
+		expect(stream.ended).toBe(false);
+		expect(
+			ctx.logs.events("store.error").filter((e) => e["for"] === "listen"),
+		).toMatchObject([{ op: "listGrants" }]);
+		stream.close();
+	});
+
+	test("held streams leave a browser a slot for calls", async () => {
+		const ctx = start({ maxConcurrentRequests: 3 });
+		const a = await member(ctx, "A");
+		const b = await member(ctx, "B");
+		const group = await groupOf(ctx, a);
+		const token = await groupToken(ctx, group, "g_1");
+		const other = await groupToken(ctx, group, "g_2");
+		a.tab.send({ type: "focus" });
+		await b.group((g) => g.focus === a.memberId);
+		const streams = [
+			await listen(ctx, token, 1),
+			await listen(ctx, token, 2),
+			await listen(ctx, other, 3),
+		];
+		b.tab.send({ type: "focus" });
+		await waitFor(
+			() => streams.every((s) => s.changes.length === 1),
+			"each to hear of the change",
+		);
+		expect(b.listens.size).toBe(2);
+		expect(await toolsOf(ctx, token)).toContain("only_B");
+		for (const s of streams) s.close();
+	});
+
+	test("at most 64 held streams for a group, though no browser has one", async () => {
+		const ctx = start({ maxConcurrentRequests: 100 });
+		const a = await member(ctx, "A");
+		const group = await groupOf(ctx, a);
+		const streams: Awaited<ReturnType<typeof listen>>[] = [];
+		for (let i = 0; i < 32; i++) {
+			const token = await groupToken(ctx, group, `g_${i}`);
+			streams.push(await listen(ctx, token, 1), await listen(ctx, token, 2));
+		}
+		expect(new Set(streams.map((s) => s.status))).toEqual(new Set([200]));
+		a.endListens();
+		await toolsOf(ctx, await groupToken(ctx, group, "g_0"));
+		a.refuseListen = false;
+		const more = await groupToken(ctx, group, "g_more");
+		expect((await listen(ctx, more)).status).toBe(429);
+		streams[0]?.close();
+		await Bun.sleep(50);
+		const next = await listen(ctx, more);
+		expect(next.status).toBe(200);
+		for (const s of [...streams, next]) s.close();
+	});
+
+	test("at most maxSessions held streams in all, also of those asked for at once", async () => {
+		const ctx = start({ maxSessions: 3 });
+		const a = await member(ctx, "A");
+		const group = await groupOf(ctx, a);
+		const tokens = [
+			await groupToken(ctx, group, "g_1"),
+			await groupToken(ctx, group, "g_2"),
+			await groupToken(ctx, group, "g_3"),
+		];
+		const streams = await Promise.all(
+			[...tokens, ...tokens].map((token, i) => listen(ctx, token, i)),
+		);
+		expect(streams.map((s) => s.status).sort()).toEqual([
+			200, 200, 200, 429, 429, 429,
+		]);
+		for (const s of streams) s.close();
+	});
+
+	test("a large listen request is not held: its stream stays on its browser and ends with it", async () => {
+		const ctx = start();
+		const a = await member(ctx, "A");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		const small = await listen(ctx, token, 1, "x".repeat(10_000));
+		const large = await listen(ctx, token, 2, "x".repeat(20_000));
+		expect([small.status, large.status]).toEqual([200, 200]);
+		a.tab.close();
+		await waitFor(() => large.ended, "the large one's end");
+		expect(small.ended).toBe(false);
+		small.close();
 	});
 
 	test("Disconnect in a browser ends the stream", async () => {
@@ -823,6 +986,12 @@ describe("a listen stream follows the browser that answers", () => {
 		await waitFor(() => a.listens.size === 1, "one to end");
 		const three = await listen(ctx, token, 3);
 		expect(three.status).toBe(200);
+		// Held without a browser, they count as well.
+		a.endListens();
+		await toolsOf(ctx, token);
+		a.refuseListen = false;
+		expect((await listen(ctx, token, 4)).status).toBe(429);
+		expect([two.ended, three.ended]).toEqual([false, false]);
 		two.close();
 		three.close();
 	});
