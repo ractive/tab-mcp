@@ -132,6 +132,10 @@ export interface SignInHost {
 		grantId: string,
 		reason: "revoked" | "expired",
 	): void;
+	/** Which browser of the group answers may have changed: its listen streams follow (DEC-250). */
+	answererChanged?(group: string): void;
+	/** A group became part of another (`mergeLegacy`): its AI apps' grants are that one's now. */
+	groupMerged?(from: string, to: string): void;
 	/**
 	 * Auto-connect's issuers (iteration 55), when a `TAB_MCP_ID_JAG_*`
 	 * setting is set; the store then has the trust methods (`hasTrusts`).
@@ -491,6 +495,7 @@ export class BrowserSignIn {
 			this.#groups.delete(legacyKey);
 		}
 		for (const wake of [...(this.#waiters.get(legacyKey) ?? [])]) wake(true);
+		this.#host.groupMerged?.(legacyKey, group);
 		await this.#announce(group);
 	}
 
@@ -713,9 +718,13 @@ export class BrowserSignIn {
 	/**
 	 * Send the group's state to each of its online members. Who is online is
 	 * read after the store answered, so of two announcements in a row the
-	 * later one never shows an older state.
+	 * later one never shows an older state. Whatever changes which browser
+	 * answers comes through here, so the listen streams hear of it: at once,
+	 * and once more with the members the store lists (a removed one counts
+	 * no longer).
 	 */
 	async #announce(group: string): Promise<void> {
+		this.#host.answererChanged?.(group);
 		let bindings: BindingRecord[];
 		try {
 			bindings = await this.#host.store.listBindings(group, Date.now());
@@ -777,6 +786,7 @@ export class BrowserSignIn {
 			provider: b.provider,
 		}));
 		state.labels = new Map(bindings.map((b) => [b.memberId, b.label]));
+		this.#host.answererChanged?.(group);
 		if (listed) {
 			state.grants = grants;
 			state.grantIds = grants.map((g) => g.grantId);
@@ -1161,6 +1171,14 @@ export class BrowserSignIn {
 							label: state.labels.get(focused) ?? DEFAULT_LABEL,
 						},
 		};
+	}
+
+	/** The browser a request without `tab` goes to now: the pin's, else `target`'s. */
+	answering(group: string): TabSession | undefined {
+		const pin = this.#state(group).pin;
+		return pin === undefined
+			? this.target(group)?.session
+			: this.memberSession(group, pin.member);
 	}
 
 	/**

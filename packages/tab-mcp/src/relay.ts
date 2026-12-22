@@ -17,7 +17,7 @@ import {
 	siteFor,
 } from "./config.ts";
 import {
-	type Exchange,
+	Exchange,
 	RelayErrorCode,
 	type RpcId,
 	rpcErrorBody,
@@ -51,6 +51,11 @@ import {
 import { clientHost, STORE_UNAVAILABLE_TEXT, TabSession } from "./session.ts";
 import { AccountPairing } from "./signin/accounts.ts";
 import { BrowserSignIn, type GroupTarget } from "./signin/browser.ts";
+import {
+	FollowedListen,
+	type FollowHost,
+	wantsToolChanges,
+} from "./signin/follow.ts";
 import { IssuerSettings } from "./signin/issuers.ts";
 import type { SignInEndpoints } from "./signin/providers.ts";
 import {
@@ -261,7 +266,8 @@ interface GroupRequest {
 		reason?: string,
 	) => Response;
 	closed: () => Response;
-	full: (session: TabSession) => Response | undefined;
+	/** `held`: the grant's listen streams that no browser has open now. */
+	full: (session: TabSession, held?: number) => Response | undefined;
 	idle: (on: boolean) => void;
 }
 
@@ -548,6 +554,10 @@ function startRelay(
 	 */
 	const groupGrantApps = new Map<string, string>();
 
+	/** The group grants' open listen streams, which follow the browser that answers (DEC-250). */
+	const followed = new Set<FollowedListen>();
+	let nextFollowed = 0;
+
 	/**
 	 * A group grant ended (DEC-232): its requests in flight end on every
 	 * session that has one, and the members get `group` without it. Every
@@ -564,15 +574,18 @@ function startRelay(
 	): void {
 		const app = groupGrantApps.get(grantId);
 		groupGrantApps.delete(grantId);
+		const text = reason === "expired" ? EXPIRED_TEXT : REVOKED_TEXT;
 		let ended = 0;
+		// First: each ends its stream on the browser that has it.
+		for (const listen of [...followed]) {
+			if (listen.grantId !== grantId) continue;
+			listen.client.fail(401, RelayErrorCode.signedOut, text, false);
+			ended++;
+		}
 		for (const session of allSessions) {
-			ended += session.failGrant(
-				grantId,
-				401,
-				RelayErrorCode.signedOut,
-				reason === "expired" ? EXPIRED_TEXT : REVOKED_TEXT,
-				{ "www-authenticate": wwwAuthenticate(app ?? session.app ?? "", true) },
-			);
+			ended += session.failGrant(grantId, 401, RelayErrorCode.signedOut, text, {
+				"www-authenticate": wwwAuthenticate(app ?? session.app ?? "", true),
+			});
 		}
 		if (ended > 0) {
 			logger.info("grant.requests_ended", {
@@ -658,6 +671,17 @@ function startRelay(
 						});
 					}
 					grantRemoved(groupAddress(group), grantId, reason);
+				},
+				answererChanged: (group) => {
+					if (closing) return;
+					for (const listen of [...followed]) {
+						if (listen.group === group) listen.check();
+					}
+				},
+				groupMerged: (from, to) => {
+					for (const listen of followed) {
+						if (listen.group === from) listen.group = to;
+					}
 				},
 				...(issuers === undefined
 					? {}
@@ -1567,7 +1591,7 @@ function startRelay(
 		 * 2026-11-22, CR-01). A refused or cancelled request, or one the page
 		 * lost, leaves `pending` when its exchange ends.
 		 */
-		const full = (session: TabSession): Response | undefined => {
+		const full = (session: TabSession, held = 0): Response | undefined => {
 			if (session.pending.size >= session.limits.maxConcurrentRequests) {
 				logDone(429, method);
 				return rpcError(
@@ -1580,7 +1604,8 @@ function startRelay(
 			}
 			if (
 				isListen &&
-				session.listenStreams(auth.grantId) >= MAX_LISTEN_STREAMS_PER_GRANT
+				session.listenStreams(auth.grantId) + held >=
+					MAX_LISTEN_STREAMS_PER_GRANT
 			) {
 				logDone(429, method, { reason: "listen_streams" });
 				return rpcError(
@@ -1739,11 +1764,18 @@ function startRelay(
 				g.idle(true);
 				return g.refused("invalid", "revoked");
 			}
-			const refusal = g.full(session);
+			let held = 0;
+			if (g.isListen) {
+				for (const listen of followed) {
+					if (listen.grantId === g.auth.grantId && listen.detached) held++;
+				}
+			}
+			const refusal = g.full(session, held);
 			if (refusal !== undefined) {
 				g.idle(true);
 				return refusal;
 			}
+			let taken = false;
 			let retry: () => void = () => {};
 			const retrying = new Promise<typeof RETRY>((resolve) => {
 				retry = () => resolve(RETRY);
@@ -1773,6 +1805,8 @@ function startRelay(
 				extraHeaders: corsHeaders,
 				onDone: (e: Exchange) => {
 					if (e.outcome === "page_gone_retry") return;
+					// The AI app's own stream is logged at its end (`followListen`).
+					if (taken) return;
 					g.idle(true);
 					g.logDone(e.status, g.method, {
 						session: session.sessionId,
@@ -1810,6 +1844,22 @@ function startRelay(
 			const onAbort = () => exchange.clientClosed();
 			g.req.signal.addEventListener("abort", onAbort, { once: true });
 			const result = await Promise.race([exchange.response, retrying]);
+			if (
+				result !== RETRY &&
+				!exchange.done &&
+				result.status === 200 &&
+				g.isListen &&
+				g.rpcId !== undefined &&
+				wantsToolChanges(g.body.value)
+			) {
+				taken = true;
+				g.req.signal.removeEventListener("abort", onAbort);
+				return followListen(g, g.rpcId, sign, {
+					session,
+					exchange,
+					response: result,
+				});
+			}
 			if (result !== RETRY) {
 				const text = answeredText(route.member, route.label, route.fallback);
 				return editResponse(result, g.rpcId, (body, message) => {
@@ -1832,6 +1882,93 @@ function startRelay(
 			g.req.signal.removeEventListener("abort", onAbort);
 			retried = true;
 		}
+	}
+
+	/**
+	 * A group grant's listen stream, begun by a browser of the group: the
+	 * relay holds the AI app's, which follows the browser that answers
+	 * (`FollowedListen`), and ends with the AI app, the grant or the relay.
+	 */
+	function followListen(
+		g: GroupRequest,
+		rpcId: RpcId,
+		sign: BrowserSignIn,
+		first: { session: TabSession; exchange: Exchange; response: Response },
+	): Promise<Response> {
+		const { limits, sessionId } = first.session;
+		const client: Exchange = new Exchange({
+			id: `g${++nextFollowed}`,
+			grantId: g.auth.grantId,
+			rpcId,
+			isListen: true,
+			requestTimeoutMs: limits.requestTimeoutMs,
+			keepAliveMs: limits.keepAliveMs,
+			maxBodyBytes: limits.maxMessageBytes,
+			extraHeaders: corsHeaders,
+			cancel: () => {}, // `onDone` follows, and ends the browser's stream
+			onDone: (e) => {
+				followed.delete(listen);
+				listen.ended();
+				g.idle(true);
+				g.logDone(e.status, g.method, {
+					session: sessionId,
+					client: g.clientHostName,
+					outcome: e.outcome,
+				});
+			},
+			// Only the relay's stop ends it so: a browser that goes does not.
+			pageGone: () => {
+				const body = notOpenAnswer(
+					g.body.value,
+					rpcId,
+					undefined,
+					"restarting_gone",
+					RELAY_INFO,
+				);
+				return { retry: false, ...(body === undefined ? {} : { body }) };
+			},
+		});
+		const host: FollowHost = {
+			maxEventBytes: limits.maxMessageBytes,
+			target: (group) => sign.answering(group),
+			granted: async (group) =>
+				(await store.listGrants(groupAddress(group), Date.now())).some(
+					(grant) => grant.grantId === g.auth.grantId,
+				),
+			refuse: (stream) =>
+				stream.fail(401, RelayErrorCode.signedOut, REVOKED_TEXT, false),
+			open: (session) =>
+				session.pending.size >= session.limits.maxConcurrentRequests ||
+				Buffer.byteLength(g.body.text) > session.limits.maxMessageBytes
+					? undefined
+					: session.forward({
+							headers: g.headers,
+							body: g.body.text,
+							rpcId,
+							isListen: true,
+							grant: {
+								grantId: g.auth.grantId,
+								clientId: g.auth.clientId,
+								scopes: g.auth.scopes,
+							},
+							extraHeaders: {},
+							onDone: () => {},
+							pageGone: () => ({ retry: false }),
+						}),
+		};
+		const listen: FollowedListen = new FollowedListen(
+			{ grantId: g.auth.grantId, group: g.group, rpcId },
+			client,
+			first,
+			host,
+		);
+		followed.add(listen);
+		if (g.req.signal.aborted) client.clientClosed();
+		else
+			g.req.signal.addEventListener("abort", () => client.clientClosed(), {
+				once: true,
+			});
+		return client.response;
 	}
 
 	/**
@@ -2560,6 +2697,7 @@ function startRelay(
 					for (const wake of [...set]) wake(undefined);
 				}
 				signIn?.wakeAll();
+				for (const listen of [...followed]) listen.client.tabGone();
 				for (const session of [...allSessions]) {
 					session.end(
 						CloseCode.shuttingDown,

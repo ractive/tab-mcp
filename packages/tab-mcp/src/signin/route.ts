@@ -289,7 +289,7 @@ function isResponseTo(v: unknown, rpcId: RpcId | undefined): v is Json {
 }
 
 /** The data of one event of an event stream; `undefined` for a comment or an event of another type. */
-function eventData(lines: string[]): string | undefined {
+export function eventData(lines: string[]): string | undefined {
 	let type = "message";
 	const data: string[] = [];
 	for (const line of lines) {
@@ -309,7 +309,7 @@ function eventData(lines: string[]): string | undefined {
  * CRLF or CR; a CR at the end of what came so far waits for the next piece,
  * which may begin with the LF of the same line end.
  */
-class EventSplitter {
+export class EventSplitter {
 	/** The incomplete event. */
 	#buffer = "";
 	/** Where its current line starts in `#buffer`. */

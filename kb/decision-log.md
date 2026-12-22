@@ -7359,3 +7359,27 @@ does not. **Amends DEC-189, DEC-196 and DEC-197** for the extension.
   the app.
 - Two browsers paired by code have the same address now, as Chrome and Edge had: an AI app
   that takes an address only once needs the sign-in to reach both.
+
+## DEC-250: A group grant's listen stream follows the browser that answers
+
+2026-12-22. Seen by the owner: two browsers in the group, one with the `browser_*` tools and
+an older one without. The first was reloaded, the AI app's list became the other's, and
+stayed so after the first came back and answered every call, until the AI app was
+connected again by hand. **Amends iteration 57's "accepted"** for group grants.
+
+- **Cause:** the relay sent `subscriptions/listen` to one member and left it there. When
+  that one went, the AI app opened the stream again on the member that answered then; when
+  the first came back into use, nothing told the AI app.
+- **The relay holds the AI app's stream** (`signin/follow.ts`) and keeps one of its own on
+  the member that answers `tools/list` now. On a change it opens the next one first and says
+  `list_changed` once that member acknowledged it, so that no change falls between; a
+  member that does not take it is tried again, and the AI app hears of the change anyway.
+- **It stays open while no member is online**, and speaks when one is back. The MCP client
+  SDK does not open an ended stream again.
+- **It can outlast the access token**, as before, and now a session too: the grant is looked
+  up in the store before another member gets the stream.
+- Not chosen: ending the stream at each change (Claude Code opens it again and lists the
+  tools, a client on the SDK does not); comparing the members' lists to say less (a page's
+  tools differ nearly always).
+- **Relay only.** Members see ordinary listen requests and `http.cancel`; every extension
+  since groups exist works with it. One page's address is unchanged: its stream ends with it.

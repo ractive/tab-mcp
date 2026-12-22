@@ -393,8 +393,14 @@ advice to call `use_tab` first); a tab of the answering member itself is accepte
    window; nothing pins by itself.
 
 `tools/list`, `server/discover`, `subscriptions/listen`, notifications and every other
-method go by rules 2 and 3. A listen stream stays on the member it was opened on until
-it ends. Two exceptions:
+method go by rules 2 and 3. A listen stream that asks for the tool list's changes
+(`toolsListChanged`) follows the member that answers: the relay holds the AI app's stream
+itself, keeps one of its own on that member (closed with `http.cancel` on the member of
+before), and sends the AI app `notifications/tools/list_changed` when another member
+answers from now on (its window had the focus last, a pin, a member went offline or came
+back). It stays open while no member is online, and ends with the AI app, its grant
+(`-31009`) or the relay (`-31010`). Members see ordinary listen requests. Older relays
+leave the stream on the member it was opened on. Two exceptions:
 
 - `list_tabs` goes to every member online: the relay sends each of them the same
   request (tunnelled requests it makes itself, with the AI app's grant) and joins the
@@ -557,8 +563,9 @@ the grant `unsupported_grant_type`, byte for byte as before.
 - A response must end within `requestTimeoutMs` (300 s by default), except for
   `subscriptions/listen` (recognised by `mcp-method`), which may stay open for the
   session's lifetime. Streams count against `maxConcurrentRequests`. One grant may hold
-  at most 2 listen streams on a page at once; a third gets 429 (`-31004`), so one AI app
-  cannot take every slot of the page.
+  at most 2 listen streams on a page at once (a group grant's that no member has open now
+  count too); a third gets 429 (`-31004`), so one AI app cannot take every slot of the
+  page.
 - A streamed answer to `subscriptions/listen` must be an event stream
   (`content-type: text/event-stream`): it has no total size limit. Any other content type
   is a protocol error (`bad_message`, `-31007`, `http.cancel`).
