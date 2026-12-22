@@ -258,7 +258,7 @@ export async function actsInAHiddenTab(h: Acting): Promise<void> {
 		expect(after.size).toBe("M");
 		expect(after.count).toBe(before.count + 1);
 		// Each reaction settled within its wait: no step says otherwise.
-		expect(answer.split("\n")[3]).toBe("Changes:");
+		expect(answer.split("\n")[3], answer).toBe("Changes:");
 		// By the worker's clock, not the page's slowed timers.
 		expect(await h.ticks()).toBeGreaterThan(ticked);
 		expect(await h.page<boolean>("document.hidden")).toBe(true);
