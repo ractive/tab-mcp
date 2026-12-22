@@ -26,13 +26,11 @@ export const SERVER_NAME = FIREFOX
 
 /**
  * The extension's app id: its MCP address is `<relay>/s/<APP_ID>/mcp`, the
- * same for everyone who has the extension (DEC-196); the code pairs an AI app
- * with one installation. Its own in the Firefox build, like the server name.
- * Set here because the Firefox server name is longer than an app id may be.
+ * same for everyone who has the extension (DEC-196), in every browser
+ * (DEC-249); the code pairs an AI app with one installation. Until 0.7.0 the
+ * Firefox build had its own, `tab-mcp-extension-firefox`.
  */
-export const APP_ID = FIREFOX
-	? "tab-mcp-extension-firefox"
-	: "tab-mcp-extension";
+export const APP_ID = "tab-mcp-extension";
 
 /** The name of the side panel's port (`chrome.runtime.connect`). */
 export const PANEL_PORT = "panel";

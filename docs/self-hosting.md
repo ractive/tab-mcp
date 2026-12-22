@@ -192,10 +192,13 @@ origin may not serve, with reason `app_not_allowed`.
 
 For your users' tab-mcp browser extension, allow its origins: the Chrome Web Store's
 `chrome-extension://jjhddplkjikmbpcobcnfebnglgjomfgh` and Microsoft Edge Add-ons'
-`chrome-extension://dajcihibbfmlghajafpckpgefkkjgogn` (best as sites with the app
-`tab-mcp-extension`, see [Browser extensions](configuration.md#browser-extensions)), and
-for Firefox `moz-extension://*` in `TAB_MCP_ALLOWED_ORIGINS` (which admits any Firefox
-extension, logged as `relay.firefox_extensions`). The extension's relay address can be
+`chrome-extension://dajcihibbfmlghajafpckpgefkkjgogn`, and for Firefox
+`moz-extension://*` (which admits any Firefox extension, logged as
+`relay.firefox_extensions`), all in `TAB_MCP_ALLOWED_ORIGINS`. The extension has one
+address in every browser, `/s/tab-mcp-extension/mcp`. Reserve that app (sites with
+`"apps": ["tab-mcp-extension"]`, see
+[Browser extensions](configuration.md#browser-extensions)) only if none of your users has
+Firefox: a reserved app refuses it. The extension's relay address can be
 set by policy, so that your users need not type it and cannot change it:
 [For administrators: the relay address by policy](../packages/tab-mcp-extension/README.md#for-administrators-the-relay-address-by-policy).
 

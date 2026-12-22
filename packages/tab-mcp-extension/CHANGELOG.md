@@ -67,6 +67,13 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Changed
 
+- **One address in every browser (DEC-249).** The Firefox build's address is now
+  `<relay>/s/tab-mcp-extension/mcp`, as in Chrome and Edge, no longer
+  `/s/tab-mcp-extension-firefox/mcp`. **After the update in Firefox:** sign in again if
+  you were signed in, and pair the AI apps you connected with a code again, at the new
+  address. AI apps connected by signing in keep working at the address they have. A relay
+  of your own that reserves `tab-mcp-extension` (`apps` in `TAB_MCP_SITES`) must stop
+  doing so, or it refuses Firefox.
 - **Four levels per site, and a new site asks (iteration 61, DEC-247).** The switch "Let
   AI apps control <host>", "Ask before every action" and the screenshot row are replaced
   by one choice per site, "On <host>, AI apps may": *Use this page's tools* (the

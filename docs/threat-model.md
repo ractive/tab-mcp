@@ -603,8 +603,9 @@ app's address in a browser.
   installation its own id, so the relay refuses their schemes in its lists; the entry
   `moz-extension://*` admits the pages of any Firefox extension, which can serve only
   apps that no site lists. An app reserved for a Chrome extension's origin can therefore
-  not be served by the same extension's Firefox build: that build needs an app id of
-  its own, and the operator cannot reserve it.
+  not be served by the same extension's Firefox build: an extension with one address in
+  every browser leaves its app unreserved (DEC-249), and the relay's websites are kept
+  off it by an `apps` list of their own.
 
 ### A12: Identity binding (sites with `pairing: "oidc"`)
 
@@ -903,10 +904,10 @@ like any other, `chrome-extension://<id>` (A11).
   places back and forth with whoever has the secret; the side panel says so and offers
   "Disconnect all apps".
 - **One address for every installation.** The extension's app id is fixed
-  (`tab-mcp-extension`; `tab-mcp-extension-firefox` in the Firefox build), so everyone
-  who has the extension adds the same address, and the code pairs an AI app with one
-  installation (A1). A relay can reserve the first id for the extension's origins; it
-  cannot reserve the second, as no list can name a Firefox extension (A11).
+  (`tab-mcp-extension`, in every browser, DEC-249), so everyone who has the extension
+  adds the same address, and the code pairs an AI app with one installation (A1). A relay
+  that admits Firefox cannot reserve it, as no list can name a Firefox extension (A11):
+  another extension that the relay admits can serve that address, with codes of its own.
 - **The extension's id.** The relay allows the extension by its origin. The Chrome Web
   Store item's id comes from the store, which keeps its key; the store package carries no
   key, no host access at install and no source maps. The key of the owner's development
@@ -1258,7 +1259,7 @@ to the group reaches (A17).
 - **Who can sign in.** Only sessions of the configured apps, only from an extension's
   origin, and only when the session asks for it in `hello`. A Firefox extension's app
   cannot be reserved (`moz-extension://*`, A11, A13), so any Firefox extension can name
-  `tab-mcp-extension-firefox` and offer sign-in to its user, who then puts it in their
+  `tab-mcp-extension` and offer sign-in to its user, who then puts it in their
   group. The relay cannot tell extensions apart there; the group shows it.
 - **A member is not a caller.** A member learns its group's labels, member ids, sign-in
   times, providers and who is online; never another member's address id, tabs or grants.
