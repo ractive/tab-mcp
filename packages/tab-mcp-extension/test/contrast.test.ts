@@ -160,6 +160,7 @@ describe("the badge on the toolbar icon", () => {
 		["question", "--accent-edge", 4.53],
 		["on", "--ok", 6.44],
 		["idle", "--ink-2", 6.72],
+		["neverAsk", "--danger", 6.54],
 	];
 	for (const [state, token, want] of rows)
 		test(`${state}: the light ${token}, white text ${want}:1 on it`, () => {

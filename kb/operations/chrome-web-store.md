@@ -365,6 +365,12 @@ by themselves.
 > app's own, the sign-in pages of Google, Microsoft and others, and password manager
 > vaults, cannot be controlled.
 >
+> "Never ask (YOLO)" in Settings, off by default, turns these questions off for every site:
+> your AI app may then do anything there without asking. A warning says what that opens
+> before you turn it on: a page's text can mislead an AI app, also into acting in your mail or
+> bank. Password and card fields and the sites above stay closed. It ends when you turn it
+> off, press Stop, turn AI access off or quit the browser.
+>
 > The relay is https://tab-mcp.ractive.ch by default; you can run your own (the relay is
 > open source, MIT) and enter its address in the settings.
 >
@@ -422,8 +428,8 @@ passing on the WebMCP tools the page registered, and opening pages in that tab."
 | `sidePanel` | The side panel shows the connection's state, the pairing address and code, the tab's tools and the questions before a tool runs or the tab goes to another site. |
 | `notifications` | Ask the user before a tool the page marks to confirm (`consequentialHint`) runs, the tab goes to another site, browser control reads or acts on a site the user has not allowed it yet, or a step looks risky, while the side panel is not in front ("Allow once"; closing it declines). |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
-| `storage` | `storage.session` only: the id of the tab the user (or the AI app, with the user's setting) pinned as the one AI apps work in, for the current browser session. Nothing is stored in `storage.local` or `storage.sync`; every other setting is in the extension's IndexedDB. |
-| `<all_urls>` (optional) | Asked for only when the user clicks "Give access to all sites" or, in a screenshot's question in the panel, "Allow screenshots": read every http(s) tab's WebMCP tools without a click on the icon, and take a screenshot of the tab in front (`browser_screenshot`) on sites where the user allows reading, when the AI app asks. Chrome's `tabs.captureVisibleTab` takes no narrower host permission (a site's own access, or `http://*/*` with `https://*/*`, is refused), so screenshots need this or a click on the icon on each tab. The extension acts on http(s) pages only, not on `file:` pages. |
+| `storage` | `storage.session` only: the id of the tab the user (or the AI app, with the user's setting) pinned as the one AI apps work in, and whether the user turned on "Never ask (YOLO)", for the current browser session. Nothing is stored in `storage.local` or `storage.sync`; every other setting is in the extension's IndexedDB. |
+| `<all_urls>` (optional) | Asked for only when the user clicks "Give access to all sites", "Allow screenshots" in a screenshot's question in the panel, or "Turn on" in the warning of "Never ask (YOLO)" (off by default, this browser session only: the user's AI apps may use every site without a question): read every http(s) tab's WebMCP tools without a click on the icon, and take a screenshot of the tab in front (`browser_screenshot`) on sites where the user allows reading, when the AI app asks. Chrome's `tabs.captureVisibleTab` takes no narrower host permission (a site's own access, or `http://*/*` with `https://*/*`, is refused), so screenshots need this or a click on the icon on each tab. The extension acts on http(s) pages only, not on `file:` pages. |
 | `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for up to 0.7.0; "Remove access to all sites" takes it away with `<all_urls>`. Or only the relay's site, when the user turns on the "Fill in the code for me" switch (off by default): on the relay's pairing page, read the AI app's name and host and the request's id from the form and, after the user allows it (or, for an AI app's host the user chose "Always allow" for, with a notification instead of a question), fill in the extension's pairing code and submit the form. Or one site's origin, when the user turns on browser control for that site (off by default): read the page's elements and click and type in it for the AI app. |
 
 **No `identity` permission** (DEC-233): the sign-in at the relay ("Sign in
@@ -478,7 +484,8 @@ there is no tool that runs JavaScript.
 - Stored locally only (IndexedDB): the relay address, whether AI access is on, a random
   secret per relay that identifies this installation to it, the connected AI apps as the
   relay last listed them (grant id, name, verified host), the tools allowed per site,
-  where AI apps work (the tab in front, or a pinned tab and its id), the sites put
+  where AI apps work (the tab in front, or a pinned tab and its id; the id, and whether
+  "Never ask" is on, for the browser session only, in `storage.session`), the sites put
   above the first level of browser control (origin, when, the level, whether the
   extension asked for the site's access),
   with "Fill in the code for me" on its relay and the hosts chosen for "Always allow",
@@ -533,6 +540,15 @@ build steps and `control.js`'s source):
 > with Stop marks the page while it acts. Ask for a screenshot and click "Allow screenshots" in the question
 > (the browser asks for access to all sites)
 > (`browser_screenshot`). Settings lists the site with its level, with Remove.
+
+**At the release that brings "Never ask (YOLO)"**, add too (the AMO text in both workflows is
+near its 3000 characters: shorten something there, not this):
+
+> "Never ask (YOLO)" (off by default, in Settings) turns every question off for this browser
+> session. To test: click the switch, read the warning, click "Turn on" after 3 seconds (the
+> browser asks for access to all sites). A red strip in the panel and the badge "YOLO" show
+> it; steps then run without a question, but typing into a password field stays refused.
+> "Turn off" in the strip, Stop, AI access off or quitting the browser ends it.
 
 **Store icon (128×128):** `packages/tab-mcp-extension/assets/store/icon-128.png`, the
 extension's icon at 96×96 with 16 px transparent on each side, as the

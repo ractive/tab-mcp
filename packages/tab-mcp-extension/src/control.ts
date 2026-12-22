@@ -32,7 +32,8 @@ if (scope[CONTROL_GLOBAL] === undefined) {
 	const engine = new Engine(document, {
 		tick,
 		onRun: (request) => {
-			if (request.frame !== undefined) frame.show(request.frame);
+			if (request.frame !== undefined)
+				frame.show(request.frame, request.neverAsk === true);
 		},
 	});
 	scope[CONTROL_GLOBAL] = engine;

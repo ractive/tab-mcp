@@ -49,6 +49,7 @@ import { glowAfterMs } from "../sidepanel/glow.ts";
 import type { TargetTab } from "../tabs.ts";
 import { type BlockedContext, blockedReason } from "./blocked.ts";
 import type { ControlSites } from "./control-sites.ts";
+import { NEVER_ASK_OFF, type NeverAskNow } from "./never-ask.ts";
 
 /** An answer for the AI app: the call did nothing (more). */
 export class ControlError extends Error {}
@@ -88,6 +89,8 @@ export const NO_ANSWER =
 /** Browser control switched off for the site (the panel, the policy, its access gone) while a call ran there. */
 export const SWITCHED_OFF =
 	"Browser control was switched off on this site while the call ran, so nothing more was done.";
+
+export { NEVER_ASK_OFF };
 
 /** What a level lets AI apps do, as the answers say it. */
 const doing = (need: Need) => (need === 2 ? "read" : "click and type");
@@ -155,6 +158,10 @@ export interface ControlDeps {
 	granted(origin: string): Promise<boolean>;
 	/** Managed policy `browserControl: "off"`. */
 	policyOff(): boolean;
+	/** "Never ask (YOLO)" (`never-ask.ts`); without it, it is off. */
+	neverAsk?: NeverAskNow;
+	/** The AI app's call `call` got something without the question it would have asked: "Never ask" is on. */
+	unasked?(call: AbortSignal): void;
 	/**
 	 * Call the engine in the tab's top document (put in first if missing);
 	 * `signal`: the worker no longer waits for it, so nothing more is sent.
@@ -478,12 +485,21 @@ export class BrowserControl {
 	/** Per tab, the call running there: its AI app (the page's frame names it), its Stop, its site. */
 	readonly #running = new Map<
 		number,
-		{ app: string | undefined; stop: AbortController; origin: string }
+		{
+			app: string | undefined;
+			stop: AbortController;
+			origin: string;
+			/** It passed a check under "Never ask": it ends when that goes off. */
+			neverAsk?: true;
+		}
 	>();
 	/** Per tab, the timer that takes the frame away after the last call. */
 	readonly #hides = new Map<number, ReturnType<typeof setTimeout>>();
 	/** Tabs whose page may show the frame, its site and AI app: a call named its AI app there, and it has not been taken away. */
-	readonly #framed = new Map<number, { origin: string; app: string }>();
+	readonly #framed = new Map<
+		number,
+		{ origin: string; app: string; neverAsk?: true }
+	>();
 	/** Per tab, the call in its turn there: its asker and what was allowed for it alone. */
 	readonly #turns = new Map<number, Turn>();
 
@@ -511,6 +527,7 @@ export class BrowserControl {
 		origin: string;
 		ask: AskMode;
 		since: number;
+		neverAsk?: true;
 		allowed?: string;
 	}> {
 		const deps = this.#deps;
@@ -524,10 +541,14 @@ export class BrowserControl {
 		const host = hostOf(tab.url);
 		const need = only ?? turn?.need ?? 2;
 		const site = (await deps.sites())[origin];
+		// "Never ask": no question whatever the site's level, which stays as it is.
+		const neverAsk = await deps.neverAsk?.active();
+		const running = this.#running.get(tab.id);
+		if (neverAsk !== undefined && running) running.neverAsk = true;
 		const stored = levelOf(site?.ask);
 		const once = turn?.once.get(origin);
 		const level = Math.max(stored, once?.level ?? 1) as Level;
-		if (gate(level, need, false) === "ask") {
+		if (gate(level, need, neverAsk !== undefined) === "ask") {
 			if (asker === undefined || deps.askSite === undefined || !turn)
 				throw new ControlError(belowLevel(host, need));
 			// Without the browser's access to the site the page cannot be read yet.
@@ -586,15 +607,21 @@ export class BrowserControl {
 				...(described === undefined ? {} : { allowed: described.token }),
 			};
 		}
+		if (asker !== undefined && gate(level, need, false) === "ask")
+			deps.unasked?.(asker.call);
 		if (!(await deps.granted(origin)))
 			throw new ControlError(
 				`tab-mcp no longer has access to ${host}, so browser control is off there. Ask the user to turn it on again in the tab-mcp ${PANEL}.`,
 			);
 		const allowedOnce = once !== undefined && once.level > stored;
+		const since = allowedOnce ? once.since : (site?.since ?? 0);
 		return {
 			origin,
-			ask: askOf(level as 2 | 3 | 4),
-			since: allowedOnce ? once.since : (site?.since ?? 0),
+			// Level 1 under "Never ask" has none: the least there is.
+			ask: level === 1 ? "read" : askOf(level),
+			// Turned on after Stop in the page: the user wants it to work again.
+			since: Math.max(since, neverAsk ?? 0),
+			...(neverAsk === undefined ? {} : { neverAsk: true as const }),
 		};
 	}
 
@@ -774,6 +801,18 @@ export class BrowserControl {
 		this.#end(site, why, pressed);
 	}
 
+	/**
+	 * "Never ask" went off: the calls that passed a check under it end, and
+	 * their pages' runs within a step; what the AI app calls next is decided
+	 * by the site's level. The frames that say it is on go too.
+	 */
+	neverAskOff(): void {
+		const under = new Set<number>();
+		for (const [id, call] of this.#running) if (call.neverAsk) under.add(id);
+		for (const [id, framed] of this.#framed) if (framed.neverAsk) under.add(id);
+		this.#end(under, NEVER_ASK_OFF);
+	}
+
 	/** Browser control went off everywhere (the policy): every call ends, every page's run too. */
 	allOff(why: string): void {
 		this.#end(new Set([...this.#running.keys(), ...this.#framed.keys()]), why);
@@ -821,11 +860,18 @@ export class BrowserControl {
 		);
 		// Stop came while the call was checking: nothing more reaches the page.
 		ends.throwIfAborted();
+		// "Never ask" went off since the check, before it was this call's.
+		if (request.neverAsk && this.#deps.neverAsk?.since === undefined)
+			throw new ControlError(NEVER_ASK_OFF);
 		// The page's steps only described for a question: no frame yet.
 		const app = request.describe ? undefined : call?.app;
 		if (call) call.origin = request.origin;
 		if (app !== undefined)
-			this.#framed.set(tab.id, { origin: request.origin, app });
+			this.#framed.set(tab.id, {
+				origin: request.origin,
+				app,
+				...(request.neverAsk ? { neverAsk: true as const } : {}),
+			});
 		const run = crypto.randomUUID();
 		const deadline =
 			request.steps.length === 0 || request.describe
@@ -997,7 +1043,7 @@ export class BrowserControl {
 		quiet = false,
 	): Promise<SnapshotOutcome> {
 		for (let moves = 0; ; moves++) {
-			const { origin, ask, since } = await this.check(tab, 2);
+			const { allowed: _, ...may } = await this.check(tab, 2);
 			let ran: { result: RunResult };
 			try {
 				ran = await this.#run(
@@ -1005,10 +1051,8 @@ export class BrowserControl {
 					page,
 					{
 						...(key === undefined ? {} : { key }),
-						origin,
+						...may,
 						href: tab.url,
-						ask,
-						since,
 						steps: [],
 						snapshot: what,
 						// Once a read: a page that moved on is read at once.
@@ -1153,6 +1197,8 @@ export class BrowserControl {
 				if (links.length > 0)
 					await new Promise((r) => setTimeout(r, OPEN_WAIT_MS));
 				const watched = (await stop?.()) ?? [];
+				// Stop, or "Never ask" off, meanwhile: no tab is opened for the call.
+				stopped.throwIfAborted();
 				// Only the links' tabs are this call's (not one the user opened meanwhile);
 				// a link whose tab the browser did not open (Firefox) is opened here,
 				// only where a click on it would have been: the address the step's risk
@@ -1258,18 +1304,17 @@ export class BrowserControl {
 				outcome.stoppedThere = error.message;
 				return outcome;
 			}
-			const { origin, ask, since } = checked;
-			if (checked.allowed !== undefined) {
-				allowed = { index: 0, token: checked.allowed, offset: 0 };
+			const { allowed: withQuestion, ...may } = checked;
+			const { origin } = may;
+			if (withQuestion !== undefined) {
+				allowed = { index: 0, token: withQuestion, offset: 0 };
 				allowedBatch = true;
 				withSite = true;
 			}
 			const request: RunRequest = {
 				...(key === undefined ? {} : { key }),
-				origin,
+				...may,
 				href: tab.url,
-				ask,
-				since,
 				steps: pending,
 				...(allowed ? { allowed } : {}),
 				budget: Math.max(0, ACT_BUDGET_MS - spent),
@@ -1355,6 +1400,7 @@ export class BrowserControl {
 			outcome.key = result.key;
 			page = ran.page;
 			outcome.steps.push(...result.steps);
+			if (result.unasked) deps.unasked?.(call);
 			if (result.changes !== undefined) {
 				outcome.changes = result.changes;
 				if (result.changesAs === undefined) delete outcome.changesAs;
@@ -1580,13 +1626,13 @@ export class BrowserControl {
 				left();
 				outcome.wentTo = read.tab.url;
 			} else {
-				const { origin, ask, since } = await this.check(tab);
+				const { allowed: _, ...may } = await this.check(tab);
 				// Whether the page stayed: the key of the document there now.
 				if (last?.leaving && from !== undefined && outcome.lost === undefined) {
 					const key = await this.#run(
 						tab,
 						undefined,
-						{ origin, href: tab.url, ask, since, steps: [] },
+						{ ...may, href: tab.url, steps: [] },
 						signal,
 					).then(
 						({ result }) =>

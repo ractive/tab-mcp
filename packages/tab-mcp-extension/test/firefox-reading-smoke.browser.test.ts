@@ -17,10 +17,12 @@ import {
 	afterAll,
 	beforeAll,
 	describe,
+	expect,
 	setDefaultTimeout,
 	test,
 } from "bun:test";
 import { browserTests } from "../../../test/browser-gate.ts";
+import { FIREFOX_ID } from "../scripts/build.ts";
 import {
 	type Acting,
 	actsInAHiddenTab,
@@ -28,12 +30,14 @@ import {
 	asksInThePanel,
 	asksOnceForSiteAndSteps,
 	stopInTheFrame,
+	until,
 } from "./acting.ts";
 import { findFirefox } from "./firefox.ts";
 import {
 	answerInPanel,
 	call,
 	clickIcon,
+	findPanel,
 	SharedFirefox,
 	type Stack,
 	start,
@@ -45,6 +49,15 @@ import {
 	type Side,
 	untilPermissionPrompt,
 } from "./firefox-signin.ts";
+import {
+	actsWithoutAsking,
+	type NeverAsking,
+	offAfterAiAccess,
+	offAfterStop,
+	outlivesTheWorker,
+	shows,
+	turnsOn,
+} from "./never-asking.ts";
 import {
 	asksOnANewSite,
 	atMostTheLimit,
@@ -149,4 +162,94 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 
 	test("Stop in the page's frame (a real click) ends the call and puts the site back at the first level", () =>
 		stopInTheFrame(h()));
+
+	// "Never ask (YOLO)" (iteration 61, PR 3), on from here on.
+	const yolo = (): NeverAsking => ({
+		...h(),
+		focusPanel: async () => {
+			await stack.panel.eval(
+				"browser.windows.getCurrent().then((w) => browser.windows.update(w.id, { focused: true })).then(() => true)",
+			);
+		},
+		restartWorker: async () => {
+			await stack.panel.eval(
+				"browser.runtime.getBackgroundPage().then((bg) => { bg.e2eMark = true; return true; })",
+			);
+			// As Firefox does with an idle event page.
+			await stack.firefox.evalChrome(
+				`WebExtensionPolicy.getByID(${JSON.stringify(FIREFOX_ID)}).extension.terminateBackground().then(() => true)`,
+			);
+			expect(
+				await stack.panel.eval(
+					"browser.runtime.getBackgroundPage().then((bg) => bg.e2eMark ?? null)",
+				),
+			).toBe(null);
+		},
+	});
+
+	test("Never ask: on through the warning (3 s) and Firefox's prompt, then a site at the first level is read and acted on with no question, a password field refused", async () => {
+		await turnsOn({
+			...yolo(),
+			allowPrompt: async () => {
+				const side = stack as unknown as Side;
+				const text = await untilPermissionPrompt(side);
+				await answerPermissionPrompt(side, true);
+				return text;
+			},
+		});
+		await actsWithoutAsking(yolo());
+	});
+
+	test("Never ask: still on after the event page stopped and started in the same session", () =>
+		outlivesTheWorker(yolo()));
+
+	test("Never ask: off after Stop in the page's frame; a call asks again", () =>
+		offAfterStop(yolo()));
+
+	test("Never ask: off after AI access off, and once it is on again", async () => {
+		await turnsOn(yolo());
+		await offAfterAiAccess(yolo());
+	});
+
+	test("Never ask: off as soon as the access to all sites is taken away in Firefox", async () => {
+		await turnsOn(yolo());
+		await stack.panel.eval(
+			`browser.permissions.remove({ origins: ["<all_urls>"] }).then(() => true)`,
+		);
+		await shows(yolo(), false);
+	});
+
+	// A temporary add-on does not outlive Firefox itself, so not a restart of
+	// Firefox: the add-on started anew, which empties the session's storage
+	// too and keeps the rest.
+	test("Never ask: off after the add-on started anew (the closest to a restart of Firefox), with AI access on again by itself", async () => {
+		await turnsOn({
+			...yolo(),
+			allowPrompt: async () => {
+				const side = stack as unknown as Side;
+				const text = await untilPermissionPrompt(side);
+				await answerPermissionPrompt(side, true);
+				return text;
+			},
+		});
+		const old = stack.panel.context;
+		await stack.firefox.installExtension(stack.outdir);
+		await until(
+			"the panel anew",
+			async () => (await findPanel(stack.firefox)).context,
+			(context) => context !== old,
+		);
+		stack.panel = await findPanel(stack.firefox);
+		await stack.panel.waitFor(
+			`document.getElementById("state")?.dataset.state === "on"`,
+			15_000,
+		);
+		await shows(yolo(), false);
+		// What it needs is all there: only the switch itself went.
+		expect(
+			await stack.panel.eval(
+				`browser.permissions.contains({ origins: ["<all_urls>"] })`,
+			),
+		).toBe(true);
+	});
 });

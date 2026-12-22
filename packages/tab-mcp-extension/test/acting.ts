@@ -35,13 +35,13 @@ interface PageState {
 	orders: number;
 }
 
-const textOf = (result: ReadingResult) =>
+export const textOf = (result: ReadingResult) =>
 	result.content.map((c) => c.text ?? "").join("\n");
 
-const state = (h: Acting) => h.page<PageState>("window.controlState");
+export const state = (h: Acting) => h.page<PageState>("window.controlState");
 
 /** The page key, the tab and the outline of a snapshot of the tab AI apps work in (or `tab`). */
-async function snapshot(
+export async function snapshot(
 	h: Acting,
 	tab?: string,
 ): Promise<{ page: string; tab: string; text: string }> {
@@ -56,14 +56,14 @@ async function snapshot(
 }
 
 /** The reference of the line naming `name` in an outline. */
-function refOf(outline: string, name: string): string {
+export function refOf(outline: string, name: string): string {
 	const line = outline.split("\n").find((l) => l.includes(`"${name}"`));
 	const ref = /\[(e\d+)\]/.exec(line ?? "")?.[1];
 	if (!ref) throw new Error(`no ref for ${name}`);
 	return ref;
 }
 
-async function until<T>(
+export async function until<T>(
 	what: string,
 	read: () => Promise<T>,
 	ok: (value: T) => boolean,

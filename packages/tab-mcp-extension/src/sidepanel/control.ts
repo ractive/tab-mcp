@@ -19,6 +19,10 @@ import type { ControlView, PanelState, TabView } from "../protocol.ts";
 export const CONTROL_TEXT =
 	"What AI apps read on a page goes through the relay to your AI app. tab-mcp asks you before steps that look risky; it cannot recognise every one.";
 
+/** The same while "Never ask" is on (DEC-248). */
+export const CONTROL_TEXT_NEVER_ASK =
+	"What AI apps read on a page goes through the relay to your AI app. While Never ask is on, tab-mcp does not ask you before any step.";
+
 /** Under each level, what it adds (the first: `toolsLine`). */
 export const LEVEL_LINES = [
 	"",
@@ -28,7 +32,7 @@ export const LEVEL_LINES = [
 ] as const;
 
 /** What the page's tools are, under level 1. */
-export function toolsLine(tab: TabView | undefined): string {
+export function toolsLine(tab: TabView | undefined, neverAsk = false): string {
 	if (tab?.webmcp === undefined) return "Its own tools, if it offers any.";
 	const tools = (tab.tools ?? []).filter(
 		(t) => t.problem === undefined && t.offered,
@@ -36,7 +40,7 @@ export function toolsLine(tab: TabView | undefined): string {
 	if (tools.length === 0)
 		return "This page offers none. AI apps see only its address and title.";
 	const asks =
-		tab.siteAllowed !== true && tools.some((t) => t.consequential)
+		!neverAsk && tab.siteAllowed !== true && tools.some((t) => t.consequential)
 			? " Those it marks to confirm ask you first."
 			: "";
 	return `It offers ${tools.length}.${asks}`;
@@ -52,6 +56,9 @@ export const LEVEL_SHORT = [
 
 /** Under Dock's line while an AI app works (iteration 61): what Stop does. */
 export const DOCK_NOTE = "Stop also turns off browser control for this site.";
+/** The same while "Never ask" is on (DEC-248). */
+export const DOCK_NOTE_NEVER_ASK =
+	"Stop also turns off Never ask, and browser control for this site.";
 
 /** The group's legend. */
 export const levelsLegend = (host: string) => `On ${host}, AI apps may`;
@@ -67,6 +74,17 @@ export const declinedLine = (host: string) =>
 /** Decision 1's warning, on a site that looks like a checkout or a bank. */
 export const MONEY_LINE =
 	"This looks like a shop's checkout or a bank. Your AI app could pay or transfer money here; tab-mcp asks first only where it recognises that.";
+
+/** The same while "Never ask" is on (DEC-248). */
+export const MONEY_LINE_NEVER_ASK =
+	"This looks like a shop's checkout or a bank. Your AI app could pay or transfer money here, and tab-mcp does not ask: Never ask is on.";
+
+/** Under the fourth level, chosen because "Never ask" is on. */
+export const NEVER_ASK_LEVEL_LINE =
+	"tab-mcp does not ask, also not before steps that look risky.";
+/** Why no level can be chosen while "Never ask" is on, and what counts after it. */
+export const heldLine = (level: Level): string =>
+	`Set by Never ask (YOLO), which is on for every site. Once it is off, your own choice for this site counts again: “${LEVEL_NAMES[level - 1]}”.`;
 
 /** Why the levels above the first cannot be chosen. */
 export function blockedLine(blocked: NonNullable<ControlView["blocked"]>) {
@@ -104,6 +122,8 @@ export interface ControlElements {
 	/** The line under each level. */
 	lines: HTMLElement[];
 	text: HTMLElement;
+	/** Why the levels are held while "Never ask" is on (DEC-248). */
+	held: HTMLElement;
 	blocked: HTMLElement;
 	prompt: HTMLElement;
 	money: HTMLElement;
@@ -185,6 +205,8 @@ export function controlPanel(
 	let view: ControlView | undefined;
 	let tab: TabView | undefined;
 	let sites: { origin: string; level: Level }[] = [];
+	/** "Never ask" is on: every site's level is held. */
+	let neverAsk = false;
 	/** The user's choice, until the state shows it. */
 	let wanted: { origin: string; level: Level } | undefined;
 	/** The browser did not give the access for this site's choice. */
@@ -204,7 +226,10 @@ export function controlPanel(
 		elements.box.hidden = v === undefined;
 		if (elements.why) elements.why.hidden = v === undefined;
 		if (v === undefined) return;
-		const level = wanted?.origin === v.origin ? wanted.level : v.level;
+		// "Never ask" holds every level but a blocked site's, which it does not open.
+		const held = neverAsk && v.blocked === undefined;
+		const chosen = wanted?.origin === v.origin ? wanted.level : v.level;
+		const level = held ? 4 : chosen;
 		setText(elements.legend, levelsLegend(v.host));
 		// Blocked: only the first, or back to it (a site put higher before it was blocked).
 		const blocked = v.blocked !== undefined;
@@ -214,10 +239,19 @@ export function controlPanel(
 			input.closest("label")?.toggleAttribute("data-checked", checked);
 			// `aria-disabled`, not `disabled`: it keeps its place in the
 			// keyboard's order, so the reason can be heard.
-			if (blocked && index > 0) input.setAttribute("aria-disabled", "true");
+			if (held || (blocked && index > 0))
+				input.setAttribute("aria-disabled", "true");
 			else input.removeAttribute("aria-disabled");
 		}
-		setText(elements.lines[0] as HTMLElement, toolsLine(tab));
+		setText(elements.lines[0] as HTMLElement, toolsLine(tab, neverAsk));
+		setText(
+			elements.lines[3] as HTMLElement,
+			held ? NEVER_ASK_LEVEL_LINE : LEVEL_LINES[3],
+		);
+		setText(elements.held, held ? heldLine(chosen) : "");
+		elements.held.hidden = !held;
+		setText(elements.text, neverAsk ? CONTROL_TEXT_NEVER_ASK : CONTROL_TEXT);
+		setText(elements.money, neverAsk ? MONEY_LINE_NEVER_ASK : MONEY_LINE);
 		setText(elements.blocked, v.blocked ? blockedLine(v.blocked) : "");
 		elements.blocked.hidden = v.blocked === undefined;
 		setText(elements.prompt, promptLine(v.host));
@@ -304,14 +338,13 @@ export function controlPanel(
 		const line = elements.lines[index];
 		if (line && index > 0) line.textContent = LEVEL_LINES[index] ?? "";
 	}
-	setText(elements.text, CONTROL_TEXT);
-	setText(elements.money, MONEY_LINE);
 	setText(elements.policy, POLICY_OFF);
 
 	return {
 		show(state) {
 			view = state.tab?.control;
 			tab = state.tab;
+			neverAsk = state.neverAsk === true;
 			sites = state.controlSites ?? [];
 			if (
 				wanted !== undefined &&

@@ -37,7 +37,7 @@ export const askOf = (level: 2 | 3 | 4): AskMode =>
  * Whether a browser-control call that needs `need` goes on at the site's
  * `level` ("go"), or asks the user to let AI apps do more there first
  * ("ask": Don't allow, Allow once, or the site moves up to `need`). "Never
- * ask (YOLO)" lifts every site (owner, 2026-12-21; built in PR 3).
+ * ask (YOLO)" lifts every site (owner, 2026-12-21).
  */
 export const gate = (level: Level, need: Need, yolo: boolean): "go" | "ask" =>
 	yolo || level >= need ? "go" : "ask";
@@ -148,9 +148,9 @@ export interface Facts {
 	/** The site's level. */
 	level: Level;
 	/**
-	 * "Never ask (YOLO)" (owner, 2026-12-21; built in PR 3 of iteration 61,
-	 * always false until then): no question on any site, at any level; the
-	 * hard rules (the risk check's `refuse`) still hold.
+	 * "Never ask (YOLO)" (owner, 2026-12-21; `worker/never-ask.ts`): no
+	 * question on any site, at any level; the hard rules (the risk check's
+	 * `refuse`) still hold.
 	 */
 	yolo: boolean;
 	/** The step does something in the page (a wait does not). */

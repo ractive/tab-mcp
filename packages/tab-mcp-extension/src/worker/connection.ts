@@ -93,7 +93,7 @@ import {
 	PictureNotes,
 	readPage,
 } from "./control-tools.ts";
-import { decide } from "./decide.ts";
+import { decide, navigationAsk } from "./decide.ts";
 import {
 	codeWithPairingOn,
 	FILLED_PREFIX,
@@ -120,6 +120,7 @@ import {
 } from "./managed.ts";
 import {
 	goInTab,
+	httpOrigin,
 	type NavigationOutline,
 	navigationTools,
 	settledPage,
@@ -170,6 +171,14 @@ import { createTools, INSTRUCTIONS, tabOf } from "./tools.ts";
 /** What a Disconnect while not connected says (it did nothing). */
 export const DISCONNECT_WHILE_DOWN =
 	"The AI app was not disconnected. Turn on AI access, wait until it is connected, then try again.";
+
+/** What the icon says while "Never ask" is on. */
+export const NEVER_ASK_ON =
+	"Never ask (YOLO) is on. AI apps may do anything on every site, without asking.";
+
+/** "Never ask" was to go on, but what it needs does not hold (the panel's problem line). */
+export const NEVER_ASK_NOT_ON =
+	"Never ask was not turned on: it needs AI access on, and access to all sites.";
 
 /** Wakes the worker while AI access is on, should the connection be down. */
 export const ALARM = "tab-mcp-keepup";
@@ -579,6 +588,8 @@ export class Connection {
 				void this.#readTab();
 				this.#changed();
 			},
+			aiOn: () => this.#aiOn && this.#replaced === undefined,
+			unasked: (call) => this.#recent.note(call, { neverAsk: true }),
 			askAction: (question, action, signal) =>
 				this.#askAction(question, action, signal),
 			askSite: (question, access, signal, action) =>
@@ -679,6 +690,9 @@ export class Connection {
 			await connection.#applyManaged(managed).catch((error: unknown) => {
 				connection.#problem = message(error);
 			});
+		// "Never ask", if this browser session left it on: before anything
+		// connects, and after the policy, which may have ended it.
+		await connection.#control.neverAsk.load();
 		connection.#showBadge();
 		// Where a click on a joined browser's notification opens the panel
 		// until a window gains the focus.
@@ -796,7 +810,10 @@ export class Connection {
 				history: askHistory,
 				go: goInTab,
 			},
-			(request, where) => this.#ask(request, where),
+			navigationAsk({
+				neverAsk: (signal) => this.#withoutAsking(signal),
+				ask: (request, where) => this.#ask(request, where),
+			}),
 			() => bridge.refresh(),
 			this.#navigationOutline(bridge),
 		))
@@ -908,9 +925,13 @@ export class Connection {
 
 	/**
 	 * A consequential page tool (DEC-245): on a site whose tools are all
-	 * allowed (DEC-237) it runs; anywhere else it asks, every time.
+	 * allowed (DEC-237), or with "Never ask" on, it runs; anywhere else it
+	 * asks, every time.
 	 */
-	#decide(request: ConfirmRequest, tool: LookedUp): Promise<void> {
+	#decide(
+		request: ConfirmRequest,
+		tool: LookedUp,
+	): Promise<AbortSignal | undefined> {
 		return decide(
 			{
 				siteAllowed: (origin) => {
@@ -918,11 +939,24 @@ export class Connection {
 					if (yes) this.#recent.note(request.signal, { allowedBefore: true });
 					return yes;
 				},
+				neverAsk: (signal) => this.#withoutAsking(signal),
 				ask: (r, where) => this.#ask(r, where),
 			},
 			request,
 			tool,
 		);
+	}
+
+	/**
+	 * "Never ask" is on: the call of `signal` runs without the question it
+	 * would have asked, and "Recent activity" says so. What it runs until
+	 * (`NeverAsk.ended`); undefined: it is off.
+	 */
+	async #withoutAsking(signal: AbortSignal): Promise<AbortSignal | undefined> {
+		const { neverAsk } = this.#control;
+		if ((await neverAsk.active()) === undefined) return undefined;
+		this.#recent.note(signal, { neverAsk: true });
+		return neverAsk.ended;
 	}
 
 	/**
@@ -1051,6 +1085,8 @@ export class Connection {
 	/** Taken over, or not any more: in memory and in storage. */
 	async #setReplaced(replaced: Replaced | undefined): Promise<void> {
 		this.#replaced = replaced;
+		// Taken over: AI access is off here until the user takes it back.
+		if (replaced !== undefined) this.#control.neverAsk.off();
 		if (replaced === undefined) this.#replacedHere = false;
 		await saveReplaced(this.#kv, replaced);
 	}
@@ -1063,8 +1099,14 @@ export class Connection {
 
 	async #setAiOn(on: boolean): Promise<void> {
 		this.#aiOn = on;
-		// Off: a pairing page's question is withdrawn at once (DEC-203).
-		if (!on) this.#filler.withdrawAll();
+		// Off: "Never ask" goes off with it, and a pairing page's question is
+		// withdrawn at once (DEC-203).
+		if (!on) {
+			this.#control.neverAsk.off();
+			this.#filler.withdrawAll();
+		}
+		// What an "off" could not take out of the storage while the alarm was gone.
+		else this.#control.neverAsk.retry();
 		await saveAiOn(this.#kv, on);
 		if (on) await chrome.alarms.create(ALARM, { periodInMinutes: 1 });
 		else await chrome.alarms.clear(ALARM);
@@ -1136,6 +1178,14 @@ export class Connection {
 	 * again.
 	 */
 	managedChanged(): void {
+		// Browser control off holds at once, not behind a panel's command that
+		// waits on the relay; the read in the queue settles the rest.
+		readControlPolicyOff().then(
+			(off) => {
+				if (off === true) this.#control.setPolicy(true);
+			},
+			() => {},
+		);
 		this.#queue(() => this.#readManaged()).catch(() => {});
 	}
 
@@ -1291,6 +1341,8 @@ export class Connection {
 
 	/** The worker woke for the alarm: connect if the connection is down. */
 	keepUp(): void {
+		// "Never ask", off but not yet forgotten by the storage: once more.
+		this.#control.neverAsk.retry();
 		// Through the queue: never in the middle of a change of relay (the
 		// organization's, DEC-238, or the user's), which awaits its writes.
 		this.#queue(async () => {
@@ -1431,6 +1483,21 @@ export class Connection {
 				});
 				return;
 			}
+			// "Never ask" on or off, and what turns it off: at once too, never
+			// behind a command that waits.
+			if (command.type === "never-ask") {
+				void this.#setNeverAsk(command.on);
+				return;
+			}
+			if (command.type === "stop-tab") {
+				this.#stopTab(command.tabId);
+				return;
+			}
+			if (
+				command.type === "stop" ||
+				(command.type === "set-relay" && this.#mayUseRelay(command.relay))
+			)
+				this.#control.neverAsk.off();
 			// A failure is shown as the problem (`#queue`).
 			this.#queue(() => this.#command(panel, command)).catch(() => {});
 		};
@@ -1461,6 +1528,45 @@ export class Connection {
 			command.origin,
 			command.level,
 			command.requested === true,
+		);
+	}
+
+	/** The switch "Never ask (YOLO)" (DEC-248), from the panel alone. */
+	async #setNeverAsk(on: boolean): Promise<void> {
+		const { neverAsk } = this.#control;
+		if (!on) {
+			neverAsk.off();
+			return;
+		}
+		if (await neverAsk.turnOn()) return;
+		// The panel goes by the state alone: it stays off, and says why.
+		this.#problem = NEVER_ASK_NOT_ON;
+		this.#changed();
+	}
+
+	/**
+	 * Stop in the panel's dock: the call in tab `tabId` ends, its site goes
+	 * to level 1, and "Never ask" goes off, also when the call ended just
+	 * before the click.
+	 */
+	#stopTab(tabId: number): void {
+		const { control, neverAsk } = this.#control;
+		const call = control.working.find((c) => c.tabId === tabId);
+		if (call !== undefined)
+			control.stop(call.tabId, call.origin, true).catch(() => {});
+		neverAsk.off();
+	}
+
+	/**
+	 * Whether the user's `relay` is a change: the organization's address is
+	 * not the user's to change, valid or not (DEC-238).
+	 */
+	#mayUseRelay(relay: string): boolean {
+		return (
+			this.#managed === undefined &&
+			this.#pendingManaged === undefined &&
+			relayProblem(relay) === undefined &&
+			(relay !== this.#relay || this.#switchTo !== undefined)
 		);
 	}
 
@@ -1503,16 +1609,6 @@ export class Connection {
 				else this.#pairingOff();
 				this.#changed();
 				return;
-			case "stop-tab": {
-				const call = this.#control.control.working.find(
-					(c) => c.tabId === command.tabId,
-				);
-				if (call !== undefined)
-					this.#control.control
-						.stop(call.tabId, call.origin, true)
-						.catch(() => {});
-				return;
-			}
 			case "calls":
 				panel.calls = command.open;
 				if (command.open)
@@ -1540,15 +1636,7 @@ export class Connection {
 				await this.#disconnectAll();
 				return;
 			case "set-relay":
-				// The organization's address is not the user's to change, valid
-				// or not (DEC-238).
-				if (
-					this.#managed !== undefined ||
-					this.#pendingManaged !== undefined ||
-					relayProblem(command.relay) !== undefined ||
-					(command.relay === this.#relay && this.#switchTo === undefined)
-				)
-					return;
+				if (!this.#mayUseRelay(command.relay)) return;
 				// AI access was on for the relay before, not for this one: the
 				// user connects to it with a click.
 				await this.#setAiOn(false);
@@ -1641,7 +1729,7 @@ export class Connection {
 			case "dismiss-sign-in-notice":
 				this.#signIn.dismissNotice();
 				return;
-			// "set-control" does not come here (`addPanel`).
+			// "set-control", "never-ask" and "stop-tab" do not come here (`addPanel`).
 			case "show-pinned":
 				await this.#showPinned();
 				return;
@@ -1856,7 +1944,12 @@ export class Connection {
 		const relay = this.#relay;
 		// A mark of an earlier page in the tab whose code never came.
 		this.#unasked.clear(tabId);
-		if (await this.#fill.takeUnasked(relay, client.host, Date.now())) {
+		// While "Never ask" is on, an AI app opens this page without the user:
+		// who gets in with it stays the user's answer, each time.
+		if (
+			this.#control.neverAsk.since === undefined &&
+			(await this.#fill.takeUnasked(relay, client.host, Date.now()))
+		) {
 			this.#unasked.start(tabId, client.host, signal);
 			return "allow";
 		}
@@ -2304,6 +2397,9 @@ export class Connection {
 			...(this.#control.policyOff
 				? { controlOff: true as const }
 				: { controlSites: this.#control.levels }),
+			...(this.#control.neverAsk.since === undefined
+				? {}
+				: { neverAsk: true as const }),
 			...(this.#control.lost.length > 0
 				? { controlLost: this.#control.lost }
 				: {}),
@@ -2388,6 +2484,8 @@ export class Connection {
 
 	/** A permission changed: browser control goes off where its access went (iteration 57). */
 	controlAccessChanged(): void {
+		// Off with the access to all sites, at once: not behind a command that waits.
+		void this.#control.neverAsk.accessChanged();
 		this.#queue(() => this.#control.accessChanged()).catch(() => {});
 	}
 
@@ -2464,11 +2562,17 @@ export class Connection {
 	#navigationOutline(bridge: PageToolBridge): NavigationOutline {
 		return {
 			on: async (origin) =>
-				this.#control.announced && this.#control.levelAt(origin) >= 2,
+				this.#control.announced &&
+				(this.#control.levelAt(origin) >= 2 ||
+					(await this.#control.neverAsk.active()) !== undefined),
 			read: async (tabId, signal) => {
 				if (!this.#control.announced) return undefined;
 				const deps = this.#controlToolsDeps(bridge);
 				const limit = resultLimit(undefined, deps.inGroup?.() ?? false);
+				// Read only because "Never ask" is on, also within the site.
+				const origin = httpOrigin((await getTab(tabId))?.url ?? "");
+				if (origin === undefined || this.#control.levelAt(origin) < 2)
+					await this.#withoutAsking(signal);
 				return readPage(
 					deps,
 					{ tab: tabArgument(tabId), quiet: true },
@@ -2559,7 +2663,8 @@ export class Connection {
 
 	/**
 	 * The icon says what is going on with no panel open: a question waits
-	 * ("?"), AI access is on ("on"), or it is connecting or retrying ("…").
+	 * ("?"), "Never ask" is on ("YOLO"), AI access is on ("on"), or it is
+	 * connecting or retrying ("…").
 	 */
 	#showBadge(): void {
 		const questions = this.#questions.list.length;
@@ -2571,11 +2676,13 @@ export class Connection {
 						BADGE_LOOK.question,
 						`${PRODUCT}: ${questions === 1 ? "a question waits" : `${questions} questions wait`} for your answer. Open the ${PANEL} to answer.`,
 					]
-				: status === "on" || status === "waiting"
-					? ["on", BADGE_LOOK.on, `${PRODUCT}: AI access is on`]
-					: status === "connecting" || status === "retrying"
-						? ["…", BADGE_LOOK.idle, `${PRODUCT}: connecting…`]
-						: ["", BADGE_LOOK.idle, PRODUCT];
+				: this.#control.neverAsk.since !== undefined
+					? ["YOLO", BADGE_LOOK.neverAsk, `${PRODUCT}: ${NEVER_ASK_ON}`]
+					: status === "on" || status === "waiting"
+						? ["on", BADGE_LOOK.on, `${PRODUCT}: AI access is on`]
+						: status === "connecting" || status === "retrying"
+							? ["…", BADGE_LOOK.idle, `${PRODUCT}: connecting…`]
+							: ["", BADGE_LOOK.idle, PRODUCT];
 		void chrome.action.setBadgeText({ text }).catch(() => {});
 		// Said, not left to Chrome's choice between black and white.
 		void chrome.action

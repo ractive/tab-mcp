@@ -524,12 +524,13 @@ export interface LookedUp {
 
 /**
  * Asks before a consequential tool runs; resolves if it may run and
- * rejects, with what to tell the AI app, if not.
+ * rejects, with what to tell the AI app, if not. A signal: it may run only
+ * until that aborts ("Never ask" goes off), whose reason the AI app is told.
  */
 export type Confirm = (
 	request: ConfirmRequest,
 	tool: LookedUp,
-) => Promise<void>;
+) => Promise<AbortSignal | undefined>;
 
 /** What a bridge is made with besides its registrar and Chrome. */
 export interface BridgeOptions {
@@ -829,8 +830,9 @@ export class PageToolBridge {
 				`The page's tool ${cut(target.name, MAX_NAME)} is not offered: the user left it out in the tab-mcp panel.`,
 			);
 		this.#note(options.signal, { site: callable.origin });
+		let until: AbortSignal | undefined;
 		if (callable.consequential) {
-			await this.#confirm(
+			until = await this.#confirm(
 				{
 					tool: {
 						// The AI app's name of the tool, for both ways of calling it.
@@ -871,28 +873,44 @@ export class PageToolBridge {
 		// result, pictures too. Only an AI app through the relay gets past
 		// `decide`; a read-only call of any other caller goes without.
 		return client.kind === "relay"
-			? this.#run(callable, input, options, {
-					nonce: crypto.randomUUID(),
-					app: { name: client.name ?? "", host: client.host },
-					allowed: callable.consequential,
-				})
+			? this.#run(
+					callable,
+					input,
+					options,
+					{
+						nonce: crypto.randomUUID(),
+						app: { name: client.name ?? "", host: client.host },
+						allowed: callable.consequential,
+					},
+					until,
+				)
 			: this.#run(callable, input, options);
 	}
 
-	/** Call a page tool with the timeout and cancellation; the call always ends. */
+	/**
+	 * Call a page tool with the timeout and cancellation; the call always
+	 * ends. `until`: it may run only until that aborts (`Confirm`); by then
+	 * a call that reached the page is cancelled there.
+	 */
 	async #run(
 		callable: Callable,
 		input: unknown,
 		options: ToolExecuteCallbackOptions,
 		vouch?: Vouch,
+		until?: AbortSignal,
 	): Promise<unknown> {
 		const { target } = callable;
+		until?.throwIfAborted();
 		// Cancelled before it reached the page: no call, whose cancel could
 		// never come (an abort that came before it is no event any more).
 		if (options.signal.aborted)
 			throw new Error(`The call to ${target.name} was cancelled.`);
 		const timeout = AbortSignal.timeout(this.#timeoutMs);
-		const signal = AbortSignal.any([options.signal, timeout]);
+		const signal = AbortSignal.any([
+			options.signal,
+			timeout,
+			...(until ? [until] : []),
+		]);
 		// Ends when the signal aborts, even if the page never answers (a blocked
 		// page cannot even take the cancel message).
 		const result = await Promise.race([
@@ -906,6 +924,7 @@ export class PageToolBridge {
 					`The page's tool ${target.name} did not answer within ${Math.round(this.#timeoutMs / 1000)} s.`,
 				);
 			}
+			until?.throwIfAborted();
 			throw new Error(`The call to ${target.name} was cancelled.`);
 		}
 		if (result.ok ? result.value === null : result.navigated === true) {

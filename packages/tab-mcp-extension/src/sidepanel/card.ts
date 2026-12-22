@@ -325,8 +325,12 @@ export function allowSiteView(tab: TabView | undefined): {
  * line over the tool list, for everyone, not a tooltip on each switch
  * (DEC-160).
  */
-export const toolsNote = (site: string): string =>
-	`Offer, off: tab-mcp leaves the tool out on ${site}, for every connected AI app. tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides.`;
+export const toolsNote = (site: string, neverAsk = false): string =>
+	`Offer, off: tab-mcp leaves the tool out on ${site}, for every connected AI app. ${
+		neverAsk
+			? "tab-mcp does not ask you before any of them while Never ask is on."
+			: "tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides."
+	}`;
 
 /** The tools fold's line (iteration 61): "This page's tools (5)". */
 export const toolsTitle = (count: number): string =>
@@ -335,9 +339,10 @@ export const toolsTitle = (count: number): string =>
 /**
  * What the tools fold says at its end without being opened: how many ask
  * first, how many are left out (DEC-245); every one runs without asking
- * while "Always allow all tools on <host>" is on.
+ * while "Always allow all tools on <host>" is on, and none asks while
+ * "Never ask" is (the strip says why).
  */
-export function toolsValue(tab: TabView | undefined): string {
+export function toolsValue(tab: TabView | undefined, neverAsk = false): string {
 	const tools = tab?.tools ?? [];
 	if (tools.length === 0) return "";
 	const leftOut = tools.filter(
@@ -347,11 +352,13 @@ export function toolsValue(tab: TabView | undefined): string {
 		(t) => t.problem === undefined && t.offered && t.consequential,
 	).length;
 	const parts = [
-		tab?.canAllow === true && tab.siteAllowed === true
+		!neverAsk && tab?.canAllow === true && tab.siteAllowed === true
 			? "all run without asking"
-			: asks > 0
+			: asks > 0 && !neverAsk
 				? `${asks} ask${asks === 1 ? "s" : ""} first`
-				: "none ask first",
+				: neverAsk
+					? "none ask"
+					: "none ask first",
 		...(leftOut > 0 ? [`${leftOut} left out`] : []),
 	];
 	return parts.join(" · ");
@@ -361,6 +368,8 @@ export function toolsValue(tab: TabView | undefined): string {
 export const ALWAYS_ASKS = "always asks";
 /** Its badge while "Always allow all tools on <host>" is on. */
 export const RUNS_UNASKED = "runs without asking: Allow all is on";
+/** Its badge while "Never ask (YOLO)" is on (DEC-248). */
+export const NEVER_ASKS = "runs without asking: Never ask is on";
 
 /** What a tool's row shows at its end, before "Details" (DEC-245). */
 export interface ToolRowView {
@@ -374,14 +383,16 @@ export interface ToolRowView {
 export function toolRowView(
 	tab: TabView | undefined,
 	tool: TabView["tools"][number],
+	neverAsk = false,
 ): ToolRowView {
 	if (tool.problem !== undefined)
 		return { badge: { text: "left out", kind: "" }, offer: false };
 	const offer = tab?.canAllow === true;
 	if (tool.consequential)
 		return {
-			badge:
-				offer && tab?.siteAllowed === true
+			badge: neverAsk
+				? { text: NEVER_ASKS, kind: "" }
+				: offer && tab?.siteAllowed === true
 					? { text: RUNS_UNASKED, kind: "" }
 					: { text: ALWAYS_ASKS, kind: "asks" },
 			offer,

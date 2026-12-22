@@ -718,6 +718,36 @@ main
 	margin: 2px 0 0;
 }
 
+/*
+ * "Never ask (YOLO)" is on (DEC-248): a red strip that ends the bar, from
+ * edge to edge, and stays in sight with it; the words are ink, the red is
+ * the fill and the edges. Off, it is empty and takes no space.
+ */
+.never-ask-strip:where([data-on]) {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s2) var(--s3);
+	margin: 10px calc(-1 * var(--s4)) -10px;
+	padding: var(--s2) var(--s4) var(--s2) calc(var(--s4) - 6px);
+	border-top: 1px solid var(--danger);
+	border-left: 6px solid var(--danger);
+	background: var(--danger-bg);
+	color: var(--ink);
+}
+
+.never-ask-strip p {
+	display: flex;
+	flex: 1 1 9em;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.never-ask-strip button {
+	flex: none;
+}
+
 /* The section's heading with the AI access switch beside it. */
 .bar-head,
 .card-head {
@@ -1717,6 +1747,55 @@ button.pin[data-pinned="true"] .pin-head {
 .all-sites h3,
 .all-sites p {
 	margin: 0;
+}
+
+/* Settings > Never ask (YOLO) (DEC-248): the switch, what it is, and the warning it opens. */
+.never-ask {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+	padding-top: var(--s3);
+	border-top: 1px solid var(--rule);
+}
+
+.never-ask-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--s3);
+}
+
+.never-ask-head > div {
+	min-width: 0;
+}
+
+/* The warning's colours, as the notice about a tab that cannot be read. */
+.never-ask-warning {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+	min-width: 0;
+	margin: 0;
+	padding: var(--s3);
+	border: 1px solid var(--warn-edge);
+	border-radius: var(--r-card);
+	background: var(--warn-bg);
+	color: var(--ink);
+}
+
+.never-ask-warning h4 {
+	margin: 0;
+	font-size: 13px;
+	line-height: 19px;
+}
+
+.never-ask-warning ul {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s1);
+	margin: 0;
+	padding-inline-start: 1.3em;
+	overflow-wrap: anywhere;
 }
 
 /*

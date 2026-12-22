@@ -15,6 +15,7 @@ import type { AccessView, ActionView, Answer } from "../src/protocol.ts";
 import {
 	type ControlQuestion,
 	declinedLevel,
+	NEVER_ASK_OFF,
 	NEVER_DONE,
 	POLICY_OFF,
 	type SiteQuestion,
@@ -31,9 +32,12 @@ import {
 } from "../src/worker/control-host.ts";
 import type { ControlSites } from "../src/worker/control-sites.ts";
 import { memoryKv } from "../src/worker/kv.ts";
+import { NEVER_ASK_KEY } from "../src/worker/never-ask.ts";
+import { memorySession } from "../src/worker/targets.ts";
 
 const SHOP = "https://shop.example";
 const RELAY = "https://relay.example";
+const ALL = "<all_urls>";
 
 function setup(
 	options: {
@@ -71,12 +75,18 @@ function setup(
 		/** What happens while the question is open (the panel, another answer). */
 		meanwhile?: () => Promise<void>;
 	}[] = [];
+	const session = memorySession();
+	const told: { page: unknown; what: string }[] = [];
+	const opened: string[] = [];
+	const unasked: AbortSignal[] = [];
+	const ai = { on: true };
 	const kv = memoryKv(
 		options.sites ? { browserControlSites: options.sites } : {},
 	);
 	const permissions = {
+		// `<all_urls>` covers every site's own pattern.
 		contains: async ({ origins }: chrome.permissions.Permissions) =>
-			(origins ?? []).every((o) => granted.has(o)),
+			(origins ?? []).every((o) => granted.has(o) || granted.has(ALL)),
 		remove: async ({ origins }: chrome.permissions.Permissions) => {
 			for (const o of origins ?? []) {
 				granted.delete(o);
@@ -109,6 +119,9 @@ function setup(
 				return next.answer;
 			},
 			permissions,
+			aiOn: () => ai.on,
+			unasked: (call) => void unasked.push(call),
+			session,
 			getTab: async (id) => ({ id, url: `${SHOP}/form`, title: "Form" }),
 			browser: {
 				run: async (_page, request) => {
@@ -143,8 +156,11 @@ function setup(
 				},
 				waitForLoad: async () => {},
 				watchOpened: () => async () => [],
-				openTab: async () => undefined,
-				hideFrame: async () => {},
+				openTab: async (url) => void opened.push(url),
+				hideFrame: async (tabId) =>
+					void told.push({ page: tabId, what: "hide" }),
+				cancelRun: async (tabId) =>
+					void told.push({ page: tabId, what: "cancel" }),
 			},
 		},
 	);
@@ -162,6 +178,11 @@ function setup(
 		siteAsked,
 		siteAnswers,
 		siteSignals,
+		session,
+		ai,
+		told,
+		opened,
+		unasked,
 	};
 }
 
@@ -1227,5 +1248,225 @@ describe("one question for the site and the steps (owner, 2026-12-22)", () => {
 		expect(s.siteAsked[0]?.action).toBeUndefined();
 		expect(s.runs.at(-1)?.allowed).toBeUndefined();
 		expect(outcome.steps).toHaveLength(1);
+	});
+
+	describe("Never ask (YOLO) (DEC-248)", () => {
+		/** A page of a site at `level`, with "Never ask" on. */
+		async function yolo(level: 1 | 2 = 1) {
+			const s = await shop(level);
+			s.granted.add(ALL);
+			expect(await s.host.neverAsk.turnOn()).toBe(true);
+			return s;
+		}
+
+		test("a site at the first level: risky steps run with no question; its level stays the first", async () => {
+			const s = await yolo();
+			const outcome = await s.act([
+				{ op: "type", ref: s.ref("Qty"), text: "2" },
+				{ op: "click", ref: s.ref("Place order") },
+				{ op: "click", ref: s.ref("More") },
+			]);
+			expect(outcome.steps).toHaveLength(3);
+			expect(s.done).toEqual(["order", "more"]);
+			expect([s.siteAsked, s.asked]).toEqual([[], []]);
+			expect(s.host.levelAt(SHOP)).toBe(1);
+			expect(s.host.levels).toEqual([]);
+			await s.host.control.snapshot({ client: CLIENT });
+			await s.host.control.inTab(undefined, async () => {});
+			expect(s.siteAsked).toEqual([]);
+			// The engine is told, and only then.
+			expect(s.runs.every((r) => r.neverAsk === true)).toBe(true);
+			s.host.neverAsk.off();
+			s.siteAnswers.push({ answer: "deny" });
+			await expect(
+				s.act([{ op: "click", ref: s.ref("More") }]),
+			).rejects.toThrow(declinedLevel("shop.example", 3, 1, false));
+			expect(s.siteAsked).toHaveLength(1);
+		});
+
+		test("still refused: a password field, a file chooser, a site tab-mcp never controls, the policy", async () => {
+			const s = await yolo();
+			for (const step of [
+				{ op: "type", ref: s.ref("Password"), text: "x" },
+				{ op: "click", ref: s.ref("Receipt") },
+			] as Step[]) {
+				const outcome = await s.act([step]).catch((e: Error) => e);
+				expect(
+					outcome instanceof Error ? outcome.message : JSON.stringify(outcome),
+				).toMatch(
+					/must type into this field themselves|Choosing a file is for the user/,
+				);
+			}
+			expect(s.field("pw").value).toBe("");
+			const relay = { id: 1, url: `${RELAY}/authorize`, title: "" };
+			await expect(s.host.control.check(relay)).rejects.toThrow();
+			s.host.setPolicy(true);
+			expect(s.host.neverAsk.since).toBeUndefined();
+			await expect(s.host.control.check(s.tab(SHOP))).rejects.toThrow(
+				POLICY_OFF,
+			);
+			expect(await s.host.neverAsk.turnOn()).toBe(false);
+			// The policy taken away again does not bring it back.
+			s.host.setPolicy(false);
+			expect(s.host.neverAsk.since).toBeUndefined();
+			expect(s.session.data.has(NEVER_ASK_KEY)).toBe(false);
+		});
+
+		test("Stop, in the page or the panel, turns it off and puts the site to the first level", async () => {
+			for (const fromPanel of [true, false]) {
+				const s = await yolo(2);
+				await s.host.control.stop(1, SHOP, fromPanel);
+				expect(s.host.neverAsk.since).toBeUndefined();
+				expect(s.host.levelAt(SHOP)).toBe(1);
+				await Bun.sleep(1);
+				expect(s.session.data.has(NEVER_ASK_KEY)).toBe(false);
+			}
+		});
+
+		test("off while a call runs under it: the call ends, the page is told, no further step runs; a call that began under the site's level goes on", async () => {
+			const s = await yolo();
+			const acting = s
+				.act([
+					{ op: "wait_for", text: "Never shown", timeout: 5_000 },
+					{ op: "click", ref: s.ref("More") },
+				])
+				.then(
+					() => "ran",
+					(e: Error) => e.message,
+				);
+			while (s.runs.length === 0) await Bun.sleep(1);
+			s.host.neverAsk.off();
+			expect(await acting).toBe(NEVER_ASK_OFF);
+			expect(s.told.map((t) => t.what)).toEqual(["hide", "cancel"]);
+
+			// A site at level 4, its call begun before the switch went on.
+			const own = await shop(2);
+			await own.host.setLevel(SHOP, 4);
+			const running = own.act([
+				{ op: "wait_for", text: "Shown now", timeout: 2_000 },
+				{ op: "click", ref: own.ref("More") },
+			]);
+			while (own.runs.length === 0) await Bun.sleep(1);
+			own.granted.add(ALL);
+			expect(await own.host.neverAsk.turnOn()).toBe(true);
+			own.host.neverAsk.off();
+			own.document.body.append("Shown now");
+			expect((await running).steps).toHaveLength(2);
+			expect(own.done).toEqual(["more"]);
+		});
+
+		test("a call that ran without a question it would have asked is marked: a site below its level, a risky step; not one the level allows", async () => {
+			const s = await yolo();
+			// One mark a call, however often it is made.
+			const marked = () => new Set(s.unasked).size;
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			expect(marked()).toBe(1);
+			await s.host.setLevel(SHOP, 4);
+			s.unasked.length = 0;
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			await s.host.control.snapshot(
+				{ client: CLIENT },
+				new AbortController().signal,
+			);
+			expect(s.unasked).toEqual([]);
+			await s.act([{ op: "click", ref: s.ref("Place order") }]);
+			expect(marked()).toBe(1);
+			// Level 3 asks before every step.
+			await s.host.setLevel(SHOP, 3);
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			expect(marked()).toBe(2);
+			s.host.neverAsk.off();
+			await s.host.setLevel(SHOP, 4);
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			expect(marked()).toBe(2);
+		});
+
+		test("turned on again after Stop in the page, the page works again: the run says since when", async () => {
+			const s = await yolo();
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			expect(s.runs.at(-1)?.since).toBe(s.host.neverAsk.since as number);
+		});
+
+		test("off between two calls: the frame that says it is on goes from the page", async () => {
+			const s = await yolo();
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			s.told.length = 0;
+			s.host.neverAsk.off();
+			expect(s.told).toEqual([{ page: 1, what: "hide" }]);
+			// A frame of a call under the site's own level stays.
+			const own = await shop(2);
+			await own.host.setLevel(SHOP, 4);
+			await own.act([{ op: "click", ref: own.ref("More") }]);
+			own.granted.add(ALL);
+			await own.host.neverAsk.turnOn();
+			own.told.length = 0;
+			own.host.neverAsk.off();
+			expect(own.told).toEqual([]);
+		});
+
+		test("off while a link's tab is waited for: tab-mcp opens none for the call", async () => {
+			const s = await yolo();
+			const link = s.document.createElement("a");
+			link.href = `${SHOP}/help`;
+			link.target = "_blank";
+			link.textContent = "Help";
+			s.document.body.append(link);
+			const { snapshot } = await s.host.control.snapshot({ client: CLIENT });
+			const ref =
+				/\[(e\d+)\]/.exec(
+					snapshot.outline.split("\n").find((l) => l.includes(`"Help"`)) ?? "",
+				)?.[1] ?? "";
+			const run = () =>
+				s.host.control.act(
+					{
+						page: snapshot.key,
+						steps: [{ op: "click", ref }],
+						client: CLIENT,
+						app: "Claude",
+					},
+					new AbortController().signal,
+				);
+			await run();
+			expect(s.opened).toEqual([`${SHOP}/help`]);
+			s.runs.length = 0;
+			const acting = run().then(
+				() => "ran",
+				(e: Error) => e.message,
+			);
+			while (s.runs.length === 0) await Bun.sleep(1);
+			// The step is done by now; the wait for the browser's tab is not.
+			await Bun.sleep(120);
+			s.host.neverAsk.off();
+			expect(await acting).toBe(NEVER_ASK_OFF);
+			expect(s.opened).toHaveLength(1);
+		});
+
+		test("turned on while a question is open: the question stays the user's to answer", async () => {
+			const s = await shop(1);
+			s.granted.add(ALL);
+			s.siteAnswers.push({
+				answer: "deny",
+				meanwhile: async () => {
+					expect(await s.host.neverAsk.turnOn()).toBe(true);
+					expect(s.siteSignals[0]?.aborted).toBe(false);
+				},
+			});
+			await expect(
+				s.act([{ op: "click", ref: s.ref("More") }]),
+			).rejects.toThrow(declinedLevel("shop.example", 3, 1, false));
+			expect(s.done).toEqual([]);
+			await s.act([{ op: "click", ref: s.ref("More") }]);
+			expect(s.done).toEqual(["more"]);
+		});
+
+		test("the access to all sites gone without an event: the next call finds it off and asks", async () => {
+			const s = await yolo();
+			s.granted.delete(ALL);
+			s.siteAnswers.push({ answer: "deny" });
+			await expect(
+				s.act([{ op: "click", ref: s.ref("More") }]),
+			).rejects.toThrow(declinedLevel("shop.example", 3, 1, false));
+			expect(s.host.neverAsk.since).toBeUndefined();
+		});
 	});
 });

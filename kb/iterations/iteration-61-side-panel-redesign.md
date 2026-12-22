@@ -202,6 +202,23 @@ Decided by the owner (2026-12-22, PR 2's review):
   reason.
 - Threat model, PRIVACY, README, store texts, changelog.
 
+**As built (DEC-248).** `worker/never-ask.ts` holds the switch, in `chrome.storage.session`
+alone; `ControlHost` owns it, and what ends AI access, the access to all sites or the
+policy's leave turns it off. The panel's port is the only way to turn it on. Calls that run
+under it end as it goes off; the next call is decided by the site's level. A question open
+when it goes on waits for its answer. Pairing still asks, also with "Always allow". While it
+is on `navigate` refuses an address with a parameter named as a password or a card. The strip, the warning, the
+held levels and the badge as in the mockups, with the owner's words. "3 s" is real in every
+build, the tests' too.
+
+Tested in Chrome 156 and Firefox 160: on through the warning, a level 1 site read and acted
+on without a question, a password field refused, still on after the worker stopped and
+started, off after Stop in the page and after AI access off. Off after a browser restart:
+Chrome started again with the same profile. Firefox drops a temporary add-on when it
+quits, so there the add-on is started anew instead, which empties `storage.session` too.
+Chrome's own prompt for the access to all sites is not tested (its test build holds the
+access; headless Chrome shows no prompt); Firefox's is.
+
 ## Acceptance criteria
 
 - [x] PR 1: the daily panel (on, two apps, a site on, a page without tools) fits in
@@ -211,8 +228,8 @@ Decided by the owner (2026-12-22, PR 2's review):
 - [x] PR 2: the owner approved the decision table; the table test holds it row for row.
 - [x] PR 2: a call on a level 1 site asks, and the site is at the level asked for after
   Allow; Don't allow refuses with the answer the AI app reads.
-- [ ] PR 3: YOLO is off after a browser restart, after AI access off, after Stop.
-- [ ] PR 3: typing into a password field is refused with YOLO on.
+- [x] PR 3: YOLO is off after a browser restart, after AI access off, after Stop.
+- [x] PR 3: typing into a password field is refused with YOLO on.
 
 # Citations
 

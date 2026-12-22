@@ -37,9 +37,11 @@ export function outcomeText(call: CallView): string {
 	const by =
 		call.allowed === "once"
 			? "Allowed by you · "
-			: call.allowed === "always"
-				? "Always allowed · "
-				: "";
+			: call.allowed === "unasked"
+				? "Never ask · "
+				: call.allowed === "always"
+					? "Always allowed · "
+					: "";
 	switch (call.state) {
 		case "running":
 			return `${by}Running`;

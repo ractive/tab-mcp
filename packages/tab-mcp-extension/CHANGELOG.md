@@ -46,6 +46,24 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   done. The events are synthetic, without the `debugger` permission or page scripts:
   CSS `:hover` does not apply, and pages that check `isTrusted` and some canvas
   libraries ignore them.
+- **"Never ask (YOLO)" (iteration 61, PR 3, DEC-248).** One switch in Settings: "AI apps
+  may do anything on every site, without asking.", the same idea as
+  `--dangerously-skip-permissions` in Claude Code. While it is on, every tool a page offers
+  runs, those it marks to confirm too, browser control reads and acts on every site
+  whatever its level, risky steps included, screenshots work, and going to another site
+  does not ask. A click on the switch opens a warning first (what it opens, that a page's
+  text can mislead the AI app into acting in your mail or bank, what stays refused); "Turn
+  on" takes no click for its first 3 seconds, and the browser asks for access to all sites
+  if the extension has not got it. **Still refused:** typing into password and payment card
+  fields, sending what is in one in an address (a form's, or a `navigate` with a parameter
+  named as one), choosing files, tools you left out, and browser control
+  on the sites tab-mcp never controls or where your organisation turned it off (then the
+  switch cannot be turned on). Connecting a new AI app asks too, "Always allow" or not. **It ends** with "Turn off" in the panel, with Stop (in the
+  panel or the page), with AI access off, when you take the access to all sites away, and
+  when you quit the browser; a call that ran under it ends too. It is for this browser
+  only and never stored beyond the browser's session. While it is on, the panel shows a
+  red strip, the icon the badge "YOLO", the page's frame "Never ask is on", and the levels
+  are shown as held; your own choice per site is kept and counts again afterwards.
 
 ### Changed
 

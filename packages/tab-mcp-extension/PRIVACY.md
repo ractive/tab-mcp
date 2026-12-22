@@ -126,6 +126,15 @@ send such a form.
 While it acts, a frame with a Stop button marks the page; the page can tell that
 something acts in it (from the frame and the actions' events), not which AI app.
 
+"Never ask (YOLO)", a switch in Settings that is off by default, lifts these limits while it
+is on: the AI apps the user connected may then read, screenshot, click and type on every
+site the user can open, and use every tool a page offers, without a question. The user turns
+it on in the side panel, after a warning, and gives the extension access to all sites for it.
+Typing into the fields it recognises as password or payment card fields stays refused, and
+the sites named below stay closed to browser control. It goes off when the user turns it
+off, presses Stop, turns AI access off, takes the access to all sites away or quits the
+browser.
+
 What it reads goes only through the relay the user chose to the AI app; nothing of it
 is stored. The extension stores the sites the user put above the first level, with their
 level, and asks the browser for access to each, which also lets AI apps see that site's
@@ -138,7 +147,7 @@ GitLab) and OAuth sign-ins on any site, and known password manager vaults. An or
 ## What it stores
 
 In the extension's own IndexedDB in the browser, used by its service worker only (the
-pinned tab's id alone in the browser's session storage, as said below):
+pinned tab's id and "Never ask" alone in the browser's session storage, as said below):
 
 - the address of the relay the user chose (by default `https://tab-mcp.ractive.ch`);
 - where an organization set the relay's address by policy, that address, which the
@@ -164,6 +173,8 @@ pinned tab's id alone in the browser's session storage, as said below):
 - while a tab is pinned (where AI apps' calls go), the browser's id of that tab (a
   number, nothing of its page), kept in the browser's session storage
   (`storage.session`), which the browser empties when it starts again;
+- while "Never ask (YOLO)" is on, that it is on and since when, in the same session storage
+  and nowhere else;
 - with "Fill in the code for me" on, the relay it is on for; when it went off because the
   user took the relay's site away in the browser's settings, that relay instead, for the
   panel's note;
@@ -207,15 +218,17 @@ To the relay the user chose, and only while AI access is on:
   browser's normal windows), which one is in front and which one is pinned, and of the
   other tabs only how many there are. The browser gives the extension nothing else of
   a tab it may not read, and nothing of such a tab is sent;
-- on a site above the first level of browser control, or allowed once (above): what the AI app asks to read there (the
+- on a site above the first level of browser control, or allowed once (above), and on every
+  site while "Never ask" is on: what the AI app asks to read there (the
   page's elements and, after "Allow screenshots" or a click on the icon, a screenshot of the tab), and after an
   action what each step did and what changed in the page.
 
 The AI app can open pages in the tab AI apps work in, or in another tab the extension
 may read (`navigate`, `go_back`, `go_forward`, `reload`). A page tool that the page marks to confirm (`consequentialHint`) runs only after the
 user allowed it, each time, in the side panel or a notification, or after the user allowed
-all tools of that site; the page's other tools run when the AI app calls them, and the AI
-app decides whether to ask the user. A navigation to another origin runs only after the user allowed it, each time;
+all tools of that site, or while "Never ask" is on; the page's other tools run when the AI app calls them, and the AI
+app decides whether to ask the user. A navigation to another origin runs only after the user allowed it, each time, or while
+"Never ask" is on;
 a navigation on the page's own origin runs without a question, as a link on the page
 would. The relay passes the requests and
 results between the extension and the AI app; the AI app's own privacy policy applies to

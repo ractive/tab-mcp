@@ -906,8 +906,8 @@ export class Engine {
 		/** The reference a step found stale: the answer carries the page (or the element) as it is now. */
 		let stale: StaleRef | undefined;
 		const level = levelOf(request.ask);
-		// "Never ask (YOLO)" is not built yet (owner, 2026-12-21).
-		const yolo = false;
+		// "Never ask (YOLO)": the worker says so per run, and ends the run when it goes off.
+		const yolo = request.neverAsk === true;
 		/** What the user allowed (undefined: a token this page does not know). */
 		const allowed =
 			request.allowed === undefined
@@ -997,13 +997,14 @@ export class Engine {
 				// One step's Allow is used once it covered its step.
 				if (cover?.one && request.allowed)
 					this.#asked.delete(request.allowed.token);
-				const decision = decide({
-					level,
-					yolo,
-					acts: kindOf(step).acts,
-					risk,
-					cover,
-				});
+				const facts = { level, acts: kindOf(step).acts, risk, cover };
+				const decision = decide({ ...facts, yolo });
+				if (
+					yolo &&
+					decision.do === "run" &&
+					decide({ ...facts, yolo: false }).do !== "run"
+				)
+					result.unasked = true;
 				if (decision.do === "refuse") {
 					result.error = { index, message: decision.message };
 					break;

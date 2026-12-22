@@ -50,6 +50,8 @@ export type CallFact =
 	| { answer: "allow" | "site" | "deny" | "timeout" | "busy" }
 	/** Allowed on its site before: it runs without a question. */
 	| { allowedBefore: true }
+	/** "Never ask (YOLO)" is on: it runs without a question it would have asked. */
+	| { neverAsk: true }
 	/** The page did not answer within the extension's time limit. */
 	| { timedOut: true };
 
@@ -364,6 +366,7 @@ export class RecentCalls {
 		if ("site" in fact) view.site = siteLine(fact.site);
 		else if ("waiting" in fact) view.state = "waiting";
 		else if ("allowedBefore" in fact) view.allowed = "always";
+		else if ("neverAsk" in fact) view.allowed = "unasked";
 		else if ("timedOut" in fact) entry.timedOut = true;
 		else {
 			view.state = "running";

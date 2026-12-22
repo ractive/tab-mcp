@@ -8,6 +8,7 @@ import type { Level } from "../src/control/consent.ts";
 import type { ControlView, PanelState, TabView } from "../src/protocol.ts";
 import {
 	CONTROL_TEXT,
+	CONTROL_TEXT_NEVER_ASK,
 	type ControlCommand,
 	type ControlElements,
 	type ControlPermissions,
@@ -16,6 +17,8 @@ import {
 	LEVEL_LINES,
 	lostLine,
 	MONEY_LINE,
+	MONEY_LINE_NEVER_ASK,
+	NEVER_ASK_LEVEL_LINE,
 	NOT_ASKED,
 	POLICY_OFF,
 	promptLine,
@@ -69,6 +72,7 @@ async function open(request: ControlPermissions["request"] = async () => true) {
 		levels: [1, 2, 3, 4].map((n) => $<HTMLInputElement>(`control-level-${n}`)),
 		lines: [1, 2, 3, 4].map((n) => $(`control-line-${n}`)),
 		text: $("control-text"),
+		held: $("control-held"),
 		blocked: $("control-blocked"),
 		prompt: $("control-prompt"),
 		money: $("control-money"),
@@ -465,5 +469,62 @@ describe("the levels in Settings", () => {
 		expect(p.el.policy.textContent).toBe(POLICY_OFF);
 		expect(POLICY_OFF).toBe("Your organisation turned off browser control.");
 		expect(p.el.box.hidden).toBe(true);
+	});
+});
+
+describe("the levels while Never ask is on (DEC-248)", () => {
+	test("held: the last one chosen, none can be, with why and what counts after it; the site's own level is back once it is off", async () => {
+		const p = await open();
+		const on = { neverAsk: true as const, controlSites: up(3) };
+		p.show(state(view({ level: 3, granted: true }), on));
+		expect(p.checked()).toBe(4);
+		expect(p.el.levels.map((r) => r.getAttribute("aria-disabled"))).toEqual([
+			"true",
+			"true",
+			"true",
+			"true",
+		]);
+		expect(p.el.held.hidden).toBe(false);
+		expect(p.el.held.textContent).toBe(
+			"Set by Never ask (YOLO), which is on for every site. Once it is off, your own choice for this site counts again: “Also click and type, with your OK”.",
+		);
+		expect(p.el.lines[3]?.textContent).toBe(NEVER_ASK_LEVEL_LINE);
+		expect(p.el.text.textContent).toBe(CONTROL_TEXT_NEVER_ASK);
+		p.choose(1);
+		expect(p.sent).toEqual([]);
+		expect(p.requests).toEqual([]);
+		expect(p.checked()).toBe(4);
+		p.show(state(view({ level: 3, granted: true }), { controlSites: up(3) }));
+		expect(p.checked()).toBe(3);
+		expect(p.radio(4).hasAttribute("aria-disabled")).toBe(false);
+		expect(p.el.held.hidden).toBe(true);
+		expect(p.el.lines[3]?.textContent).toBe(LEVEL_LINES[3]);
+		expect(p.el.text.textContent).toBe(CONTROL_TEXT);
+	});
+
+	test("no line says that tab-mcp asks: the page's tools, a shop's checkout, the browser's prompt", async () => {
+		const p = await open();
+		const tools = [
+			{ name: "t", readOnly: false, consequential: true, offered: true },
+		] as TabView["tools"];
+		p.show(
+			state(
+				view({ money: true }),
+				{ neverAsk: true },
+				{ tools, webmcp: { available: true, tools: 1 } },
+			),
+		);
+		expect(p.el.lines[0]?.textContent).toBe("It offers 1.");
+		expect(p.el.money.textContent).toBe(MONEY_LINE_NEVER_ASK);
+		expect(p.el.prompt.hidden).toBe(true);
+	});
+
+	test("a site tab-mcp never controls stays at the first level, with its reason", async () => {
+		const p = await open();
+		p.show(state(view({ blocked: { kind: "sign-in" } }), { neverAsk: true }));
+		expect(p.checked()).toBe(1);
+		expect(p.el.held.hidden).toBe(true);
+		expect(p.el.blocked.hidden).toBe(false);
+		expect(p.radio(4).getAttribute("aria-disabled")).toBe("true");
 	});
 });
