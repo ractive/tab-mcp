@@ -1353,6 +1353,11 @@ describe("logs", () => {
 		await mcpPost(address, rpc(2, "tools/list"), { token: "tmcp_at_nope" });
 		const token = await tokenFor(r.store, t.addressId);
 		await mcpPost(address, rpc(3, "tools/list"), { token });
+		// Written once the answer is sent, so maybe after its headers are here.
+		await waitFor(
+			() => r.logs.events("mcp.request").length >= 3,
+			"the third request's log line",
+		);
 		const requests = r.logs.events("mcp.request");
 		expect(requests).toHaveLength(3);
 		for (const line of requests.slice(0, 2)) {

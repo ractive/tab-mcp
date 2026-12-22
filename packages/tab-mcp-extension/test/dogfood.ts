@@ -1,8 +1,6 @@
 /**
  * What the owner met on a single-page app (iteration 59, dogfood a to d),
- * on `pages/dogfood.html`: the same checks in Chrome
- * (extension-control.browser.test.ts) and Firefox
- * (firefox-control-smoke.browser.test.ts).
+ * on `pages/dogfood.html`; one of engine-cases.ts's cases.
  *
  * - d: each entry of a wizard's step menu (a wrapper that takes clicks,
  *   its button, the button's "Step Completed" badge and icon) is one line
@@ -24,31 +22,9 @@
  */
 
 import { expect } from "bun:test";
-import type {
-	Snapshot,
-	SnapshotOptions,
-	Step,
-} from "../src/control/protocol.ts";
-import type { ActOutcome } from "../src/worker/control.ts";
+import { type EnginePage, refOf } from "./engine-page.ts";
 
-/** What the scenario needs of a browser's harness, on `pages/dogfood.html`. */
-export interface Dogfood {
-	snapshot(options?: SnapshotOptions): Promise<Snapshot>;
-	/** The steps, the answer with the change list. */
-	act(steps: Step[]): Promise<ActOutcome>;
-	/** Evaluate in the page. */
-	page<T>(expression: string): Promise<T>;
-}
-
-/** The reference of the line naming `name`. */
-function refOf(outline: string, name: string): string {
-	const line = outline.split("\n").find((l) => l.includes(`"${name}"`));
-	const ref = /\[(e\d+)\]/.exec(line ?? "")?.[1];
-	if (!ref) throw new Error(`no ref for ${name} in\n${outline}`);
-	return ref;
-}
-
-export async function dogfood(h: Dogfood): Promise<void> {
+export async function dogfood(h: EnginePage): Promise<void> {
 	const text = (await h.snapshot()).outline;
 	// d: one line an entry, its badge's words in the button's name.
 	const nav = text
@@ -124,7 +100,7 @@ export async function dogfood(h: Dogfood): Promise<void> {
 	// A click behind it: the dialog is named.
 	const behind = await h.act([{ op: "click", ref: refOf(text, "Save draft") }]);
 	// Its backdrop is over the button: the dialog open over the page is named.
-	expect(behind.error).toBe(
+	expect(behind.error?.message).toBe(
 		'Another element covers it while dialog "Package details" is open over the page: act in the dialog, or close it first.',
 	);
 	expect(await h.page("window.dogfood.saved")).toBe(0);
@@ -134,10 +110,10 @@ export async function dogfood(h: Dogfood): Promise<void> {
 	const under = await h.act([
 		{ op: "click", ref: refOf(now, "Under the bar") },
 	]);
-	expect(under.error).toStartWith("Another element covers it: ");
-	expect(under.error).toContain('"Sticky bar"');
-	expect(under.error).not.toContain("hidden words");
-	expect(under.error).not.toContain("dialog");
+	expect(under.error?.message).toStartWith("Another element covers it: ");
+	expect(under.error?.message).toContain('"Sticky bar"');
+	expect(under.error?.message).not.toContain("hidden words");
+	expect(under.error?.message).not.toContain("dialog");
 	const closed = await h.act([{ op: "click", ref: refOf(now, "Cancel") }]);
 	expect(closed.error).toBeUndefined();
 	expect(await h.page("window.dogfood.cancelled")).toBe(1);
@@ -148,7 +124,7 @@ export async function dogfood(h: Dogfood): Promise<void> {
 	const absent = await h.act([
 		{ op: "click", ref: { role: "button", name: "Done" } },
 	]);
-	expect(absent.error).toStartWith(
+	expect(absent.error?.message).toStartWith(
 		'No button "Done" shows in the page now. The button elements that show: button "Packages" [e',
 	);
 	const named = await h.act([
@@ -172,7 +148,7 @@ export async function dogfood(h: Dogfood): Promise<void> {
 	const covered = await h.act([
 		{ op: "click", ref: refOf(text, "Save draft") },
 	]);
-	expect(covered.error).toStartWith(
+	expect(covered.error?.message).toStartWith(
 		"Another element covers it: an invisible layer over the page (div)",
 	);
 	await h.act([{ op: "key", key: "Escape" }]);
@@ -198,6 +174,6 @@ export async function dogfood(h: Dogfood): Promise<void> {
 	// a: another view at another address, no load: the address is in the answer.
 	const next = await h.act([{ op: "click", ref: refOf(text, "Next step") }]);
 	expect(next.error).toBeUndefined();
-	expect(next.wentTo).toEndWith("/dogfood.html?step=2");
+	expect(next.moved).toEndWith("/dogfood.html?step=2");
 	expect(next.steps[0]?.left).toBeUndefined();
 }

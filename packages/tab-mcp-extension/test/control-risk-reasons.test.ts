@@ -1,0 +1,314 @@
+/**
+ * The risk check's fixtures with their reasons (`control/risk.ts`), one
+ * kind of step after the other; the review's findings are in
+ * control-risk.test.ts.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { checkoutPage } from "../src/control/address.ts";
+import { outline, Refs } from "../src/control/outline.ts";
+import {
+	clickRisk,
+	keyRisk,
+	parseKey,
+	scrollRisk,
+	selectRisk,
+	typeRisk,
+} from "../src/control/risk.ts";
+import { $, PAGE, testPages } from "./control-dom.ts";
+
+const { page } = testPages();
+
+describe("the risk check (fixtures with their reasons)", () => {
+	const reasons = (html: string, selector: string, url = PAGE) => {
+		const document = page(html, url);
+		return clickRisk($(document, selector), { href: url }).reasons;
+	};
+
+	test("forms: a search asks nothing; any other submission asks, with what weighs", () => {
+		expect(
+			reasons(
+				`<form role="search"><input name="q"><button>Go</button></form>`,
+				"button",
+			),
+		).toEqual([]);
+		expect(
+			reasons(
+				`<form method="get" action="/search"><input name="q"><button>Go</button></form>`,
+				"button",
+			),
+		).toEqual([]);
+		expect(
+			reasons(
+				`<form><input name="title"><button>Save</button></form>`,
+				"button",
+			),
+		).toEqual(["it submits a form"]);
+		expect(
+			reasons(
+				`<form method="post"><input name="u"><input type="password" name="p"><button>Log in</button></form>`,
+				"button",
+			),
+		).toEqual(["it submits a form sent with POST, with a password field"]);
+		expect(
+			reasons(
+				`<form><input autocomplete="cc-number"><button>Next</button></form>`,
+				"button",
+			),
+		).toEqual(["it submits a form with a payment card field"]);
+		expect(
+			reasons(
+				`<form action="https://other.example/x"><input name="a"><input name="b"><button>Next</button></form>`,
+				"button",
+			),
+		).toEqual(["it submits a form to another site (https://other.example)"]);
+		// The button's own method and address override its form's.
+		expect(
+			reasons(
+				`<form method="get" action="/search"><input name="q"><button formmethod="post" formaction="https://other.example/">Go</button></form>`,
+				"button",
+			),
+		).toEqual([
+			"it submits a form sent with POST, to another site (https://other.example)",
+		]);
+		// A search form to another site is no search exemption (rule 2).
+		expect(
+			reasons(
+				`<form role="search" action="https://other.example/c"><input name="q"><button>Go</button></form>`,
+				"button",
+			),
+		).toEqual(["it submits a form to another site (https://other.example)"]);
+		// A filter field does not make a bigger form a search.
+		expect(
+			reasons(
+				`<form><input type="search" name="f"><input name="title"><button>Save</button></form>`,
+				"button",
+			),
+		).toEqual(["it submits a form"]);
+	});
+
+	test("what a click activates: a label's control, a button around a span", () => {
+		expect(
+			reasons(
+				`<form><input name="a"><input id="s" type="submit" value="Send it"><label for="s" id="l">Go</label></form>`,
+				"#l",
+			),
+		).toEqual(["it submits a form", "its words say “send”"]);
+		expect(
+			reasons(`<button><span id="s">Place order</span></button>`, "#s"),
+		).toEqual(["its words say “place order”"]);
+	});
+
+	test("links: another site asks; a short name's words ask, a headline's do not; an address by its acting words", () => {
+		expect(
+			reasons(`<a href="https://other.example/">Partner</a>`, "a"),
+		).toEqual(["it goes to another site: https://other.example"]);
+		// Whatever its role: a sanitizer keeps role="button".
+		expect(
+			reasons(
+				`<a role="button" href="https://other.example/?q=1">Next</a>`,
+				"a",
+			),
+		).toEqual(["it goes to another site: https://other.example"]);
+		expect(reasons(`<a role="button" href="/setup.exe">Next</a>`, "a")).toEqual(
+			["it downloads a file"],
+		);
+		expect(reasons(`<a href="/x">Delete</a>`, "a")).toEqual([
+			"its words say “delete”",
+		]);
+		expect(
+			reasons(`<a href="/news/1">Wir kaufen einen Bauernhof</a>`, "a"),
+		).toEqual([]);
+		expect(
+			reasons(
+				`<a href="/account/delete">Manage everything about your account here</a>`,
+				"a",
+			),
+		).toEqual(["its words say “delete”"]);
+	});
+
+	test("anchors that run script and role-less clickables are matched whatever their name", () => {
+		expect(
+			reasons(`<a href="#">Delete this conversation now</a>`, "a"),
+		).toEqual(["its words say “delete”"]);
+		expect(
+			reasons(`<div onclick="x()">Delete this conversation now</div>`, "div"),
+		).toEqual(["its words say “delete”"]);
+	});
+
+	test("words in four languages; a cookie banner is named", () => {
+		expect(reasons(`<button>Bestellen</button>`, "button")).toEqual([
+			"its words say “bestellen”",
+		]);
+		expect(reasons(`<button>Supprimer le compte</button>`, "button")).toEqual([
+			"its words say “supprimer”",
+		]);
+		expect(reasons(`<button>Elimina</button>`, "button")).toEqual([
+			"its words say “elimina”",
+		]);
+		expect(
+			reasons(
+				`<div id="cookie-banner"><button>Alle akzeptieren</button></div>`,
+				"button",
+			),
+		).toEqual(["its words say “alle akzeptieren” (a cookie banner)"]);
+	});
+
+	test("no question for bare Cancel, Sign in, an icon-only button (the documented miss)", () => {
+		expect(reasons(`<button>Cancel</button>`, "button")).toEqual([]);
+		expect(reasons(`<button>Sign in</button>`, "button")).toEqual([]);
+		expect(reasons(`<button><svg></svg></button>`, "button")).toEqual([]);
+	});
+
+	test("a checkout page asks for every button, not for a plain link of the site or within the page", () => {
+		expect(checkoutPage("https://shop.example/checkout/step-2")).toBe(true);
+		expect(checkoutPage("https://shop.example/de/warenkorb")).toBe(true);
+		expect(checkoutPage("https://shop.example/orders/12")).toBe(true);
+		expect(checkoutPage("https://shop.example/payments-faq-page")).toBe(true);
+		expect(checkoutPage("https://shop.example/products/1")).toBe(false);
+		const cart = "https://shop.example/cart";
+		expect(reasons(`<button>Apply</button>`, "button", cart)).toEqual([
+			"the page is a checkout or an account's settings",
+		]);
+		expect(reasons(`<a href="/help">Help</a>`, "a", cart)).toEqual([]);
+		expect(reasons(`<a href="#main">Skip to content</a>`, "a", cart)).toEqual(
+			[],
+		);
+	});
+
+	test("downloads ask; choosing a file is refused", () => {
+		expect(reasons(`<a href="/setup.exe">Get it</a>`, "a")).toEqual([
+			"it downloads a file",
+		]);
+		expect(reasons(`<a href="/report" download>Report</a>`, "a")).toEqual([
+			"it downloads a file",
+		]);
+		const document = page(`<input type="file">`);
+		expect(clickRisk($(document, "input"), { href: PAGE }).refuse).toBe(
+			"Choosing a file is for the user to do.",
+		);
+	});
+
+	test("typing: password and card fields refused; a one-time code asks; with submit, the form's rule", () => {
+		const document = page(`
+			<input id="p" type="password"><input id="c" autocomplete="cc-csc">
+			<input id="o" autocomplete="one-time-code">
+			<input id="shown" type="text" name="password">
+			<label>Passwort <input id="de"></label>
+			<input id="otp" name="one-time-password">
+			<form method="post"><input id="t" name="comment"></form>`);
+		const risk = (id: string, submit = false) =>
+			typeRisk($(document, `#${id}`), { href: PAGE }, submit);
+		expect(risk("p").refuse).toBe(
+			"The user must type into this field themselves.",
+		);
+		// A password shown as text, by its name or label, in English or German.
+		for (const id of ["shown", "de"])
+			expect(risk(id).refuse).toBe(
+				"The user must type into this field themselves.",
+			);
+		expect(risk("otp").reasons).toEqual([
+			"it types into a one-time code field",
+		]);
+		expect(risk("c").refuse).toBe(
+			"The user must type into this field themselves.",
+		);
+		expect(risk("o").reasons).toEqual(["it types into a one-time code field"]);
+		expect(risk("t").reasons).toEqual([]);
+		expect(risk("t", true).reasons).toEqual([
+			"it submits a form sent with POST",
+		]);
+	});
+
+	test("choosing: an option's words ask", () => {
+		const document = page(
+			`<select><option>Keep</option><option>Delete selected</option></select>`,
+		);
+		const select = $(document, "select") as HTMLSelectElement;
+		expect(
+			selectRisk(select, ["Delete selected"], { href: PAGE }).reasons,
+		).toEqual(["its words say “delete”"]);
+		expect(selectRisk(select, ["Keep"], { href: PAGE }).reasons).toEqual([]);
+	});
+
+	test("choosing: a card's expiry select refused, and outlined without its choice", () => {
+		const document = page(`
+			<label>Expiry month
+				<select autocomplete="cc-exp-month"><option>01</option><option selected>07</option></select>
+			</label>`);
+		const select = $(document, "select") as HTMLSelectElement;
+		expect(selectRisk(select, ["01"], { href: PAGE }).refuse).toBe(
+			"The user must choose in this field themselves.",
+		);
+		const { outline: text } = outline(document.body, new Refs("k3f9x2"), {
+			layout: false,
+		});
+		expect(text).toContain("(hidden)");
+		expect(text).not.toContain("07");
+		expect(text).not.toContain("option");
+	});
+
+	test("keys, before any event: Tab free, Enter in a comment box asks, in a search field not, e on the body asks, Backspace in a password field refused", () => {
+		const document = page(`
+			<textarea id="comment"></textarea>
+			<form role="search"><input id="q"></form>
+			<input id="pw" type="password">
+			<button id="b">Place order</button>
+			<button id="next" type="button">Next</button>
+			<input id="box" type="checkbox">
+			<form role="search" action="https://other.example/c"><input id="away"></form>`);
+		const risk = (text: string, selector?: string) => {
+			const key = parseKey(text);
+			if (!key) throw new Error(`not a key: ${text}`);
+			return keyRisk(key, selector ? $(document, selector) : document.body, {
+				href: PAGE,
+			});
+		};
+		expect(risk("Tab", "#comment").reasons).toEqual([]);
+		expect(risk("Shift+Tab", "#pw").reasons).toEqual([]);
+		expect(risk("Enter", "#comment").reasons).toEqual([
+			"it may send or act: Enter in a field",
+		]);
+		expect(risk("Control+Enter", "#comment").reasons).toEqual([
+			"it may send or act: Enter in a field",
+		]);
+		expect(risk("Enter", "#q").reasons).toEqual([]);
+		expect(risk("e").reasons).toEqual(["it may be a keyboard shortcut"]);
+		expect(risk("a", "#comment").reasons).toEqual([]);
+		expect(risk("Backspace", "#pw").refuse).toBe(
+			"The user must type into this field themselves.",
+		);
+		expect(risk("Enter", "#b").reasons).toEqual([
+			"it may send or act: Enter on a button or link",
+			"its words say “place order”",
+		]);
+		// A button or link always asks for Enter and Space (the page's keydown acts first).
+		expect(risk("Enter", "#next").reasons).toEqual([
+			"it may send or act: Enter on a button or link",
+		]);
+		expect(risk("Space", "#next").reasons).toEqual([
+			"it may send or act: Space on a button or link",
+		]);
+		expect(risk("Space", "#box").reasons).toEqual([]);
+		// A search to another site asks like any submission there.
+		expect(risk("Enter", "#away").reasons).toEqual([
+			"it submits a form to another site (https://other.example)",
+		]);
+		expect(parseKey("Control++")).toEqual({
+			key: "+",
+			shift: false,
+			control: true,
+			alt: false,
+			meta: false,
+		});
+		expect(parseKey("Hyper+a")).toBeUndefined();
+	});
+
+	test("the risk check finds nothing in a plain click or a scroll, whatever the site's setting (level 3 asks in consent.ts)", () => {
+		const document = page(`<button>Next</button>`);
+		expect(clickRisk($(document, "button"), { href: PAGE }).reasons).toEqual(
+			[],
+		);
+		expect(scrollRisk().reasons).toEqual([]);
+	});
+});

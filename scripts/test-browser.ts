@@ -165,6 +165,11 @@ export const HIDDEN: readonly { from: string; also: string[] }[] = [
 		],
 	},
 	{
+		// It builds browser control's content script alone, no extension.
+		from: `${X}/engine-page.ts`,
+		also: ["packages/tab-mcp-extension/src/{control.ts,control/**}"],
+	},
+	{
 		// Test pages, the library page script, the other extension.
 		from: `${X}/*.ts`,
 		also: [`${X}/{pages,other-extension}/**`],

@@ -321,6 +321,14 @@ Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
   (a) or through the tools. (c) Split `control.test.ts` by module with the engine
   split. (d) In the scripted benchmark, record the calls an ideal run needs per task
   and fail when it grows. (e) The Firefox full file.
+- **Built (PR 6, first pull request).** (a) `test/engine-cases.ts` on `engine-page.ts`:
+  `control.js` in an isolated world (Chrome) or a sandbox (Firefox) of the page, 14 cases,
+  the same in both browsers, on every pull request. (b) `worker/control-test.ts` is gone; its
+  cases are in (a), and what needs the worker or the panel goes through the tools
+  (`test/acting.ts`). That found a bug the gate hid: in Firefox a link to a new tab was not
+  opened when another window was the current one, and the answer did not say so. (c)
+  `control.test.ts` (3,753 lines by now) is nine files, its `describe` blocks unchanged.
+  (e) `firefox-control-full.browser.test.ts`: the frame, a reload, M10, M11.
 - **Effort.** M. **Risk.** Low.
 - **Saves.** Closes the bug class "works in happy-dom, not in a browser" (the arch 2
   and M7 frame cases were in that gap) and guards the turn count.
@@ -330,12 +338,14 @@ Effort S is under a day, M a few days, L more. "Saves" is the expected effect.
 The tests listed missing by the code review for 0.6.1's fixes are written by those fix
 agents. Here are the ones for what this iteration touches and the lows not taken:
 
-- [ ] Browser test: Stop with an open modal `<dialog>` and with a capture-phase click
+- [x] Browser test: Stop with an open modal `<dialog>` and with a capture-phase click
       stopper (M11); typing into a field behind a modal (M3). Nothing mentions
-      `showModal` or `inert` today.
-- [ ] `BrowserControl` with the site switched off or the call aborted while a run is in
+      `showModal` or `inert` today. (Written for 0.6.1 in Chrome only; since PR 6 M3 runs in
+      both browsers and M11 in Chrome on every pull request, in Firefox in the full run.)
+- [x] `BrowserControl` with the site switched off or the call aborted while a run is in
       the page (M10), and with `deps.run` rejecting after a navigation with several
-      steps pending, also to the same address (M12).
+      steps pending, also to the same address (M12). (Done before PR 6, in
+      `control-worker.test.ts` and `control-flow.test.ts`; PR 6 runs M10 through the tools.)
 - [ ] L1 lone surrogates (cut by code point), L2 an unanswered question reported as
       declined, L3 a `clickable`'s name from hidden text, L4 and L9 same-origin
       frames (user input, blocked-address check, cover), L5 stop marks the origin
@@ -598,9 +608,9 @@ referenced line whose marks change is a `~` line), as `[selected]` does for a ta
 
 ### PR 6: tests (findings 9, 10, 15, 16)
 
-- [ ] The middle tier in a real page; the first moved cases (visibility, covering,
+- [x] The middle tier in a real page; the first moved cases (visibility, covering,
       typing, frames, shadow roots, `wait_for`).
-- [ ] The test gate retired; `control.test.ts` split by module.
+- [x] The test gate retired; `control.test.ts` split by module.
 - [ ] `firefox-control-full.browser.test.ts`; the message-pinning tests per browser.
 - [ ] The missing tests and lows of finding 10; the small items of finding 16.
 - [ ] The scripted benchmark records and guards the ideal call count per task.

@@ -28,6 +28,7 @@ import {
 	NEEDS_PAGE,
 	NO_ANSWER,
 	OPENS_CHANGED,
+	OPENS_FAILED,
 	OTHER_MEMBER,
 	OTHER_PAGE,
 	type PageTarget,
@@ -842,6 +843,30 @@ describe("the gate, in order", () => {
 		);
 		expect(made).toHaveLength(1);
 		expect(opened.opened).toEqual([{ tab: 8, url: `${SITE}/help` }]);
+	});
+
+	test("a link's tab the browser refuses to open is said, not passed over", async () => {
+		const f = fake({
+			watchOpened: () => async () => [],
+			openTab: async () => {
+				throw new Error("Opener tab must be in the same window");
+			},
+		});
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.answers.push({
+			key: "p1aaaa",
+			url: `${SITE}/cart`,
+			steps: [{ notes: [], opens: `${SITE}/help` }],
+		});
+		const outcome = await control.act(
+			{ page: "p1aaaa", steps: [{ op: "click", ref: "e1" }] },
+			new AbortController().signal,
+		);
+		expect(outcome.opened).toBeUndefined();
+		expect(outcome.notOpened).toEqual([
+			{ url: `${SITE}/help`, why: OPENS_FAILED },
+		]);
 	});
 
 	test("the worker opens a link's tab only where a click on it would have gone: not an address the page changed during the click, not a blocked site", async () => {

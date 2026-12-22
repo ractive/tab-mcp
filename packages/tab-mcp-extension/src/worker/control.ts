@@ -467,6 +467,8 @@ export const FRAME_HOLD_MS = glowAfterMs;
 /** Why the worker did not open a link whose address the page changed during the click. */
 export const OPENS_CHANGED =
 	"The page changed the link's address when it was clicked, after the check; browser control did not open its tab.";
+/** The worker could not open it (its tab is closed meanwhile, say). */
+export const OPENS_FAILED = "The browser did not open it.";
 
 export class BrowserControl {
 	readonly #deps: ControlDeps;
@@ -1228,6 +1230,7 @@ export class BrowserControl {
 						.openTab(url, outcome.tab.id)
 						.catch(() => undefined);
 					if (made) opened.push(made);
+					else notOpened.push({ url, why: OPENS_FAILED });
 				}
 				outcome.origin = origin;
 				if (opened.length > 0) outcome.opened = opened;
