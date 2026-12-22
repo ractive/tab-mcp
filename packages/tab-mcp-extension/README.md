@@ -458,9 +458,9 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
 - The panel's top is a sticky bar "AI access" with its switch and the connection's
   sentence, always shown ("Connected · Claude, ChatGPT"). Until the first run is done, the
   first-run part follows: what tab-mcp is, "Turn on AI access", "Connect your AI app" and
-  problems. Then the tab, "Recent activity", and folds at the end, each line saying what it
-  holds: "AI apps", "Your browsers" (signed in) and "Settings". A fold with a notice or a
-  problem opens by itself.
+  problems. Then the tab, and under it, from top to bottom, folds whose title bars each say
+  what they hold: "Recent activity" (open until you close it), "AI apps", "Your browsers"
+  (signed in) and "Settings". A fold with a notice or a problem opens by itself.
 - "Turn on AI access" (or the switch in the sticky bar) connects to
   the relay. While no AI app is connected, a line under the heading says what the
   extension does and names the relay. With no AI app connected yet ("Ready · no AI app
@@ -503,7 +503,7 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   nothing of it; with reduced motion the ring and the halo show without moving, in
   forced colours the ring is the system's highlight colour. The toolbar icon does not
   change with it.
-- "Recent activity" shows the last three tool calls of your AI apps through the extension,
+- "Recent activity", a fold that stays as you left it, shows the last three tool calls of your AI apps through the extension,
   newest first, one line each (tool, outcome · AI app, time); "All N" shows the whole list
   of up to 100 (DEC-226), "Fewer" folds it back. The panel asks the worker for the list
   as soon as it opens. Calls that run without a question are listed too. Each says when it

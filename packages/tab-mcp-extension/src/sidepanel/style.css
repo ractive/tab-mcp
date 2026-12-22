@@ -658,19 +658,10 @@ main.signin-page {
 
 /*
  * Direction A, "the tab first" (iteration 61): the bar, what comes first
- * until it is done, the tab, the last calls, and the folds of what is set
- * up once, after them, so that opening one moves nothing above it. On
- * paper: space, and a rule between them. The panel is at least as high as
- * its window for the dock alone, which sits at the lower edge. The folds do
- * not: there they grew upwards, and the title just clicked jumped away
- * (owner, 2026-12-22).
+ * until it is done, the tab, and the folds, from top to bottom, each as high
+ * as what is in it (owner, 2026-12-22): nothing fills the window or sits at
+ * its lower edge, where a fold opened upwards and its title jumped away.
  */
-main:not(.signin-page) {
-	display: flex;
-	flex-direction: column;
-	min-height: 100vh;
-}
-
 /*
  * The sticky bar and the dock never cover what has the focus (WCAG 2.4.11):
  * their heights, as the panel measures them (they wrap where it is narrow).
@@ -689,8 +680,7 @@ html:has(body[data-docked]) {
 }
 
 main > .start,
-main > .tab-card,
-main > .calls {
+main > .tab-card {
 	display: flex;
 	flex-direction: column;
 	gap: var(--s2);
@@ -702,8 +692,7 @@ main > .start:not(:has(> :not([hidden], .visually-hidden, p:empty))) {
 	display: none;
 }
 
-main > .tab-card,
-main > .calls {
+main > .tab-card {
 	border-top: 1px solid var(--rule);
 }
 
@@ -1577,19 +1566,6 @@ button.pin[data-pinned="true"] .pin-head {
  * line (cut with an ellipsis; a longer one unfolds to the whole, wrapped,
  * with a click or the keyboard: nothing is said in a `title` alone).
  */
-.calls-head {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: var(--s2);
-}
-
-.calls-head h2 {
-	font-size: 13px;
-	line-height: 19px;
-	color: var(--ink-2);
-}
-
 .calls-list {
 	list-style: none;
 	margin: 0;
@@ -1664,19 +1640,10 @@ button.pin[data-pinned="true"] .pin-head {
 
 /* The page's tools (iteration 61): one line, folded; opened, the list. */
 .tools-fold {
-	border: 1px solid var(--rule);
+	overflow: clip;
+	border: 1px solid var(--edge);
 	border-radius: var(--r-card);
 	background: var(--sheet);
-}
-
-.tools-fold > summary {
-	--summary-top: 10px;
-	--summary-start: var(--s3);
-	padding: 10px var(--s3) 10px calc(var(--s3) + 20px);
-}
-
-.tools-fold[open] > summary {
-	border-bottom: 1px solid var(--rule);
 }
 
 .tools-fold > :not(summary) {
@@ -1684,18 +1651,36 @@ button.pin[data-pinned="true"] .pin-head {
 }
 
 /*
- * A fold's line (the tools, AI apps, Your browsers, Settings): a chevron,
- * the title, and at the end what it holds: under the title where the panel
- * is narrow, cut with an ellipsis (the whole of it is inside).
+ * A fold's title (the tools, Recent activity, AI apps, Your browsers,
+ * Settings) is a bar of its own from edge to edge: a chevron, the title, and
+ * at the end what it holds: under the title where the panel is narrow, cut
+ * with an ellipsis (the whole of it is inside).
  */
 :is(.fold, .tools-fold) > summary {
+	--summary-start: var(--s4);
 	position: relative;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
 	gap: 0 var(--s2);
+	padding: 10px var(--summary-start) 10px calc(var(--summary-start) + 20px);
+	background: var(--wash);
 	list-style: none;
 	cursor: pointer;
+}
+
+.tools-fold > summary {
+	--summary-start: var(--s3);
+}
+
+:is(.fold, .tools-fold) > summary:hover .fold-title {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+/* Inside its edges: the bar goes to the panel's. */
+:is(.fold, .tools-fold) > summary:focus-visible {
+	outline-offset: -2px;
 }
 
 :is(.fold, .tools-fold) > summary::-webkit-details-marker {
@@ -1706,12 +1691,12 @@ button.pin[data-pinned="true"] .pin-head {
 :is(.fold, .tools-fold) > summary::before {
 	content: "";
 	position: absolute;
-	inset-inline-start: calc(var(--summary-start) + 2px);
-	top: calc(var(--summary-top) + 0.5lh - 4px);
-	width: 6px;
-	height: 6px;
-	border-right: 1.5px solid var(--ink-2);
-	border-bottom: 1.5px solid var(--ink-2);
+	inset-inline-start: calc(var(--summary-start) + 1px);
+	top: calc(10px + 0.5lh - 4px);
+	width: 7px;
+	height: 7px;
+	border-right: 2px solid var(--ink);
+	border-bottom: 2px solid var(--ink);
 	transform: rotate(-45deg);
 }
 
@@ -1722,7 +1707,8 @@ button.pin[data-pinned="true"] .pin-head {
 .fold-title {
 	flex: 0 1 auto;
 	min-width: 0;
-	font-weight: 600;
+	font-size: 14px;
+	font-weight: 700;
 }
 
 /* Where the title leaves too little room, it goes to the next line. */
@@ -1736,23 +1722,13 @@ button.pin[data-pinned="true"] .pin-head {
 	color: var(--ink-2);
 }
 
-/* After the rest: what is set up once, one fold under the other. */
+/* After the tab: one fold under the other, an edge above and below each bar. */
 .folds {
-	border-block: 1px solid var(--rule);
+	border-bottom: 1px solid var(--edge);
 }
 
 .fold {
-	padding: 0 var(--s4);
-}
-
-.fold + .fold {
-	border-top: 1px solid var(--rule);
-}
-
-.fold > summary {
-	--summary-top: var(--s3);
-	--summary-start: 0px;
-	padding: var(--s3) 0 var(--s3) 20px;
+	border-top: 1px solid var(--edge);
 }
 
 .fold[open] {
@@ -1760,12 +1736,21 @@ button.pin[data-pinned="true"] .pin-head {
 }
 
 .fold[open] > summary {
-	padding-bottom: var(--s1);
+	border-bottom: 1px solid var(--rule);
 }
 
 /* Opened: its parts one under the other, as a section's. */
 .fold > :not(summary) {
-	margin: var(--s2) 0 0;
+	margin: var(--s3) var(--s4) 0;
+}
+
+/* "All N", above the list: it stays where it is as the list grows. */
+.calls-all {
+	display: block;
+}
+
+.fold > .calls-all {
+	margin: var(--s2) var(--s4) 0 auto;
 }
 
 /* Settings > Access to all sites (iteration 61): the one place for the permission. */
@@ -1841,7 +1826,6 @@ button.pin[data-pinned="true"] .pin-head {
 	position: sticky;
 	bottom: 0;
 	z-index: 2;
-	margin-top: auto;
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;

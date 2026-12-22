@@ -186,19 +186,16 @@
 		</details>
 	</section>
 
-	<!-- Recent activity (DEC-226): the last three calls; "All" shows the whole list. -->
-	<section id="calls" class="calls" aria-labelledby="calls-title">
-		<div class="calls-head">
-			<h2 id="calls-title">Recent activity</h2>
-			<button id="calls-all" type="button" class="link" aria-expanded="false" aria-controls="calls-list" hidden></button>
-		</div>
-		<p id="calls-note" class="muted small" hidden>The last 100 things your AI apps did, newest first, with long input cut short. Not saved anywhere.</p>
-		<p id="calls-empty" class="muted small">No AI app has done anything yet.</p>
-		<ol id="calls-list" class="calls-list" aria-labelledby="calls-title" data-short hidden></ol>
-	</section>
-
-	<!-- Set up once (iteration 61): folded at the end, each line saying what it holds; opening one moves nothing above it. -->
+	<!-- What is not about the tab: one fold under the other, right after it, each line saying what it holds. -->
 	<div class="folds">
+		<!-- Recent activity (DEC-226): the last three calls; "All" shows the whole list. Open until the user closes it. -->
+		<details id="calls" class="fold calls" open>
+			<summary><span id="calls-title" class="fold-title">Recent activity</span><span id="calls-value" class="fold-value"></span></summary>
+			<button id="calls-all" type="button" class="link calls-all" aria-expanded="false" aria-controls="calls-list" hidden></button>
+			<p id="calls-note" class="muted small" hidden>The last 100 things your AI apps did, newest first, with long input cut short. Not saved anywhere.</p>
+			<p id="calls-empty" class="muted small">No AI app has done anything yet.</p>
+			<ol id="calls-list" class="calls-list" aria-labelledby="calls-title" data-short hidden></ol>
+		</details>
 		<details id="apps-fold" class="fold">
 			<summary><span class="fold-title">AI apps</span><span id="apps-value" class="fold-value"></span></summary>
 			<ul id="grants" class="grants" aria-label="Connected AI apps"></ul>

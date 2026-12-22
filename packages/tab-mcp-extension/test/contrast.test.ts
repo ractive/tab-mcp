@@ -354,7 +354,11 @@ describe("the style sheet's rules", () => {
 	test("no hover rule of a button reaches one that takes no click", () => {
 		const hovers = plain
 			.flatMap((r) => selectors(r.selector))
-			.filter((s) => s.includes(":hover"));
+			.filter((s) => s.includes(":hover"))
+			// A fold's title always takes a click.
+			.filter(
+				(s) => s !== ":is(.fold, .tools-fold) > summary:hover .fold-title",
+			);
 		expect(hovers.length).toBeGreaterThanOrEqual(5);
 		for (const s of hovers)
 			expect(s).toContain(':hover:not(:disabled, [aria-disabled="true"])');
@@ -386,6 +390,11 @@ describe("the style sheet's rules", () => {
 			[
 				".switch[data-calling]:has(input:focus-visible)::after",
 				"display: none;",
+			],
+			// A fold's bar goes to the panel's edges: the ring inside it.
+			[
+				":is(.fold, .tools-fold) > summary:focus-visible",
+				"outline-offset: -2px;",
 			],
 		]);
 		expect(css).not.toMatch(/outline:\s*(none|0)\b/);

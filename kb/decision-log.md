@@ -7220,6 +7220,12 @@ fold of the AI access card) **and DEC-230** (how the panel says where AI apps wo
   follow the content instead of sitting at the window's lower edge, where they opened
   upwards and the title just clicked jumped. A click never scrolls the panel back
   either: it keeps the height it is scrolled to. Only the dock stays at the edge.
+  *Amended again 2026-12-22 (owner):* the panel is built from top to bottom, each part as
+  high as what is in it; nothing fills the window. "Recent activity" is a fold too, the
+  first one, open until the user closes it (only that is kept, in the panel's
+  `localStorage`; its line is the number of calls). A fold's title is a bar of its own
+  from edge to edge, shaded, bold, with an edge above and below: a chevron alone did not
+  set it apart from the text.
 - **Access to all sites** (`<all_urls>`, DEC-244) has its one place in Settings, with what
   it is for ("To take screenshots, and to read every tab without a click on tab-mcp's
   icon."); in the tab's part only where it is the way out (a tab tab-mcp may not read,

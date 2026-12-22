@@ -65,6 +65,7 @@ const GLOBALS = [
 	"KeyboardEvent",
 	"MouseEvent",
 	"navigator",
+	"localStorage",
 	"setTimeout",
 	"clearTimeout",
 	"setInterval",
@@ -130,6 +131,8 @@ async function openPanel(
 		firefox?: boolean;
 		/** The Chromium browser's brands (`navigator.userAgentData`): the Chrome build, bundled. */
 		brands?: string[];
+		/** What the panel's `localStorage` holds as it opens. */
+		stored?: Record<string, string>;
 	} = {},
 ) {
 	const win = new Window({
@@ -139,6 +142,8 @@ async function openPanel(
 	win.document.write(
 		await Bun.file(join(import.meta.dir, "../src/sidepanel/index.html")).text(),
 	);
+	for (const [key, value] of Object.entries(options.stored ?? {}))
+		win.localStorage.setItem(key, value);
 	const sent: PanelCommand[] = [];
 	let deliver: (message: unknown) => void = () => {};
 	let dropped: () => void = () => {};
@@ -290,6 +295,26 @@ const allowOf = (id: string) =>
 const disabled = (e: Element | null) => e?.getAttribute("aria-disabled");
 
 describe("Recent activity (DEC-226)", () => {
+	test("a fold, open at first; closed by the user it stays closed the next time, and its line says how many", async () => {
+		const KEY = "recent-activity-closed";
+		const panel = await openPanel();
+		const fold = panel.$<HTMLDetailsElement>("#calls");
+		const win = panel.doc.defaultView as unknown as typeof globalThis;
+		const toggle = (open: boolean) => {
+			if (fold) fold.open = open;
+			fold?.dispatchEvent(new win.Event("toggle"));
+		};
+		expect(fold?.tagName).toBe("DETAILS");
+		expect(fold?.open).toBe(true);
+		expect(panel.$("#calls-value")?.textContent).toBe("None yet");
+		toggle(false);
+		expect(win.localStorage.getItem(KEY)).toBe("1");
+		toggle(true);
+		expect(win.localStorage.getItem(KEY)).toBeNull();
+		const again = await openPanel({ stored: { [KEY]: "1" } });
+		expect(again.$<HTMLDetailsElement>("#calls")?.open).toBe(false);
+	});
+
 	const call = (id: number, more: Partial<CallView> = {}): CallView => ({
 		id,
 		at: Date.UTC(2026, 10, 24, 9, 30, id),
