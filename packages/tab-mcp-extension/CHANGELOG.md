@@ -61,6 +61,14 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   field until a character opens its cell's editor (Glide Data Grid, x-spreadsheet) works
   too; there the user is asked first, as a page without a field may take a character as a
   shortcut, and the typing ends where a character opens no field.
+- **Browser control: a slider's value.** `{"type": "e31", "text": "6000"}` puts a slider at
+  that number: a range input by its value, a custom one (`role="slider"`, Radix) by its
+  arrow and page keys until it says so. Where its steps do not meet the number it goes to
+  the nearest and the answer says which; a number beyond its ends is refused with the range.
+  The arrow, page, Home and End keys now move a range input too, as a browser's own do.
+- **Browser control: a custom list box says what it shows.** Its label and choice
+  (`combobox [e160]: "Year of birth 1985"`), where the outline gave neither; and
+  `only: "controls"` keeps the lines of frames of other sites, as the way into them.
 - **Browser control: clicks and drags that whiteboards take (iteration 62).** The page's
   own code runs between the press, the release and the click, as it does for a mouse, so an
   app that draws its state in between has seen the press (Excalidraw's text tool). In

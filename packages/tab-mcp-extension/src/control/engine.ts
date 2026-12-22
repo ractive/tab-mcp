@@ -85,6 +85,14 @@ import {
 	SHORTCUT,
 } from "./risk.ts";
 import {
+	isRange,
+	plainNumber,
+	rangeAfterKey,
+	sameValue,
+	sliderEnds,
+	sliderOf,
+} from "./slider.ts";
+import {
 	kindOf,
 	opensElsewhere,
 	type Resolved,
@@ -101,6 +109,11 @@ const SELECTION_WAIT_MS = 100;
 /** Typing key by key: after the click, between two keys, after Enter or Tab (an app moves to another cell). */
 const KEYS_AFTER_CLICK_MS = 100;
 const BETWEEN_KEYS_MS = 10;
+/** Moving a slider by its keys: at most this many, and this long for the page to move it after one. */
+const MAX_SLIDER_KEYS = 400;
+const SLIDER_MOVES_MS = 300;
+/** From this many arrow keys on, Page Up or Page Down is tried first. */
+const SLIDER_PAGES_FROM = 15;
 const AFTER_MOVE_KEY_MS = 60;
 /** How long a page may take to open a field for a click or a character. */
 const FIELD_OPENS_MS = 500;
@@ -665,8 +678,8 @@ export class Engine {
 		key: (text) => this.#key(text),
 		chosen: (select, values) => this.#chosen(select, values),
 		click: (element, double, point) => this.#click(element, double, point),
-		type: (resolved, text, clear, submit) =>
-			this.#type(resolved, text, clear, submit),
+		type: (resolved, text, clear, submit, run) =>
+			this.#type(resolved, text, clear, submit, run),
 		keysToPage: () => this.#noField,
 		typeKeys: (resolved, text, run) => this.#typeKeys(resolved, text, run),
 		select: (select, chosen) => this.#select(select, chosen),
@@ -2596,9 +2609,14 @@ export class Engine {
 		text: string,
 		clear: boolean,
 		submit: boolean,
+		run: StepRun,
 	): Promise<StepResult> {
 		let field = resolved.element;
-		if (!isTextField(field)) {
+		const slider = isTextField(field)
+			? undefined
+			: sliderOf(field, resolved.role);
+		if (slider !== undefined) field = slider;
+		else if (!isTextField(field)) {
 			// An editor's wrapper: the editing host inside it.
 			const host = field.querySelector(
 				"[contenteditable]:not([contenteditable=false])",
@@ -2606,7 +2624,7 @@ export class Engine {
 			if (host && isTextField(host)) field = host;
 			else
 				throw new StepError(
-					`It does not take text: ${describe(resolved.role, resolved.name)}. Use a textbox's ref.`,
+					`It does not take text: ${describe(resolved.role, resolved.name)}. Use a textbox's or a slider's ref.`,
 				);
 		}
 		if ((field as HTMLInputElement).readOnly === true || isDisabled(field))
@@ -2636,7 +2654,11 @@ export class Engine {
 		const notes: string[] = [];
 		const input = field.localName === "input" || field.localName === "textarea";
 		const format = dateFormat(field);
-		if (format !== undefined) {
+		if (slider !== undefined) {
+			const slid = await this.#slide(slider, resolved, text, run);
+			if (slid.left || slid.leaving) return slid;
+			notes.push(...slid.notes);
+		} else if (format !== undefined) {
 			// No insertText in a date field: its value, which the browser empties unless well formed.
 			const control = field as HTMLInputElement;
 			const before = control.value;
@@ -2732,6 +2754,130 @@ export class Engine {
 			} else notes.push("The field is in no form, so nothing was submitted.");
 		}
 		return { notes, ...(notes.length > said ? { explained: true } : {}) };
+	}
+
+	/**
+	 * Put a slider at the number `text`: a range input by its value, with the
+	 * events a drag ends in; an element with the slider role by its keys, as
+	 * only its page can move it, until it says the value (`aria-valuenow`) or
+	 * the nearest its steps allow.
+	 */
+	async #slide(
+		slider: Element,
+		resolved: Resolved,
+		text: string,
+		run: StepRun,
+	): Promise<StepResult> {
+		const what = describe(resolved.role, resolved.name);
+		const wanted = plainNumber(text);
+		const { min, max } = sliderEnds(slider);
+		if (
+			wanted === undefined ||
+			(min !== undefined && wanted < min) ||
+			(max !== undefined && wanted > max)
+		)
+			throw new StepError(
+				`It takes a number${min === undefined || max === undefined ? "" : ` from ${min} to ${max}`}, such as "${min ?? max ?? 5}": ${what}. It was not moved.`,
+			);
+		const nearest = (at: number) =>
+			`It is at ${at}, the nearest it goes to ${wanted}.`;
+		if (isRange(slider)) {
+			const at = this.#setRange(slider, wanted);
+			const now = Number(slider.value);
+			if (!sameValue(now, at))
+				return { notes: [`The page put it at ${now} instead.`] };
+			return { notes: sameValue(now, wanted) ? [] : [nearest(now)] };
+		}
+		const value = () => plainNumber(slider.getAttribute("aria-valuenow"));
+		const start = value();
+		if (start === undefined)
+			throw new StepError(
+				`It does not say its value as a number, so it cannot be set: ${what}. Press its arrow keys or drag it.`,
+			);
+		let now = start;
+		/** What an arrow key and a page key move it by, once seen; 0: a page key is of no use here. */
+		let arrow: number | undefined;
+		let page: number | undefined;
+		/** Press `key`; how far it moved, 0 if it did not. */
+		const press = async (key: string): Promise<number> => {
+			this.#keyOnly(key, slider);
+			for (let waited = 0; ; waited += BETWEEN_KEYS_MS) {
+				const next = value();
+				if (next !== undefined && next !== now) {
+					const moved = next - now;
+					now = next;
+					return moved;
+				}
+				if (waited >= SLIDER_MOVES_MS) return 0;
+				await this.#tick(BETWEEN_KEYS_MS);
+			}
+		};
+		for (let keys = 0; !sameValue(now, wanted); keys++) {
+			if (this.#left) return { notes: [], left: true };
+			if (this.#leaving) return { notes: [], leaving: true };
+			const ended = (why: string) =>
+				new StepError(`${why} The slider is at ${now} now: ${what}.`);
+			if (this.#over()) throw ended(CANCELLED);
+			if (this.#userInput >= run.started)
+				throw ended(this.#stoppedAt >= run.started ? STOPPED : USER_ACTED);
+			if (Date.now() >= run.until) throw ended(TIME_UP);
+			if (!slider.isConnected) throw ended(PAGE_CHANGED);
+			if (keys >= MAX_SLIDER_KEYS)
+				throw ended(
+					`It was not at ${wanted} after ${MAX_SLIDER_KEYS} keys; drag it instead.`,
+				);
+			const gap = wanted - now;
+			const up = gap > 0;
+			const paging =
+				arrow !== undefined &&
+				(page === undefined
+					? Math.abs(gap) >= arrow * SLIDER_PAGES_FROM
+					: page > 0 && Math.abs(gap) >= page);
+			const moved = await press(
+				paging ? (up ? "PageUp" : "PageDown") : up ? "ArrowUp" : "ArrowDown",
+			);
+			if (paging) {
+				const right = moved !== 0 && moved > 0 === up;
+				page = right && Math.abs(moved) > (arrow ?? 0) ? Math.abs(moved) : 0;
+				continue;
+			}
+			if (moved === 0)
+				throw ended("It did not move for an arrow key; drag it instead.");
+			if (moved > 0 !== up)
+				throw ended("An arrow key moved it the other way; drag it instead.");
+			arrow = Math.abs(moved);
+			const past = wanted - now;
+			if (sameValue(now, wanted) || past > 0 === up) continue;
+			// Past it: its steps do not meet the value. The nearer of the two.
+			if (Math.abs(past) > Math.abs(gap))
+				await press(up ? "ArrowDown" : "ArrowUp");
+			return { notes: [nearest(now)] };
+		}
+		return { notes: [] };
+	}
+
+	/** Set a range input, which keeps to its ends and steps, with the events of a user's change; the value it took. */
+	#setRange(range: HTMLInputElement, to: number): number {
+		const before = range.value;
+		setValue(range, String(to));
+		const at = range.value;
+		const view = range.ownerDocument.defaultView;
+		if (view && at !== before) {
+			range.dispatchEvent(
+				new view.Event("input", { bubbles: true, composed: true }),
+			);
+			range.dispatchEvent(new view.Event("change", { bubbles: true }));
+		}
+		return Number(at);
+	}
+
+	/** A key's events on `target` alone: the page's handlers act, nothing scrolls where none does. */
+	#keyOnly(name: string, target: Element): void {
+		const view = target.ownerDocument.defaultView;
+		if (!view) throw new StepError(PAGE_CHANGED);
+		const { down } = keyEvents(this.#key(name));
+		target.dispatchEvent(new view.KeyboardEvent("keydown", { ...down, view }));
+		target.dispatchEvent(new view.KeyboardEvent("keyup", { ...down, view }));
 	}
 
 	/**
@@ -3053,6 +3199,15 @@ export class Engine {
 				}
 			}
 			return true;
+		}
+		if (isRange(target) && !modified && !isDisabled(target)) {
+			const rtl =
+				document.defaultView?.getComputedStyle(target).direction === "rtl";
+			const to = rangeAfterKey(target, key.key, rtl);
+			if (to !== undefined) {
+				this.#setRange(target, to);
+				return true;
+			}
 		}
 		const scrolls: Record<string, [number, number]> = {
 			ArrowDown: [0, 40],

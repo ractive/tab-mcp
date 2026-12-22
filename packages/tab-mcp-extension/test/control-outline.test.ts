@@ -71,6 +71,33 @@ describe("the outline", () => {
 		);
 	});
 
+	test("a custom list box's button says what it shows, but not its options, nor twice what its name says", () => {
+		const document = page(
+			`<div role="combobox" tabindex="0"><span>Year of birth</span><b>1985</b><div role="listbox"><div role="option">1984</div></div><i style="display:none">hidden</i></div>
+			<div role="combobox" tabindex="0" aria-label="Status Single">Single</div>
+			<button role="combobox" aria-label="Year">2026</button>`,
+		);
+		const { outline: text } = outline(document.body, new Refs("k3f9x2"), {
+			layout: false,
+		});
+		expect(text).toContain('- combobox [e1]: "Year of birth 1985"');
+		expect(text).toMatch(/combobox \(label\) "Status Single" \[e2\]$/m);
+		expect(text).toContain('combobox (label) "Year" [e3]: "2026"');
+	});
+
+	test("only the controls: a frame of another site stays, as the way into it", () => {
+		const document = page(
+			`<p>Text</p><iframe src="https://calculator.example/"></iframe><button>Go</button>`,
+		);
+		const { outline: text } = outline(document.body, new Refs("k3f9x2"), {
+			layout: false,
+			only: "controls",
+		});
+		expect(text).toContain("- frame of ");
+		expect(text).toContain('- button "Go"');
+		expect(text).not.toContain("Text");
+	});
+
 	test("typing a date into a date field; another format is refused and the field kept", async () => {
 		const document = page(
 			`<label>Birth date <input type="date" value="2020-01-01"></label>`,

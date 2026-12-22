@@ -453,6 +453,8 @@ export interface OutlineLine {
 	value?: string;
 	ref?: string;
 	element?: Element;
+	/** A frame of another site: a way into content, so with `only: "controls"` too. */
+	frame?: true;
 }
 
 export type OutlineNode = OutlineLine | { text: string } | { break: true };
@@ -1183,11 +1185,12 @@ function childrenOf(element: Element): ChildNode[] {
  * The text in `element` that shows (slotted content and a shadow root's own
  * text count), without what `seen`
  * leaves out (`display: none`, `opacity: 0`, screen-reader-only text) and
- * without the own text of what it hides (`visibility: hidden`).
+ * without the own text of what it hides (`visibility: hidden`), nor what `leave` names.
  */
 function shownWords(
 	element: Element,
 	options: OutlineOptions,
+	leave?: (inside: Element) => boolean,
 	max = VISIBLE_TEXT_MAX,
 ): string {
 	const parts: string[] = [];
@@ -1202,7 +1205,8 @@ function shownWords(
 				size += piece.length;
 			} else if (
 				child.nodeType === 1 &&
-				!SKIP.has((child as Element).localName)
+				!SKIP.has((child as Element).localName) &&
+				leave?.(child as Element) !== true
 			) {
 				const visibility = seen(child as Element, options);
 				if (visibility === "skip") continue;
@@ -1573,7 +1577,11 @@ class Walker {
 			for (const mark of states) line += ` [${mark}]`;
 			return line;
 		};
-		const value = fieldValue(element, role);
+		const value =
+			fieldValue(element, role) ??
+			(role === "combobox" && !isTextField(element)
+				? this.#choice(element, full)
+				: undefined);
 		if (element.localName === "select") {
 			// A secret select lists no options: they would say which is chosen,
 			// and a `select` step refuses it anyway.
@@ -1682,6 +1690,22 @@ class Walker {
 		});
 	}
 
+	/**
+	 * What a custom list box's button shows, its choice and perhaps its label
+	 * (a `combobox` that is no field; Radix, MUI): its value, unless its name
+	 * says it already. The options, where they are inside it, are not it.
+	 */
+	#choice(element: Element, name: string): string | undefined {
+		const shown = collapse(
+			shownWords(element, this.#options, (inside) =>
+				/^(listbox|option|tree|grid|dialog)$/.test(explicitRole(inside) ?? ""),
+			),
+		);
+		return shown === "" || normalize(name).includes(normalize(shown))
+			? undefined
+			: cut(shown, MAX_NAME);
+	}
+
 	frame(frame: HTMLIFrameElement): OutlineNode[] {
 		let document: Document | null = null;
 		try {
@@ -1698,7 +1722,11 @@ class Walker {
 			];
 		}
 		return [
-			{ line: frameLine(frameSite(frame), framePath(frame)), children: [] },
+			{
+				line: frameLine(frameSite(frame), framePath(frame)),
+				children: [],
+				frame: true,
+			},
 		];
 	}
 
@@ -1967,11 +1995,15 @@ function controlsIn(nodes: OutlineNode[]): OutlineNode[] {
 	return out;
 }
 
-/** Only controls (lines with a reference) and headings, with the lines they are in. */
+/** Only controls (lines with a reference), headings and frames of other sites, with the lines they are in. */
 function controlsOnly(nodes: OutlineNode[]): OutlineNode[] {
 	const out: OutlineNode[] = [];
 	for (const node of nodes) {
 		if (!("line" in node)) continue;
+		if (node.frame) {
+			out.push(node);
+			continue;
+		}
 		if (node.ref !== undefined) {
 			// A control's own lines (a list's options) stay; its text goes.
 			out.push({ ...node, children: node.children.filter((c) => "line" in c) });

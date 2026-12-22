@@ -108,6 +108,7 @@ export interface StepPage {
 		text: string,
 		clear: boolean,
 		submit: boolean,
+		run: StepRun,
 	): Promise<StepResult>;
 	/** Whether typing at a point may send keys to the page itself: it found no field after such a click here before. */
 	keysToPage(): boolean;
@@ -319,6 +320,7 @@ const type: PageKind<"type"> = {
 				step.text,
 				step.clear !== false,
 				step.submit === true,
+				run,
 			);
 		const done = await page.typeKeys(resolved, step.text, run);
 		return { ...done, notes: [...atPoint(resolved), ...done.notes] };
