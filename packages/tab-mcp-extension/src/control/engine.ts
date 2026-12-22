@@ -254,6 +254,13 @@ function onCanvas(step: Step, target: Element | undefined): boolean {
 		.some((element) => element.localName === "canvas");
 }
 
+/** Whether `active` is an element with the focus, not a document or a frame that stands for "nothing". */
+const holdsFocus = (active: Element): boolean =>
+	active !== active.ownerDocument.body &&
+	active !== active.ownerDocument.documentElement &&
+	active.localName !== "iframe" &&
+	active.localName !== "frame";
+
 /** The focused element, through open shadow roots and same-origin frames. */
 function deepActive(document: Document): Element | null {
 	let element = document.activeElement;
@@ -2773,18 +2780,18 @@ export class Engine {
 			const active = deepActive(this.#document);
 			const open = takesText(active);
 			const field =
-				open || active?.ownerDocument === where
+				open || (active && holdsFocus(active))
 					? active
 					: (where.activeElement ?? where.body);
 			if (!open) {
 				this.#noField = true;
-				if (!run.shortcuts)
-					throw ended(
-						`${typed === 0 ? "The click there put the focus in no field that takes text" : "The focus is no longer in a field that takes text"}. A page may take the keys itself: ${typed === 0 ? "the same step again" : "a step with the rest of the text, at its place,"} sends them, once the user allows it.`,
-					);
 				if (char === "\n" || char === "\t" || char === " ")
 					throw ended(
 						`No field has the focus, so ${char === "\n" ? "Enter" : char === "\t" ? "Tab" : "Space"} needs its own step, a key step.`,
+					);
+				if (!run.shortcuts)
+					throw ended(
+						`${typed === 0 ? "The click there put the focus in no field that takes text" : "The focus is no longer in a field that takes text"}. A page may take the keys itself: ${typed === 0 ? "the same step again" : "a step with the rest of the text, at its place,"} sends them, once the user allows it.`,
 					);
 			}
 			const key: Key = {

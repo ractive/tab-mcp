@@ -293,6 +293,14 @@ describe("typing at a point, key by key", () => {
 			// Enter in the text would have asked; the others sent nothing.
 			expect(ran.unasked).toBe(text.includes("\n") ? true : undefined);
 		}
+		// Not asked for either: an Allow would change nothing.
+		const engine = new Engine(document, fast);
+		await run(engine, [type("5")]);
+		for (const text of ["\t5", " a"]) {
+			const ran = await run(engine, [type(text)]);
+			expect(ran.ask).toBeUndefined();
+			expect(ran.error?.message).toContain("needs its own step");
+		}
 		expect(downs).toEqual([]);
 		// The field is there at first, and gone after Tab.
 		const editor = $(document, "#editor") as HTMLElement;
@@ -334,6 +342,26 @@ describe("typing at a point, key by key", () => {
 		for (const key of ["Space", "a"])
 			await run(engine, [{ op: "key", key, ref }], { neverAsk: true });
 		expect(message.value).toBe("");
+	});
+
+	test("a key goes to what the page gave the focus for the click, wherever that is", async () => {
+		const document = page(
+			`<iframe id="inner"></iframe><canvas id="grid"></canvas>`,
+		);
+		const inner = page(`<div id="catcher" tabindex="0"></div>`);
+		const canvas = $(document, "#grid");
+		document.elementsFromPoint = () => [canvas];
+		const frame = $(document, "#inner");
+		Object.defineProperty(frame, "contentDocument", { value: inner });
+		const heard: string[] = [];
+		document.addEventListener("keydown", () => heard.push("page"));
+		inner.addEventListener("keydown", () => heard.push("catcher"));
+		canvas.addEventListener("click", () => {
+			($(inner, "#catcher") as HTMLElement).focus();
+			Object.defineProperty(document, "activeElement", { value: frame });
+		});
+		await run(new Engine(document, fast), [type("a")], { neverAsk: true });
+		expect(heard).toEqual(["catcher"]);
 	});
 
 	test("in a same-origin frame a key goes to the frame's document, not the page's", async () => {

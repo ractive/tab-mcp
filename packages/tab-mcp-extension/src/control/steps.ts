@@ -302,7 +302,12 @@ const type: PageKind<"type"> = {
 			{ reasons: /[\r\n]/.test(step.text) ? [ENTER_IN_FIELD] : [] },
 			{
 				reasons:
-					page.keysToPage() && !takesText(resolved.element) ? [SHORTCUT] : [],
+					page.keysToPage() &&
+					!takesText(resolved.element) &&
+					// Those need their own step where there is no field.
+					!/^[\r\n\t ]/.test(step.text)
+						? [SHORTCUT]
+						: [],
 			},
 		]);
 	},
