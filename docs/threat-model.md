@@ -833,7 +833,7 @@ like any other, `chrome-extension://<id>` (A11).
   are cut; its one button is "Allow once" (nothing allows a consequential tool for good from a
   question, DEC-245), and a
   click on the notification's body opens the side panel of the tab's window (in Firefox
-  the panel in a window of its own, beside it), where the
+  its sidebar if it is open there, else the panel in a window of its own, beside it), where the
   full question with all its arguments waits, its 60 s still running; where Chrome does
   not open the panel, the notification shows again. Closing the notification is Don't
   allow. Invisible, blank and direction characters in the arguments and names are shown

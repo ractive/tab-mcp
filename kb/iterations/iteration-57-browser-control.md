@@ -247,6 +247,7 @@ console, network) then need no relay release, the problem this case exists for.
     though another member has some, and a call routed to it gets "Tool … not found".
     Accepted and documented (`docs/protocol.md`, the README); the alternative (always
     announcing) breaks the requirement above. The old-relay browser test covers it.
+    Since DEC-250 the listen stream follows the member that answers.
 - **Stored data**: one new key in the worker's IndexedDB (`kv.ts`):
   `browserControlSites` (origin → `{ ask: "risky" | "every", requested: boolean,
   since }`; `requested`: the extension asked for that origin's access at switch-on).

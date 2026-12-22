@@ -201,6 +201,20 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Fixed
 
+- **Firefox: a click on a question's notification no longer opens a second window while
+  the sidebar is open.** A question is a notification too when the browser is not in
+  front, also with the sidebar open; the click then always opened the panel in a window of
+  its own. Now the tab's window comes to the front, with the question in its sidebar. The
+  window of its own comes only where the sidebar is closed, which Firefox does not let the
+  click open.
+- **Firefox: an empty sidebar fills itself again.** When Firefox's process for extensions
+  ends (a crash), Firefox starts the extension again but leaves the open sidebar blank
+  under its title. The extension now notices and has Firefox load the panel again, after
+  about 3 seconds, and also when you click a notification or come back to the window. A
+  sidebar that only lost its connection to the extension is not loaded again; it connects
+  at once when you click a notification.
+- **The panel works without `localStorage`.** Where the browser gives it none (Firefox with
+  `dom.storage.enabled` off), it stopped as it opened and always said that AI access was off.
 - **The folds open downwards.** "AI apps", "Your browsers" and "Settings" sat at the
   window's lower edge, so opening one pushed its title, just clicked, and those above it
   up. The panel is now built from top to bottom, each part as high as what is in it, and

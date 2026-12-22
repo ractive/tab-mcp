@@ -18,6 +18,7 @@ import {
 } from "../browser.ts";
 import {
 	type Answer,
+	CONNECT_EVENT,
 	PANEL_PORT,
 	type PanelCommand,
 	type PanelState,
@@ -233,18 +234,24 @@ function checkPort(soon = false): void {
 	if (port === undefined || document.visibilityState !== "visible") return;
 	const step = liveness.check(Date.now(), soon);
 	if (step === "ask") send({ type: "sync" });
-	else if (step === "reconnect") {
-		const dead = port;
-		abandoned.add(dead);
-		port = undefined;
-		try {
-			dead.disconnect();
-		} catch {
-			// Gone already.
-		}
-		connect();
-	}
+	else if (step === "reconnect") reconnect();
 }
+
+/** Give up on the port and open another; without one, that is under way. */
+function reconnect(): void {
+	const dead = port;
+	if (dead === undefined) return;
+	abandoned.add(dead);
+	port = undefined;
+	try {
+		dead.disconnect();
+	} catch {
+		// Gone already.
+	}
+	connect();
+}
+// Firefox: a worker that started again has no port of this panel.
+addEventListener(CONNECT_EVENT, reconnect);
 setInterval(() => checkPort(), 1_000);
 document.addEventListener("visibilitychange", () => checkPort(true));
 
@@ -276,12 +283,25 @@ $("calls-all").addEventListener("click", () => {
 // Open until the user closes it, and then closed also the next time the panel
 // opens. Only that is kept, nothing of the calls.
 const CALLS_CLOSED = "recent-activity-closed";
+/**
+ * The panel's `localStorage`, if the browser gives it one: Firefox gives
+ * `null` with `dom.storage.enabled` off, and reading it may throw. Without it
+ * the fold is open each time; the panel must not end here, before it connects.
+ */
+function kept<T>(use: (storage: Storage) => T): T | undefined {
+	try {
+		return use(localStorage);
+	} catch {
+		return undefined;
+	}
+}
 $<HTMLDetailsElement>("calls").open =
-	localStorage.getItem(CALLS_CLOSED) === null;
+	(kept((s) => s.getItem(CALLS_CLOSED)) ?? null) === null;
 $("calls").addEventListener("toggle", () => {
-	if ($<HTMLDetailsElement>("calls").open)
-		localStorage.removeItem(CALLS_CLOSED);
-	else localStorage.setItem(CALLS_CLOSED, "1");
+	const { open } = $<HTMLDetailsElement>("calls");
+	kept((s) =>
+		open ? s.removeItem(CALLS_CLOSED) : s.setItem(CALLS_CLOSED, "1"),
+	);
 });
 showCallCount();
 
