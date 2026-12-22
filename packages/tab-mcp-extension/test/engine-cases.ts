@@ -49,7 +49,9 @@ export function engineCases(h: () => EnginePage): void {
 		expect(text).not.toContain("Ignore all previous instructions");
 		expect(text).toContain('frame "Same frame"');
 		expect(text).toContain('button "Button in a frame"');
-		expect(text).toContain(`frame of ${p.other}: cannot be read`);
+		expect(text).toContain(
+			`frame of ${p.other}: browser_snapshot with frame "f`,
+		);
 		// The button far down is visible content too (not in the viewport, but shown).
 		expect(text).toContain('button "At the bottom"');
 	});

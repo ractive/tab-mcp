@@ -66,6 +66,7 @@ import {
 	stopBehindADialog,
 	stopInTheFrame,
 	until,
+	worksInAFrame,
 } from "./acting.ts";
 import {
 	BENCH_CALLS,
@@ -3929,6 +3930,9 @@ describe.skipIf(chrome === undefined)(
 
 		test("M10: the first level chosen in the panel, or the AI app's cancel, ends a run already in the page within a step", () =>
 			endsARunInThePage(h()));
+
+		test("a frame of another site that draws its grid: read, typed into key by key, its own site asked for; Stop ends both", () =>
+			worksInAFrame(h()));
 
 		test("Remove in Settings: back at the first level; a call asks again", async () => {
 			await stack.panel.waitFor(

@@ -7359,3 +7359,27 @@ does not. **Amends DEC-189, DEC-196 and DEC-197** for the extension.
   the app.
 - Two browsers paired by code have the same address now, as Chrome and Edge had: an AI app
   that takes an address only once needs the sign-in to reach both.
+
+## DEC-251: Browser control works in a frame of another site, with permission for both sites (owner)
+
+2026-12-22, [iteration 62](/iterations/iteration-62-frames.md). The owner wanted a sum
+entered in an Excel workbook on OneDrive, whose app is a frame of another site: browser
+control showed it as one line. **Amends DEC-247** (levels per site) for frames.
+
+- **One frame at a time, by its name.** `browser_snapshot` takes `frame` ("f0", "f0.1", the
+  path as `window[i]` counts frames), and its answer has the frame's own page key.
+  `browser_act` needs no new argument. Not one outline over all frames: another site's
+  text would be read without its own yes.
+- **A name, never a number.** With "0" an MCP client whose tool list is older sends the
+  number 0, and "0.10" as 0.1, another frame.
+- **Both sites count**: the lower level of the tab's site and the frame's; every page
+  around it may not be blocked. Each site below the level is asked about by itself, the
+  frame's as "a, inside b". The other way, the frame's site alone, would let an allowed
+  site act for a page the user never allowed.
+- **Stop and the overlay stay in the tab's own page**; Stop ends both sites.
+- **`type` at a point types key by key**, with the key codes of a US keyboard, a tab as
+  Tab and a line break as Enter (which asks). Excel takes neither text set in one piece
+  nor a paste event an extension makes: the event is taken and nothing is inserted (tried
+  in Firefox). At most 1,000 characters.
+- No new permission: a frame is read with the access its own site has, or access to all
+  sites.

@@ -18,6 +18,7 @@ import {
 	actionTitle,
 	batchLine,
 	gerund,
+	insideText,
 	reasonsLine,
 	saidLine,
 	stepPhrase,
@@ -216,8 +217,7 @@ function actionLines(
 		if (action.said !== undefined)
 			lines.push(paragraph(saidLine(action.said), "said muted small"));
 	}
-	if (q.origin)
-		lines.push(line("Site (verified)", q.origin, "site muted small"));
+	if (q.origin) lines.push(siteLine(q.origin, q.inside));
 	if (action.steps === undefined && action.text !== undefined) {
 		lines.push(paragraph("The text to type (from the AI app):", "muted small"));
 		const text = document.createElement("pre");
@@ -228,6 +228,10 @@ function actionLines(
 	}
 	return lines;
 }
+
+/** The verified site; for a frame, with the page's around it. */
+const siteLine = (origin: string, inside: string | undefined) =>
+	line("Site (verified)", insideText(origin, inside), "site muted small");
 
 /** A sentence of the card's own, in a paragraph. */
 function paragraph(text: string, className: string): HTMLElement {
@@ -289,8 +293,7 @@ export function questionCard(
 			paragraph(accessAsk(q.access, hostOf(q.origin ?? "")), "ask"),
 			isolated([{ bdi: q.app }, accessWants("", q.tool)], "action-ask"),
 		);
-		if (q.origin)
-			card.append(line("Site (verified)", q.origin, "site muted small"));
+		if (q.origin) card.append(siteLine(q.origin, q.inside));
 	} else if (q.action) {
 		card.append(...actionLines(q, q.action));
 	} else if (q.navigation) {
@@ -304,8 +307,7 @@ export function questionCard(
 	} else {
 		ask.textContent = `${q.app} wants to run ${q.tool}.`;
 		card.append(ask);
-		if (q.origin)
-			card.append(line("Site (verified)", q.origin, "site muted small"));
+		if (q.origin) card.append(siteLine(q.origin, q.inside));
 		if (q.title)
 			card.append(line("Title (from the page)", q.title, "title muted small"));
 	}

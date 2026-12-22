@@ -18,6 +18,7 @@
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { dateFormat, secretKind } from "./fields.ts";
 import { flatParentElement, inFlat } from "./flat.ts";
+import { frameLine, framePath, frameSite } from "./frame-path.ts";
 import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
 import { isOwn } from "./own.ts";
 import { cutText, DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
@@ -1689,17 +1690,8 @@ class Walker {
 				{ line: `frame${name ? ` ${quote(name)}` : ""}`, name, children },
 			];
 		}
-		let origin = "";
-		try {
-			origin = new URL(frame.src, frame.baseURI).origin;
-		} catch {
-			origin = "";
-		}
 		return [
-			{
-				line: `frame of ${origin && origin !== "null" ? origin : "another page"}: cannot be read`,
-				children: [],
-			},
+			{ line: frameLine(frameSite(frame), framePath(frame)), children: [] },
 		];
 	}
 

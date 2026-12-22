@@ -68,6 +68,10 @@ export const LEVEL_NAMES = [
 	"Also click and type on their own",
 ] as const;
 
+/** A site as a question names it: for a frame, also the site of the page it is in ("a.example, inside b.example"). */
+export const insideText = (host: string, inside: string | undefined) =>
+	inside === undefined ? host : `${host}, inside ${inside}`;
+
 /**
  * A question to let AI apps do more on a site (iteration 61, "ask on a new
  * site"): what it asks.

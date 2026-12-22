@@ -1444,8 +1444,10 @@ later and add their own limits here):
 - **No secrets in the outline**: the values of password and payment card fields are left
   out (a password field stays one after a "show password" toggle makes it text; names
   such as `newpassword` or `user_pass` count), and the address in the header hides the
-  values of query parameters named as passwords or card numbers. Cross-origin frames are
-  one line, not read.
+  values of query parameters named as passwords or card numbers. A frame of another site
+  is one line; the AI app can read it by its name, only where the user allowed the
+  frame's site and the page's (the lower level of the two holds), and neither it nor a
+  page around it is blocked (below).
 - **No way to widen its own permissions**: no tool changes a setting; the panel is the
   extension's page, out of a content script's reach. The relay's pages (pairing), the
   connected AI apps' own sites, AI vendors' consoles, sign-in and consent pages (with

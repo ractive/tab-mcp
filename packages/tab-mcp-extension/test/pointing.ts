@@ -102,7 +102,7 @@ export async function pointing(h: EnginePage): Promise<void> {
 	const inCross = await pointIn(h, "#cross", 20, 12);
 	const cross = await h.act([{ op: "click", ref: inCross }]);
 	expect(cross.error?.message).toMatch(
-		/^The point \(\d+, \d+\) is in a frame of another site \(.+\): browser control does not act in it, so nothing was done\.$/,
+		/^The point \(\d+, \d+\) is in a frame of another site \(.+\): nothing was done\. To act there, call browser_snapshot with frame "f\d+" and give its page key with the same point\.$/,
 	);
 	const into = await h.act([
 		{ op: "drag", ref: refOf(text, "Volume"), to: inCross },

@@ -149,6 +149,9 @@ export interface Point {
  */
 export type Spot = Target | Point;
 
+/** A text typed at a point, key by key, at most (characters). */
+export const MAX_KEYED_TEXT = 1_000;
+
 /** A coordinate of a point at most (CSS pixels; a viewport is smaller). */
 export const MAX_POINT = 100_000;
 
@@ -166,7 +169,12 @@ export type Step =
 	| { op: "drag"; ref: Spot; to: Spot }
 	| {
 			op: "type";
-			ref: Target;
+			/**
+			 * A field; or a point: a click there, then the text key by key where
+			 * the focus is (an app that draws its page itself, such as a
+			 * spreadsheet's grid), a line break as Enter and a tab as Tab.
+			 */
+			ref: Spot;
 			text: string;
 			/** Replace what is there (the default) or add to it. */
 			clear?: boolean;
@@ -301,6 +309,8 @@ export interface RunRequest {
 	 * once the request's origin is checked. The worker takes it away.
 	 */
 	frame?: string;
+	/** The document is a frame in a page that is a checkout or an account's settings: its clicks weigh as that page's do. */
+	inCheckout?: true;
 	/**
 	 * When the user switched browser control on for the site (ms since the
 	 * epoch): a document where the user pressed Stop after that refuses

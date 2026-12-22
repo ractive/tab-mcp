@@ -16,18 +16,20 @@ import {
 	type Pointer,
 	unfocused,
 } from "./pointer.ts";
-import type {
-	Named,
-	Spot,
-	Step,
-	StepKind,
-	StepOf,
-	StepResult,
+import {
+	isPoint,
+	type Named,
+	type Spot,
+	type Step,
+	type StepKind,
+	type StepOf,
+	type StepResult,
 } from "./protocol.ts";
 import {
 	activated,
 	clickRisk,
 	dragRisk,
+	ENTER_IN_FIELD,
 	type Key,
 	keyRisk,
 	type PageContext,
@@ -105,6 +107,8 @@ export interface StepPage {
 		clear: boolean,
 		submit: boolean,
 	): Promise<StepResult>;
+	/** A click at `resolved`'s point, then `text` key by key where the focus is. */
+	typeKeys(resolved: Resolved, text: string, run: StepRun): Promise<StepResult>;
 	select(select: HTMLSelectElement, chosen: HTMLOptionElement[]): StepResult;
 	press(
 		key: Key,
@@ -219,19 +223,32 @@ function joined(risks: Risk[]): Risk {
 	return { reasons: [...new Set(risks.flatMap((risk) => risk.reasons))] };
 }
 
-const click: PageKind<"click"> = {
-	risk(step, page, context) {
-		const resolved = page.resolve(step.ref);
-		return joined(
-			weighed(resolved).map((element) =>
-				clickRisk(
-					element,
-					context,
-					element === resolved.element ? resolved.name : "",
-				),
+/** What a click on `resolved` weighs. */
+const pressRisk = (resolved: Resolved, context: PageContext): Risk =>
+	joined(
+		weighed(resolved).map((element) =>
+			clickRisk(
+				element,
+				context,
+				element === resolved.element ? resolved.name : "",
 			),
-		);
-	},
+		),
+	);
+
+/** Where a click on `element` puts the focus; none (undefined): it stays at `focus`. */
+function focusOfClick(
+	element: Element | undefined,
+	focus: Element | undefined,
+): Element | undefined {
+	if (!element) return focus;
+	// A label's control gets the focus with the click; else as the press moves it.
+	const target = activated(element);
+	if (target !== element && !inFlat(element, target)) return target;
+	return focusOfPress(element) ?? unfocused(element);
+}
+
+const click: PageKind<"click"> = {
+	risk: (step, page, context) => pressRisk(page.resolve(step.ref), context),
 	run(step, page) {
 		const resolved = page.resolve(step.ref);
 		const done = page.click(
@@ -260,14 +277,7 @@ const click: PageKind<"click"> = {
 	unanswered: () => "the click",
 	ready: "actionable",
 	verb: () => "click",
-	focusAfter(step, page, focus) {
-		const element = page.target(step);
-		if (!element) return focus;
-		// A label's control gets the focus with the click; else as the press moves it.
-		const target = activated(element);
-		if (target !== element && !inFlat(element, target)) return target;
-		return focusOfPress(element) ?? unfocused(element);
-	},
+	focusAfter: (step, page, focus) => focusOfClick(page.target(step), focus),
 	fills: false,
 	acts: true,
 	atFocus: false,
@@ -275,22 +285,38 @@ const click: PageKind<"click"> = {
 
 const type: PageKind<"type"> = {
 	risk(step, page, context) {
-		const { element } = page.resolve(step.ref);
-		return typeRisk(element, context, step.submit === true);
+		const resolved = page.resolve(step.ref);
+		if (resolved.point === undefined)
+			return typeRisk(resolved.element, context, step.submit === true);
+		// A click there, then keys: each of them is checked as it is pressed
+		// too, where the focus is by then.
+		return joined([
+			pressRisk(resolved, context),
+			typeRisk(resolved.element, context),
+			{ reasons: /[\r\n]/.test(step.text) ? [ENTER_IN_FIELD] : [] },
+		]);
 	},
-	run: (step, page) =>
-		page.type(
-			page.resolve(step.ref),
-			step.text,
-			step.clear !== false,
-			step.submit === true,
-		),
+	async run(step, page, run) {
+		const resolved = page.resolve(step.ref);
+		if (resolved.point === undefined)
+			return page.type(
+				resolved,
+				step.text,
+				step.clear !== false,
+				step.submit === true,
+			);
+		const done = await page.typeKeys(resolved, step.text, run);
+		return { ...done, notes: [...atPoint(resolved), ...done.notes] };
+	},
 	wait: (step) => (step.submit ? "reaction" : "none"),
 	unanswered: (step) => (step.submit ? "the submit" : undefined),
 	ready: "actionable",
 	verb: (step) => (step.clear === false ? "add text to" : "type into"),
 	text: (step) => step.text,
-	focusAfter: (step, page, focus) => page.target(step) ?? focus,
+	focusAfter: (step, page, focus) =>
+		isPoint(step.ref)
+			? focusOfClick(page.target(step), focus)
+			: (page.target(step) ?? focus),
 	fills: true,
 	acts: true,
 	atFocus: false,

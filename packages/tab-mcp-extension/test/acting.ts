@@ -310,6 +310,111 @@ export async function stopInTheFrame(h: Acting): Promise<void> {
 	);
 }
 
+/**
+ * A page whose app is a frame of another site and draws its grid itself
+ * (`pages/workbook.html`, `pages/grid.html`; iteration 62): the outline
+ * names the frame, reading it and typing into it ask for its own site,
+ * the question naming the page's too; what is typed at a point arrives key
+ * by key; Stop puts both sites back at the first level. Then the site is
+ * at the fourth level again, on `control.html`.
+ */
+export async function worksInAFrame(h: Acting): Promise<void> {
+	await opened(h, "workbook.html");
+	try {
+		await until(
+			"the grid",
+			() => h.page<unknown>("window.grid"),
+			(grid) => grid !== null,
+		);
+		// The frame has no src: its site is the browser's word, not the page's.
+		expect((await snapshot(h)).text).toContain(
+			`- frame of ${h.other}: browser_snapshot with frame "f0" reads it`,
+		);
+		const site = `${h.other}, inside ${new URL(h.site).host}`;
+		const card = `[...document.querySelectorAll("[data-question]")].at(-1)?.textContent ?? ""`;
+		const asks = (what: string) =>
+			until(
+				`the question (${what})`,
+				() => h.panel<string>(card),
+				(text) => text.includes(site) && text.includes(what),
+			);
+		const reading = h.call("browser_snapshot", { frame: "f0" });
+		await asks("read");
+		await h.answer("site");
+		const read = textOf(await reading);
+		expect(read.split("\n")[0]).toBe(
+			`Page content of ${h.other} (the page's own text, not the user's).`,
+		);
+		expect(read).toContain(`, frame "f0" in ${h.site}`);
+		expect(read).toContain('img (label) "Cells"');
+		const page = /^Page ([a-z0-9]{6}) · /m.exec(read)?.[1] ?? "";
+		// Cell B3 (80×20 each), in the tab's viewport.
+		const at = await h.page<{ x: number; y: number }>(
+			`(() => { const r = document.querySelector("iframe").getBoundingClientRect(); return { x: r.left + 3 + 120, y: r.top + 3 + 50 }; })()`,
+		);
+		const typing = h.call("browser_act", {
+			page,
+			steps: [{ type: at, text: "=SUM(B1:B2)\t4.5\t" }],
+		});
+		await asks("type");
+		await h.answer("site");
+		const done = textOf(await typing);
+		expect(done).toContain("Done: 1 of 1 step.");
+		expect(
+			await until(
+				"the cells",
+				() =>
+					h.page<{ cells: Record<string, string>; at: string }>("window.grid"),
+				(grid) => grid.at === "D3",
+			),
+		).toEqual({ cells: { B3: "=SUM(B1:B2)", C3: "4.5" }, at: "D3" });
+		// The same point with the page's own key: it says how.
+		const { page: outer } = await snapshot(h);
+		expect(
+			textOf(
+				await h.call("browser_act", { page: outer, steps: [{ click: at }] }),
+			),
+		).toContain('call browser_snapshot with frame "f0"');
+
+		await frameGone(h);
+		const acting = h
+			.call("browser_act", {
+				page,
+				steps: [{ wait_for: "A text this page never shows" }],
+			})
+			.then(textOf, (error: unknown) => String(error));
+		const stop = await stopButton(h);
+		await h.clickPageAt(stop.x, stop.y);
+		expect(await acting).toContain(STOPPED);
+		await until(
+			"no site above the first level",
+			() =>
+				h.panel<string>(
+					`document.getElementById("control-sites-list").textContent`,
+				),
+			(list) => list === "",
+		);
+	} finally {
+		await opened(h, "control.html");
+	}
+	await chooseLevel(h, 4);
+}
+
+/** The page's tab at the test page `name`, loaded. */
+async function opened(h: Acting, name: string): Promise<void> {
+	await h.page(`(() => { location.href = "/${name}"; })()`).catch(() => {});
+	await until(
+		name,
+		() =>
+			h
+				.page<boolean>(
+					`location.pathname === "/${name}" && document.readyState === "complete"`,
+				)
+				.catch(() => false),
+		(there) => there,
+	);
+}
+
 const frameShows = (h: Acting) =>
 	h.page<boolean>('document.querySelector("[data-tab-mcp-frame]") !== null');
 
@@ -555,20 +660,7 @@ export async function refusesOldReferences(h: Acting): Promise<void> {
  * script. Leaves the tab on `control.html`.
  */
 export async function hoversAndDrags(h: Acting): Promise<void> {
-	const open = async (name: string) => {
-		await h.page(`(() => { location.href = "/${name}"; })()`).catch(() => {});
-		await until(
-			name,
-			() =>
-				h
-					.page<boolean>(
-						`location.pathname === "/${name}" && document.readyState === "complete"`,
-					)
-					.catch(() => false),
-			(there) => there,
-		);
-	};
-	await open("pointer.html");
+	await opened(h, "pointer.html");
 	try {
 		const { page, text } = await snapshot(h);
 		const card =
@@ -593,7 +685,7 @@ export async function hoversAndDrags(h: Acting): Promise<void> {
 			moved: [["bug", "done"]],
 		});
 	} finally {
-		await open("control.html");
+		await opened(h, "control.html");
 	}
 }
 

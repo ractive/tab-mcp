@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workbook</title>
+<style>
+	body { font: 14px sans-serif; margin: 0; }
+	header { height: 40px; }
+	iframe { display: block; border: 3px solid #888; width: 600px; height: 300px; margin-left: 20px; }
+</style>
+</head>
+<body>
+<!--
+	Iteration 62: a page whose app is a frame of another site, as OneDrive
+	shows a workbook: the frame has no src, a form is sent into it.
+-->
+<header>Workbook</header>
+<iframe name="app" title="Workbook"></iframe>
+<form id="open" target="app"></form>
+<script>
+	const other = location.hostname === "localhost" ? `${location.protocol}//127.0.0.1:${location.port}` : "https://other.example";
+	window.grid = null;
+	addEventListener("message", (event) => {
+		if (event.origin === other) window.grid = event.data;
+	});
+	const form = document.getElementById("open");
+	form.action = `${other}/grid.html`;
+	form.submit();
+</script>
+</body>
+</html>

@@ -20,6 +20,7 @@ import {
 	accessWants,
 	actionAsk,
 	actionTitle,
+	insideText,
 	reasonsLine,
 	stepPhrase,
 } from "../action-text.ts";
@@ -211,7 +212,7 @@ function actionText(view: QuestionView, action: ActionView): NotificationText {
 			100,
 		),
 		message,
-		contextMessage: `On ${host} · ${CLOSE_NOTE}`,
+		contextMessage: `On ${insideText(host, view.inside)} · ${CLOSE_NOTE}`,
 		buttons: [...NOTIFICATION_BUTTONS],
 	};
 }
@@ -240,7 +241,7 @@ function accessText(
 			steps === undefined
 				? cut(`${accessWants(view.app, view.tool)}${other}${where}`, 300)
 				: `${cut(steps, 300 - where.length)}${where}`,
-		contextMessage: `On ${host} · ${CLOSE_NOTE}`,
+		contextMessage: `On ${insideText(host, view.inside)} · ${CLOSE_NOTE}`,
 		buttons: access.grant === undefined ? [...NOTIFICATION_BUTTONS] : [],
 	};
 }
@@ -489,6 +490,7 @@ export class Questions {
 		where: {
 			tabId: number;
 			origin: string;
+			inside?: string;
 			inTab?: { title: string; pinned: boolean };
 		},
 		action: ActionView,
@@ -500,6 +502,7 @@ export class Questions {
 			host: client.host,
 			tool: "browser_act",
 			origin: where.origin,
+			...(where.inside === undefined ? {} : { inside: where.inside }),
 			action: cleanAction(action),
 			...(where.inTab
 				? {
@@ -535,6 +538,7 @@ export class Questions {
 		where: {
 			tabId: number;
 			origin: string;
+			inside?: string;
 			inTab?: { title: string; pinned: boolean };
 		},
 		tool: string,
@@ -548,6 +552,7 @@ export class Questions {
 			host: client.host,
 			tool,
 			origin: where.origin,
+			...(where.inside === undefined ? {} : { inside: where.inside }),
 			access: { ...access },
 			...(action === undefined ? {} : { action: cleanAction(action) }),
 			...(where.inTab

@@ -1,0 +1,457 @@
+/**
+ * Browser control in a frame of another site (iteration 62): how a frame
+ * is named and found, where its points are, and the gate with two sites,
+ * with the browser and the pages faked.
+ */
+
+import { describe, expect, test } from "bun:test";
+import {
+	frameLine,
+	frameNameOf,
+	hasUnnamedFrames,
+	nameFrames,
+	pathOfName,
+} from "../src/control/frame-path.ts";
+import type {
+	AskMode,
+	RunRequest,
+	RunResult,
+} from "../src/control/protocol.ts";
+import type { TargetTab } from "../src/tabs.ts";
+import {
+	BrowserControl,
+	type ControlDeps,
+	FRAME_GONE,
+	FRAME_LEFT,
+	FRAME_PLACE_UNKNOWN,
+	FRAME_WITH_REF,
+	noFrame,
+	type PageTarget,
+	type SiteAnswer,
+} from "../src/worker/control.ts";
+import {
+	type FrameChild,
+	type FrameSeen,
+	frameTab,
+} from "../src/worker/control-frames.ts";
+
+const DRIVE = "https://drive.example";
+const GRID = "https://grid.example";
+const TOP: TargetTab = { id: 1, url: `${DRIVE}/doc`, title: "Doc" };
+
+const child = (index: number, more: Partial<FrameChild> = {}): FrameChild => ({
+	index,
+	x: 0,
+	y: 0,
+	scaleX: 1,
+	scaleY: 1,
+	width: 800,
+	height: 600,
+	turned: false,
+	...more,
+});
+const seen = (
+	frameId: number,
+	path: string,
+	url: string,
+	more: Partial<FrameSeen> = {},
+): FrameSeen => ({
+	frameId,
+	documentId: `doc${frameId}`,
+	path,
+	url,
+	title: "",
+	state: "complete",
+	children: [],
+	...more,
+});
+
+describe("a frame's name", () => {
+	test("is no number, so that a client that does not know the argument leaves it as it is; and names one path", () => {
+		for (const path of ["0", "0.1", "0.10", "12.0.3"]) {
+			const name = frameNameOf(path);
+			expect(Number.isNaN(Number(name))).toBe(true);
+			expect(pathOfName(name)).toBe(path);
+		}
+		for (const name of ["", "0", "f", "f0.", "f.1", "f-1", "f0 ", "F0", "f0a"])
+			expect(pathOfName(name)).toBeUndefined();
+	});
+
+	test("the outline's line; a site its page does not say is filled in, and only there", () => {
+		expect(frameLine(GRID, "0")).toBe(
+			`frame of ${GRID}: browser_snapshot with frame "f0" reads it`,
+		);
+		expect(frameLine(GRID, undefined)).toBe(`frame of ${GRID}: cannot be read`);
+		const outline = [
+			`- ${frameLine(undefined, "0")}`,
+			`  - ${frameLine(undefined, "1.2")}`,
+			`- text: ${frameLine(undefined, "0")}`,
+		].join("\n");
+		expect(hasUnnamedFrames(outline)).toBe(true);
+		const named = nameFrames(outline, (path) =>
+			path === "0" ? GRID : undefined,
+		).split("\n");
+		expect(named[0]).toBe(`- ${frameLine(GRID, "0")}`);
+		expect(named[1]).toBe(`  - ${frameLine(undefined, "1.2")}`);
+		// The page's own text that looks like it stays.
+		expect(named[2]).toBe(`- text: ${frameLine(undefined, "0")}`);
+	});
+});
+
+describe("a frame as the tab a call works in", () => {
+	test("its pages around, and its place through a scaled frame in another", () => {
+		const frames = [
+			seen(0, "", TOP.url, {
+				children: [child(0, { x: 100, y: 50, scaleX: 2, scaleY: 2 })],
+			}),
+			seen(4, "0", `${GRID}/`, {
+				children: [child(1, { x: 10, y: 20, width: 30, height: 40 })],
+			}),
+			seen(7, "0.1", "https://deep.example/"),
+		];
+		const tab = frameTab(TOP, frames, (one) => one.path === "0.1");
+		expect(tab).toEqual({
+			id: 1,
+			url: "https://deep.example/",
+			title: "",
+			frame: {
+				id: 7,
+				documentId: "doc7",
+				path: "0.1",
+				around: [TOP.url, `${GRID}/`],
+				box: { x: 120, y: 90, scaleX: 2, scaleY: 2, width: 60, height: 80 },
+			},
+		});
+	});
+
+	test("a turned frame has no place; one in a page that cannot be read is not found, nor is the top page", () => {
+		const turned = [
+			seen(0, "", TOP.url, { children: [child(0, { turned: true })] }),
+			seen(4, "0", `${GRID}/`),
+		];
+		const tab = frameTab(TOP, turned, (one) => one.path === "0");
+		expect(tab?.frame?.id).toBe(4);
+		expect(tab?.frame).not.toHaveProperty("box");
+		const without = [
+			seen(0, "", TOP.url),
+			seen(7, "0.1", "https://deep.example/"),
+		];
+		expect(frameTab(TOP, without, (one) => one.path === "0.1")).toBeUndefined();
+		expect(frameTab(TOP, without, () => true)?.frame?.path).not.toBe("");
+	});
+});
+
+interface Fake {
+	control: BrowserControl;
+	runs: { target: PageTarget; request: RunRequest }[];
+	asked: { origin: string; steps: boolean }[];
+	answer: SiteAnswer["answer"];
+	questions: string[];
+	frames: FrameSeen[];
+	levels: Record<string, AskMode>;
+	answers: ((target: PageTarget) => Partial<RunResult> | undefined)[];
+	off: string[];
+	cancelled: [number, number | undefined][];
+	top: TargetTab;
+}
+
+/** The gate for a tab of `DRIVE` whose frame f0 is of `GRID`, at (100, 50). */
+function fake(more: Partial<ControlDeps> = {}): Fake {
+	const f = {
+		runs: [],
+		asked: [],
+		answer: "site",
+		questions: [],
+		frames: [
+			seen(0, "", TOP.url, { children: [child(0, { x: 100, y: 50 })] }),
+			seen(4, "0", `${GRID}/sheet`),
+		],
+		levels: { [DRIVE]: "risky", [GRID]: "risky" },
+		answers: [],
+		off: [],
+		cancelled: [],
+		top: TOP,
+	} as unknown as Fake;
+	f.control = new BrowserControl({
+		forCall: async () => f.top,
+		getTab: async () => f.top,
+		ownMember: () => "m_self",
+		blocked: () => ({ relay: "https://relay.example", appHosts: [] }),
+		sites: async () =>
+			Object.fromEntries(
+				Object.entries(f.levels).map(([origin, ask]) => [
+					origin,
+					{ ask, requested: false, since: 1 },
+				]),
+			),
+		granted: async () => true,
+		policyOff: () => false,
+		run: async (target, request) => {
+			f.runs.push({ target, request });
+			const frameId = target.frameId ?? 0;
+			const key = request.key ?? `p${frameId}aaaa`;
+			return {
+				result: {
+					key,
+					url: request.href,
+					steps: request.steps.map(() => ({ notes: [] })),
+					...(request.snapshot
+						? {
+								snapshot: {
+									key,
+									url: request.href,
+									title: "",
+									outline: `- ${frameLine(undefined, "0")}`,
+									cut: 0,
+									folded: 0,
+									stopped: false,
+								},
+							}
+						: {}),
+					...f.answers.shift()?.(target),
+				} as RunResult,
+				documentId: `doc${frameId}`,
+			};
+		},
+		ask: async (question) => {
+			f.questions.push(question.origin);
+			return true;
+		},
+		askSite: async (question) => {
+			f.asked.push({
+				origin: question.origin,
+				steps: question.steps !== undefined,
+			});
+			if (f.answer === "site") f.levels[question.origin] = "risky";
+			return { answer: f.answer };
+		},
+		switchOff: async (origin) => {
+			f.off.push(origin);
+		},
+		cancelRun: async (tabId, _run, frameId) => {
+			f.cancelled.push([tabId, frameId]);
+		},
+		frames: async () => f.frames,
+		waitForLoad: async () => {},
+		...more,
+	});
+	return f;
+}
+
+const CLIENT = {
+	kind: "relay",
+	grantId: "g1",
+	id: "https://claude.ai/oauth",
+	name: "Claude",
+	host: "claude.ai",
+} as const;
+const signal = () => new AbortController().signal;
+const click = (x: number, y: number) =>
+	({ op: "click", ref: { x, y } }) as const;
+
+describe("the gate in a frame of another site", () => {
+	test("the page's outline names the frame's site; frame reads it; its key goes back to that document", async () => {
+		const f = fake();
+		const page = await f.control.snapshot({});
+		expect(page.snapshot.outline).toBe(`- ${frameLine(GRID, "0")}`);
+		const read = await f.control.snapshot({ frame: "0" });
+		expect(read.snapshot.key).toBe("p4aaaa");
+		expect(read.tab.frame?.path).toBe("0");
+		expect(f.runs.at(-1)?.target).toMatchObject({ tabId: 1, frameId: 4 });
+		await f.control.act(
+			{ page: "p4aaaa", steps: [{ op: "click", ref: "e1" }] },
+			signal(),
+		);
+		expect(f.runs.at(-1)?.target).toEqual({
+			tabId: 1,
+			frameId: 4,
+			documentId: "doc4",
+		});
+		expect(f.runs.at(-1)?.request.origin).toBe(GRID);
+	});
+
+	test("points are the tab's: into the frame's own, none outside it, none where its place is not known", async () => {
+		const f = fake();
+		await f.control.snapshot({ frame: "0" });
+		await f.control.act({ page: "p4aaaa", steps: [click(110, 70)] }, signal());
+		expect(f.runs.at(-1)?.request.steps).toEqual([click(10, 20)]);
+		const ran = f.runs.length;
+		await expect(
+			f.control.act({ page: "p4aaaa", steps: [click(99, 70)] }, signal()),
+		).rejects.toThrow("is outside the frame this page key is of");
+		f.frames[0]?.children.splice(0, 1, child(0, { turned: true }));
+		await expect(
+			f.control.act({ page: "p4aaaa", steps: [click(110, 70)] }, signal()),
+		).rejects.toThrow(FRAME_PLACE_UNKNOWN);
+		expect(f.runs).toHaveLength(ran);
+	});
+
+	test("the lower level of the two sites holds", async () => {
+		for (const [drive, grid] of [
+			["every", "risky"],
+			["risky", "every"],
+		] as const) {
+			const f = fake();
+			f.levels = { [DRIVE]: drive, [GRID]: grid };
+			await f.control.snapshot({ frame: "0" });
+			expect(f.runs.at(-1)?.request.ask).toBe("every");
+		}
+	});
+
+	test("without a level on either, nothing is read and the refusal names the site", async () => {
+		for (const missing of [DRIVE, GRID]) {
+			const f = fake();
+			delete f.levels[missing];
+			await expect(f.control.snapshot({ frame: "0" })).rejects.toThrow(
+				new URL(missing).host,
+			);
+			expect(f.runs).toHaveLength(0);
+		}
+	});
+
+	test("each site below the level is asked about, the page's first; the steps are in the last question; a no ends it", async () => {
+		for (const answer of ["site", "once"] as const) {
+			const f = fake();
+			f.answer = answer;
+			f.levels = {};
+			await f.control.snapshot({ frame: "0", client: CLIENT }, signal());
+			expect(f.asked.map((one) => one.origin)).toEqual([DRIVE, GRID]);
+			f.asked.length = 0;
+			f.levels = { [DRIVE]: "read", [GRID]: "read" };
+			f.answers.push(() => ({
+				steps: [],
+				ask: {
+					index: 0,
+					verb: "click",
+					target: "cell",
+					reasons: [],
+					token: "t1",
+				},
+			}));
+			await f.control.act(
+				{
+					page: "p4aaaa",
+					steps: [{ op: "click", ref: "e1" }],
+					client: CLIENT,
+				},
+				signal(),
+			);
+			expect(f.asked).toEqual([
+				{ origin: DRIVE, steps: false },
+				{ origin: GRID, steps: true },
+			]);
+		}
+		const f = fake();
+		f.answer = "deny";
+		f.levels = {};
+		await expect(
+			f.control.snapshot({ frame: "0", client: CLIENT }, signal()),
+		).rejects.toThrow("drive.example");
+		expect(f.asked).toHaveLength(1);
+		expect(f.runs).toHaveLength(0);
+	});
+
+	test("a blocked page around the frame blocks it", async () => {
+		const f = fake();
+		f.top = { id: 1, url: "https://github.com/login", title: "" };
+		f.levels["https://github.com"] = "risky";
+		await expect(f.control.snapshot({ frame: "0" })).rejects.toThrow("sign-in");
+		expect(f.runs).toHaveLength(0);
+	});
+
+	test("a frame in a checkout page is weighed as one", async () => {
+		const f = fake();
+		f.top = { id: 1, url: `${DRIVE}/checkout`, title: "" };
+		await f.control.snapshot({ frame: "0" });
+		expect(f.runs.at(-1)?.request.inCheckout).toBe(true);
+	});
+
+	test("the overlay and its Stop are in the tab's own page, before the frame's run; Stop turns both sites off", async () => {
+		const f = fake();
+		await f.control.snapshot({ frame: "0", app: "claude.ai" });
+		const [overlay, run] = f.runs.slice(-2);
+		expect(overlay?.target).toEqual({ tabId: 1 });
+		expect(overlay?.request).toMatchObject({
+			origin: DRIVE,
+			frame: "claude.ai",
+			steps: [],
+		});
+		expect(run?.target.frameId).toBe(4);
+		expect(run?.request.frame).toBeUndefined();
+		await f.control.stop(1, DRIVE);
+		expect(f.off).toEqual([DRIVE, GRID]);
+	});
+
+	test("Stop pressed in the page since: the overlay's run says so, and nothing runs in the frame", async () => {
+		const f = fake();
+		f.answers.push(() => ({ error: { index: 0, message: "Stopped." } }));
+		await expect(
+			f.control.snapshot({ frame: "0", app: "claude.ai" }),
+		).rejects.toThrow("Stopped.");
+		expect(f.runs.every(({ target }) => target.frameId === undefined)).toBe(
+			true,
+		);
+	});
+
+	test("a cancelled call ends the run in the frame, not in the page", async () => {
+		const f = fake();
+		await f.control.snapshot({ frame: "0" });
+		const cancel = new AbortController();
+		f.answers.push(() => {
+			cancel.abort(new Error("cancelled"));
+			return undefined;
+		});
+		await expect(
+			f.control.act(
+				{ page: "p4aaaa", steps: [{ op: "click", ref: "e1" }] },
+				cancel.signal,
+			),
+		).rejects.toThrow("cancelled");
+		expect(f.cancelled).toEqual([[1, 4]]);
+	});
+
+	test("refused: a reference with frame, a frame that is not there, a page key whose frame went", async () => {
+		const f = fake();
+		await expect(
+			f.control.snapshot({ frame: "0", ref: "e1", page: "p4aaaa" }),
+		).rejects.toThrow(FRAME_WITH_REF);
+		await expect(f.control.snapshot({ frame: "3" })).rejects.toThrow(
+			noFrame("3"),
+		);
+		await f.control.snapshot({ frame: "0" });
+		f.frames.splice(1, 1);
+		await expect(
+			f.control.act({ page: "p4aaaa", steps: [click(110, 70)] }, signal()),
+		).rejects.toThrow(FRAME_GONE);
+	});
+
+	test("a step that navigates the frame gives the frame's new page; one that closes it says so and reads no other page", async () => {
+		const f = fake();
+		await f.control.snapshot({ frame: "0" });
+		f.answers.push(() => {
+			f.frames[1] = seen(4, "0", `${GRID}/next`, { documentId: "doc4b" });
+			return { steps: [{ notes: [], left: true }] };
+		});
+		const next = await f.control.act(
+			{ page: "p4aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
+			signal(),
+		);
+		expect(next.wentTo).toBe(`${GRID}/next`);
+		expect(next.snapshot?.url).toBe(`${GRID}/next`);
+
+		const g = fake();
+		await g.control.snapshot({ frame: "0" });
+		g.answers.push(() => {
+			g.frames.splice(1, 1);
+			return { steps: [{ notes: [], left: true }] };
+		});
+		const ran = g.runs.length;
+		const gone = await g.control.act(
+			{ page: "p4aaaa", steps: [{ op: "click", ref: "e1" }], changes: true },
+			signal(),
+		);
+		expect(gone.stoppedThere).toBe(FRAME_LEFT);
+		expect(gone.snapshot).toBeUndefined();
+		expect(g.runs).toHaveLength(ran + 1);
+	});
+});

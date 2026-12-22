@@ -258,7 +258,7 @@ describe("browser_snapshot's text", () => {
 			},
 			{ app: "claude.ai", client, page: "k3f9x2", ref: "e3", max: 1_000 },
 		]);
-		expect(HEADER_ROOM).toBeLessThan(3_000);
+		expect(HEADER_ROOM).toBeLessThan(3_500);
 	});
 
 	test("a refusal of the gate is the AI app's answer", async () => {

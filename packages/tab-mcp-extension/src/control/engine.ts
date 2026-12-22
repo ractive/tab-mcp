@@ -11,7 +11,7 @@
 import { withoutHash } from "./address.ts";
 import { type Asked, asksFirst, coverOf, decide, levelOf } from "./consent.ts";
 import { type Changes, changes } from "./diff.ts";
-import { dateFormat, isTextField } from "./fields.ts";
+import { dateFormat, isTextField, secretKind } from "./fields.ts";
 import {
 	closestFlat,
 	fieldsIn,
@@ -19,7 +19,9 @@ import {
 	formFields,
 	inFlat,
 } from "./flat.ts";
+import { frameNameOf, framePath } from "./frame-path.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
+import { keyEvents } from "./keys.ts";
 import {
 	contextOf,
 	drawnBox,
@@ -49,6 +51,7 @@ import {
 	isNamed,
 	isPoint,
 	MAX_CHANGES,
+	MAX_KEYED_TEXT,
 	MAX_OUTLINE,
 	MAX_PART,
 	MAX_WAIT_TEXT,
@@ -67,12 +70,15 @@ import {
 } from "./protocol.ts";
 import {
 	activated,
+	ENTER_IN_FIELD,
 	implicitSubmission,
 	type Key,
+	keyRisk,
 	LEAKS_SECRET,
 	LIST_STEPS,
 	leaksSecret,
 	listIndex,
+	type PageContext,
 	parseKey,
 	type Risk,
 } from "./risk.ts";
@@ -82,6 +88,7 @@ import {
 	type Resolved,
 	StepError,
 	type StepPage,
+	type StepRun,
 	type Use,
 } from "./steps.ts";
 import { nextFocus } from "./tab-order.ts";
@@ -89,6 +96,10 @@ import { Mutations, type Tick, timerTick, WAITS, type Waits } from "./wait.ts";
 
 /** How long typing into an editor waits for its `selectionchange`. */
 const SELECTION_WAIT_MS = 100;
+/** Typing key by key: after the click, between two keys, after Enter or Tab (an app moves to another cell). */
+const KEYS_AFTER_CLICK_MS = 100;
+const BETWEEN_KEYS_MS = 10;
+const AFTER_MOVE_KEY_MS = 60;
 
 /** The user's own click or key in the page during a run ends it (decision 10). */
 export const USER_ACTED = "The user is using the page; nothing more was done.";
@@ -327,6 +338,27 @@ function exec(
 ): boolean {
 	if (typeof document.execCommand !== "function") return false;
 	return document.execCommand(command, ui, value);
+}
+
+/**
+ * The caret at the end of the editor `field`, where the selection is not in
+ * it: Firefox does not move it with a focus a script gives in a page that
+ * is not in front, and a character then goes nowhere.
+ */
+function caretIn(field: Element): void {
+	if ((field as HTMLElement).isContentEditable !== true) return;
+	const document = field.ownerDocument;
+	const selection = document.getSelection();
+	if (
+		!selection ||
+		(selection.anchorNode && inFlat(selection.anchorNode, field))
+	)
+		return;
+	const range = document.createRange();
+	range.selectNodeContents(field);
+	range.collapse(false);
+	selection.removeAllRanges();
+	selection.addRange(range);
 }
 
 /** The native value setter, which frameworks' trackers see. */
@@ -575,6 +607,8 @@ export class Engine {
 
 	/** When the user last clicked or pressed a key in the page. */
 	#userInput = 0;
+	/** The page is a frame in a checkout page (`RunRequest.inCheckout`). */
+	#inCheckout = false;
 	/** When the user last pressed Stop in the frame. */
 	#stoppedAt = 0;
 	/**
@@ -606,6 +640,7 @@ export class Engine {
 		click: (element, double, point) => this.#click(element, double, point),
 		type: (resolved, text, clear, submit) =>
 			this.#type(resolved, text, clear, submit),
+		typeKeys: (resolved, text, run) => this.#typeKeys(resolved, text, run),
 		select: (select, chosen) => this.#select(select, chosen),
 		press: (key, element, href) => this.#press(key, element, href),
 		scroll: (step) => this.#scroll(step),
@@ -851,6 +886,7 @@ export class Engine {
 						"The page in the tab is now of another site. Call browser_snapshot again.",
 				},
 			};
+		this.#inCheckout = request.inCheckout === true;
 		// Stop holds in this document until the site is switched on again after it.
 		if (
 			this.#stoppedAt > 0 &&
@@ -893,7 +929,7 @@ export class Engine {
 		this.#leaving = false;
 		// A page just loaded may still be drawing: its read waits until it is quiet.
 		if (request.quiet && request.steps.length === 0) await this.#quietPage();
-		const context = { href: location.href };
+		const context = this.#context();
 		/**
 		 * The address moved from the one the worker checked (a script's
 		 * `pushState` on a single-page site): stop, so the worker checks the
@@ -1788,10 +1824,12 @@ export class Engine {
 				`The point ${where} is outside the page's viewport${view ? ` (${view.innerWidth}×${view.innerHeight} CSS pixels)` : ""}: give a point in the viewport, in CSS pixels (browser_screenshot's text states its size).`,
 			);
 		const hit = hitAt(document, point);
-		if ("frame" in hit)
+		if ("frame" in hit) {
+			const path = framePath(hit.frame);
 			throw new StepError(
-				`The point ${where} is in a frame of another site${hit.address ? ` (${hit.address})` : ""}: browser control does not act in it, so nothing was done.`,
+				`The point ${where} is in a frame of another site${hit.address ? ` (${hit.address})` : ""}: ${path === undefined ? "browser control does not act in it, so nothing was done." : `nothing was done. To act there, call browser_snapshot with frame "${frameNameOf(path)}" and give its page key with the same point.`}`,
 			);
+		}
 		if ("none" in hit)
 			throw new StepError(`Nothing in the page is at the point ${where}.`);
 		const { role, name } = this.#describe(hit.element);
@@ -1876,9 +1914,17 @@ export class Engine {
 		return { over: resolved.element, point: resolved.point };
 	}
 
+	/** What the risk check knows of the page. */
+	#context(): PageContext {
+		return {
+			href: this.#document.location.href,
+			...(this.#inCheckout ? { inCheckout: true as const } : {}),
+		};
+	}
+
 	/** The risk check's finding for `step`, whatever the site's level (`consent.ts` decides what asks). */
 	#risk(step: Step, focus?: Element): Risk {
-		const context = { href: this.#document.location.href };
+		const context = this.#context();
 		return kindOf(step).risk(step, this.#page, context, focus);
 	}
 
@@ -2653,6 +2699,87 @@ export class Engine {
 	}
 
 	/**
+	 * Type at a point (`Step` "type"): a click there, then `text` key by key
+	 * where the page put the focus, for an app that draws its page itself and
+	 * takes keys only (a spreadsheet's grid): a line break is Enter, a tab
+	 * Tab. Each key is checked where it goes: only into a field, never one
+	 * for a password, a card or a code, and an Enter that weighs more than
+	 * the question said ends the typing.
+	 */
+	async #typeKeys(
+		resolved: Resolved,
+		text: string,
+		run: StepRun,
+	): Promise<StepResult> {
+		const chars = [...text.replace(/\r\n?/g, "\n")];
+		if (chars.length > MAX_KEYED_TEXT)
+			throw new StepError(
+				`At a point at most ${MAX_KEYED_TEXT.toLocaleString("en")} characters are typed in one step, key by key; nothing was typed.`,
+			);
+		this.#click(resolved.element, false, resolved.point);
+		await this.#tick(KEYS_AFTER_CLICK_MS);
+		let typed = 0;
+		const ended = (why: string) =>
+			new StepError(
+				`${why} ${typed === 0 ? "Nothing was typed" : `Typed so far: ${typed} of ${chars.length} characters`}.`,
+			);
+		for (const char of chars) {
+			if (this.#left) return { notes: [], left: true };
+			if (this.#leaving) return { notes: [], leaving: true };
+			if (this.#over()) throw ended(CANCELLED);
+			if (this.#userInput >= run.started)
+				throw ended(this.#stoppedAt >= run.started ? STOPPED : USER_ACTED);
+			if (Date.now() >= run.until) throw ended(TIME_UP);
+			const field = deepActive(this.#document);
+			if (
+				!field ||
+				!isTextField(field) ||
+				(field as HTMLInputElement).readOnly === true ||
+				isDisabled(field)
+			)
+				throw ended(
+					typed === 0
+						? "The click there put the focus in no field that takes text."
+						: "The focus is no longer in a field that takes text.",
+				);
+			const key: Key = {
+				key: char === "\n" ? "Enter" : char === "\t" ? "Tab" : char,
+				shift: false,
+				control: false,
+				alt: false,
+				meta: false,
+			};
+			const { name } = this.#describe(field);
+			const context = this.#context();
+			// A field for a secret takes nothing here, Tab neither: what comes next is not for it.
+			const risk =
+				secretKind(field) === undefined
+					? keyRisk(key, field, context, name)
+					: {
+							refuse: "The focus is in a field for a password, card or code.",
+							reasons: [],
+						};
+			if (risk.refuse !== undefined) throw ended(risk.refuse);
+			const more = risk.reasons.find((reason) => reason !== ENTER_IN_FIELD);
+			if (more !== undefined)
+				throw ended(
+					`${key.key} there needs its own step, a key step, so that it is weighed (${more}).`,
+				);
+			const pressed = await this.#press(key, undefined, context.href);
+			// Neither the page nor the field did anything with a character.
+			if (pressed.explained && risk.reasons.length === 0 && char.trim() !== "")
+				throw ended(`The field that has the focus did not take “${char}”.`);
+			typed++;
+			await this.#tick(
+				key.key === "Enter" || key.key === "Tab"
+					? AFTER_MOVE_KEY_MS
+					: BETWEEN_KEYS_MS,
+			);
+		}
+		return { notes: [] };
+	}
+
+	/**
 	 * Submit `form` as Enter in one of its fields does
 	 * (`implicitSubmission`): a click on its default button, whose click
 	 * handlers, name and `formaction` count; without one, the form itself.
@@ -2704,29 +2831,24 @@ export class Engine {
 		const target = element ?? deepActive(document) ?? document.body;
 		const view = target.ownerDocument.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
-		const init = {
-			key: key.key,
-			code: "",
-			bubbles: true,
-			composed: true,
-			cancelable: true,
-			shiftKey: key.shift,
-			ctrlKey: key.control,
-			altKey: key.alt,
-			metaKey: key.meta,
-			view,
-		};
+		const { down, press } = keyEvents(key);
 		const notCancelled = target.dispatchEvent(
-			new view.KeyboardEvent("keydown", init),
+			new view.KeyboardEvent("keydown", { ...down, view }),
 		);
 		const printable = [...key.key].length === 1;
-		if (notCancelled && (printable || key.key === "Enter"))
-			target.dispatchEvent(new view.KeyboardEvent("keypress", init));
+		const to = printable ? this.#movedTo(target) : target;
+		// Cancelled, it does nothing more, as a real one.
+		const pressed =
+			notCancelled && (printable || key.key === "Enter")
+				? to.dispatchEvent(
+						new view.KeyboardEvent("keypress", { ...press, view }),
+					)
+				: notCancelled;
 		const notes: string[] = [];
 		let explained = false;
 		let clicked: StepResult | undefined;
-		if (notCancelled) {
-			const did = await this.#defaultAction(key, target, href);
+		if (pressed) {
+			const did = await this.#defaultAction(key, to, href);
 			explained = typeof did === "string" || did === false;
 			if (typeof did === "string") notes.push(did);
 			else if (did === false)
@@ -2735,11 +2857,24 @@ export class Engine {
 				);
 			else if (did !== true) clicked = did;
 		}
-		target.dispatchEvent(new view.KeyboardEvent("keyup", init));
+		to.dispatchEvent(new view.KeyboardEvent("keyup", { ...down, view }));
 		// A link the key clicked that opens a new tab: the worker opens it, as for a click.
 		return clicked
 			? { ...clicked, notes: [...notes, ...clicked.notes] }
 			: { notes, ...(explained ? { explained: true } : {}) };
+	}
+
+	/**
+	 * Where a character goes after its keydown on `target`: the field the
+	 * page moved the focus to meanwhile (a grid opens a cell's editor for
+	 * it), never one for a password, a card or a code.
+	 */
+	#movedTo(target: Element): Element {
+		if (!isTextField(target) || hasFocus(target)) return target;
+		const now = deepActive(target.ownerDocument);
+		return now && isTextField(now) && secretKind(now) === undefined
+			? now
+			: target;
 	}
 
 	/**
@@ -2759,6 +2894,7 @@ export class Engine {
 			: undefined;
 		// Editing commands act on the focused element: only there.
 		const editable = field !== undefined && hasFocus(target);
+		if (editable) caretIn(target);
 		const tag = target.localName;
 		const type = (target.getAttribute("type") ?? "").trim().toLowerCase();
 		if (key.key === "Enter") {

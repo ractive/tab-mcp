@@ -199,11 +199,37 @@ export async function giveWebMCP(
 	return true;
 }
 
+/** Where a frame is drawn in the tab's viewport (CSS pixels): its content box, and how much the pages around it scale it. */
+export interface FrameBox {
+	x: number;
+	y: number;
+	scaleX: number;
+	scaleY: number;
+	width: number;
+	height: number;
+}
+
+/** The frame in a tab's page that a `browser_*` call works in (iteration 62). */
+export interface FrameView {
+	/** The browser's id of the frame; it keeps it from page to page. */
+	id: number;
+	/** Chrome's name for the document in it. */
+	documentId?: string;
+	/** Its path from the top page, as the outline names it ("0", "0.1"). */
+	path: string;
+	/** The addresses of the pages it is in, the tab's own first. */
+	around: string[];
+	/** Undefined: not known, so no points. */
+	box?: FrameBox;
+}
+
 /** The tab a tool acts on. */
 export interface TargetTab {
 	id: number;
 	url: string;
 	title: string;
+	/** Browser control in a frame of the page: `url` and `title` are then the frame's. */
+	frame?: FrameView;
 }
 
 /**

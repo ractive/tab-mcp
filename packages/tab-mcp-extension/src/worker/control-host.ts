@@ -11,7 +11,7 @@
  * puts the site back to level 1 here and tells the panel why.
  */
 
-import { checkoutPage } from "../control/address.ts";
+import { checkoutPage, originOf } from "../control/address.ts";
 import { askOf, type Level, levelOf } from "../control/consent.ts";
 import type {
 	AccessView,
@@ -34,6 +34,7 @@ import {
 	type SiteAnswer,
 	type SiteQuestion,
 } from "./control.ts";
+import { framesIn } from "./control-frames.ts";
 import {
 	type ControlSites,
 	removeControlSite,
@@ -114,6 +115,7 @@ export interface ControlHostDeps {
 			| "hideFrame"
 			| "cancelRun"
 			| "documentGone"
+			| "frames"
 		>
 	>;
 }
@@ -177,6 +179,17 @@ const hostOf = (origin: string) => {
 	}
 };
 
+/** For a question about `origin` in a frame of `tab`: the host of the page it is in, where that is another site. */
+export function insidePage(
+	tab: TargetTab,
+	origin: string,
+): { inside?: string } {
+	const around = tab.frame?.around[0];
+	return around === undefined || originOf(around) === origin
+		? {}
+		: { inside: hostOf(around) };
+}
+
 /** An address or page that looks like a shop's checkout or a bank (decision 1); a new language: see words.ts. */
 export function looksLikeMoney(url: string): boolean {
 	try {
@@ -225,6 +238,8 @@ export function ownToolsOf(
 	bridge: Pick<PageToolBridge, "state">,
 	tab: TargetTab,
 ): OwnTools | undefined {
+	// Its page's tools are not a frame's.
+	if (tab.frame !== undefined) return undefined;
 	let origin: string;
 	try {
 		origin = new URL(tab.url).origin;
@@ -338,6 +353,7 @@ export class ControlHost {
 			hideFrame: browser.hideFrame ?? hideFrame,
 			cancelRun: browser.cancelRun ?? cancelRun,
 			documentGone: browser.documentGone ?? documentGone,
+			frames: browser.frames ?? framesIn,
 			...(deps.pageTools ? { pageTools: deps.pageTools } : {}),
 			// Stop, in a page's frame or the panel's dock: "Never ask" goes off
 			// at once, the site to level 1, and the panel told (the gate ended

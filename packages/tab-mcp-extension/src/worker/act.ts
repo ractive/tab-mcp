@@ -12,6 +12,7 @@
 import {
 	cutText,
 	isPoint,
+	MAX_KEYED_TEXT,
 	MAX_POINT,
 	MAX_STEPS,
 	MAX_TARGET_NAME,
@@ -199,21 +200,21 @@ const click: WorkerKind<"click"> = {
 };
 
 const type: WorkerKind<"type"> = {
-	schema: reference(
-		"Type text into this field (a reference, or a role and name).",
+	schema: spot(
+		`Type text into this field (a reference, or a role and name); or at a point in the viewport ({"x": 412, "y": 230}), for an app that draws its page itself, such as a spreadsheet's cells: a click there, then the text key by key where the focus is.`,
 	),
 	options: {
 		text: {
 			type: "string",
 			maxLength: MAX_TYPE_TEXT,
-			description: "With type: the text.",
+			description: `With type: the text. At a point (at most ${MAX_KEYED_TEXT.toLocaleString("en")} characters) a line break presses Enter and a tab character Tab, so a cell's text ends with one of them.`,
 		},
 		clear: boolean(
 			"With type: replace what the field has (true, the default) or add to it.",
 		),
 		submit: boolean("With type: submit the field's form afterwards."),
 	},
-	example: `{"type": "e8", "text": "…"} (replaces what is there; clear: false adds to it; submit: true submits its form)`,
+	example: `{"type": "e8", "text": "…"} (replaces what is there; clear: false adds to it; submit: true submits its form; at a point {"type": {"x": 412, "y": 230}, "text": "=SUM(A1:A3)\\t"} clicks there and types key by key, for a spreadsheet's cell)`,
 	parse(fields) {
 		const text = fields["text"];
 		if (typeof text !== "string" || chars(text) > MAX_TYPE_TEXT)
@@ -222,9 +223,18 @@ const type: WorkerKind<"type"> = {
 			);
 		const clear = flag(fields["clear"], "clear");
 		const submit = flag(fields["submit"], "submit");
+		const ref = spotOf(fields["type"], "type");
+		if (isPoint(ref) && (clear !== undefined || submit !== undefined))
+			throw new StepError(
+				"type at a point takes neither clear nor submit: it clicks there and types key by key.",
+			);
+		if (isPoint(ref) && (text === "" || chars(text) > MAX_KEYED_TEXT))
+			throw new StepError(
+				`type at a point takes text of 1 to ${MAX_KEYED_TEXT.toLocaleString("en")} characters.`,
+			);
 		return {
 			op: "type",
-			ref: targetOf(fields["type"], "type"),
+			ref,
 			text,
 			...(clear === undefined ? {} : { clear }),
 			...(submit ? { submit } : {}),

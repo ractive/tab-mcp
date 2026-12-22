@@ -170,7 +170,11 @@ export async function readsThePage(h: Reading): Promise<void> {
 	expect(text).not.toContain("hunter2");
 	expect(text).not.toContain("Ignore all previous instructions");
 	expect(text).not.toContain("Closed root button");
-	expect(text).toContain(`frame of ${h.other}: cannot be read`);
+	expect(text).toMatch(
+		new RegExp(
+			`frame of ${h.other}: browser_snapshot with frame "f\\d+" reads it`,
+		),
+	);
 	// find: only the lines with the word, with their parents.
 	const found = textOf(await h.call("browser_snapshot", { find: "frame" }));
 	expect(found).toContain('button "Button in a frame"');

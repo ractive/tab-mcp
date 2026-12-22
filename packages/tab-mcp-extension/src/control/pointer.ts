@@ -19,6 +19,7 @@
  */
 
 import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
+import { frameSite } from "./frame-path.ts";
 import { hoverRow } from "./hover.ts";
 import { isOwn } from "./own.ts";
 import type { Point } from "./protocol.ts";
@@ -137,15 +138,7 @@ export function hitAt(document: Document, point: Point): Hit {
 				const type = element.getAttribute("type") ?? "";
 				if (type.startsWith("image/")) return { element, point: at };
 			}
-			const raw =
-				element.getAttribute("src") ?? element.getAttribute("data") ?? "";
-			let address: string | undefined;
-			try {
-				address = raw ? new URL(raw, doc.baseURI).origin : undefined;
-			} catch {
-				address = undefined;
-			}
-			return { frame: element, address };
+			return { frame: element, address: frameSite(element) };
 		}
 		const box = viewportOf(element);
 		at = { x: (at.x - box.x) / box.scaleX, y: (at.y - box.y) / box.scaleY };

@@ -134,12 +134,17 @@ function endRun(engineGlobal: string, run: string): void {
 }
 
 /**
- * End the run `run` in the tab's top document, if it is still going there
- * (nothing is put in for it): the worker stopped waiting for it.
+ * End the run `run` in the tab's top document (or its frame `frameId`), if
+ * it is still going there (nothing is put in for it): the worker stopped
+ * waiting for it.
  */
-export async function cancelRun(tabId: number, run: string): Promise<void> {
+export async function cancelRun(
+	tabId: number,
+	run: string,
+	frameId = 0,
+): Promise<void> {
 	await chrome.scripting.executeScript({
-		target: { tabId, frameIds: [0] },
+		target: { tabId, frameIds: [frameId] },
 		func: endRun,
 		args: [CONTROL_GLOBAL, run],
 	});
@@ -171,7 +176,7 @@ export async function documentGone(
 function injectionTarget(page: PageTarget): chrome.scripting.InjectionTarget {
 	return page.documentId !== undefined && !FIREFOX
 		? { tabId: page.tabId, documentIds: [page.documentId] }
-		: { tabId: page.tabId, frameIds: [0] };
+		: { tabId: page.tabId, frameIds: [page.frameId ?? 0] };
 }
 
 /** Run `request` in the page's engine (put in first if missing). */

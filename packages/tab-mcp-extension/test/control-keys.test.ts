@@ -1,0 +1,195 @@
+/**
+ * A key's events (`src/control/keys.ts`) and typing at a point (iteration
+ * 62), key by key where the page puts the focus: a page that draws its
+ * grid itself and reads the keys, on happy-dom with a stubbed hit test.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { Engine } from "../src/control/engine.ts";
+import { keyCode, keyEvents } from "../src/control/keys.ts";
+import type { RunRequest, Step } from "../src/control/protocol.ts";
+import { $, PAGE, testPages } from "./control-dom.ts";
+
+const { page } = testPages();
+
+const fast = {
+	layout: false,
+	waits: {
+		reaction: 5,
+		late: 20,
+		quiet: 5,
+		cap: 100,
+		scroll: 1,
+		ready: 100,
+		poll: 2,
+	},
+} as const;
+
+const run = (engine: Engine, steps: Step[], more: Partial<RunRequest> = {}) =>
+	engine.run({
+		key: engine.key,
+		origin: new URL(PAGE).origin,
+		href: PAGE,
+		ask: "risky",
+		steps,
+		...more,
+	});
+
+describe("a key's numbers", () => {
+	test("letters, digits, signs and named keys, as a US keyboard has them; Firefox's own three", () => {
+		expect(keyCode("a", false)).toEqual({
+			code: "KeyA",
+			keyCode: 65,
+			shift: false,
+		});
+		expect(keyCode("S", false)).toEqual({
+			code: "KeyS",
+			keyCode: 83,
+			shift: true,
+		});
+		// 40 is Arrow Down: a "(" sent with its character's number moves the cell.
+		expect(keyCode("(", false)).toEqual({
+			code: "Digit9",
+			keyCode: 57,
+			shift: true,
+		});
+		expect(keyCode("=", false).keyCode).toBe(187);
+		expect(keyCode("=", true).keyCode).toBe(61);
+		expect(keyCode(":", false)).toEqual({
+			code: "Semicolon",
+			keyCode: 186,
+			shift: true,
+		});
+		expect(keyCode(":", true).keyCode).toBe(59);
+		expect(keyCode("-", true).keyCode).toBe(173);
+		expect(keyCode("ArrowDown", false).keyCode).toBe(40);
+		expect(keyCode("F2", false)).toEqual({
+			code: "F2",
+			keyCode: 113,
+			shift: false,
+		});
+		// No key of that keyboard.
+		expect(keyCode("ü", false)).toEqual({ code: "", keyCode: 0, shift: false });
+	});
+
+	test("keydown has the key's number, keypress the character's", () => {
+		const key = {
+			key: "(",
+			shift: false,
+			control: false,
+			alt: false,
+			meta: false,
+		};
+		const { down, press } = keyEvents(key);
+		expect(down).toMatchObject({ key: "(", keyCode: 57, shiftKey: true });
+		expect(press).toMatchObject({ keyCode: 40, charCode: 40 });
+	});
+});
+
+/** A grid that takes keys in a hidden field and moves on Enter and Tab; its cells in `cells`. */
+function grid(more = "") {
+	const document = page(
+		`<canvas id="grid"></canvas><div id="keys" contenteditable="true" tabindex="0"></div><input id="cell"><input id="secret" type="password">${more}`,
+	);
+	const canvas = $(document, "#grid");
+	document.elementsFromPoint = () => [canvas];
+	const keys = $(document, "#keys") as HTMLElement;
+	// happy-dom has no editing commands.
+	document.execCommand = (_command, _ui, text) => {
+		(document.activeElement as HTMLInputElement).value += text;
+		return true;
+	};
+	const cells: string[] = [""];
+	const downs: string[] = [];
+	canvas.addEventListener("mousedown", (event) => {
+		event.preventDefault();
+		keys.focus();
+	});
+	keys.addEventListener("keydown", (event) => {
+		downs.push(`${event.key}:${event.keyCode}`);
+		if (event.key === "Enter" || event.key === "Tab") {
+			cells.push("");
+			event.preventDefault();
+		}
+	});
+	keys.addEventListener("keypress", (event) => {
+		cells.push((cells.pop() ?? "") + event.key);
+		event.preventDefault();
+	});
+	return { document, keys, cells, downs };
+}
+
+const type = (text: string): Step => ({
+	op: "type",
+	ref: { x: 5, y: 5 },
+	text,
+});
+
+describe("typing at a point, key by key", () => {
+	test("a click there, then each character with its number; a tab is Tab", async () => {
+		const { document, cells, downs } = grid();
+		const ran = await run(new Engine(document, fast), [type("=A1\t(2)")]);
+		expect(ran.error).toBeUndefined();
+		expect(cells).toEqual(["=A1", "(2)"]);
+		expect(downs).toContain("Tab:9");
+		expect(downs).toContain("(:57");
+		expect(ran.steps).toHaveLength(1);
+	});
+
+	test("a line break is Enter, which asks first; once allowed it is pressed", async () => {
+		const { document, cells } = grid();
+		const engine = new Engine(document, fast);
+		const asked = await run(engine, [type("1\n2")]);
+		expect(asked.ask?.reasons).toEqual([
+			"it may send or act: Enter in a field",
+		]);
+		expect(cells).toEqual([""]);
+		const token = asked.ask?.token ?? "";
+		const allowed = await run(engine, [type("1\n2")], {
+			allowed: { index: 0, token },
+		});
+		expect(allowed.error).toBeUndefined();
+		expect(cells.slice(-2)).toEqual(["1", "2"]);
+	});
+
+	test("the page's keydown opens an editor: the character goes there; into a password field never", async () => {
+		const { document, keys } = grid();
+		const cell = $(document, "#cell") as HTMLInputElement;
+		keys.addEventListener("keydown", () => cell.focus());
+		const ran = await run(new Engine(document, fast), [type("42")]);
+		expect(ran.error).toBeUndefined();
+		expect(cell.value).toBe("42");
+
+		const other = grid();
+		const secret = $(other.document, "#secret") as HTMLInputElement;
+		other.keys.addEventListener("keydown", () => secret.focus());
+		const stopped = await run(new Engine(other.document, fast), [type("42")]);
+		expect(stopped.error?.message).toBe(
+			"The focus is in a field for a password, card or code. Typed so far: 1 of 2 characters.",
+		);
+		expect(secret.value).toBe("");
+	});
+
+	test("a field that takes no character: the typing ends there, and says so", async () => {
+		const { document, keys } = grid();
+		const cell = $(document, "#cell") as HTMLInputElement;
+		keys.addEventListener("keydown", () => cell.focus());
+		document.execCommand = () => false;
+		const ran = await run(new Engine(document, fast), [type("42")]);
+		expect(ran.error?.message).toBe(
+			"The field that has the focus did not take “4”. Nothing was typed.",
+		);
+	});
+
+	test("no field has the focus after the click, or too much text: nothing is typed, and why", async () => {
+		const document = page(`<div id="plain">Text</div>`);
+		document.elementsFromPoint = () => [$(document, "#plain")];
+		const engine = new Engine(document, fast);
+		const none = await run(engine, [type("1")]);
+		expect(none.error?.message).toBe(
+			"The click there put the focus in no field that takes text. Nothing was typed.",
+		);
+		const long = await run(engine, [type("1".repeat(1_001))]);
+		expect(long.error?.message).toContain("at most 1,000 characters");
+	});
+});

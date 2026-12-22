@@ -37,7 +37,13 @@ export interface Risk {
 export interface PageContext {
 	/** The page's address. */
 	href: string;
+	/** It is a frame in a checkout page. */
+	inCheckout?: true;
 }
+
+/** The page, or one it is a frame in, is a checkout or an account's settings. */
+const checkout = (context: PageContext) =>
+	context.inCheckout === true || checkoutPage(context.href);
 
 const BUTTON_OR_LINK =
 	"button, a[href], area[href], input[type=submit], input[type=button], input[type=image], input[type=reset], [role=button], [role=link]";
@@ -435,7 +441,7 @@ export function clickRisk(
 		address === undefined &&
 		(target.getAttribute("href") ?? "").trim().length > 1 &&
 		(target.getAttribute("href") ?? "").trim().startsWith("#");
-	if (checkoutPage(page) && !(link && link.origin === origin) && !inPage)
+	if (checkout(context) && !(link && link.origin === origin) && !inPage)
 		reasons.push("the page is a checkout or an account's settings");
 	if (
 		(target.localName === "a" || target.localName === "area") &&
@@ -499,7 +505,7 @@ export function dragRisk(
 			pressed,
 		))
 			reasons.push(`the dragged control's ${reason.slice("its ".length)}`);
-	if (checkoutPage(page))
+	if (checkout(context))
 		reasons.push("the page is a checkout or an account's settings");
 	return { reasons };
 }
@@ -726,6 +732,9 @@ const MOVES = new Set([
 
 const printable = (key: string) => [...key].length === 1;
 
+/** Why Enter in a field asks: a message may go, a form be sent. */
+export const ENTER_IN_FIELD = "it may send or act: Enter in a field";
+
 /** Whether the focus is in a search field. */
 function searchField(element: Element): boolean {
 	if ((element.getAttribute("type") ?? "").toLowerCase() === "search")
@@ -790,7 +799,7 @@ function fieldKeyRisk(
 				field.localName === "textarea" ||
 				(field as HTMLElement).isContentEditable
 			)
-				return { reasons: ["it may send or act: Enter in a field"] };
+				return { reasons: [ENTER_IN_FIELD] };
 			// What the browser submits for Enter: the default button's click, or nothing.
 			const submission = enterSubmission(field, context);
 			if (submission.refuse) return submission;
@@ -798,10 +807,7 @@ function fieldKeyRisk(
 			if (searchField(field) && !modified)
 				return { reasons: submission.reasons };
 			return {
-				reasons: [
-					"it may send or act: Enter in a field",
-					...submission.reasons,
-				],
+				reasons: [ENTER_IN_FIELD, ...submission.reasons],
 			};
 		}
 		if (focused && focused !== focused.ownerDocument.body)
