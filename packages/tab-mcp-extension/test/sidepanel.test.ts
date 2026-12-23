@@ -1688,14 +1688,20 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(panel.$("#tab-title")?.textContent).toBe("Docs");
 		expect(panel.$("#tab-host")?.textContent).toBe("docs.example");
 		expect(panel.$("#tools")?.textContent).toContain("lookup");
-		// The tab the user is on, at the card's end, as text.
-		expect(panel.$("#front-other")?.hidden).toBe(false);
-		expect(panel.$("#front-line")?.textContent).toBe(
-			"You are on shop.example.",
+		expect(panel.$("#pin-state")?.textContent).toBe(
+			"AI apps work in the pinned tab, not in the current one.",
 		);
+		// At the card's end only the button: the user sees which tab is in front.
+		expect(panel.$("#front-other")?.hidden).toBe(false);
+		expect(panel.$("#pin-instead")?.hidden).toBe(false);
+		expect(panel.$("#front-line")?.hidden).toBe(true);
 		panel.show(pinnedDocs({ tabId: 5, name: "", canPin: false }));
+		// No button: why.
+		expect(panel.$("#front-other")?.hidden).toBe(false);
+		expect(panel.$("#pin-instead")?.hidden).toBe(true);
+		expect(panel.$("#front-line")?.hidden).toBe(false);
 		expect(panel.$("#front-line")?.textContent).toBe(
-			"You are on a tab tab-mcp may not read.",
+			"You cannot pin the current tab: tab-mcp may not read it.",
 		);
 		// The pinned tab in front: no such line.
 		panel.show(pinnedDocs());
@@ -2018,7 +2024,7 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(panel.$("#tab-access")?.textContent).not.toBe("");
 	});
 
-	test("Pin this tab instead: for the tab in front that may be pinned, with another tab pinned (or closed); it waits after it came, then pins the tab in front", async () => {
+	test("Pin the current tab instead: for the tab in front that may be pinned, with another tab pinned (or closed); it waits after it came, then pins the tab in front", async () => {
 		const panel = await openPanel();
 		const instead = () => panel.$<HTMLButtonElement>("#pin-instead");
 		panel.show(at({}));
@@ -2029,7 +2035,7 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(instead()?.hidden).toBe(true);
 		panel.show(pinnedDocs(shop));
 		expect(instead()?.hidden).toBe(false);
-		expect(instead()?.textContent).toBe("Pin this tab instead");
+		expect(instead()?.textContent).toBe("Pin the current tab instead");
 		expect(disabled(instead())).toBe("true");
 		panel.take();
 		instead()?.click();
@@ -2571,7 +2577,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Your e-mail address connects your browsers. Sign in with the same address in your other browsers, with Google or GitHub.",
 		);
 		expect(panel.$("#members-note")?.textContent).toBe(
-			"The browsers signed in with this e-mail address (at most 16). Rename one to tell them apart.",
+			"The browsers signed in with this e-mail address (at most 16). They share one pin. Rename one to tell them apart.",
 		);
 		expect(panel.$("#sign-in")?.hidden).toBe(true);
 		expect(texts(panel, "#members .app")).toEqual([
@@ -3061,9 +3067,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.doc.querySelectorAll("#tools li").length).toBe(0);
 		expect(panel.$("#host-access")?.hidden).toBe(true);
 		expect(panel.$("#front-other")?.hidden).toBe(false);
-		expect(panel.$("#front-line")?.textContent).toBe(
-			"You are on shop.example.",
-		);
+		expect(panel.$("#front-line")?.hidden).toBe(true);
 		expect(panel.$("#pin-instead")?.hidden).toBe(false);
 		expect(panel.$("#pin-note")?.textContent).toContain(
 			"Unpin applies to all your browsers.",
@@ -3085,8 +3089,10 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"AI apps work in this tab, the one in front of this browser.",
 		);
 		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Pin this tab");
-		expect(panel.$("#pin-note")?.textContent).toContain(
-			"All your browsers share one pin.",
+		// That the browsers share one pin is said under "Your browsers".
+		expect(panel.$("#pin-note")?.textContent).toBe("");
+		expect(panel.$("#members-note")?.textContent).toContain(
+			"They share one pin.",
 		);
 		// Nothing pinned and another browser used last: said so.
 		panel.show({

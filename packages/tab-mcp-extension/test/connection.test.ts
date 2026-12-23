@@ -1011,7 +1011,7 @@ describe("where AI apps work, in the worker (DEC-230)", () => {
 		});
 	});
 
-	test("with a tab pinned the card is the pinned tab's, its tools too; the tab in front is named, and Pin this tab instead pins it, only that one", async () => {
+	test("with a tab pinned the card is the pinned tab's, its tools too; the tab in front is named, and Pin the current tab instead pins it, only that one", async () => {
 		const { c, fake } = await connection({ tools: [pageTool("look", true)] });
 		const panel = fakePanel();
 		const receive = c.addPanel(panel.port);
@@ -1595,7 +1595,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
-	test("signed in, the pin is the group's: Pin sends group.pin, Pinned group.unpin; a pin in another browser runs nothing here, shows no tab of this one, and Pin this tab instead takes it back", async () => {
+	test("signed in, the pin is the group's: Pin sends group.pin, Pinned group.unpin; a pin in another browser runs nothing here, shows no tab of this one, and Pin the current tab instead takes it back", async () => {
 		const { c, panel, receive, socket, fake, stop } = await signedIn(
 			{ providers: PROVIDERS, member: SELF },
 			{ tools: [pageTool("look", true)] },
@@ -1657,7 +1657,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		receive({ type: "unpin" });
 		await until(() => socket.of("group.unpin").length === 1, "group.unpin");
 		expect(socket.of("group.unpin")[0]).toEqual({ type: "group.unpin" });
-		// "Pin this tab instead" moves the group's pin here.
+		// "Pin the current tab instead" moves the group's pin here.
 		socket.deliver(
 			group({ members, pin: { member: OTHER_MEMBER, tab: "77" } }),
 		);

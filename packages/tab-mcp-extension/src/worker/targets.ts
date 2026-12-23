@@ -182,7 +182,7 @@ export class Targets {
 		return pin === undefined || pin === id;
 	}
 
-	/** `use_tab`, and the panel's "Pin" and "Pin this tab instead": pin tab `id`. */
+	/** `use_tab`, and the panel's "Pin" and "Pin the current tab instead": pin tab `id`. */
 	use(id: number): Promise<void> {
 		return this.#serial(() => this.#save({ pin: id }));
 	}

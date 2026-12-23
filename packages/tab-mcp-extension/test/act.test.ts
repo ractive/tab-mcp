@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import type { ToolExecuteCallbackOptions } from "@ractive-ch/tab-mcp-client";
 import { Window as HappyWindow } from "happy-dom";
 import {
+	accessNote,
 	actionAsk,
 	actionTitle,
 	batchLine,
@@ -1041,6 +1042,21 @@ describe("the words of an action's question", () => {
 		}
 	});
 
+	test("a site's question as a notification that takes the answer says where what is read goes; where only the panel answers, its card does", () => {
+		const { action: _, ...rest } = view(action(), { tool: "browser_snapshot" });
+		const message = (access: AccessView) =>
+			notificationText({ ...rest, access } as QuestionView, "").message;
+		const relay = "What it reads goes through the relay to your AI app.";
+		expect(message({ need: 2 })).toEndWith(` ${relay}`);
+		expect(message({ need: 2, grant: "site" })).not.toContain(relay);
+		expect(accessNote({ need: 2, grant: "site" }, "shop.example")).toStartWith(
+			`${relay} Allow on shop.example: `,
+		);
+		expect(
+			accessNote({ need: "screenshots", grant: "all" }, "shop.example"),
+		).not.toContain(relay);
+	});
+
 	test("a site's card: Allow once only where the answer gives nothing for good (review of PR 348)", async () => {
 		const window = new HappyWindow({
 			url: "chrome-extension://x/sidepanel/index.html",
@@ -1104,7 +1120,7 @@ describe("the words of an action's question", () => {
 				[...card.querySelectorAll("button")].map((b) => b.textContent),
 			).toEqual(["Don't allow", "Allow once", "Allow on shop.example"]);
 			expect(card.textContent).toContain(
-				"Allow on shop.example: allows this too, and from now on AI apps may also click and type there, and tab-mcp asks you before every step",
+				"What it reads goes through the relay to your AI app. Allow on shop.example: allows this too, and from now on AI apps may also click and type there, and tab-mcp asks you before every step",
 			);
 			const text = notificationText(both, "");
 			expect(text.title).toBe("Let AI apps click and type on shop.example?");

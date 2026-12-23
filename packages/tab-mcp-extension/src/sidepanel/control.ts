@@ -15,7 +15,7 @@ import { BROWSER } from "../browser.ts";
 import type { Level } from "../control/consent.ts";
 import type { ControlView, PanelState, TabView } from "../protocol.ts";
 
-/** What "What you should know" says (iteration 61). */
+/** What the button "What you should know" beside the legend opens (iteration 61). */
 export const CONTROL_TEXT =
 	"What AI apps read on a page goes through the relay to your AI app. tab-mcp asks you before steps that look risky; it cannot recognise every one.";
 
@@ -129,8 +129,9 @@ export interface ControlElements {
 	prompt: HTMLElement;
 	money: HTMLElement;
 	declined: HTMLElement;
-	/** "What you should know", around `text` (iteration 61). */
-	why?: HTMLDetailsElement;
+	/** The button "What you should know", and what it opens: `text` and `prompt`. */
+	info: HTMLElement;
+	why: HTMLElement;
 	lost: HTMLElement;
 	sites: HTMLElement;
 	sitesList: HTMLElement;
@@ -219,13 +220,10 @@ export function controlPanel(
 	 */
 	const asking = new Map<string, Level>();
 	let sitesShown = "";
-	/** "What you should know" was opened or closed for this panel: from then on it is the user's. */
-	let whySet = false;
 
 	const render = () => {
 		const v = view;
 		elements.box.hidden = v === undefined;
-		if (elements.why) elements.why.hidden = v === undefined;
 		if (v === undefined) {
 			// Outside the box, under the switch that holds the levels.
 			elements.held.hidden = true;
@@ -267,14 +265,6 @@ export function controlPanel(
 			declinedFor === v.origin ? declinedLine(v.host) : "",
 		);
 		elements.declined.hidden = declinedFor !== v.origin;
-		// Open in a panel opened with no site above the first level, else
-		// closed (iteration 61). Never set again: it opened and closed by itself
-		// under the user's click on a level, and what is under it jumped
-		// (owner, 2026-12-22).
-		if (elements.why && v !== undefined && !whySet) {
-			whySet = true;
-			elements.why.open = sites.length === 0;
-		}
 	};
 
 	const choose = (input: HTMLInputElement, level: Level) => {
@@ -345,6 +335,12 @@ export function controlPanel(
 		if (line && index > 0) line.textContent = LEVEL_LINES[index] ?? "";
 	}
 	setText(elements.policy, POLICY_OFF);
+	// Closed at first, and only the user's click opens or closes it (owner,
+	// 2026-12-23).
+	elements.info.addEventListener("click", () => {
+		elements.why.hidden = !elements.why.hidden;
+		elements.info.setAttribute("aria-expanded", String(!elements.why.hidden));
+	});
 
 	return {
 		show(state) {

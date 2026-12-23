@@ -76,12 +76,13 @@ One choice per site (DEC-247), in the panel under the tab: "On <host>, AI apps m
 Under Settings the list "Sites AI apps can do more on" shows each site above the first
 level with its level, and Remove (back to the first). Choosing a level above the first
 asks the browser for access to that site, unless the extension has it already; the
-site's tabs are then readable without a click. The explanation sits behind "What you
-should know", open until a site is above the first level.
+site's tabs are then readable without a click. The explanation is behind the info
+button beside the levels ("What you should know"), closed until you click it.
 
 A call on a site below the level it needs asks you, in the panel or a notification:
 "Let AI apps read <host>?" or "Let AI apps click and type on <host>?", with Don't allow,
-Allow once (this call only) and "Allow on <host>" (the site moves up to that level). Don't
+Allow once (this call only) and "Allow on <host>" (the site moves up to that level). It
+says that what the AI app reads goes through the relay to it. Don't
 allow, or no answer, refuses the call, and the AI app is told so. Where the browser has to
 give the extension the site's access first, the answer's click in the panel asks for it; a
 notification then only opens the panel.
@@ -226,10 +227,10 @@ while one is. A sentence says which, and a button, a word with an icon, changes 
 |---|---|---|
 | nothing pinned | "AI apps work in this tab, the one in front." | Pin |
 | a tab pinned | "AI apps work in this tab, also when you switch to another." | Unpin |
-| pinned, another tab in front | "AI apps work in the pinned tab, also when you switch to another." | Unpin |
+| pinned, another tab in front | "AI apps work in the pinned tab, not in the current one." | Unpin |
 
-Signed in, the browser is named: "…the one in front of this browser.", "…in this browser,
-also when you switch to another." So the state is said in words, never in an icon or a
+Signed in, with nothing pinned, the browser is named: "…the one in front of this
+browser." So the state is said in words, never in an icon or a
 colour alone. Under the sentence come the tab's title as a heading and its host, then
 the levels of the site ("On <host>, AI apps may"), then a fold "This page's tools (N)" with the tools and their
 "Offer" switches (see below). So the tools and switches shown are always those of the
@@ -241,8 +242,8 @@ the pinned tab") that brings the pinned tab to the front and focuses its window
 (`tabs.update`, `windows.update`, no permission); the notices then say "The pinned tab …"
 instead of "This page …" ("The pinned tab offers no tools.", and where the extension may
 not read it, to go to the pinned tab and click the icon there); and the part ends with
-the tab in front ("You are on shop.example.", its host, else its title) and, if the
-extension may read it, "Pin this tab instead", which pins it in one click. With nothing
+"Pin the current tab instead", which pins the tab in front in one click, or, where the
+extension may not read that tab, says so. With nothing
 pinned and the tab in front on the website of a connected AI app (the same host as the
 app's verified one: a chat on claude.ai or chatgpt.com typed in this browser, where the
 AI app would work in its own chat), the part shows a note under the host, "This is your
@@ -257,7 +258,7 @@ tools, with "Always allow all tools on <host>" and the Offer switches. A tab tha
 readable shows "Not readable" and no tools badge. "Give access to all sites" shows here
 only where it is the way out: a tab tab-mcp may not read, or a page whose tools could not
 come or came too late; its one place otherwise is Settings. Like the switches that allow
-something, "Pin this tab instead" and the tool switches take no click for 750 ms after
+something, "Pin the current tab instead" and the tool switches take no click for 750 ms after
 they came, the tab they would pin changed or they moved; not after your own click turned
 the toggle on the same tab. The tool switches wait
 as before (DEC-228), keyed on the tab the part shows: unseen after it changed (a pin, an
@@ -736,7 +737,7 @@ itself once, for "Signed in as <address> with <provider>".
   sign-in page. They count as connected AI apps (the state line, the
   icon, and the pages with the tab-mcp library are told their names).
 - **Where calls go**, signed in: one pin for the group, the same in every panel (owner,
-  2026-11-28): a default for calls without `tab`. "Pin this tab" and "Pin this tab instead"
+  2026-11-28): a default for calls without `tab`. "Pin this tab" and "Pin the current tab instead"
   send `group.pin`, "Unpin" sends `group.unpin` (in whichever browser the tab is), and every
   panel follows the relay's `group`; `use_tab` pins for the group too. The pin can be in
   another browser of the group: then a call without `tab` that reaches this browser runs
@@ -745,11 +746,10 @@ itself once, for "Signed in as <address> with <provider>".
   work"; the relay names the tab by its id only and carries no titles, so no title
   reaches this browser), no tools or switches (only the browser that holds the tab shows
   them), the pin button filled ("Unpin" unpins for the whole group), no link to the tab,
-  and "You are on
-  <host>." with "Pin this tab instead", which moves the group's pin here. Signed in, a
-  line under the card's title names the browser otherwise too ("Follows the tab in
-  front, in this browser."; with nothing pinned and another browser used last, "Follows
-  the tab in front, in <browser>.").
+  and "Pin the current tab instead", which moves the group's pin here. With nothing
+  pinned the sentence names the browser ("AI apps work in this tab, the one in front of
+  this browser."; with another browser used last, "AI apps work in the tab in front of
+  <browser>."). That the browsers share one pin is said under "Your browsers".
   While nothing is pinned the relay picks the browser whose window had the focus last:
   this browser tells it when one of its windows gains the focus (`focus`, no address, no
   title, no tab), once after connecting if one has it, and when the pin goes; while a tab

@@ -1208,7 +1208,7 @@ let pinUntil = 0;
 let pinAt = "";
 /** "Pin this tab" can pin the tab shown, or "Unpin" can unpin. */
 let pinPossible = false;
-/** The same for "Pin this tab instead": it waits after it came, the tab or the pin changed. */
+/** The same for "Pin the current tab instead": it waits after it came, the tab or the pin changed. */
 let insteadUntil = 0;
 let insteadAt = "";
 
@@ -1218,10 +1218,11 @@ function showTarget(s: PanelState): void {
 	// Said by a region that is always there: `#target` is hidden while it
 	// has nothing to say, and a region that comes with its text is not read.
 	setText($("pin-status"), shown.note);
-	$("front-other").hidden = shown.frontLine === undefined;
+	$("front-other").hidden = shown.frontLine === undefined && !shown.instead;
 	// Nothing to say at the card's end (the AI app's own website: the
 	// notice above says which tab to pin): no rule over nothing.
-	$("target").hidden = shown.note === "" && shown.frontLine === undefined;
+	$("target").hidden = shown.note === "" && $("front-other").hidden;
+	$("front-line").hidden = shown.frontLine === undefined;
 	setText($("front-line"), shown.frontLine ?? "");
 	const pin = $("pin");
 	// Named for what a click does (owner, 2026-11-28), so not a pressed
@@ -1377,7 +1378,8 @@ const browserControl = controlPanel(
 		prompt: $("control-prompt"),
 		money: $("control-money"),
 		declined: $("control-declined"),
-		why: $<HTMLDetailsElement>("control-why"),
+		info: $("control-info"),
+		why: $("control-why"),
 		lost: $("control-lost"),
 		sites: $("control-sites"),
 		sitesList: $("control-sites-list"),
@@ -1665,7 +1667,7 @@ addEventListener(
  * own (an armed button's longer label, a rename's field, "Your browsers"
  * above the card): the tools' switches wait when their list moved with the
  * same tab shown (the cards above it change height by themselves: a browser
- * joined, a notice came), as the pin and "Pin this tab instead" do for
+ * joined, a notice came), as the pin and "Pin the current tab instead" do for
  * their own places (`showTarget`). A list that came, or the tab's other
  * list, waits in `showTab`; a switch's own click moves nothing.
  */

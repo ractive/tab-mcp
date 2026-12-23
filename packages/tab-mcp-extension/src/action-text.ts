@@ -101,7 +101,14 @@ export function accessWants(app: string, tool: string): string {
 	return `${app} wants to read the page in the tab.`;
 }
 
-/** What the answer that keeps does (`Allow on <host>`; `steps`: the question shows the call's steps), and what the browser asks next. */
+/**
+ * In the question that lets an AI app read a site: where the page's text
+ * goes. The panel's explanation is behind a button (owner, 2026-12-23).
+ */
+export const READS_NOTE =
+	"What it reads goes through the relay to your AI app.";
+
+/** Where what is read goes, what the answer that keeps does (`Allow on <host>`; `steps`: the question shows the call's steps), and what the browser asks next. */
 export function accessNote(
 	access: AccessView,
 	host: string,
@@ -115,10 +122,11 @@ export function accessNote(
 				: "";
 	if (access.need === "screenshots")
 		return `${BROWSER} asks you next to give tab-mcp access to all sites, which screenshots need. You can remove it in Settings.`;
-	const keeps =
+	const keeps = `${READS_NOTE} ${
 		access.need === 2
 			? `Allow on ${host}: from now on AI apps may also read its pages there (“${LEVEL_NAMES[1]}”).`
-			: `Allow on ${host}: ${steps ? "allows this too, and from" : "from"} now on AI apps may also click and type there, and tab-mcp asks you before every step (“${LEVEL_NAMES[2]}”).`;
+			: `Allow on ${host}: ${steps ? "allows this too, and from" : "from"} now on AI apps may also click and type there, and tab-mcp asks you before every step (“${LEVEL_NAMES[2]}”).`
+	}`;
 	return browser === "" ? keeps : `${keeps} ${browser}`;
 }
 
