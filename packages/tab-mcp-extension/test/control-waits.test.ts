@@ -284,7 +284,9 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 			allowed: { index: 0, token: asked.ask?.token ?? "" },
 		});
 		expect(allowed.error).toBeUndefined();
-		expect(allowed.steps[0]?.notes).toEqual([]);
+		expect(allowed.steps[0]?.notes).toEqual([
+			'The focus is now on textbox "Notes" [e1].',
+		]);
 		expect(area.value).toBe("line1\n");
 	});
 

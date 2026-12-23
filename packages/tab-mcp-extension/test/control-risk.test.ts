@@ -519,7 +519,9 @@ describe("M9: Enter and submit as the browser does", () => {
 				allowed: { index: 0, token: asked.ask?.token ?? "" },
 			}),
 		);
-		expect(allowed.error?.message).toBe(`${LEAKS_SECRET} It was not sent.`);
+		expect(allowed.error?.message).toStartWith(
+			`${LEAKS_SECRET} It was not sent.`,
+		);
 		await Promise.resolve();
 		expect(sent).toBe(false);
 	});

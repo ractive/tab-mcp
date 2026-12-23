@@ -69,7 +69,7 @@ export const INTERACTIVE = new Set([
 const CELL_ROLES = new Set(["cell", "gridcell", "columnheader", "rowheader"]);
 /** Those that hold much else: named by their first own text (`entryName`). */
 const ENTRY_ROLES = new Set(["row", "listitem", "article", "figure"]);
-const SHOWN_ROLES = new Set([
+export const SHOWN_ROLES: ReadonlySet<string> = new Set([
 	...CELL_ROLES,
 	...ENTRY_ROLES,
 	"heading",

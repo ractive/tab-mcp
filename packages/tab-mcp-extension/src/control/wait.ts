@@ -83,8 +83,12 @@ export interface Waits {
 	ready: number;
 	poll: number;
 	waitFor: number;
+	/** How long a page may take to open a field for a click or a character. */
+	field: number;
 	readable: number;
 }
+
+const FIELD_OPENS_MS = 500;
 
 export const WAITS: Waits = {
 	reaction: REACTION_MS,
@@ -95,6 +99,7 @@ export const WAITS: Waits = {
 	ready: READY_MS,
 	poll: POLL_MS,
 	waitFor: WAIT_FOR_MS,
+	field: FIELD_OPENS_MS,
 	readable: READABLE_MS,
 };
 

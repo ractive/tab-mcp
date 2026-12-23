@@ -21,6 +21,7 @@ import {
 	pointsAfterScrolling,
 	pointsWhereNothingMoved,
 } from "./pointing.ts";
+import { timesheet } from "./timesheet.ts";
 
 interface ControlState {
 	count: number;
@@ -40,6 +41,7 @@ const state = (h: EnginePage) => h.page<ControlState>("window.controlState");
 /** The suite; `h` gives the page once the browser runs. */
 export function engineCases(h: () => EnginePage): void {
 	editors(h);
+	timesheet(h);
 
 	test("the snapshot: visible elements with references; hidden text, the password and the closed root left out; frames", async () => {
 		const p = await h().open("control.html");

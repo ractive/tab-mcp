@@ -385,6 +385,53 @@ describe("targets by role and name (iteration 59, finding 1)", () => {
 		);
 	});
 
+	test("a calendar's cell that shows no sign of taking clicks: a click, a hover by its name; its Allow is for it", async () => {
+		const document = page(`
+			<table role="grid" id="days"><tr role="row">
+				<td role="gridcell" id="nine">9 Nov</td>
+				<td role="gridcell" id="ten">10 Nov</td>
+				<td role="gridcell">11 Nov <button>Add</button></td>
+				<td role="gridcell">12 Nov</td><td role="gridcell">12 Nov</td>
+			</tr></table>`);
+		const clicked: string[] = [];
+		$(document, "#days").addEventListener("click", (event) =>
+			clicked.push((event.target as Element).id),
+		);
+		const engine = new Engine(document, fast);
+		expect(engine.snapshot().outline).not.toMatch(/"10 Nov" \[/);
+		const cell = (name: string): Step => ({
+			op: "click",
+			ref: { role: "gridcell", name },
+		});
+		const ran = await run(engine, [cell("10 Nov")]);
+		expect(ran.error).toBeUndefined();
+		expect(clicked).toEqual(["ten"]);
+		// With a question for every step: named as the cell, bound to it.
+		const asked = await run(engine, [cell("9 Nov")], { ask: "every" });
+		expect(asked.ask?.steps).toEqual([
+			{ verb: "click", target: "gridcell “9 Nov” in “10 Nov”", reasons: [] },
+		]);
+		const allowed = { index: 0, token: asked.ask?.token ?? "", offset: 0 };
+		await run(engine, [cell("9 Nov")], { ask: "every", allowed });
+		expect(clicked).toEqual(["ten", "nine"]);
+		// Several: none is taken.
+		const two = await run(engine, [cell("12 Nov")]);
+		expect(two.error?.message).toStartWith(
+			'2 elements show as gridcell "12 Nov", so none was chosen',
+		);
+		// A control in it: that one is meant, or not; a text or a key has no use for a cell.
+		const holds = await run(engine, [cell("11 Nov Add")]);
+		expect(holds.error?.message).toContain(
+			'act on a control in it: button "Add"',
+		);
+		for (const step of [
+			{ op: "type", ref: { role: "gridcell", name: "9 Nov" }, text: "8" },
+			{ op: "key", ref: { role: "gridcell", name: "10 Nov" }, key: "8" },
+		] as Step[])
+			expect((await run(engine, [step])).error).toBeDefined();
+		expect(clicked).toEqual(["ten", "nine"]);
+	});
+
 	test("Ask before every action: after a step whose element does not show yet, a key without in is not judged where the focus was (review of PR 345)", async () => {
 		const document = page(`
 			<textarea aria-label="Notes"></textarea>

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Timesheet</title>
+<style>
+	body { font: 14px sans-serif; margin: 8px; }
+	td { padding: 2px 12px; }
+	[role=spinbutton] { display: inline-block; min-width: 24px; border: 1px solid #888; }
+</style>
+</head>
+<body>
+<!--
+	A month's table without a sign that its cells take clicks (one listener
+	above them all), a dialog whose time fields are made of parts that take
+	digits only and go on by themselves, and a table drawn anew on every
+	save: new elements for all its rows.
+-->
+<h1>Timesheet</h1>
+<div id="month"></div>
+<div id="slot"></div>
+<script>
+	const hours = {};
+	const month = document.getElementById("month");
+	const slot = document.getElementById("slot");
+	const draw = () => {
+		let rows = "";
+		for (let day = 1; day <= 30; day++)
+			rows += `<tr role="row"><td role="gridcell">${day} Nov</td><td role="gridcell">${hours[day] ?? "-"}</td><td role="gridcell"><button>Comment</button></td></tr>`;
+		month.innerHTML = `<table role="grid" aria-label="November">${rows}</table>`;
+	};
+	const part = (name) =>
+		`<div role="spinbutton" aria-label="${name}" aria-valuetext="Empty" contenteditable="true" tabindex="0"></div>`;
+	const open = (day) => {
+		slot.innerHTML = `<div role="dialog" aria-label="${day} Nov"><button id="close">Close</button>${part("Start hour")}:${part("Start minute")} to ${part("End hour")}:${part("End minute")}<button id="save">Save</button></div>`;
+		const parts = [...slot.querySelectorAll("[role=spinbutton]")];
+		for (const [i, at] of parts.entries()) {
+			// Its own text never: the digits are the page's to put.
+			at.addEventListener("beforeinput", (event) => event.preventDefault());
+			at.addEventListener("keydown", (event) => {
+				if (!/^[0-9]$/.test(event.key)) return;
+				event.preventDefault();
+				at.textContent += event.key;
+				at.setAttribute("aria-valuetext", at.textContent);
+				if (at.textContent.length === 2) parts[i + 1]?.focus();
+			});
+		}
+		slot.querySelector("#close").addEventListener("click", () => {
+			slot.innerHTML = "";
+		});
+		slot.querySelector("#save").addEventListener("click", () => {
+			const [a, b, c, d] = parts.map((at) => at.textContent);
+			hours[day] = `${a}:${b}-${c}:${d}`;
+			slot.innerHTML = "";
+			draw();
+		});
+		slot.querySelector("#close").focus();
+	};
+	month.addEventListener("click", (event) => {
+		const day = event.target.closest("td")?.textContent.match(/^(\d+) Nov$/)?.[1];
+		if (day) open(day);
+	});
+	draw();
+</script>
+</body>
+</html>

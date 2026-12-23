@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { Engine } from "../src/control/engine.ts";
 import { keyCode, keyEvents } from "../src/control/keys.ts";
 import type { RunRequest, Step } from "../src/control/protocol.ts";
-import { parseKey } from "../src/control/risk.ts";
+import { parseKey, parseKeys } from "../src/control/risk.ts";
 import { $, PAGE, testPages } from "./control-dom.ts";
 
 const { page } = testPages();
@@ -23,6 +23,7 @@ const fast = {
 		scroll: 1,
 		ready: 100,
 		poll: 2,
+		field: 150,
 	},
 } as const;
 
@@ -390,5 +391,157 @@ describe("typing at a point, key by key", () => {
 			expect(ran.error?.message).toContain("needs its own step");
 		}
 		expect(clicks).toBe(0);
+	});
+});
+
+/** A time field as pages draw one: a part each for hours and minutes, two digits go on to the next by themselves. */
+function timeField(more = "") {
+	const part = (name: string) =>
+		`<div role="spinbutton" aria-label="${name}" contenteditable="true" tabindex="0"></div>`;
+	const document = page(
+		`<button id="open">Open</button>${part("Hours")}${part("Minutes")}${more}`,
+	);
+	const parts = [
+		...document.querySelectorAll<HTMLElement>("[role=spinbutton]"),
+	];
+	for (const [i, at] of parts.entries())
+		at.addEventListener("keydown", (event) => {
+			if (!/^[0-9]$/.test(event.key)) return;
+			event.preventDefault();
+			at.textContent += event.key;
+			if (at.textContent.length === 2) parts[i + 1]?.focus();
+		});
+	return { document, parts, texts: () => parts.map((at) => at.textContent) };
+}
+const keys = (key: string, ref?: string): Step => ({
+	op: "key",
+	key,
+	...(ref === undefined ? {} : { ref: { role: "button", name: ref } }),
+});
+const notesOf = (ran: Awaited<ReturnType<typeof run>>) =>
+	ran.steps.flatMap(({ notes }) => notes);
+
+describe("several keys in one step", () => {
+	test("read: names and characters with spaces between them; words are no keys", () => {
+		const names = (text: string) => {
+			const parsed = parseKeys(text);
+			return typeof parsed === "string" ? parsed : parsed.map(({ key }) => key);
+		};
+		expect(names("Tab 0 8 Shift+Tab Space F2")).toEqual([
+			"Tab",
+			"0",
+			"8",
+			"Tab",
+			" ",
+			"F2",
+		]);
+		expect(names(" ")).toEqual([" "]);
+		expect(names("Control++")).toEqual(["+"]);
+		expect(names("Tab 0830")).toBe("0830");
+		expect(names("hello world")).toBe("hello");
+	});
+
+	test("each where the focus is by then; the answer says where it is after the last", async () => {
+		const { document, texts } = timeField();
+		const engine = new Engine(document, fast);
+		const ran = await run(engine, [keys("Tab 0 8 3 0", "Open")]);
+		expect(ran.error).toBeUndefined();
+		expect(texts()).toEqual(["08", "30"]);
+		expect(ran.steps).toHaveLength(1);
+		expect(notesOf(ran).at(-1)).toBe(
+			`The focus is now on spinbutton "Minutes" [${engine.refs.known(document.querySelectorAll("[role=spinbutton]")[1] as Element)}].`,
+		);
+	});
+
+	test("the focus is told once, after the last key; also where nothing has it, and where a key failed", async () => {
+		const { document, parts } = timeField();
+		const engine = new Engine(document, fast);
+		const two = await run(engine, [keys("Tab", "Open"), keys("Tab")]);
+		expect(two.steps[0]?.notes).toEqual([]);
+		expect(notesOf(two)).toEqual([
+			expect.stringMatching(/^The focus is now on spinbutton "Minutes"/),
+		]);
+		parts[1]?.addEventListener("keydown", () => parts[1]?.blur());
+		const none = await run(engine, [keys("Escape")]);
+		expect(notesOf(none)).toContain("Nothing in the page has the focus now.");
+		const failed = await run(engine, [keys("Tab 0830", "Open")]);
+		expect(failed.error?.message).toContain('Not a key: "0830"');
+		expect(failed.error?.message).toContain("Tab 0 8 3 0");
+	});
+
+	test("a key that weighs something elsewhere than where the step starts needs its own step", async () => {
+		const { document, texts } = timeField(`<button id="send">Send</button>`);
+		let sent = 0;
+		$(document, "#send").addEventListener("click", () => sent++);
+		const engine = new Engine(document, fast);
+		(document.querySelectorAll("[role=spinbutton]")[1] as HTMLElement).focus();
+		const ran = await run(engine, [keys("Tab Enter")]);
+		expect(ran.ask).toBeUndefined();
+		expect(ran.error?.message).toMatch(
+			/^Enter where the focus is now needs its own step, .*Pressed so far: 1 of 2 keys\. The focus is now on button "Send"\.$/,
+		);
+		expect(sent).toBe(0);
+		// Where nothing is asked, it is pressed.
+		(document.querySelectorAll("[role=spinbutton]")[1] as HTMLElement).focus();
+		const free = await run(engine, [keys("Tab Enter")], { neverAsk: true });
+		expect(free.error).toBeUndefined();
+		expect(sent).toBe(1);
+		expect(texts()).toEqual(["", ""]);
+	});
+
+	test("asked about where it starts: every key there counts; the Allow is for those", async () => {
+		const document = page(`<form><input aria-label="Name"></form>`);
+		document.execCommand = (_command, _ui, text) => {
+			(document.activeElement as HTMLInputElement).value += text;
+			return true;
+		};
+		let sent = 0;
+		$(document, "form").addEventListener("submit", (event) => {
+			event.preventDefault();
+			sent++;
+		});
+		($(document, "input") as HTMLElement).focus();
+		const engine = new Engine(document, fast);
+		const asked = await run(engine, [keys("a b Enter")]);
+		expect(asked.ask).toMatchObject({
+			verb: "press a b Enter in",
+			target: "textbox “Name”",
+		});
+		expect(asked.ask?.reasons).toContain(
+			"it may send or act: Enter in a field",
+		);
+		const allowed = await run(engine, [keys("a b Enter")], {
+			allowed: { index: 0, token: asked.ask?.token ?? "" },
+		});
+		expect(allowed.error).toBeUndefined();
+		expect(($(document, "input") as HTMLInputElement).value).toBe("ab");
+		expect(sent).toBe(1);
+	});
+
+	test("never into a password field, which Tab goes past; a character for nothing ends it", async () => {
+		const { document } = timeField(`<input type="password"><input id="last">`);
+		(document.querySelectorAll("[role=spinbutton]")[1] as HTMLElement).focus();
+		const engine = new Engine(document, fast);
+		const secret = await run(engine, [keys("Tab a")], { neverAsk: true });
+		expect(secret.error?.message).toStartWith(
+			"The user must type into this field themselves. Pressed so far: 1 of 2 keys.",
+		);
+		const past = await run(engine, [keys("Shift+Tab Tab Tab")]);
+		expect(past.error).toBeUndefined();
+		expect(document.activeElement?.id).toBe("last");
+		$(document, "#last").addEventListener("keydown", () =>
+			($(document, "#last") as HTMLElement).blur(),
+		);
+		const lost = await run(engine, [keys("Escape a")], { neverAsk: true });
+		expect(lost.error?.message).toStartWith("Nothing has the focus to take a.");
+	});
+
+	test("too many: none is pressed", async () => {
+		const { document, texts } = timeField();
+		const ran = await run(new Engine(document, fast), [
+			keys(Array(51).fill("1").join(" ")),
+		]);
+		expect(ran.error?.message).toStartWith("At most 50 keys go in one step");
+		expect(texts()).toEqual(["", ""]);
 	});
 });

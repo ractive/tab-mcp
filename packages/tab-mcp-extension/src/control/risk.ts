@@ -753,6 +753,43 @@ export function parseKey(text: string): Key | undefined {
 	return parsed;
 }
 
+/** Whether a key types a character. */
+export const printable = (key: string): boolean => [...key].length === 1;
+
+/** The longer names a key has in a list of keys (`parseKeys`); any other is one character. */
+const KEY_NAME =
+	/^(?:Enter|Tab|Escape|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Arrow(?:Up|Down|Left|Right)|F(?:[1-9]|1[0-9]|2[0-4]))$/;
+
+/**
+ * The keys of a `key` step: one ("Shift+Tab", " "), or several with spaces
+ * between them ("Tab 0 8 3 0"). A text: the part that is no key. In a list
+ * a name has to be one a keyboard has: words are text to type, not keys.
+ */
+export function parseKeys(text: string): Key[] | string {
+	const parts = text.trim().split(/\s+/);
+	if (parts.length < 2) {
+		const key = parseKey(text);
+		return key ? [key] : text;
+	}
+	const keys: Key[] = [];
+	for (const part of parts) {
+		const key = parseKey(part);
+		if (!key || !(printable(key.key) || KEY_NAME.test(key.key))) return part;
+		keys.push(key);
+	}
+	return keys;
+}
+
+/** A plain Tab or Shift+Tab: it moves the focus. */
+export const movesOn = (key: Key): boolean =>
+	key.key === "Tab" && !key.control && !key.alt && !key.meta;
+
+/** The keys of a step that go where it starts: up to the first that moves the focus on, that one too. */
+export function keysThere(keys: readonly Key[]): readonly Key[] {
+	const moves = keys.findIndex(movesOn);
+	return moves < 0 ? keys : keys.slice(0, moves + 1);
+}
+
 const MOVES = new Set([
 	"Tab",
 	"Escape",
@@ -770,8 +807,6 @@ const MOVES = new Set([
 const RANGE_KEYS = new Set(
 	[...MOVES].filter((key) => key !== "Tab" && key !== "Escape"),
 );
-
-const printable = (key: string) => [...key].length === 1;
 
 /** Why Enter in a field asks: a message may go, a form be sent. */
 export const ENTER_IN_FIELD = "it may send or act: Enter in a field";

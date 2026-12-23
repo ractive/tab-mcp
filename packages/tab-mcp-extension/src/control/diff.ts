@@ -8,8 +8,11 @@
  * `-` (only their first line), changed ones `~` with their new text, each
  * under the unchanged lines it is in. A line with no name among others of
  * its kind (`row`, `listitem`) is followed by its first named line
- * (`row — cell "Order 3"`). Nothing is remembered between calls: both
- * outlines are taken in one.
+ * (`row — cell "Order 3"`). A page that draws a part again puts new
+ * elements in it: lines with the same text and new references. A few of
+ * them are listed as changed ones; more are counted in one line, so that
+ * they do not bury what did change. Nothing is remembered between calls:
+ * both outlines are taken in one.
  */
 
 import type { Rendered } from "./outline.ts";
@@ -18,6 +21,13 @@ import type { Rendered } from "./outline.ts";
 const MAX_PAIRS = 1_000_000;
 /** Pairs compared in one difference at most (beyond: too different to say). */
 const MAX_TOTAL = 4_000_000;
+
+/** Lines drawn again as they were, with new references, listed one by one up to this many. */
+const MAX_REDRAWN = 10;
+
+/** A line's text without its own reference. */
+const bare = (line: Rendered): string =>
+	line.ref === undefined ? line.line : line.line.replace(` [${line.ref}]`, "");
 
 /** What a line is, for pairing a removed line with an added one in its place. */
 const kindOf = (line: Rendered): string =>
@@ -52,6 +62,31 @@ function keyOf(line: Rendered): string {
 				? `r${first.ref}`
 				: `t${first.line}`;
 	return `t${line.line}\u0000${below}`;
+}
+
+/** Numbers for lines by their text and that of every line in them, references aside: equal ones have the same number. */
+class Texts {
+	readonly #numbers = new Map<string, string>();
+	readonly #known = new Map<Rendered, string>();
+
+	of(line: Rendered): string {
+		const known = this.#known.get(line);
+		if (known !== undefined) return known;
+		const text = `${bare(line)}\u0000${line.children.map((child) => this.of(child)).join(" ")}`;
+		let number = this.#numbers.get(text);
+		if (number === undefined) {
+			number = String(this.#numbers.size);
+			this.#numbers.set(text, number);
+		}
+		this.#known.set(line, number);
+		return number;
+	}
+}
+
+/** A line's text, and for one with lines below it the first named one's, references aside. */
+function textOf(line: Rendered): string {
+	const first = line.children.length === 0 ? undefined : firstNamed(line);
+	return `${bare(line)}\u0000${first ? bare(first) : ""}`;
 }
 
 type Step =
@@ -97,21 +132,21 @@ function uniqueRun(a: string[], b: string[]): [number, number][] {
 	return run.reverse();
 }
 
+/** What one difference has cost so far, and the texts of its lines. */
+interface Budget {
+	pairs: number;
+	texts: Texts;
+}
+
 /**
- * The lines of one parent before and after, in order: the longest run of
- * lines with the same identity kept (in a very long list, of the lines
- * there once), and in each gap between them a removed line paired with an
- * added one of the same kind (a changed line).
+ * Pairs `[i, j]` of equal identities in order in both, the longest run of
+ * them (in a very long list, of those there once).
  */
-function align(
-	before: Rendered[],
-	after: Rendered[],
-	budget: { pairs: number },
-): Step[] {
-	const a = before.map(keyOf);
-	const b = after.map(keyOf);
+function run(a: string[], b: string[], budget: Budget): [number, number][] {
+	const pairs: [number, number][] = [];
 	let start = 0;
-	while (start < a.length && start < b.length && a[start] === b[start]) start++;
+	while (start < a.length && start < b.length && a[start] === b[start])
+		pairs.push([start, start++]);
 	let endA = a.length;
 	let endB = b.length;
 	while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
@@ -120,51 +155,10 @@ function align(
 	}
 	const n = endA - start;
 	const m = endB - start;
-	const steps: Step[] = [];
-	for (let k = 0; k < start; k++)
-		steps.push({
-			kind: "same",
-			before: before[k] as Rendered,
-			after: after[k] as Rendered,
-		});
-	let removed: Rendered[] = [];
-	let added: Rendered[] = [];
-	const gap = () => {
-		// A removed line and an added one of the same kind: one changed line.
-		const left = [...removed];
-		const paired: Step[] = added.map((line) => {
-			const index = left.findIndex((old) => kindOf(old) === kindOf(line));
-			if (index < 0) return { kind: "added", after: line };
-			const [old] = left.splice(index, 1);
-			return { kind: "same", before: old as Rendered, after: line };
-		});
-		for (const old of left) steps.push({ kind: "removed", before: old });
-		steps.push(...paired);
-		removed = [];
-		added = [];
-	};
-	/** Lines i of a and j of b (in the middle) are the same; the ones before them a gap. */
-	let i = 0;
-	let j = 0;
-	const sameAt = (toI: number, toJ: number) => {
-		for (; i < toI; i++) removed.push(before[start + i] as Rendered);
-		for (; j < toJ; j++) added.push(after[start + j] as Rendered);
-		gap();
-		steps.push({
-			kind: "same",
-			before: before[start + i] as Rendered,
-			after: after[start + j] as Rendered,
-		});
-		i++;
-		j++;
-	};
 	if (n * m > MAX_PAIRS) {
 		budget.pairs += n + m;
-		for (const [toI, toJ] of uniqueRun(
-			a.slice(start, endA),
-			b.slice(start, endB),
-		))
-			sameAt(toI, toJ);
+		for (const [i, j] of uniqueRun(a.slice(start, endA), b.slice(start, endB)))
+			pairs.push([start + i, start + j]);
 	} else {
 		budget.pairs += n * m;
 		if (budget.pairs > MAX_TOTAL) throw new TooMuch();
@@ -183,11 +177,8 @@ function align(
 		let x = 0;
 		let y = 0;
 		while (x < n && y < m) {
-			if (a[start + x] === b[start + y]) {
-				sameAt(x, y);
-				x++;
-				y++;
-			} else if (
+			if (a[start + x] === b[start + y]) pairs.push([start + x++, start + y++]);
+			else if (
 				(table[(x + 1) * width + y] as number) >=
 				(table[x * width + y + 1] as number)
 			)
@@ -195,22 +186,104 @@ function align(
 			else y++;
 		}
 	}
-	for (; i < n; i++) removed.push(before[start + i] as Rendered);
-	for (; j < m; j++) added.push(after[start + j] as Rendered);
-	gap();
 	if (budget.pairs > MAX_TOTAL) throw new TooMuch();
-	for (let k = 0; k < a.length - endA; k++)
-		steps.push({
-			kind: "same",
-			before: before[endA + k] as Rendered,
-			after: after[endB + k] as Rendered,
+	for (let k = 0; k < a.length - endA; k++) pairs.push([endA + k, endB + k]);
+	return pairs;
+}
+
+/**
+ * Walks `before` and `after` along `pairs`: `gap` with the lines between
+ * two pairs, `pair` with each pair.
+ */
+function along(
+	before: Rendered[],
+	after: Rendered[],
+	pairs: [number, number][],
+	gap: (removed: Rendered[], added: Rendered[]) => void,
+	pair: (before: Rendered, after: Rendered) => void,
+): void {
+	let i = 0;
+	let j = 0;
+	for (const [toI, toJ] of [
+		...pairs,
+		[before.length, after.length] as [number, number],
+	]) {
+		if (i < toI || j < toJ) gap(before.slice(i, toI), after.slice(j, toJ));
+		const [was, is] = [before[toI], after[toJ]];
+		if (was && is) pair(was, is);
+		i = toI + 1;
+		j = toJ + 1;
+	}
+}
+
+/**
+ * The lines of one parent before and after, in order: the longest run of
+ * lines with the same identity kept, and in each gap between them the
+ * lines a page drew again (new references, the same text in them and
+ * below), then a removed line paired with an added one of the same kind (a
+ * changed line), rather one with the same text of its own.
+ */
+function align(before: Rendered[], after: Rendered[], budget: Budget): Step[] {
+	const steps: Step[] = [];
+	const same = (was: Rendered, is: Rendered) =>
+		steps.push({ kind: "same", before: was, after: is });
+	const changed = (removed: Rendered[], added: Rendered[]) => {
+		const left = [...removed];
+		const partner = new Map<Rendered, Rendered>();
+		const texts = new Map<string, Rendered[]>();
+		for (const old of removed) {
+			const text = textOf(old);
+			texts.set(text, [...(texts.get(text) ?? []), old]);
+		}
+		for (const line of added) {
+			const old = texts.get(textOf(line))?.shift();
+			if (!old) continue;
+			partner.set(line, old);
+			left.splice(left.indexOf(old), 1);
+		}
+		const paired: Step[] = added.map((line) => {
+			const known = partner.get(line);
+			if (known) return { kind: "same", before: known, after: line };
+			const index = left.findIndex((old) => kindOf(old) === kindOf(line));
+			if (index < 0) return { kind: "added", after: line };
+			const [old] = left.splice(index, 1);
+			return { kind: "same", before: old as Rendered, after: line };
 		});
+		for (const old of left) steps.push({ kind: "removed", before: old });
+		steps.push(...paired);
+	};
+	const redrawn = (removed: Rendered[], added: Rendered[]) => {
+		const { texts } = budget;
+		const pairs =
+			removed.length === 0 || added.length === 0
+				? []
+				: run(
+						removed.map((line) => texts.of(line)),
+						added.map((line) => texts.of(line)),
+						budget,
+					);
+		along(removed, added, pairs, changed, same);
+	};
+	along(
+		before,
+		after,
+		run(before.map(keyOf), after.map(keyOf), budget),
+		redrawn,
+		same,
+	);
 	return steps;
 }
 
 /** One line of the change list, and where it is in the page after. */
 interface Entry {
-	text: string;
+	/**
+	 * `+` added, `-` removed, `~` changed, `=` only its reference changed
+	 * (written as `~`, or as a line above changes), ` ` an unchanged line
+	 * above changes.
+	 */
+	mark: "+" | "-" | "~" | "=" | " ";
+	line: string;
+	depth: number;
 	/**
 	 * The lines of the page after that the change is in, from the top, the
 	 * changed line itself last where it is in the page after (an added or a
@@ -239,6 +312,31 @@ function holding(entries: Entry[]): Rendered | undefined {
 		if (common.length === 0) return undefined;
 	}
 	return common?.at(-1);
+}
+
+/**
+ * The entries as the list writes them; `few`: a line drawn again is written
+ * as a changed one, else only where it is above a change. A line with one
+ * of its own below it ends in a colon, an unchanged one without is left out.
+ */
+function written(entries: Entry[], few: boolean): (Entry & { text: string })[] {
+	const out: (Entry & { text: string })[] = [];
+	let next: number | undefined;
+	for (const entry of entries.toReversed()) {
+		const above = next !== undefined && next > entry.depth;
+		const plain = entry.mark === " " || (entry.mark === "=" && !few);
+		if (plain && !above) continue;
+		next = entry.depth;
+		const mark = plain ? " " : entry.mark === "=" ? "~" : entry.mark;
+		const { at, ...rest } = entry;
+		out.push({
+			...rest,
+			// A line above changes is no change itself.
+			...(plain || at === undefined ? {} : { at }),
+			text: `${mark} ${"  ".repeat(entry.depth)}${entry.line}${above ? ":" : ""}`,
+		});
+	}
+	return out.reverse();
 }
 
 /** Whether `lines`, written as the outline writes them, fit in `max` characters. */
@@ -289,12 +387,10 @@ export function changes(
 	options: ChangesOptions,
 ): Changes | undefined {
 	const { max, part, refOf } = options;
-	const out: Entry[] = [];
-	const budget = { pairs: 0 };
+	const found: Entry[] = [];
+	const budget: Budget = { pairs: 0, texts: new Texts() };
 	/** The lines of the page after that the lines compared now are in. */
 	const path: Rendered[] = [];
-	const insert = (at: number, entry: Entry) => out.splice(at, 0, entry);
-	const push = (entry: Entry) => out.push(entry);
 	/** How many lines of each kind `lines` has, for the lines that need a hint. */
 	const kinds = (lines: Rendered[]) => {
 		const counts = new Map<string, number>();
@@ -309,48 +405,70 @@ export function changes(
 		const first = firstNamed(line);
 		return first ? `${line.line} — ${first.line}` : line.line;
 	};
-	const all = (line: Rendered, pad: string, above: Rendered[]) => {
+	const all = (line: Rendered, depth: number, above: Rendered[]) => {
 		const at = [...above, line];
-		push({
-			text: `+ ${pad}${line.line}${line.children.length > 0 ? ":" : ""}`,
-			at,
-		});
-		for (const child of line.children) all(child, `${pad}  `, at);
+		found.push({ mark: "+", line: line.line, depth, at });
+		for (const child of line.children) all(child, depth + 1, at);
 	};
 	/** Whether a line at the top level stayed as it was. */
 	let kept = false;
-	const compare = (old: Rendered[], now: Rendered[], pad: string) => {
+	const compare = (old: Rendered[], now: Rendered[]) => {
+		const depth = path.length;
 		const wasKinds = kinds(old);
 		const isKinds = kinds(now);
 		for (const step of align(old, now, budget)) {
 			if (step.kind === "removed")
-				push({ text: `- ${pad}${told(step.before, wasKinds)}`, at: [...path] });
-			else if (step.kind === "added") all(step.after, pad, path);
+				found.push({
+					mark: "-",
+					line: told(step.before, wasKinds),
+					depth,
+					at: [...path],
+				});
+			else if (step.kind === "added") all(step.after, depth, path);
 			else {
 				const { before: was, after: is } = step;
-				if (path.length === 0 && was.line === is.line) kept = true;
-				const at = out.length;
+				const same = was.line === is.line;
+				if (depth === 0 && same) kept = true;
+				if (same) found.push({ mark: " ", line: told(is, isKinds), depth });
+				else
+					found.push({
+						mark: bare(was) === bare(is) ? "=" : "~",
+						line: is.line,
+						depth,
+						at: [...path, is],
+					});
 				path.push(is);
-				compare(was.children, is.children, `${pad}  `);
+				compare(was.children, is.children);
 				path.pop();
-				const below = out.length > at ? ":" : "";
-				if (was.line !== is.line)
-					insert(at, { text: `~ ${pad}${is.line}${below}`, at: [...path, is] });
-				else if (below) insert(at, { text: `  ${pad}${told(is, isKinds)}:` });
 			}
 		}
 	};
 	try {
-		compare(before, after, "");
+		compare(before, after);
 	} catch (error) {
 		if (error instanceof TooMuch) return undefined;
 		throw error;
 	}
-	if (out.length === 0) return { kind: "list", text: "Nothing changed." };
-	const size = (entries: Entry[]) =>
-		entries.reduce((sum, entry) => sum + entry.text.length + 1, 0) - 1;
-	if (size(out) <= max)
-		return { kind: "list", text: out.map((entry) => entry.text).join("\n") };
+	const again = found.filter((entry) => entry.mark === "=");
+	const few = again.length <= MAX_REDRAWN;
+	const out = written(found, few);
+	/** Where the new references of the lines drawn again are (`except`: a part the answer has whole). */
+	const redrawn = (except?: Rendered) => {
+		const left = few
+			? []
+			: again.filter(({ at }) => !except || !at?.includes(except));
+		if (left.length === 0) return undefined;
+		const inside = holding(left);
+		const ref = inside && (inside.ref ?? refOf?.(inside));
+		return `(${left.length} ${out.length > 0 ? "more " : ""}lines were drawn again with the same text: only their references are new. Name such an element by its role and name, or call browser_snapshot${ref === undefined ? "" : ` with ref=${ref}`} for the new references)`;
+	};
+	if (out.length === 0)
+		return { kind: "list", text: redrawn() ?? "Nothing changed." };
+	const noted = redrawn();
+	const list = out.map((entry) => entry.text);
+	if (noted !== undefined) list.push(noted);
+	const whole = list.join("\n");
+	if (whole.length <= max) return { kind: "list", text: whole };
 	if (!kept) return undefined;
 	const inside = holding(out);
 	if (inside !== undefined) {
@@ -369,6 +487,8 @@ export function changes(
 			const ref = inside.ref === undefined ? refOf?.(inside) : undefined;
 			if (ref !== undefined)
 				lines[0] = `- ${inside.line} [${ref}]${inside.children.length > 0 ? ":" : ""}`;
+			const elsewhere = redrawn(inside);
+			if (elsewhere !== undefined) lines.push(elsewhere);
 			return { kind: "part", text: lines.join("\n") };
 		}
 	}
@@ -384,7 +504,8 @@ export function changes(
 			note(changed(out), "e9999999").length,
 			note(changed(out), undefined).length,
 		) -
-		1;
+		1 -
+		(noted === undefined ? 0 : noted.length + 1);
 	let taken = 0;
 	let used = 0;
 	for (const entry of out) {
@@ -404,6 +525,7 @@ export function changes(
 		text: [
 			...out.slice(0, taken).map((entry) => entry.text),
 			note(changed(rest), where && (where.ref ?? refOf?.(where))),
+			...(noted === undefined ? [] : [noted]),
 		].join("\n"),
 	};
 }

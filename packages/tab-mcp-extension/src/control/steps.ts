@@ -33,8 +33,10 @@ import {
 	ENTER_IN_FIELD,
 	type Key,
 	keyRisk,
+	keysThere,
+	movesOn,
 	type PageContext,
-	parseKey,
+	parseKeys,
 	type Risk,
 	SHORTCUT,
 	scrollRisk,
@@ -98,8 +100,8 @@ export interface StepPage {
 	focused(): Element | null;
 	/** An element's role and name, as the outline reads them. */
 	describe(element: Element): { role: string; name: string };
-	/** A key as the step names it ("Shift+Tab"), or a step error. */
-	key(text: string): Key;
+	/** The keys a step names ("Shift+Tab", "Tab 0 8"), or a step error. */
+	keys(text: string): Key[];
 	/** The options `values` name in `select`, or a step error. */
 	chosen(select: HTMLSelectElement, values: string[]): HTMLOptionElement[];
 	/** A click on `element`, at `point` where the step gave one (else where `reach` puts it). */
@@ -116,10 +118,11 @@ export interface StepPage {
 	/** A click at `resolved`'s point, then `text` key by key where the focus is. */
 	typeKeys(resolved: Resolved, text: string, run: StepRun): Promise<StepResult>;
 	select(select: HTMLSelectElement, chosen: HTMLOptionElement[]): StepResult;
+	/** `keys`, the first on `element` (none: where the focus is), each other where the focus is by then. */
 	press(
-		key: Key,
+		keys: Key[],
 		element: Element | undefined,
-		href: string,
+		run: StepRun,
 	): Promise<StepResult>;
 	scroll(step: StepOf<"scroll">): StepResult;
 	waitFor(
@@ -138,6 +141,8 @@ export interface StepRun {
 	until: number;
 	/** Characters may go to the page itself, where each may be a shortcut: the user was asked so, or never wants to be asked (YOLO). */
 	shortcuts: boolean;
+	/** The reasons to ask that the risk check found and the user allowed; "all": never asked (YOLO). */
+	allowed: readonly string[] | "all";
 }
 
 /** One kind of step, as the page runs it. */
@@ -383,34 +388,40 @@ const select: PageKind<"select"> = {
 	atFocus: false,
 };
 
+const endsInEnter = (step: StepOf<"key">) => /(?:^|\s)Enter$/.test(step.key);
+
 const key: PageKind<"key"> = {
 	risk(step, page, context, focus) {
-		const key = page.key(step.key);
+		const keys = page.keys(step.key);
 		const focused = step.ref
 			? page.resolve(step.ref).element
 			: (focus ?? page.focused());
 		const name = focused ? page.describe(focused).name : "";
-		return keyRisk(key, focused, context, name);
+		// Those after a Tab go elsewhere: weighed there, as they are pressed.
+		return joined(
+			keysThere(keys).map((key) => keyRisk(key, focused, context, name)),
+		);
 	},
 	run: (step, page, run) =>
 		page.press(
-			page.key(step.key),
+			page.keys(step.key),
 			step.ref ? page.resolve(step.ref).element : undefined,
-			run.href,
+			run,
 		),
 	// Enter submits or sends; other keys move or edit, which the next step's wait covers.
-	wait: (step) => (step.key === "Enter" ? "reaction" : "none"),
-	unanswered: (step) => (step.key === "Enter" ? "the key" : undefined),
+	wait: (step) => (endsInEnter(step) ? "reaction" : "none"),
+	unanswered: (step) => (endsInEnter(step) ? "the key" : undefined),
 	ready: "there",
 	verb: (step) => `press ${step.key} in`,
 	focusAfter(step, page, focus) {
 		const at = step.ref
 			? page.target(step)
 			: (focus ?? page.focused() ?? undefined);
-		const key = parseKey(step.key);
-		if (at && key?.key === "Tab" && !key.control && !key.alt && !key.meta)
-			return nextFocus(at, key.shift) ?? at;
-		return at ?? focus;
+		const keys = parseKeys(step.key);
+		if (!at || typeof keys === "string") return at ?? focus;
+		return keys
+			.filter(movesOn)
+			.reduce((now, key) => nextFocus(now, key.shift) ?? now, at);
 	},
 	fills: false,
 	acts: true,
