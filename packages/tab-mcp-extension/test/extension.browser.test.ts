@@ -1469,14 +1469,15 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						"tools-note",
 						`Offer, off: tab-mcp leaves the tool out on ${SITE}, for every connected AI app. tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides.`,
 						// Only the buttons that are an icon alone, with their name: the
-						// Copy buttons (the address, the two commands, the code) and
-						// each tool's "Details" (DEC-235). The pin says "Pin" or
+						// Copy buttons (the address, the two commands, the code), "What
+						// you should know" beside the levels and each tool's "Details" (DEC-235). The pin says "Pin" or
 						// "Unpin" in words since iteration 61.
 						[
 							"copy",
 							"copy",
 							"copy",
 							"copy-code",
+							"control-info",
 							"info",
 							"info",
 							"info",
@@ -1487,7 +1488,9 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					// A tool's "Details", through the real worker (DEC-235): the
 					// block opens under the row with what the page said of the
 					// tool, inside the panel's width; a second click closes it.
-					await panel.eval(`document.querySelector("button.info").click()`);
+					await panel.eval(
+						`document.querySelector("button.info[data-details]").click()`,
+					);
 					const details = await panel.waitFor<{
 						name: string;
 						description: string;
@@ -1498,7 +1501,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						const description = block?.querySelector(".tool-description");
 						if (!description) return undefined;
 						return {
-							name: document.querySelector("button.info").dataset.details,
+							name: document.querySelector("button.info[data-details]").dataset.details,
 							description: description.textContent,
 							rest: block.textContent.slice(description.textContent.length),
 							fits: block.getBoundingClientRect().right <= document.documentElement.clientWidth,
@@ -1509,7 +1512,9 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 					expect(details.description.startsWith("From ")).toBe(false);
 					expect(details.rest).toMatch(/^(Input|Takes no input\.)/);
 					expect(details.fits).toBe(true);
-					await panel.eval(`document.querySelector("button.info").click()`);
+					await panel.eval(
+						`document.querySelector("button.info[data-details]").click()`,
+					);
 					expect(
 						await panel.eval(
 							`document.querySelector(".tool-details") === null`,

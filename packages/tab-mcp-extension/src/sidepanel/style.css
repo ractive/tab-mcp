@@ -1248,7 +1248,7 @@ button.copy[data-copied] .copy-shape {
 	margin-left: auto;
 }
 
-/* "Details": a button with an "i" alone, as Copy is one with its icon. */
+/* "Details", and "What you should know" beside the levels: an "i" alone, as Copy is one with its icon. */
 button.info {
 	display: inline-flex;
 	flex: none;
@@ -1543,31 +1543,6 @@ button.pin[data-pinned="true"] .pin-head {
 
 .level-line {
 	overflow-wrap: anywhere;
-}
-
-button.info {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	justify-content: center;
-	width: 28px;
-	min-height: 28px;
-	padding: 0;
-	border: 0;
-	background: none;
-	color: var(--link);
-}
-
-button.info:hover:not(:disabled, [aria-disabled="true"]),
-button.info[aria-expanded="true"] {
-	background: var(--wash);
-}
-
-.info svg {
-	fill: none;
-	stroke: currentColor;
-	stroke-width: 2;
-	stroke-linecap: round;
 }
 
 .control-why p + p {
