@@ -842,6 +842,16 @@ what an injected instruction can reach:
   point loses against a reference is "the element the model saw": it hits what is there
   now, which a page can move under it between the picture and the step, so it relies on
   the risk check of the element hit (as a click by reference relies on the re-check).
+  Scrolling is the case that happens by itself (the user scrolls while the model
+  thinks): each screenshot notes in the tab's pages how far everything is scrolled and
+  where what shows is (`src/control/view.ts`). A point with something scrolled around it
+  since is refused, in the page and in the pages around a frame, unless the browser
+  kept the element there in place, in a fixed or sticky part with the same content. A
+  canvas is always refused, and so is an entry of a feed that grew above it (it looks
+  like a log that uses its rows again); the answer names a reference as the other way.
+  Not noticed: content a page moves otherwise
+  (a map, a canvas, a changed layout), a scrolled list drawn anew, a resized window,
+  points given without a screenshot, and a page too large or too busy to note in time.
 - **Frames of another site (iteration 62, DEC-251)**: a page such as OneDrive shows its
   app in a frame of another site. `browser_snapshot` names it, and with `frame` reads it;
   the answer's page key is the frame's own, and `browser_act` with it acts there only.

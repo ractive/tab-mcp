@@ -13,9 +13,15 @@
  * - A knob the page drags with pointer events moves to a point.
  * - A point in a same-origin frame clicks its button; one in a frame of
  *   another site is refused, and so is a drag into it.
+ * - Once the page, a scrolled area or a frame has scrolled since the last
+ *   screenshot, a point in it is refused; what is still where it was is
+ *   clicked: fixed or sticky, or in a list drawn anew. Not a list's row used again for
+ *   another entry, nor one that is fixed in a transformed part.
  */
 
 import { expect } from "bun:test";
+import { VIEW_GLOBAL } from "../src/control/protocol.ts";
+import { keepView, noteView } from "../src/control/view.ts";
 import { type EnginePage, refOf } from "./engine-page.ts";
 
 interface PointerState {
@@ -108,4 +114,259 @@ export async function pointing(h: EnginePage): Promise<void> {
 		{ op: "drag", ref: refOf(text, "Volume"), to: inCross },
 	]);
 	expect(into.error?.message).toMatch(/is in a frame of another site/);
+}
+
+/** What a screenshot does in the page (`worker/view.ts`), in the engine's world. */
+const picture = (h: EnginePage) =>
+	h.world<boolean>(
+		`(() => { (${noteView})(${JSON.stringify(VIEW_GLOBAL)}, "r", 300); (${keepView})(${JSON.stringify(VIEW_GLOBAL)}, "r", Date.now()); return true; })()`,
+	);
+
+export async function pointsAfterScrolling(h: EnginePage): Promise<void> {
+	await h.page(`(() => {
+		const parts = document.createElement("template");
+		parts.innerHTML = \`
+			<button id="fixed" style="position: fixed; right: 0; top: 0; width: 80px; height: 30px">Fixed</button>
+			<div id="area" style="height: 100px; width: 200px; overflow: auto"><div id="shadow"></div></div>
+			<div style="height: 3000px"></div>\`;
+		document.body.prepend(parts.content);
+		const root = document.getElementById("shadow").attachShadow({ mode: "open" });
+		root.innerHTML = '<button style="display: block; width: 150px; height: 400px">Tall</button>';
+		window.hits = [];
+		document.getElementById("fixed").onclick = () => window.hits.push("fixed");
+		root.querySelector("button").onclick = () => window.hits.push("tall");
+		return true;
+	})()`);
+	await h.snapshot();
+	const hits = () => h.page<string[]>("window.hits");
+	const tall = await pointIn(h, "#area", 50, 50);
+	const fixed = await pointIn(h, "#fixed", 20, 10);
+	const click = async (at: { x: number; y: number }) =>
+		(await h.act([{ op: "click", ref: at }])).error?.message;
+	const scrolled =
+		/^The page has scrolled since the last screenshot, .+ at the point \(\d+, \d+\) now: this step did nothing\./;
+	const scroll = (expression: string) => h.page(`(${expression}, true)`);
+
+	// No screenshot yet: a point is taken as it is.
+	await scroll("scrollTo(0, 20)");
+	expect(await click(tall)).toBeUndefined();
+	await picture(h);
+	expect(await click(tall)).toBeUndefined();
+	expect(await hits()).toEqual(["tall", "tall"]);
+
+	// The page scrolled: not the point, but what is fixed on the screen.
+	await scroll("scrollTo(0, 40)");
+	expect(await click(tall)).toMatch(scrolled);
+	expect(await click(fixed)).toBeUndefined();
+	expect(await hits()).toEqual(["tall", "tall", "fixed"]);
+	// Back where it was, or a new screenshot: taken again.
+	await scroll("scrollTo(0, 20)");
+	expect(await click(tall)).toBeUndefined();
+
+	// An area around the point, from inside its shadow root.
+	await scroll("document.getElementById('area').scrollTop = 60");
+	expect(await click(tall)).toMatch(scrolled);
+	await picture(h);
+	expect(await click(tall)).toBeUndefined();
+
+	// A frame of the same site; one of another is told apart before its own refusal.
+	for (const [frame, then] of [
+		["same", undefined],
+		["cross", /is in a frame of another site/],
+	] as const) {
+		await scroll(`document.getElementById("${frame}").scrollIntoView()`);
+		await picture(h);
+		// The two are side by side: each needs a scroll of its own.
+		await scroll("scrollBy(0, -30)");
+		const at = await pointIn(h, `#${frame}`, 20, 12);
+		expect(await click(at)).toMatch(scrolled);
+		await picture(h);
+		if (then === undefined) expect(await click(at)).toBeUndefined();
+		else expect(await click(at)).toMatch(then);
+	}
+	// The frame's own page.
+	await scroll(
+		`(() => { const d = document.getElementById("same").contentDocument; d.body.style.height = "2000px"; d.scrollingElement.scrollTop = 10; })()`,
+	);
+	await scroll("document.getElementById('same').scrollIntoView()");
+	await picture(h);
+	const now = await pointIn(h, "#same", 20, 12);
+	await scroll(
+		`document.getElementById("same").contentDocument.scrollingElement.scrollTop = 14`,
+	);
+	expect(await click(now)).toMatch(scrolled);
+}
+
+export async function pointsWhereNothingMoved(h: EnginePage): Promise<void> {
+	await h.page(`(() => {
+		const row = (n) => '<li style="height: 40px"><span>Entry ' + n + '</span> <button>Open</button></li>';
+		window.rows = (from, to) => Array.from({ length: to - from }, (_, i) => row(from + i)).join("");
+		document.body.innerHTML = \`
+			<div id="bar" style="position: sticky; top: 0; height: 40px; background: #fff"><button>Menu</button></div>
+			<ul id="feed" style="margin: 0; padding: 0; list-style: none">\${window.rows(0, 60)}</ul>
+			<ul id="list" style="position: fixed; right: 0; top: 60px; width: 200px; height: 200px; overflow: auto; margin: 0; padding: 0; background: #fff">\${window.rows(0, 40)}</ul>
+			<div style="transform: translateZ(0)"><button id="one" style="position: fixed; left: 300px; top: -2000px; height: 40px">One</button><button id="two" style="position: fixed; left: 300px; top: -1960px; height: 40px">Two</button></div>\`;
+		window.hits = [];
+		document.addEventListener("click", (event) => window.hits.push((event.target.closest("li") ?? event.target).textContent.trim()));
+		return true;
+	})()`);
+	await h.snapshot();
+	const hits = () => h.page<string[]>("window.hits.splice(0)");
+	const error = async (at: { x: number; y: number }) =>
+		(await h.act([{ op: "click", ref: at }])).error?.message;
+	const scrolled = /^The page has scrolled since the last screenshot/;
+	const scroll = (expression: string) => h.page(`(${expression}, true)`);
+
+	// A bar that sticks to the top.
+	await scroll("scrollTo(0, 400)");
+	const stuck = await pointIn(h, "#bar button", 5, 5);
+	await picture(h);
+	await scroll("scrollTo(0, 600)");
+	expect(await error(stuck)).toBeUndefined();
+	expect(await hits()).toEqual(["Menu"]);
+
+	// A fixed bar with an empty part, a drawer out of sight and a text longer than the window.
+	await h.page(
+		`(() => { const side = document.createElement("div"); side.id = "side"; side.style = "position: fixed; left: 420px; top: 60px; width: 100px; background: #fff"; side.innerHTML = '<div></div><p style="position: fixed; left: -500px; top: 0; width: 400px">Drawer</p><button>Side</button><div style="height: 5000px">Long</div>'; document.body.append(side); return true; })()`,
+	);
+	const side = await pointIn(h, "#side button", 5, 5);
+	await picture(h);
+	await scroll("scrollTo(0, 620)");
+	expect(await error(side)).toBeUndefined();
+	expect(await hits()).toEqual(["Side"]);
+	await scroll("document.getElementById('side').remove()");
+
+	// Entries that come in above: the browser keeps in place what shows. It
+	// cannot be told from a log that follows its end and uses its rows again,
+	// so it is refused, and the answer names the way that works: a reference.
+	const entry = await pointIn(h, "#feed li:nth-child(20) button", 5, 5);
+	await picture(h);
+	const from = await h.page<number>("scrollY");
+	await scroll(
+		"document.getElementById('feed').insertAdjacentHTML('afterbegin', window.rows(100, 103))",
+	);
+	// It does so with the next frame.
+	await h.page(
+		"new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+	);
+	expect(await h.page<number>("scrollY")).toBe(from + 120);
+	expect(await error(entry)).toMatch(
+		/or use a reference from browser_snapshot\.$/,
+	);
+	expect(await hits()).toEqual([]);
+
+	// A list drawn anew at the same place.
+	await scroll("document.getElementById('list').scrollTop = 80");
+	const listed = await pointIn(h, "#list li:nth-child(4) button", 5, 5);
+	await picture(h);
+	await scroll(
+		"(() => { const old = document.getElementById('list'); const list = old.cloneNode(true); old.replaceWith(list); list.scrollTop = 80; })()",
+	);
+	expect(await error(listed)).toBeUndefined();
+	expect(await hits()).toEqual(["Entry 3 Open"]);
+
+	// Its rows used again for other entries, each at the place of another.
+	await picture(h);
+	await scroll(
+		"(() => { const list = document.getElementById('list'); const rows = [...list.children]; for (const row of rows.slice(0, 2)) list.append(row); list.scrollTop = 160; for (const [i, row] of [...list.children].entries()) row.firstChild.textContent = 'Entry ' + i; })()",
+	);
+	expect(await error(listed)).toMatch(scrolled);
+
+	// Rows used again on a scroll by whole rows, at the very places of others,
+	// each with a "Delete" at the point; and a canvas that sticks there.
+	const row = {
+		"text beside the button": "Entry <button>Delete</button>",
+		"text in an attribute": '<i title="Entry"></i><button>Delete</button>',
+		"a wrapper without a box":
+			'<div style="display: contents"><b>Entry</b><button>Delete</button></div>',
+		"a slotted button": "<x-row><b>Entry</b><button>Delete</button></x-row>",
+		"cells that stick to the left":
+			'<b>Entry</b><span style="position: sticky; left: 0"><button>Delete</button></span>',
+	};
+	await h.page(`(() => {
+		customElements.define("x-row", class extends HTMLElement {
+			constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<div><slot></slot></div>"; }
+		});
+		return true;
+	})()`);
+	const again = async (inner: string) => {
+		await h.page(`(() => {
+			const list = document.getElementById("list");
+			list.innerHTML = '<div style="height: 4000px; position: relative"><div id="slice" style="position: absolute; left: 0; top: 0; width: 100%">' + Array(8).fill('<div class="again" style="height: 40px">' + ${JSON.stringify(inner)} + '</div>').join("") + '</div></div>';
+			const templates = [...document.querySelectorAll(".again")].map((row) => row.innerHTML);
+			window.draw = (first) => {
+				list.scrollTop = first * 40;
+				document.getElementById("slice").style.top = first * 40 + "px";
+				for (const [i, row] of [...document.querySelectorAll(".again")].entries()) {
+					const walk = document.createTreeWalker(row, 5);
+					while (walk.nextNode()) {
+						const node = walk.currentNode;
+						if (node.nodeType === 3 && node.nodeValue.includes("Entry")) node.nodeValue = "Entry " + (first + i);
+						if (node.nodeType === 1 && node.title) node.title = "Entry " + (first + i);
+					}
+				}
+			};
+			window.draw(0);
+			return templates.length;
+		})()`);
+		const at = await pointIn(h, ".again:nth-child(3) button", 5, 5);
+		await picture(h);
+		await scroll("window.draw(10)");
+		return at;
+	};
+	for (const [what, inner] of Object.entries(row))
+		expect([what, await error(await again(inner))]).toEqual([
+			what,
+			expect.stringMatching(scrolled),
+		]);
+	await h.page(
+		`(() => { const list = document.getElementById("list"); list.scrollTop = 0; list.innerHTML = '<div style="height: 4000px"><canvas id="cells" width="180" height="200" style="position: sticky; top: 0; display: block"></canvas></div>'; return true; })()`,
+	);
+	const cell = await pointIn(h, "#cells", 50, 50);
+	await picture(h);
+	await scroll("document.getElementById('list').scrollTop = 400");
+	expect(await error(cell)).toMatch(scrolled);
+	expect(await hits()).toEqual([]);
+
+	// Fixed in a transformed part: it scrolls with the page.
+	await scroll(
+		"(() => { const top = document.getElementById('one').getBoundingClientRect().top; scrollBy(0, top - 300); })()",
+	);
+	const one = await pointIn(h, "#one", 5, 5);
+	await picture(h);
+	await scroll("scrollBy(0, 40)");
+	expect(await error(one)).toMatch(scrolled);
+	expect(await hits()).toEqual([]);
+}
+
+/** A long list the browser lays out only where it shows: noting it does not lay out the rest. */
+export async function longListIsNoted(h: EnginePage): Promise<void> {
+	await h.page(`(() => {
+		document.body.innerHTML = Array.from({ length: 3000 }, (_, i) => '<div style="content-visibility: auto; contain-intrinsic-size: auto 60px"><p>Entry <b>' + i + '</b></p><p><i>more</i> <button>Open</button></p></div>').join("");
+		return document.body.offsetHeight > 0;
+	})()`);
+	const began = performance.now();
+	await picture(h);
+	const took = performance.now() - began;
+	// Laid out whole, it takes over a second.
+	expect(took).toBeLessThan(600);
+
+	// Nor does the check, with the list fixed and the page scrolled.
+	await h.page(
+		`(() => { const list = document.createElement("div"); list.id = "long"; list.style = "position: fixed; inset: 0 auto 0 0; width: 300px; overflow: hidden; background: #fff"; list.append(...document.body.children); document.body.append(list); document.body.style.height = "3000px"; scrollTo(0, 100); return true; })()`,
+	);
+	await h.snapshot();
+	const at = await pointIn(h, "#long button", 5, 5);
+	await picture(h);
+	await h.page("(scrollTo(0, 200), true)");
+	const checking = performance.now();
+	await h.world(
+		`globalThis[${JSON.stringify(VIEW_GLOBAL)}].seen.moved(document.elementFromPoint(${at.x}, ${at.y}))`,
+	);
+	expect(performance.now() - checking).toBeLessThan(600);
+	expect(
+		await h.world<boolean>(
+			`globalThis[${JSON.stringify(VIEW_GLOBAL)}].seen !== undefined`,
+		),
+	).toBe(true);
 }

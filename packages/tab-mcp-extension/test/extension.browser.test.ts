@@ -62,6 +62,8 @@ import {
 	endsARunInThePage,
 	frameComesAndGoes,
 	opensANewTab,
+	pointsAfterAScreenshot,
+	pointsInAFrameAfterAScreenshot,
 	refusesOldReferences,
 	stopBehindADialog,
 	stopInTheFrame,
@@ -3913,6 +3915,9 @@ describe.skipIf(chrome === undefined)(
 			await actsInThePage(h());
 		});
 
+		test("a point read off a screenshot is refused once the page has scrolled, until the next one", () =>
+			pointsAfterAScreenshot(h()));
+
 		test("a risky step asks in the panel: Don't allow does nothing, Allow once runs it", () =>
 			asksInThePanel(h()));
 
@@ -3987,6 +3992,9 @@ describe.skipIf(chrome === undefined)(
 			await turnsOn(yolo());
 			await actsWithoutAsking(yolo());
 		});
+
+		test("a point in a frame of another site is refused once the page around it has scrolled since the screenshot", () =>
+			pointsInAFrameAfterAScreenshot(yolo()));
 
 		test("Never ask: still on after the service worker stopped and started in the same session", () =>
 			outlivesTheWorker(yolo()));

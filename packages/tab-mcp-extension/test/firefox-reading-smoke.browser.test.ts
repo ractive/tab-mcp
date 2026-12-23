@@ -33,6 +33,8 @@ import {
 	browserErrors,
 	dragsACapturingSlider,
 	opensANewTab,
+	pointsAfterAScreenshot,
+	pointsInAFrameAfterAScreenshot,
 	stopInTheFrame,
 	until,
 	worksInAFrame,
@@ -197,6 +199,12 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 		});
 		await actsWithoutAsking(yolo());
 	});
+
+	test("a point read off a screenshot is refused once the page has scrolled, until the next one", () =>
+		pointsAfterAScreenshot(yolo()));
+
+	test("a point in a frame of another site too, once the page around it has scrolled", () =>
+		pointsInAFrameAfterAScreenshot(yolo()));
 
 	test("Never ask: still on after the event page stopped and started in the same session", () =>
 		outlivesTheWorker(yolo()));

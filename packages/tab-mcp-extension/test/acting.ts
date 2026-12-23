@@ -23,6 +23,7 @@ import {
 import {
 	declinedLevel,
 	FRAME_COVERED,
+	FRAME_SCROLLED,
 	NEVER_DONE,
 } from "../src/worker/control.ts";
 import {
@@ -457,6 +458,65 @@ export async function dragsACapturingSlider(h: Acting): Promise<void> {
 		seen: ["down", "gotpointercapture", "pointerup", "lostpointercapture"],
 		restored: true,
 	});
+	await opened(h, "control.html");
+}
+
+/**
+ * A point read off a screenshot, the page scrolled before the click: not
+ * clicked; after a new screenshot it is.
+ */
+export async function pointsAfterAScreenshot(h: Acting): Promise<void> {
+	await opened(h, "control.html");
+	const { page } = await snapshot(h);
+	const count = () => h.page<number>("window.controlState.count");
+	const button = () =>
+		h.page<{ x: number; y: number }>(
+			`(() => { const r = document.getElementById("count").getBoundingClientRect(); return { x: r.left + 5, y: r.top + 5 }; })()`,
+		);
+	const click = async (at: { x: number; y: number }) =>
+		textOf(await h.call("browser_act", { page, steps: [{ click: at }] }));
+	expect((await h.call("browser_screenshot")).isError).toBeFalsy();
+	await click(await button());
+	expect(await count()).toBe(1);
+	await h.page("(scrollTo(0, 30), true)");
+	expect(await click(await button())).toContain(
+		"The page has scrolled since the last screenshot",
+	);
+	expect(await count()).toBe(1);
+	expect((await h.call("browser_screenshot")).isError).toBeFalsy();
+	await click(await button());
+	expect(await count()).toBe(2);
+	await h.page("(scrollTo(0, 0), true)");
+}
+
+/**
+ * The same for a frame of another site, the page around it scrolled. With
+ * "Never ask" on: both sites are read and acted in with no question, and
+ * screenshots work in Firefox too.
+ */
+export async function pointsInAFrameAfterAScreenshot(h: Acting): Promise<void> {
+	await opened(h, "workbook.html");
+	await until(
+		"the grid",
+		() => h.page<unknown>("window.grid"),
+		(grid) => grid !== null,
+	);
+	await h.page(
+		`(() => { document.body.style.height = "3000px"; return true; })()`,
+	);
+	const read = textOf(await h.call("browser_snapshot", { frame: "f0" }));
+	const page = /^Page ([a-z0-9]{6}) · /m.exec(read)?.[1] ?? "";
+	const at = await h.page<{ x: number; y: number }>(
+		`(() => { const r = window.app.getBoundingClientRect(); return { x: r.left + 123, y: r.top + 53 }; })()`,
+	);
+	const click = async () =>
+		textOf(await h.call("browser_act", { page, steps: [{ click: at }] }));
+	expect((await h.call("browser_screenshot")).isError).toBeFalsy();
+	expect(await click()).toContain("Done: 1 of 1 step.");
+	await h.page("(scrollTo(0, 20), true)");
+	expect(await click()).toContain(FRAME_SCROLLED);
+	expect((await h.call("browser_screenshot")).isError).toBeFalsy();
+	expect(await click()).toContain("Done: 1 of 1 step.");
 	await opened(h, "control.html");
 }
 

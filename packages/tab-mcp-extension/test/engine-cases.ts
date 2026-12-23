@@ -14,7 +14,12 @@ import { checkBoxes } from "./checkboxes.ts";
 import { dogfood } from "./dogfood.ts";
 import { type EnginePage, refOf } from "./engine-page.ts";
 import { keysAfterTab, pressFocus, tabOrder } from "./focus.ts";
-import { pointing } from "./pointing.ts";
+import {
+	longListIsNoted,
+	pointing,
+	pointsAfterScrolling,
+	pointsWhereNothingMoved,
+} from "./pointing.ts";
 
 interface ControlState {
 	count: number;
@@ -296,6 +301,18 @@ export function engineCases(h: () => EnginePage): void {
 
 	test("hover, a click at a point and drag (iteration 59, PR 7): a menu on mouseenter, a canvas, HTML drag and drop, a knob on pointer events, frames", async () => {
 		await pointing(await h().open("pointer.html"));
+	});
+
+	test("a point is refused once the page, an area or a frame around it has scrolled since the last screenshot; what is fixed on the screen is clicked", async () => {
+		await pointsAfterScrolling(await h().open("pointer.html"));
+	});
+
+	test("what is still where the screenshot showed it is clicked though something scrolled; a row used again is not", async () => {
+		await pointsWhereNothingMoved(await h().open("pointer.html"));
+	});
+
+	test("a screenshot's note of a long list the browser has not laid out is quick", async () => {
+		await longListIsNoted(await h().open("pointer.html"));
 	});
 
 	test("Tab goes where the browser's own goes, forward and back: positive tabindex, open shadow roots, slots, a host out of the order (L11)", async () => {

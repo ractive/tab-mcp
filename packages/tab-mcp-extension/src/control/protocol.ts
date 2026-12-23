@@ -17,6 +17,9 @@ export const CONTROL_GLOBAL = "__tabMcpControl";
 /** The global of the page's frame (`frame.ts`), beside the engine. */
 export const FRAME_GLOBAL = "__tabMcpControlFrame";
 
+/** The global of what the last screenshot showed (`view.ts`). */
+export const VIEW_GLOBAL = "__tabMcpView";
+
 /** Why a batch ended, or a call failed, when the user pressed Stop in the page's frame. */
 export const STOPPED =
 	"The user pressed Stop in the page: browser control is now off on this site, and nothing more was done.";

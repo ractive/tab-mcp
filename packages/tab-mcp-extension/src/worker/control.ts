@@ -57,7 +57,7 @@ import { glowAfterMs } from "../sidepanel/glow.ts";
 import type { FrameView, TargetTab } from "../tabs.ts";
 import { type BlockedContext, blockedReason } from "./blocked.ts";
 import { documentIsGone } from "./browser-errors.ts";
-import { type FrameSeen, frameTab } from "./control-frames.ts";
+import { type FrameAt, type FrameSeen, frameTab } from "./control-frames.ts";
 import type { ControlSites } from "./control-sites.ts";
 import { NEVER_ASK_OFF, type NeverAskNow } from "./never-ask.ts";
 
@@ -108,6 +108,9 @@ export const FRAME_PLACE_UNKNOWN =
 /** Something of the page around the frame is over it at a point, or it is scrolled out of sight there. */
 export const FRAME_COVERED =
 	"The page does not show this frame at that point: something is over it, or it is scrolled out of sight. Nothing was done. Call browser_screenshot to see the page.";
+/** A page around the frame has scrolled since the last screenshot (`control/view.ts`). */
+export const FRAME_SCROLLED =
+	"The page around this frame has scrolled since the last screenshot, so something else may be at that point now. Nothing was done. Call browser_screenshot and take the point from the new picture.";
 /** A tab's frames did not answer in time (`FRAMES_DEADLINE_MS`). */
 export const FRAMES_SILENT =
 	"The page's frames did not answer in time, so the call ended there. One may show a dialog (alert, confirm) that the user has to close, or the tab is frozen in the background. Call browser_snapshot to see the page.";
@@ -246,7 +249,7 @@ export interface ControlDeps {
 	/** The documents in the tab the extension may read (`control-frames.ts`); without it, no call works in a frame. */
 	frames?(tabId: number): Promise<FrameSeen[]>;
 	/** Whether the tab shows the frame `tab` names at each of `points`, in the tab's viewport; without it, a frame takes no points. */
-	frameShownAt?(tab: TargetTab, points: readonly Point[]): Promise<boolean>;
+	frameShownAt?(tab: TargetTab, points: readonly Point[]): Promise<FrameAt>;
 	/**
 	 * Whether the document `page` names is gone from its tab (Chrome, which
 	 * names documents); undefined: not known (Firefox).
@@ -977,10 +980,15 @@ export class BrowserControl {
 		const now = await this.#now(tab);
 		if (!now?.frame) throw new ControlError(FRAME_GONE);
 		const own = inFrame(steps, now.frame);
-		const shown = this.#deps.frameShownAt?.(now, points).catch(() => false);
+		const shown = this.#deps
+			.frameShownAt?.(now, points)
+			.catch((): FrameAt => "covered");
 		if (shown === undefined) throw new ControlError(FRAME_PLACE_UNKNOWN);
-		if (!(await this.#look(tab.id, shown)))
-			throw new ControlError(FRAME_COVERED);
+		const at = await this.#look(tab.id, shown);
+		if (at !== "shown")
+			throw new ControlError(
+				at === "scrolled" ? FRAME_SCROLLED : FRAME_COVERED,
+			);
 		return own;
 	}
 

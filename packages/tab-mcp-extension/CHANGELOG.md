@@ -70,6 +70,12 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   the form again after the text or the slider's value, and submits nothing where it weighs
   more than when it was asked about. A field whose own or whose form's `onchange` or
   `oninput` submits asks too.
+- **Browser control: a point is refused once the page has scrolled.** A point is read off
+  a screenshot; if the user or the page scrolled since, a click, a drag, a hover or typing
+  there went to whatever had moved under it. The step now does nothing and says so, and
+  asks for a new screenshot. That counts the page, every scrolled area around the point
+  and the pages around a frame. What is still where the screenshot showed it, such as a
+  bar fixed on the screen, is clicked as before.
 - **Browser control: a custom list box says what it shows.** Its label and choice
   (`combobox [e160]: "Year of birth 1985"`), where the outline gave neither; and
   `only: "controls"` keeps the lines of frames of other sites, as the way into them.
@@ -238,6 +244,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Fixed
 
+- **Browser control: one second to read a page, for every read.** The outline stopped after
+  250 ms, `find` and an element by role and name after a second. On a large page or a busy
+  computer the outline after an action was then cut, and the answer showed the page
+  instead of what changed.
 - **Firefox: a click on a question's notification no longer opens a second window while
   the sidebar is open.** A question is a notification too when the browser is not in
   front, also with the sidebar open; the click then always opened the panel in a window of

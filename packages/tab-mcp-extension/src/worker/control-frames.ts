@@ -13,7 +13,8 @@
  * page around it (`foundByWord`).
  */
 
-import { CONTROL_GLOBAL } from "../control/protocol.ts";
+import { CONTROL_GLOBAL, VIEW_GLOBAL } from "../control/protocol.ts";
+import type { KeptView } from "../control/view.ts";
 import type { FrameBox, FrameView, TargetTab } from "../tabs.ts";
 
 /** A frame's own frame, as its page draws it: the content box's corner in the page's viewport, and the scale. */
@@ -475,19 +476,29 @@ export async function framesIn(tabId: number): Promise<FrameSeen[]> {
 		: fromThePage(await foundByWord(tabId, run, frames), true);
 }
 
-/** Runs in a page: whether what it shows at each of `points` is its frame with `mark`, not something over it. */
+/**
+ * What the tab shows at a frame's points: the frame (`shown`), something
+ * else (`covered`), or the page around it has scrolled since the last
+ * screenshot (`scrolled`).
+ */
+export type FrameAt = "shown" | "covered" | "scrolled";
+
+/** Runs in a page: what it shows at `points`, for its frame with `mark` (`FrameAt`). */
 function shows(
 	engine: string,
 	kept: string,
+	view: string,
 	mark: string,
 	points: { x: number; y: number }[],
-): boolean {
+): FrameAt {
 	const all = globalThis as unknown as Record<string, unknown>;
 	const installed = all[engine] as
 		| { isOwn?: (node: Node) => boolean }
 		| undefined;
 	const { marks } = (all[kept] ?? {}) as Partial<Kept>;
-	return points.every(({ x, y }) => {
+	const { seen } = (all[view] ?? {}) as KeptView;
+	let covered = false;
+	for (const { x, y } of points) {
 		let at =
 			document
 				.elementsFromPoint(x, y)
@@ -499,23 +510,27 @@ function shows(
 		}
 		// The element itself, not its place: the page may have changed since.
 		const marked = at === null ? undefined : marks?.get(at);
-		return (
-			marked?.mark === mark &&
-			marked.window === (at as HTMLIFrameElement).contentWindow
-		);
-	});
+		if (at !== null && seen?.moved(at) === true) return "scrolled";
+		if (
+			marked?.mark !== mark ||
+			marked.window !== (at as HTMLIFrameElement).contentWindow
+		)
+			covered = true;
+	}
+	return covered ? "covered" : "shown";
 }
 
 /**
  * Whether the frame `tab` names is what the tab shows at each of `points`
- * (in the tab's viewport): no page around it draws something over it, and
- * it is not scrolled out of sight there. As a click by reference is not
- * made on a covered element.
+ * (in the tab's viewport): no page around it draws something over it, it
+ * is not scrolled out of sight there, and no page around it has scrolled
+ * since the last screenshot (the frame's own engine checks the frame). As a
+ * click by reference is not made on a covered element.
  */
 export async function frameShownAt(
 	tab: TargetTab,
 	points: readonly { x: number; y: number }[],
-): Promise<boolean> {
+): Promise<FrameAt> {
 	for (const { id, documentId, mark, box } of tab.frame?.through ?? []) {
 		const own = points.map(({ x, y }) =>
 			box === undefined
@@ -528,12 +543,13 @@ export async function frameShownAt(
 					? { tabId: tab.id, frameIds: [id] }
 					: { tabId: tab.id, documentIds: [documentId] },
 			func: shows,
-			args: [CONTROL_GLOBAL, KEPT, mark, own],
+			args: [CONTROL_GLOBAL, KEPT, VIEW_GLOBAL, mark, own],
 			injectImmediately: true,
 		});
-		if (result?.result !== true) return false;
+		const at = result?.result ?? "covered";
+		if (at !== "shown") return at;
 	}
-	return true;
+	return "shown";
 }
 
 /** Where the frame at `path` is drawn in the tab's viewport; undefined: not known (a turned one, a page between without access). */
