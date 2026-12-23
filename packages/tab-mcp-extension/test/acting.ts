@@ -283,6 +283,66 @@ export async function actsInAHiddenTab(h: Acting): Promise<void> {
 }
 
 /**
+ * A page not in front hears no focus events from the browser
+ * (`control/focus.ts`): a field whose suggestions open on focus and close
+ * on blur works there all the same (found on sbb.ch).
+ */
+export async function focusInAHiddenTab(h: Acting): Promise<void> {
+	await h.page(`(() => {
+		const part = document.createElement("div");
+		part.id = "suggesting";
+		part.innerHTML = '<label>Station <input id="station"></label><div id="stations" hidden><div role="option" tabindex="-1">Bern</div></div><label>Date <input id="date"></label>';
+		document.body.prepend(part);
+		const [station, list] = [document.getElementById("station"), document.getElementById("stations")];
+		window.focusEvents = [];
+		for (const type of ["focus", "blur"])
+			part.addEventListener(type, (e) => window.focusEvents.push(type + " " + e.target.id), true);
+		station.addEventListener("focus", () => { list.hidden = false; });
+		station.addEventListener("blur", () => { list.hidden = true; });
+		list.addEventListener("mousedown", (e) => e.preventDefault());
+		list.addEventListener("click", (e) => { station.value = e.target.textContent; document.getElementById("date").focus(); });
+		return true;
+	})()`);
+	const { page, tab, text } = await snapshot(h);
+	const show = await h.hide();
+	try {
+		await until(
+			"the page hidden",
+			() => h.page<boolean>("document.hidden"),
+			(hidden) => hidden,
+		);
+		const answer = textOf(
+			await h.call("browser_act", {
+				page,
+				tab,
+				steps: [
+					{ type: refOf(text, "Station"), text: "Be" },
+					{ click: { role: "option", name: "Bern" } },
+				],
+			}),
+		);
+		expect(answer).toContain("Done: 2 of 2 steps.");
+		expect(
+			await h.page<string>("document.getElementById('station').value"),
+		).toBe("Bern");
+		// The page itself moved the focus on for the click.
+		expect(await h.page<string[]>("window.focusEvents")).toEqual([
+			"focus station",
+			"blur station",
+			"focus date",
+		]);
+	} finally {
+		await show();
+		await until(
+			"the page in front again",
+			() => h.page<boolean>("document.hidden"),
+			(hidden) => !hidden,
+		);
+		await h.page("(document.getElementById('suggesting').remove(), true)");
+	}
+}
+
+/**
  * Stop in the page's frame (a real click) while a call waits there: the
  * call ends, the site goes back to the first level, the panel shows it,
  * and the next call asks again.

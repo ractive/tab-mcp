@@ -32,6 +32,7 @@ import {
 	asksOnceForSiteAndSteps,
 	browserErrors,
 	dragsACapturingSlider,
+	focusInAHiddenTab,
 	opensANewTab,
 	pointsAfterAScreenshot,
 	pointsInAFrameAfterAScreenshot,
@@ -144,6 +145,9 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 
 	test("in a tab not in front: a submit, Enter, a choice, a click and its settle wait", () =>
 		actsInAHiddenTab(h()));
+
+	test("a tab not in front hears where the focus goes: a field's suggestions open there", () =>
+		focusInAHiddenTab(h()));
 
 	test("a link to a new tab: Firefox blocks the click's tab, the background opens it once; a page's own pop-up opens nothing", () =>
 		opensANewTab(h()));

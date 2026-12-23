@@ -60,6 +60,7 @@ import {
 	browserErrors,
 	documentErrors,
 	endsARunInThePage,
+	focusInAHiddenTab,
 	frameComesAndGoes,
 	opensANewTab,
 	pointsAfterAScreenshot,
@@ -3923,6 +3924,9 @@ describe.skipIf(chrome === undefined)(
 
 		test("in a tab not in front: a submit, Enter, a choice, a click and its settle wait", () =>
 			actsInAHiddenTab(h()));
+
+		test("a tab not in front hears where the focus goes: a field's suggestions open there", () =>
+			focusInAHiddenTab(h()));
 
 		test("a link to a new tab opens it once and names the tab; a page's own pop-up opens nothing", () =>
 			opensANewTab(h()));
