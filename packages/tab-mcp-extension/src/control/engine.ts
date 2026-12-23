@@ -71,6 +71,7 @@ import {
 	type Spot,
 	STOPPED,
 	type Step,
+	type StepOf,
 	type StepResult,
 	TIME_UP,
 } from "./protocol.ts";
@@ -85,6 +86,7 @@ import {
 	LIST_STEPS,
 	leaksSecret,
 	listIndex,
+	movesOn,
 	type PageContext,
 	parseKey,
 	parseKeys,
@@ -236,12 +238,26 @@ function candidates(lines: readonly Rendered[]): string {
 const movesFocus = (step: Step) =>
 	step.op !== "scroll" && step.op !== "wait_for";
 
-/** Whether a key step does nothing where it starts but leave (Tab, Escape). */
-function onlyMoves(text: string): boolean {
+/** Whether a key does something to the element it goes to, not only leaves it (Tab, Escape). */
+const actsThere = ({ key }: Key) => key !== "Tab" && key !== "Escape";
+
+/** The elements that get a key of `keys` after a Tab from `start`, as the page is now. */
+function foreseen(keys: readonly Key[], start: Element): Element[] {
+	const found = new Set<Element>();
+	let at = start;
+	for (const key of keys) {
+		if (movesOn(key)) at = nextFocus(at, key.shift) ?? at;
+		else if (at !== start && actsThere(key)) found.add(at);
+	}
+	return [...found];
+}
+
+/** Whether a key step has a key for an element after a Tab. */
+function actsElsewhere(text: string): boolean {
 	const keys = parseKeys(text);
 	return (
 		typeof keys !== "string" &&
-		keysThere(keys).every(({ key }) => key === "Tab" || key === "Escape")
+		keys.slice(keysThere(keys).length).some(actsThere)
 	);
 }
 
@@ -743,8 +759,8 @@ export class Engine {
 	readonly #cancelled = new Set<string>();
 	/** A click for typing at a point put the focus in no field here before: such typing is weighed as shortcuts from then on. */
 	#noField = false;
-	/** The step sent a character to the page itself, no field having the focus. */
-	#keyToPage = false;
+	/** The step sent a key that only it found out would ask: a character to the page itself, no field having the focus, or a risky one after others. */
+	#unaskedKey = false;
 	/** What the step kinds' rows (`steps.ts`) do in the page: the engine's own lookups and actions. */
 	readonly #page: StepPage = {
 		resolve: (spot, use) => this.#resolve(spot, use),
@@ -1244,7 +1260,7 @@ export class Engine {
 				// Watched from before the step: a handler may change the page at once.
 				const mutations = new Mutations(document, target, roots);
 				this.#pointer.focused = undefined;
-				this.#keyToPage = false;
+				this.#unaskedKey = false;
 				let done: StepResult;
 				let reacted: boolean | undefined;
 				try {
@@ -1256,6 +1272,7 @@ export class Engine {
 							? Number.POSITIVE_INFINITY
 							: started + request.budget,
 						yolo ? "all" : risk.reasons,
+						asksFirst(level, yolo),
 					);
 					result.steps.push(done);
 					if (!done.left && !this.#going()) {
@@ -1282,8 +1299,8 @@ export class Engine {
 								: waited.reacted || done.explained === true;
 					}
 				} finally {
-					// A key to the page itself, which only the step found out: asked about otherwise.
-					if (yolo && this.#keyToPage) result.unasked = true;
+					// A key that only the step found out would ask: asked about otherwise.
+					if (yolo && this.#unaskedKey) result.unasked = true;
 					mutations.stop();
 				}
 				if (done.left || this.#left) {
@@ -1606,7 +1623,10 @@ export class Engine {
 			else if (isNamed(target)) {
 				if (Date.now() >= next) {
 					const began = performance.now();
-					const { found, stopped } = this.#lookup(target, true);
+					const { found, stopped } = this.#lookup(
+						target,
+						points(step) ? "press" : true,
+					);
 					next =
 						Date.now() +
 						Math.max(this.#waits.poll, 3 * (performance.now() - began));
@@ -1790,7 +1810,21 @@ export class Engine {
 		}
 		if (found.length > 1)
 			throw new Several(
-				`${found.length} elements show as ${what}, so none was chosen: ${candidates(found)}. Give the reference of the one you mean.`,
+				`${found.length} elements show as ${what}, so none was chosen: ${candidates(
+					// One without a sign that it takes clicks gets its reference here.
+					found.map((line, at) =>
+						line.ref === undefined && line.element && at < MAX_CANDIDATES
+							? {
+									...line,
+									ref: this.refs.refFor(
+										line.element,
+										named.role,
+										line.name ?? "",
+									),
+								}
+							: line,
+					),
+				)}. Give the reference of the one you mean.`,
 			);
 		if (stopped)
 			throw new StepError(
@@ -1873,8 +1907,8 @@ export class Engine {
 	 * (`focus`: where the batch's steps before it put it, as the question
 	 * foresees it; now, when the step runs). So a key whose focus the page
 	 * put elsewhere is asked about again, with the element it would act on.
-	 * Tab and Escape act on none (what comes after a Tab in the same step is
-	 * weighed where it goes). Empty where the JSON names its elements by
+	 * Tab and Escape act on none. The keys after a Tab in the same step: the
+	 * elements they go to. Empty where the JSON names its elements by
 	 * reference.
 	 */
 	#bound(step: Step, real: Step, focus?: Element): string {
@@ -1885,8 +1919,17 @@ export class Engine {
 		let bound = "";
 		if (open("ref" in step ? step.ref : undefined))
 			bound += at(this.#target(real));
-		if (step.op === "key" && step.ref === undefined && !onlyMoves(step.key))
-			bound += at(focus ?? deepActive(this.#document) ?? this.#document.body);
+		if (step.op === "key") {
+			const keys = parseKeys(step.key);
+			const start =
+				step.ref === undefined
+					? (focus ?? deepActive(this.#document) ?? this.#document.body)
+					: this.#target(real);
+			if (typeof keys !== "string" && start) {
+				if (step.ref === undefined && keys.some(actsThere)) bound += at(start);
+				for (const element of foreseen(keys, start)) bound += at(element);
+			}
+		}
 		const also = kindOf(step).also;
 		if (also && open(also.spot(step))) bound += at(this.#second(real));
 		return bound;
@@ -2341,6 +2384,20 @@ export class Engine {
 		);
 	}
 
+	/** Where the keys after a Tab go, as a question names it. */
+	#askedAfterTab(step: StepOf<"key">, start: Element | undefined): string {
+		const keys = parseKeys(step.key);
+		const found =
+			typeof keys === "string"
+				? []
+				: foreseen(keys, start ?? this.#document.body);
+		if ((start === undefined && isNamed(step.ref)) || found.length === 0)
+			return FOCUS_UNKNOWN;
+		return found
+			.map((element) => this.#askedElement(element, false))
+			.join(", ");
+	}
+
 	#asking(step: Step, reasons: string[], focus?: Element): AskStep {
 		const kind = kindOf(step);
 		let target = kind.named?.(step) ?? "the page";
@@ -2362,6 +2419,8 @@ export class Engine {
 					: "the page";
 			target = `${target} ${kind.also.word} ${named}${isPoint(spot) ? ` at ${pointName(spot)}` : ""}`;
 		}
+		if (step.op === "key" && actsElsewhere(step.key))
+			target = `${target}, then ${this.#askedAfterTab(step, element)}`;
 		const text = kind.text?.(step);
 		return {
 			verb: kind.verb(step),
@@ -2549,6 +2608,7 @@ export class Engine {
 		started: number,
 		until: number,
 		allowed: StepRun["allowed"],
+		listed: boolean,
 	): Promise<StepResult> {
 		const near = this.#target(step) ?? this.#document.documentElement;
 		return guardSubmit(near, async () => {
@@ -2566,6 +2626,7 @@ export class Engine {
 				until,
 				shortcuts: allowed === "all" || allowed.includes(SHORTCUT),
 				allowed,
+				listed,
 			});
 			if (!this.#left) this.#focus.follow();
 			return result;
@@ -3277,7 +3338,7 @@ export class Engine {
 				throw ended(
 					`${key.key} there needs its own step, a key step, so that it is weighed (${more}).`,
 				);
-			if (!open) this.#keyToPage = true;
+			if (!open) this.#unaskedKey = true;
 			const pressed = await this.#press(
 				key,
 				undefined,
@@ -3362,6 +3423,18 @@ export class Engine {
 		const [first, ...rest] = keys;
 		if (!first) return { notes: [] };
 		const start = element ?? deepActive(this.#document) ?? this.#document.body;
+		/** Where the question said the keys after a Tab go. */
+		const named = foreseen(keys, start);
+		/** Enter, or Space on a control, that the user was asked about: one Allow, one of them. */
+		const presses = (key: Key, at: Element, reasons: string[]) =>
+			reasons.length > 0 &&
+			(key.key === "Enter" || (key.key === " " && !isTextField(at)));
+		let acted = presses(
+			first,
+			start,
+			keyRisk(first, start, this.#context(), this.#describe(start).name)
+				.reasons,
+		);
 		/** One that never takes the focus gets every key itself, while nothing else has it. */
 		const deaf =
 			element &&
@@ -3385,9 +3458,15 @@ export class Engine {
 			);
 		let before = first;
 		for (const key of rest) {
-			// A link that opens a tab: the worker opens it once the step is over.
+			// A link that opens a tab: the worker opens it for this answer.
 			if (last.opens !== undefined || last.opensChanged)
-				throw ended(`${keyName(before)} opened a link in a new tab.`);
+				return {
+					...last,
+					notes: [
+						...notes.keys(),
+						`${keyName(before)} was for a link to a new tab, so the keys after it were not pressed (${pressed} of ${keys.length} were).`,
+					],
+				};
 			await this.#tick(
 				printable(before.key) && before.key !== " "
 					? BETWEEN_KEYS_MS
@@ -3399,6 +3478,9 @@ export class Engine {
 			if (this.#userInput >= run.started)
 				throw ended(this.#stoppedAt >= run.started ? STOPPED : USER_ACTED);
 			if (Date.now() >= run.until) throw ended(TIME_UP);
+			// The worker has not checked another address yet.
+			if (withoutHash(this.#document.location.href) !== withoutHash(run.href))
+				throw ended("The page's address changed.");
 			this.#focus.follow();
 			const active = deepActive(this.#document);
 			const held = active && (holdsFocus(active) || takesText(active));
@@ -3408,17 +3490,26 @@ export class Engine {
 				throw ended(`Nothing has the focus to take ${keyName(key)}.`);
 			const risk = keyRisk(key, at, this.#context(), this.#describe(at).name);
 			if (risk.refuse !== undefined) throw ended(risk.refuse);
+			if (run.listed && at !== start && actsThere(key) && !named.includes(at))
+				throw ended(
+					`${keyName(key)} would go to ${this.#shown(at)}, which the user was not asked about: it needs its own step.`,
+				);
 			const more =
 				run.allowed === "all"
 					? undefined
 					: risk.reasons.find(
-							(reason) => at !== start || !run.allowed.includes(reason),
+							(reason) =>
+								acted || at !== start || !run.allowed.includes(reason),
 						);
 			if (more !== undefined)
 				throw ended(
 					`${keyName(key)} where the focus is now needs its own step, so that it is weighed (${more}).`,
 				);
-			last = await this.#press(key, same, run.href);
+			if (run.allowed === "all" && risk.reasons.length > 0)
+				this.#unaskedKey = true;
+			acted ||= presses(key, at, risk.reasons);
+			// Its own guard: the step's hears the forms where the step started.
+			last = await guardSubmit(at, () => this.#press(key, same, run.href));
 			note(key);
 			pressed++;
 			before = key;

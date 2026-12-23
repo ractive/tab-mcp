@@ -544,4 +544,174 @@ describe("several keys in one step", () => {
 		expect(ran.error?.message).toStartWith("At most 50 keys go in one step");
 		expect(texts()).toEqual(["", ""]);
 	});
+
+	/** Buttons that say what they got, each a Tab stop. */
+	const buttons = (...names: string[]) => {
+		const document = page(
+			names.map((name) => `<button>${name}</button>`).join(""),
+		);
+		const got: string[] = [];
+		const all = [...document.querySelectorAll("button")];
+		for (const at of all) {
+			at.addEventListener("click", () => got.push(`${at.textContent} clicked`));
+			at.addEventListener("keydown", (event) => {
+				if (event.key.length === 1) got.push(`${at.textContent}:${event.key}`);
+			});
+		}
+		return { document, got, all };
+	};
+
+	test("a form in another shadow root is not sent with its password in the address either", async () => {
+		const { document, all } = buttons("Start");
+		const host = document.createElement("div");
+		document.body.append(host);
+		const root = host.attachShadow({ mode: "open" });
+		root.innerHTML = `<form><input type="password" value="hunter2" name="p"><button>Go</button></form>`;
+		const form = root.querySelector("form") as HTMLFormElement;
+		let event: Event | undefined;
+		form.addEventListener("submit", (e) => {
+			event = e;
+		});
+		all[0]?.addEventListener("keydown", (e) => {
+			if (e.key === "Escape") root.querySelector("button")?.focus();
+		});
+		const ran = await run(
+			new Engine(document, fast),
+			[keys("Escape Enter", "Start")],
+			{ neverAsk: true },
+		);
+		expect(event?.defaultPrevented).toBe(true);
+		expect(ran.error?.message).toContain("It was not sent.");
+	});
+
+	test("Ask before every action: the question names where the keys after a Tab go; the Allow is for that, and no key goes elsewhere", async () => {
+		const document = page(
+			`<button>Open</button><input aria-label="Note"><input aria-label="Everyone">`,
+		);
+		document.execCommand = () => true;
+		const got: string[] = [];
+		const all = [...document.querySelectorAll<HTMLElement>("button, input")];
+		for (const at of all)
+			at.addEventListener("keydown", (event) => {
+				if (event.key.length === 1)
+					got.push(`${at.getAttribute("aria-label")}:${event.key}`);
+			});
+		const engine = new Engine(document, fast);
+		const every = async (step: Step, meanwhile = () => {}) => {
+			all[0]?.focus();
+			const asked = await run(engine, [step], { ask: "every" });
+			meanwhile();
+			const allowed = { index: 0, token: asked.ask?.token ?? "", offset: 0 };
+			return {
+				target: asked.ask?.steps?.[0]?.target,
+				ran: await run(engine, [step], { ask: "every", allowed }),
+			};
+		};
+		const fine = await every(keys("Tab h i"));
+		expect(fine.target).toBe("button “Open”, then textbox “Note”");
+		expect(fine.ran.error).toBeUndefined();
+		expect(got.splice(0)).toEqual(["Note:h", "Note:i"]);
+		// The page moves the focus, or the next stop, while the user is asked.
+		const moved = await every(keys("Tab h i"), () => all[1]?.focus());
+		expect(moved.ran.ask ?? moved.ran.error).toBeDefined();
+		const next = await every(keys("Tab h i", "Open"), () =>
+			all[1]?.setAttribute("disabled", ""),
+		);
+		expect(next.ran.ask ?? next.ran.error).toBeDefined();
+		all[1]?.removeAttribute("disabled");
+		expect(got).toEqual([]);
+		// It moves the focus once the keys go.
+		all[1]?.addEventListener("focus", () => all[2]?.focus());
+		const led = await every(keys("Tab h i"));
+		expect(led.ran.error?.message).toContain(
+			"which the user was not asked about",
+		);
+		expect(got).toEqual([]);
+	});
+
+	test("the page's address changes: the keys after that wait for the worker's check", async () => {
+		const { document, got, all } = buttons("Next", "Other");
+		all[0]?.addEventListener("click", () =>
+			document.defaultView?.history.pushState({}, "", "/login"),
+		);
+		const ran = await run(
+			new Engine(document, fast),
+			[keys("Enter h i", "Next")],
+			{ neverAsk: true },
+		);
+		expect(ran.error?.message).toContain("The page's address changed.");
+		expect(got).toEqual(["Next clicked"]);
+	});
+
+	test("a link to a new tab: it opens, and the rest is not pressed", async () => {
+		const document = page(
+			`<a href="https://shop.example/help" target="_blank" role="button">Help</a>`,
+		);
+		$(document, "a").addEventListener("click", (event) =>
+			event.preventDefault(),
+		);
+		const alone = await run(
+			new Engine(document, fast),
+			[keys("Enter", "Help")],
+			{
+				neverAsk: true,
+			},
+		);
+		const ran = await run(
+			new Engine(document, fast),
+			[keys("Enter Tab", "Help")],
+			{
+				neverAsk: true,
+			},
+		);
+		expect(ran.error).toBeUndefined();
+		expect(ran.steps[0]?.opens).toBe(alone.steps[0]?.opens as string);
+	});
+
+	test("one Allow is for one Enter: the button may be another by the second", async () => {
+		const { document, got, all } = buttons("Show price");
+		all[0]?.addEventListener("click", () => {
+			(all[0] as Element).textContent = "Place bid";
+		});
+		const engine = new Engine(document, fast);
+		const step = keys("Enter Enter", "Show price");
+		const asked = await run(engine, [step]);
+		const ran = await run(engine, [step], {
+			allowed: { index: 0, token: asked.ask?.token ?? "" },
+		});
+		expect(ran.error?.message).toContain("Pressed so far: 1 of 2 keys.");
+		expect(got).toEqual(["Show price clicked"]);
+	});
+
+	test("never asked: a risky key after others is noted as run without a question", async () => {
+		const { document, got } = buttons("Start", "Delete account");
+		const engine = new Engine(document, fast);
+		const plain = await run(engine, [keys("Tab Tab", "Start")], {
+			neverAsk: true,
+		});
+		expect(plain.unasked).toBeUndefined();
+		const ran = await run(engine, [keys("Tab Enter", "Start")], {
+			neverAsk: true,
+		});
+		expect(got).toEqual(["Delete account clicked"]);
+		expect(ran.unasked).toBe(true);
+	});
+
+	test("Enter before the last key: what the page does a moment later is in the answer", async () => {
+		const { document, all } = buttons("Load", "Other");
+		all[0]?.addEventListener("click", () =>
+			setTimeout(() => {
+				(all[0] as Element).textContent = "Loaded";
+			}, 70),
+		);
+		const ran = await run(
+			new Engine(document, {
+				...fast,
+				waits: { ...fast.waits, reaction: 200, late: 200 },
+			}),
+			[keys("Enter Tab", "Load")],
+			{ neverAsk: true, changes: { batch: "b1", first: true } },
+		);
+		expect(ran.changes).toContain('"Loaded"');
+	});
 });

@@ -228,19 +228,29 @@ function align(before: Rendered[], after: Rendered[], budget: Budget): Step[] {
 	const same = (was: Rendered, is: Rendered) =>
 		steps.push({ kind: "same", before: was, after: is });
 	const changed = (removed: Rendered[], added: Rendered[]) => {
-		const left = [...removed];
 		const partner = new Map<Rendered, Rendered>();
-		const texts = new Map<string, Rendered[]>();
-		for (const old of removed) {
-			const text = textOf(old);
-			texts.set(text, [...(texts.get(text) ?? []), old]);
+		/** Where in `removed` each text is, the last place first. */
+		const places = new Map<string, number[]>();
+		for (let at = removed.length - 1; at >= 0; at--) {
+			const text = textOf(removed[at] as Rendered);
+			const known = places.get(text);
+			if (known) known.push(at);
+			else places.set(text, [at]);
 		}
+		// In order only: a line that moved is a changed one, not the same.
+		let last = -1;
+		const taken = new Set<Rendered>();
 		for (const line of added) {
-			const old = texts.get(textOf(line))?.shift();
-			if (!old) continue;
+			const at = places.get(textOf(line)) ?? [];
+			while (at.length > 0 && (at.at(-1) as number) <= last) at.pop();
+			const place = at.pop();
+			const old = place === undefined ? undefined : removed[place];
+			if (place === undefined || !old) continue;
+			last = place;
+			taken.add(old);
 			partner.set(line, old);
-			left.splice(left.indexOf(old), 1);
 		}
+		const left = removed.filter((old) => !taken.has(old));
 		const paired: Step[] = added.map((line) => {
 			const known = partner.get(line);
 			if (known) return { kind: "same", before: known, after: line };

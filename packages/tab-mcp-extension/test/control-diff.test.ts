@@ -294,6 +294,24 @@ describe("what changed (PR 2b)", () => {
 		expect(text).toContain("-   row — cell: 12 h");
 	});
 
+	test("rows with references drawn again in another order, each with a change: not told as the same rows", () => {
+		const rows = (order: number[], ref: number, price: string) =>
+			order.map((n, i) =>
+				line(`row "P${n}" [e${ref + i}]`, { ref: `e${ref + i}`, role: "row" }, [
+					line(`cell: ${price} ${n}`, { role: "cell" }),
+				]),
+			);
+		const up = Array.from({ length: 12 }, (_, i) => i);
+		const text =
+			changes(
+				[line("table", { role: "table" }, rows(up, 100, "old"))],
+				[line("table", { role: "table" }, rows(up.toReversed(), 200, "new"))],
+				{ ...options, max: 4_000 },
+			)?.text ?? "";
+		expect(text).toContain('~   row "P11" [e200]');
+		expect(text).toContain('~   row "P0" [e211]');
+	});
+
 	test("too many changes beside lines drawn again: the part or the first ones, and the line for the references", () => {
 		const other = (day: number) => `${day} hours and a comment about the day`;
 		const long = changes(

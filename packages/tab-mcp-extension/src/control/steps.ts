@@ -143,6 +143,8 @@ export interface StepRun {
 	shortcuts: boolean;
 	/** The reasons to ask that the risk check found and the user allowed; "all": never asked (YOLO). */
 	allowed: readonly string[] | "all";
+	/** Every action asks here (level 3): what the question did not name is not acted on. */
+	listed: boolean;
 }
 
 /** One kind of step, as the page runs it. */
@@ -409,7 +411,8 @@ const key: PageKind<"key"> = {
 			run,
 		),
 	// Enter submits or sends; other keys move or edit, which the next step's wait covers.
-	wait: (step) => (endsInEnter(step) ? "reaction" : "none"),
+	wait: (step) =>
+		/(?:^|\s)Enter(?:\s|$)/.test(step.key) ? "reaction" : "none",
 	unanswered: (step) => (endsInEnter(step) ? "the key" : undefined),
 	ready: "there",
 	verb: (step) => `press ${step.key} in`,

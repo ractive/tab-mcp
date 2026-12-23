@@ -391,7 +391,7 @@ describe("targets by role and name (iteration 59, finding 1)", () => {
 				<td role="gridcell" id="nine">9 Nov</td>
 				<td role="gridcell" id="ten">10 Nov</td>
 				<td role="gridcell">11 Nov <button>Add</button></td>
-				<td role="gridcell">12 Nov</td><td role="gridcell">12 Nov</td>
+				<td role="gridcell">12 Nov</td><td role="gridcell" id="twelve">12 Nov</td>
 			</tr></table>`);
 		const clicked: string[] = [];
 		$(document, "#days").addEventListener("click", (event) =>
@@ -419,6 +419,23 @@ describe("targets by role and name (iteration 59, finding 1)", () => {
 		expect(two.error?.message).toStartWith(
 			'2 elements show as gridcell "12 Nov", so none was chosen',
 		);
+		const [, second] = two.error?.message.match(/\[(e\d+)\]/g) ?? [];
+		const chosen = await run(engine, [
+			{ op: "click", ref: second?.slice(1, -1) ?? "" },
+		]);
+		expect(chosen.error).toBeUndefined();
+		expect(clicked.pop()).toBe("twelve");
+		// After another step too it is there at once, not after the longest wait.
+		const began = Date.now();
+		const slow = new Engine(document, {
+			...fast,
+			waits: { ...fast.waits, ready: 5_000 },
+		});
+		await run(slow, [
+			{ op: "wait_for", text: "12 Nov" },
+			{ op: "hover", ref: { role: "gridcell", name: "10 Nov" } },
+		]);
+		expect(Date.now() - began).toBeLessThan(3_000);
 		// A control in it: that one is meant, or not; a text or a key has no use for a cell.
 		const holds = await run(engine, [cell("11 Nov Add")]);
 		expect(holds.error?.message).toContain(

@@ -116,9 +116,21 @@ describe.skipIf(!firefoxOk)("Firefox's process for extensions ended", () => {
 					return w.chrome.runtime.connect !== connect;
 				})()`),
 			).toEqual([true]);
-			await stack.firefox.evalChrome(
-				`WebExtensionPolicy.getByID(${JSON.stringify(FIREFOX_ID)}).extension.terminateBackground({ ignoreDevToolsAttached: true }).then(() => true)`,
+			// Firefox leaves it running without a word where one of its listeners
+			// has not answered yet (hence the second flag), or an event comes
+			// while it ends: again, until it has ended.
+			// One answer per window.
+			const ended = await stack.firefox.evalChrome<boolean>(
+				`(async () => {
+						const { extension } = WebExtensionPolicy.getByID(${JSON.stringify(FIREFOX_ID)});
+						for (let tries = 0; tries < 20; tries++) {
+							await extension.terminateBackground({ ignoreDevToolsAttached: true, disableResetIdleForTest: true });
+							if (extension.backgroundState !== "running") return true;
+						}
+						return false;
+					})()`,
 			);
+			expect(ended).not.toContain(false);
 			// The next event starts it again: a page loads.
 			await stack.tab.reload();
 			await waitForTools(stack, (names) => names.includes("page_place_order"));

@@ -181,7 +181,7 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 			);
 			// As Firefox does with an idle event page.
 			await stack.firefox.evalChrome(
-				`WebExtensionPolicy.getByID(${JSON.stringify(FIREFOX_ID)}).extension.terminateBackground().then(() => true)`,
+				`WebExtensionPolicy.getByID(${JSON.stringify(FIREFOX_ID)}).extension.terminateBackground({ disableResetIdleForTest: true }).then(() => true)`,
 			);
 			expect(
 				await stack.panel.eval(
