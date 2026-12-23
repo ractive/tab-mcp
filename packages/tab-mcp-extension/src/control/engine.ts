@@ -27,6 +27,7 @@ import {
 	codeName,
 	contextOf,
 	drawnBox,
+	entryRest,
 	isDisabled,
 	nameOf,
 	type Outline,
@@ -38,6 +39,7 @@ import {
 	Refs,
 	type Rendered,
 	roleOf,
+	sameEntry,
 	sameName,
 	takesText,
 	wholeText,
@@ -213,7 +215,8 @@ class Several extends StepError {}
 function candidates(lines: readonly Rendered[]): string {
 	const one = (line: Rendered) => {
 		const context = line.element ? contextOf(line.element) : undefined;
-		return `${describe(line.role ?? "", cutText(line.name ?? "", MAX_CANDIDATE_NAME))}${line.ref ? ` [${line.ref}]` : ""}${context === undefined ? "" : ` in ${JSON.stringify(cutText(context, MAX_CANDIDATE_NAME))}`}`;
+		const rest = line.element && entryRest(line.element, line.role ?? "");
+		return `${describe(line.role ?? "", cutText(line.name ?? "", MAX_CANDIDATE_NAME))}${rest ? ` (${rest})` : ""}${line.ref ? ` [${line.ref}]` : ""}${context === undefined ? "" : ` in ${JSON.stringify(cutText(context, MAX_CANDIDATE_NAME))}`}`;
 	};
 	const shown = lines.slice(0, MAX_CANDIDATES).map(one).join(", ");
 	return lines.length > MAX_CANDIDATES
@@ -1900,12 +1903,20 @@ export class Engine {
 		const sameRow = contextOf(resolved.element) === resolved.context;
 		if (role !== resolved.role || !sameRow) throw new StaleRef(ref);
 		const name = nameOf(resolved.element, role);
+		const text = wholeText(resolved.element, role);
+		// An entry's name is only its first text: the rest tells its record.
+		if (
+			role !== "clickable" &&
+			text !== undefined &&
+			!sameEntry(resolved.text ?? "", text)
+		)
+			throw new StaleRef(ref, resolved.element);
 		if (
 			name !== resolved.name &&
 			// A part of a clickable shown only while the pointer is over it.
 			!(
-				resolved.text !== undefined &&
-				wholeText(resolved.element, role) === resolved.text &&
+				text !== undefined &&
+				text === resolved.text &&
 				(hasWordsOf(name, resolved.name) || hasWordsOf(resolved.name, name))
 			)
 		)
@@ -2805,8 +2816,7 @@ export class Engine {
 				field.classList.contains("cm-content") &&
 				!inVimMode(field) &&
 				(await this.#pasteInto(field, text, clear));
-			if (pasted === "unchanged")
-				notes.push("The editor did not take the text.");
+			if (typeof pasted === "string") notes.push(pasted);
 			if (!pasted) {
 				const selection = document.getSelection();
 				if (selection) {
@@ -2870,13 +2880,13 @@ export class Engine {
 	 * its text and selection itself: it ignores another's selection while its
 	 * window is not in front, and of a long text the page has only the lines
 	 * in view. False where it did not take them (at most it was emptied);
-	 * "unchanged" where it did, and its text is as before (read-only).
+	 * a note where it did, and has not the text (read-only, one line only).
 	 */
 	async #pasteInto(
 		field: Element,
 		text: string,
 		all: boolean,
-	): Promise<boolean | "unchanged"> {
+	): Promise<boolean | string> {
 		const document = field.ownerDocument;
 		const view = document.defaultView;
 		if (!view) throw new StepError(PAGE_CHANGED);
@@ -2899,12 +2909,18 @@ export class Engine {
 		await this.#tick(0);
 		const selection = document.getSelection();
 		if (selection && !selectsText(field, selection, all)) return false;
+		const words = () =>
+			editableTexts(field)
+				.map((node) => node.data)
+				.join("");
+		const old = words();
+		const refused = "The editor did not take the text.";
 		if (all) {
 			// Emptied first: an editor may wrap what is selected in what is pasted
 			// (an address over a word is a link in Markdown).
 			key("Backspace", false);
 			await this.#tick(0);
-			if (editableTexts(field).length > 0) return "unchanged";
+			if (words() !== "") return refused;
 		}
 		if (text === "") return true;
 		const clipboardData = new view.DataTransfer();
@@ -2919,14 +2935,15 @@ export class Engine {
 		});
 		// Without the text, a paste would only empty the selection.
 		if (paste.clipboardData?.getData("text/plain") !== text) return false;
-		const words = () =>
-			editableTexts(field)
-				.map((node) => node.data)
-				.join("");
 		const before = words();
 		if (field.dispatchEvent(paste)) return false;
 		await this.#tick(0);
-		return text.trim() !== "" && words() === before ? "unchanged" : true;
+		if (text.trim() === "" || words() !== before) return true;
+		if (before === old) return refused;
+		// Emptied for nothing: the editor's own undo.
+		key("z", true);
+		await this.#tick(0);
+		return words() === old ? refused : `${refused} It is empty now.`;
 	}
 
 	/**

@@ -260,7 +260,7 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Browser control: references for list entries, rows, cells, headings and pictures that take
   clicks.** Only elements without a role of their own got one before, so a day of a calendar
   or an entry of a list could not be clicked by its reference. An entry or a row is named by
-  its first own text, so its reference stays when another of its cells changes.
+  its first own text; its reference is refused once the page shows another record there.
 - **Browser control: a hint for controls without a name.** A button that is only an icon now
   says what the page's code calls it, `button (unnamed: trash)`, also in a question; the risk
   check reads those words too, and a trash as "delete".

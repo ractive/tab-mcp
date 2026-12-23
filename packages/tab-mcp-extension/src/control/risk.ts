@@ -19,7 +19,13 @@ import {
 	flatParentElement,
 	formFields,
 } from "./flat.ts";
-import { nameOf, namesForRisk, roleOf, showsContent } from "./outline.ts";
+import {
+	codeForRisk,
+	nameOf,
+	namesForRisk,
+	roleOf,
+	showsContent,
+} from "./outline.ts";
 import { isRange } from "./slider.ts";
 import {
 	addressMatches,
@@ -387,6 +393,13 @@ function targetWords(
 		const title = target.getAttribute("title");
 		if (title) texts.push(title);
 	}
+	const view = target.ownerDocument.defaultView;
+	texts.push(
+		...codeForRisk(
+			target,
+			roleOf(target, view ? view.getComputedStyle(target) : undefined),
+		),
+	);
 	for (const text of texts)
 		for (const match of wordMatches(text))
 			if (!seen.has(match.kind)) seen.set(match.kind, match);

@@ -166,10 +166,52 @@ describe("the outline", () => {
 		expect(reasons("menu")).toEqual(["its words say “delete”"]);
 		expect(reasons("post")).toEqual([]);
 		expect(reasons("row")).toEqual([]);
-		// The clock ticks and a cell changes: the row's reference stays.
+		// The clock ticks, a part shows on hover: the row's reference stays.
 		$(document, "time").textContent = "12:02";
-		$(document, "#row td:nth-child(3)").textContent = "Dinner?";
+		$(document, "#row td:nth-child(4)").append("Archive");
 		expect(read()).toContain('row "Bob" [e7]');
+		// Another record on the same nodes, with the same first text: a new one.
+		$(document, "#row td:nth-child(3)").textContent = "Dinner?";
+		expect(read()).toContain('row "Bob" [e11]');
+	});
+
+	test("a label the page gave an entry, a picture, a cell or a heading asks at any length", () => {
+		const document = page(
+			`<img id="a" onclick="x()" alt="Remove this item from your cart">
+			<table><tr><td id="b" onclick="x()">Delete this booking forever</td></tr></table>
+			<ul><li id="c" onclick="x()" aria-label="Delete the whole account now"><i></i></li></ul>
+			<h3 id="d" onclick="x()">Delete my account and data</h3>
+			<a id="e" href="#x" data-testid="user-row-action-delete"></a>`,
+		);
+		for (const id of ["a", "b", "c", "d", "e"])
+			expect(
+				clickRisk($(document, `#${id}`), { href: PAGE }).reasons[0],
+			).toMatch(/^its words say “(?:remove|delete)”$/);
+	});
+
+	test("a reference to a row drawn again with another record is refused, also where the first text is the same or only a link names it", async () => {
+		const document = page(
+			`<table><tr onclick="x()" id="a"><td>Open</td><td>Invoice 12</td></tr>
+			<tr onclick="x()" id="b"><td><a href="/ada">Ada</a></td><td><button>Edit</button></td></tr></table>`,
+		);
+		const engine = new Engine(document, { layout: false });
+		const run = (steps: Step[]) =>
+			engine.run({
+				key: engine.key,
+				origin: new URL(PAGE).origin,
+				href: PAGE,
+				ask: "risky",
+				steps,
+				...(steps.length === 0 ? { snapshot: {} } : {}),
+			});
+		const text = (await run([])).snapshot?.outline ?? "";
+		const [a, b] = [...text.matchAll(/row.*\[(e\d+)\]/g)].map((m) => m[1]);
+		$(document, "#a td:nth-child(2)").textContent = "Invoice 99";
+		$(document, "#b a").textContent = "Bob";
+		for (const ref of [a, b])
+			expect(
+				(await run([{ op: "click", ref: ref ?? "" }])).error?.message,
+			).toContain("changed since the snapshot");
 	});
 
 	test("a custom list box's button says what it shows, but not its options, nor twice what its name says", () => {

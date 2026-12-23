@@ -275,19 +275,36 @@ interface RefEntry {
 	/** The row it is in (`contextOf`), when it was given. */
 	context: string | undefined;
 	kind: RefKind;
-	/** A clickable's whole text, what is hidden in it too (`wholeText`). */
+	/** A clickable's or an entry's text beyond its name (`wholeText`). */
 	text: string | undefined;
 	element: WeakRef<Element>;
 }
 
 /**
  * All the text in a clickable, whose shown text is its name: a part that
- * shows only while the pointer is over it changes the name, not this.
+ * shows only while the pointer is over it changes the name, not this. Of
+ * an entry, whose name is only its first text, its texts, a line each
+ * (its links' too): they tell its record from another drawn on the same
+ * nodes.
  */
 export const wholeText = (element: Element, role: string) =>
 	role === "clickable"
 		? (element.textContent ?? "").slice(0, 2_000)
-		: undefined;
+		: ENTRY_ROLES.has(role)
+			? ownTexts(element, { links: true }).join("\n")
+			: undefined;
+
+/** Whether an entry with the texts `now` is the one that had `before` (`wholeText`): the same, or one with more (a part shown on hover). */
+export function sameEntry(before: string, now: string): boolean {
+	if (before === now) return true;
+	const [few = [], many = []] = [before, now]
+		.map((text) => text.split("\n").filter((line) => line !== ""))
+		.sort((a, b) => a.length - b.length);
+	if (few.length === 0 || few.length === many.length) return false;
+	let at = 0;
+	for (const line of many) if (line === few[at]) at++;
+	return at === few.length;
+}
 
 /** What a reference resolves to. */
 export type Resolved =
@@ -361,7 +378,9 @@ export class Refs {
 			known &&
 			known.role === role &&
 			known.name === name &&
-			known.context === context
+			known.context === context &&
+			(!ENTRY_ROLES.has(role) ||
+				sameEntry(known.text ?? "", wholeText(element, role) ?? ""))
 		) {
 			// A control that was also a folded list's stays a control.
 			if (kind === "act") known.kind = "act";
@@ -959,12 +978,7 @@ function nameOptions(
 }
 
 function fullName(element: Element, role: string, hidden = false): string {
-	if (
-		ENTRY_ROLES.has(role) &&
-		!element.hasAttribute("aria-label") &&
-		!element.hasAttribute("aria-labelledby") &&
-		acts(element, role)
-	)
+	if (byOwnText(element, role) && acts(element, role))
 		return ownText(element) ?? "";
 	// A drawn box's parts are named as the box, or by their text.
 	const box = drawnBox(element, role);
@@ -993,8 +1007,7 @@ export function nameOf(element: Element, role: string): string {
 }
 
 /**
- * The names whose words the risk check reads: the one shown (without one,
- * what the page's code calls a control that is no field: `codeName`), and
+ * The names whose words the risk check reads: the one shown, and
  * for a clickable without a control's role, whose text is its name, its
  * text with what is hidden in it, which the outline leaves out; for an
  * entry (`ENTRY_ROLES`) all its own text, not that of the controls in it.
@@ -1008,25 +1021,41 @@ export function namesForRisk(element: Element, role: string): string[] {
 			? cut(fullName(element, role, true), MAX_NAME)
 			: shown;
 	if (all !== shown) names.push(all);
-	if (shown === "" && !isTextField(element) && acts(element, role))
-		for (const code of codeWords(element, ICON_MAX)) {
-			// "deleteRow" and "close-btn" as words, each hint for itself.
-			const words = code
-				.replace(/([a-z])([A-Z])/g, "$1 $2")
-				.replace(/[\W_]+/g, " ");
-			names.push(words);
-			if (TRASH.test(words)) names.push("delete");
-		}
 	return names;
 }
 
+/** For a control without a name that is no field: what the page's code calls it, as words ("deleteRow", "close-btn"), each hint for itself. */
+export function codeForRisk(element: Element, role: string): string[] {
+	if (
+		isTextField(element) ||
+		!acts(element, role) ||
+		nameOf(element, role) !== ""
+	)
+		return [];
+	const hints: string[] = [];
+	for (const code of codeWords(element, ICON_MAX)) {
+		const words = code
+			.replace(/([a-z])([A-Z])/g, "$1 $2")
+			.replace(/[\W_]+/g, " ");
+		hints.push(words);
+		if (TRASH.test(words)) hints.push("delete");
+	}
+	return hints;
+}
+
+/** Whether an entry is named by its own text. */
+const byOwnText = (element: Element, role: string): boolean =>
+	ENTRY_ROLES.has(role) &&
+	!element.hasAttribute("aria-label") &&
+	!element.hasAttribute("aria-labelledby");
+
 /**
- * Whether the words of `element`, whose role is `role`, are mostly what
- * the page shows (a mail's subject, a cell), as a link's are: they say what
- * a click does only where they are few.
+ * Whether the words of `element`, whose role is `role`, are what an entry
+ * shows (a mail's subject), as a link's are: they say what a click does
+ * only where they are few. A label the page gave it says so at any length.
  */
 export const showsContent = (element: Element, role: string): boolean =>
-	SHOWN_ROLES.has(role) && !isNative(element);
+	byOwnText(element, role) && !isNative(element);
 
 /** A row's context is cut here. */
 const MAX_CONTEXT = 80;
@@ -1103,12 +1132,28 @@ export function contextOf(element: Element): string | undefined {
 
 /** The first of `ownTexts`, cut. */
 function ownText(item: Element, except?: Element): string | undefined {
-	const [text] = ownTexts(item, except, 1);
+	const [text] = ownTexts(item, { except, most: 1 });
 	return text === undefined ? undefined : cut(text, MAX_CONTEXT);
 }
 
-/** The texts of `item` that show and are its own: not those of a control in it, nor of a part that changes by itself (`changing`), nor of `except`; at most `most`. */
-function ownTexts(item: Element, except?: Element, most = 50): string[] {
+/** What tells an entry from another of its name: its next texts. Undefined for anything else. */
+export const entryRest = (element: Element, role: string) =>
+	ENTRY_ROLES.has(role)
+		? ownTexts(element, { links: true, most: 4 })
+				.slice(1)
+				.map((text) => cut(text, MAX_CONTEXT / 2))
+				.join(", ") || undefined
+		: undefined;
+
+/** The texts of `item` that show and are its own: not those of a control in it (`links`: but of a link), nor of a part that changes by itself (`changing`), nor of `except`; at most `most`. */
+function ownTexts(
+	item: Element,
+	{
+		except,
+		links = false,
+		most = 50,
+	}: { except?: Element | undefined; links?: boolean; most?: number } = {},
+): string[] {
 	const options: OutlineOptions = { ...DEFAULTS, layout: false };
 	const texts: string[] = [];
 	const walk = (node: Element) => {
@@ -1123,11 +1168,14 @@ function ownTexts(item: Element, except?: Element, most = 50): string[] {
 			if (child.nodeType !== 1) continue;
 			const inner = child as Element;
 			const role = explicitRole(inner);
+			const link =
+				links && (role ?? (inner.localName === "a" ? "link" : "")) === "link";
 			if (
 				SKIP.has(inner.localName) ||
 				isOwn(inner) ||
-				CONTROL_TAGS.has(inner.localName) ||
-				(role !== undefined && INTERACTIVE.has(role)) ||
+				(!link &&
+					(CONTROL_TAGS.has(inner.localName) ||
+						(role !== undefined && INTERACTIVE.has(role)))) ||
 				changing(inner) ||
 				seen(inner, options) === "skip"
 			)
