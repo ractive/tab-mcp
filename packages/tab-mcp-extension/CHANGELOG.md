@@ -244,6 +244,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Fixed
 
+- **Browser control: a page hears where the focus goes while its window is not in front.**
+  The browsers send focus events only in the window and tab the user is in. While the user
+  worked elsewhere, a field whose suggestions open on focus stayed shut (the stations on
+  sbb.ch). The page is now told by browser control, as if the user were there.
 - **Browser control: one second to read a page, for every read.** The outline stopped after
   250 ms, `find` and an element by role and name after a second. On a large page or a busy
   computer the outline after an action was then cut, and the answer showed the page

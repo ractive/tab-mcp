@@ -20,6 +20,7 @@
 
 import { type Capture, POINTER_ID, watchCapture } from "./capture.ts";
 import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
+import type { PageFocus } from "./focus.ts";
 import { frameSite } from "./frame-path.ts";
 import { hoverRow } from "./hover.ts";
 import { isOwn } from "./own.ts";
@@ -349,8 +350,16 @@ export class Pointer {
 	/** The element told that it has it (`gotpointercapture`). */
 	#captured: Element | undefined;
 
-	constructor(tick: Tick) {
+	/** Tells the page of the focus its window does not (`focus.ts`). */
+	readonly #focus: () => Pick<PageFocus, "tell" | "follow"> | undefined;
+
+	constructor(
+		tick: Tick,
+		focus: () => Pick<PageFocus, "tell" | "follow"> | undefined = () =>
+			undefined,
+	) {
 		this.#tick = tick;
+		this.#focus = focus;
 	}
 
 	#init(
@@ -528,11 +537,15 @@ export class Pointer {
 		const cancelled = !this.#mouse(element, "mousedown", point, detail, 1);
 		this.#down = { element, point, detail, cancelled };
 		this.focused = undefined;
-		if (cancelled) return;
+		if (cancelled) {
+			this.#focus()?.follow();
+			return;
+		}
 		const focus = focusOfPress(element);
 		this.focused = focus ?? unfocused(element);
 		if (focus) focus.focus({ preventScroll: true });
 		else blurAll(element.ownerDocument);
+		this.#focus()?.tell();
 	}
 
 	/**

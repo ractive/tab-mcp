@@ -19,6 +19,7 @@ import {
 	formFields,
 	inFlat,
 } from "./flat.ts";
+import { deepActive, holdsFocus, PageFocus } from "./focus.ts";
 import { frameNameOf, framePath, setOwnPath } from "./frame-path.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
 import { keyEvents } from "./keys.ts";
@@ -274,36 +275,6 @@ function onCanvas(step: Step, target: Element | undefined): boolean {
 	return target.ownerDocument
 		.elementsFromPoint(at.x, at.y)
 		.some((element) => element.localName === "canvas");
-}
-
-/** Whether `active` is an element with the focus, not a document or a frame that stands for "nothing". */
-const holdsFocus = (active: Element): boolean =>
-	active !== active.ownerDocument.body &&
-	active !== active.ownerDocument.documentElement &&
-	active.localName !== "iframe" &&
-	active.localName !== "frame";
-
-/** The focused element, through open shadow roots and same-origin frames. */
-function deepActive(document: Document): Element | null {
-	let element = document.activeElement;
-	for (;;) {
-		if (element?.shadowRoot?.activeElement) {
-			element = element.shadowRoot.activeElement;
-			continue;
-		}
-		if (element?.localName !== "iframe" && element?.localName !== "frame")
-			return element;
-		let inner: Element | null = null;
-		try {
-			const framed = (element as HTMLIFrameElement).contentDocument;
-			inner = framed?.activeElement ?? null;
-			if (inner === framed?.body) inner = null;
-		} catch {
-			inner = null;
-		}
-		if (!inner) return element;
-		element = inner;
-	}
 }
 
 /**
@@ -644,7 +615,12 @@ export class Engine {
 	readonly #waits: Waits;
 	readonly #tick: Tick;
 	/** The pointer's presses, moves and releases (`pointer.ts`). */
-	readonly #pointer: Pointer = new Pointer((ms) => this.#tick(ms));
+	readonly #pointer: Pointer = new Pointer(
+		(ms) => this.#tick(ms),
+		() => this.#focus,
+	);
+	/** Tells the page of the focus while its window is not in front (`focus.ts`). */
+	readonly #focus = new PageFocus(() => this.#document);
 	/** The page went away or may be going: no more waiting on it. */
 	#going(): boolean {
 		return this.#left || this.#leaving;
@@ -721,6 +697,7 @@ export class Engine {
 	#hear(view: Window | null | undefined): void {
 		if (!view || this.#heard.has(view)) return;
 		this.#heard.add(view);
+		this.#focus.watch(view);
 		for (const type of USER_EVENTS)
 			view.addEventListener(
 				type,
@@ -1076,6 +1053,7 @@ export class Engine {
 					changed: true,
 				};
 		}
+		this.#focus.begin();
 		for (const [index, step] of request.steps.entries()) {
 			if (result.error) break;
 			if (this.#over()) {
@@ -2398,9 +2376,18 @@ export class Engine {
 		shortcuts: boolean,
 	): Promise<StepResult> {
 		const near = this.#target(step) ?? this.#document.documentElement;
-		return guardSubmit(near, () =>
-			kindOf(step).run(step, this.#page, { href, started, until, shortcuts }),
-		);
+		// The page may have moved the focus since the step before.
+		this.#focus.follow();
+		return guardSubmit(near, async () => {
+			const result = await kindOf(step).run(step, this.#page, {
+				href,
+				started,
+				until,
+				shortcuts,
+			});
+			if (!this.#left) this.#focus.follow();
+			return result;
+		});
 	}
 
 	/**
@@ -2644,6 +2631,7 @@ export class Engine {
 		const document = field.ownerDocument;
 		const html = field as HTMLElement;
 		html.focus({ preventScroll: true });
+		this.#focus.tell();
 		if (!hasFocus(field)) {
 			// A field shown only on hover has no box and takes no focus: typed
 			// into, it would change behind the page's back.
@@ -3093,6 +3081,7 @@ export class Engine {
 		const document = this.#document;
 		if (element) {
 			(element as HTMLElement).focus?.({ preventScroll: true });
+			this.#focus.tell();
 			// A key in a field or list acts where the focus is: it must be there.
 			if (
 				(isTextField(element) || element.localName === "select") &&
@@ -3113,6 +3102,7 @@ export class Engine {
 		const notCancelled = target.dispatchEvent(
 			new view.KeyboardEvent("keydown", { ...down, view }),
 		);
+		this.#focus.follow();
 		const printable = [...key.key].length === 1;
 		const to = printable ? this.#movedTo(target, before) : target;
 		// Cancelled, it does nothing more, as a real one.
@@ -3225,6 +3215,7 @@ export class Engine {
 		}
 		if (key.key === "Tab" && !modified) {
 			nextFocus(target, key.shift)?.focus();
+			this.#focus.tell();
 			return true;
 		}
 		if (field && !modified && (key.key === "Backspace" || key.key === "Delete"))
