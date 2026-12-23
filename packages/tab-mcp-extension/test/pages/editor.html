@@ -49,6 +49,7 @@
 		if (document.activeElement === editor) place();
 	});
 	editor.addEventListener("keydown", (e) => {
+		if (e.key === "Backspace" && own === "all" && location.search !== "?readonly") editor.textContent = "";
 		if (deaf || !(e.metaKey || e.ctrlKey) || (e.key !== "a" && e.key !== "End")) return;
 		own = e.key === "a" ? "all" : "end";
 		e.preventDefault();

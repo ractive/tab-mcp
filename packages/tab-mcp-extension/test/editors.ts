@@ -72,7 +72,7 @@ export function editors(h: () => EnginePage): void {
 		);
 		const note = refOf(text, "Note");
 		await p.act([{ op: "type", ref: note, text: "three", clear: false }]);
-		expect(await textIn(p, "plain")).toMatch(/^one\s+two\s*three$/);
+		expect(await textIn(p, "plain")).toMatch(/^one\n+twothree$/);
 		await p.act([{ op: "type", ref: note, text: "four" }]);
 		expect((await textIn(p, "plain")).trim()).toBe("four");
 		expect(await p.page<string[]>("window.keys")).toEqual([]);
@@ -86,8 +86,8 @@ export function editors(h: () => EnginePage): void {
 		// The entry is only its link's box: the link has the reference.
 		expect(text).toMatch(/listitem:\n\s+- link "News" \[e\d+\]/);
 		expect(text).toContain("listitem: Only text");
-		expect(text).toMatch(/button \(unnamed: row-delete, trash-can\) \[e\d+\]/);
-		const row = /row \[(e\d+)\]/.exec(text)?.[1] ?? "";
+		expect(text).toMatch(/button \(unnamed: trash-can, row-delete\) \[e\d+\]/);
+		const row = /row "Alpha" \[(e\d+)\]/.exec(text)?.[1] ?? "";
 		const result = await p.act([
 			{ op: "click", ref: { role: "gridcell", name: "5" } },
 			{ op: "click", ref: refOf(text, "Room 7") },

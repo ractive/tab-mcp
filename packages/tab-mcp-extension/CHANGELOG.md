@@ -255,13 +255,18 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   text instead of replacing it, and the step said "Done"; at the end of a long
   document it got lost. Browser control now types there as the editor's own keys and a paste
   do (of its text only, not the user's clipboard). In any other editor that moves the
-  selection away it types nothing and says so. The outline keeps an editor's lines apart.
+  selection away, and in CodeMirror's Vim mode while the window is not in front, it types
+  nothing and says so. The outline keeps an editor's lines apart.
 - **Browser control: references for list entries, rows, cells, headings and pictures that take
   clicks.** Only elements without a role of their own got one before, so a day of a calendar
-  or an entry of a list could not be clicked by its reference.
+  or an entry of a list could not be clicked by its reference. An entry or a row is named by
+  its first own text, so its reference stays when another of its cells changes.
 - **Browser control: a hint for controls without a name.** A button that is only an icon now
-  says what the page's code calls it, `button (unnamed: trash)`, and the risk check reads
-  that word too.
+  says what the page's code calls it, `button (unnamed: trash)`, also in a question; the risk
+  check reads those words too, and a trash as "delete".
+- **Browser control: the value of a hidden field no longer shows in a name around it.** A
+  clickable box or a cell took in the text of an editable field for a card number or a
+  code, and all but the chosen option of a card's expiry list.
 - **Browser control: one second to read a page, for every read.** The outline stopped after
   250 ms, `find` and an element by role and name after a second. On a large page or a busy
   computer the outline after an action was then cut, and the answer showed the page

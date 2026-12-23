@@ -90,7 +90,7 @@ describe("the outline", () => {
 				"  - listitem: Plain",
 				"- table:",
 				"  - rowgroup:",
-				"    - row [e]:",
+				'    - row "Alpha" [e]:',
 				'      - cell "Alpha"',
 				'      - cell "12"',
 				'- heading "Section" [level=3] [e]',
@@ -121,7 +121,7 @@ describe("the outline", () => {
 		});
 		expect(text).toBe(
 			[
-				"- button (unnamed: close-btn, xmark) [e1]",
+				"- button (unnamed: xmark, close-btn) [e1]",
 				"- button (unnamed: trash) [e2]",
 				"- button (unnamed: gear) [e3]",
 				"- button (unnamed: share) [e4]:",
@@ -135,7 +135,41 @@ describe("the outline", () => {
 		const reasons = (id: string) =>
 			clickRisk($(document, `#${id}`), { href: PAGE }).reasons;
 		expect(reasons("f")).toEqual(["its words say “delete”"]);
+		// A trash is a delete, whatever its icon set calls it.
+		expect(reasons("b")).toEqual(["its words say “delete”"]);
 		expect(reasons("a")).toEqual([]);
+	});
+
+	test("an entry that takes clicks is named by its own first text: no secret, no button in it, nothing that ticks; the risk check reads few words as an action, many as content", () => {
+		const document = page(
+			`<ul><li onclick="x()" id="pay">Pay with <div contenteditable="true" role="textbox" aria-label="Card number" autocomplete="cc-number">4111 1111</div></li>
+			<li onclick="x()" id="month">Card <select aria-label="Month" autocomplete="cc-exp-month"><option>01</option><option selected>02</option></select></li>
+			<li onclick="x()" id="post">Post office opening hours</li><li onclick="x()" id="menu">Delete chat</li></ul>
+			<table><tr onclick="x()" id="row"><td><time>12:01</time></td><td>Bob</td><td>Lunch?</td><td><button>Delete</button></td></tr></table>
+			<div onclick="x()">Until <select aria-label="Year" autocomplete="cc-exp-year"><option>30</option><option selected>31</option></select></div>`,
+		);
+		const refs = new Refs("k3f9x2");
+		const read = () =>
+			outline(document.body, refs, { layout: false }).outline.replaceAll(
+				/"(?:Month|Year|Card number)"/g,
+				"",
+			);
+		const text = read();
+		expect(text).toContain('listitem "Pay with" [e1]');
+		expect(text).toContain('listitem "Card" [e3]');
+		expect(text).toContain('row "Bob" [e7]');
+		expect(text).toContain("Until (hidden)");
+		for (const secret of ["4111", "01", "02", "30", "31"])
+			expect(text.replace("12:01", "")).not.toContain(secret);
+		const reasons = (id: string) =>
+			clickRisk($(document, `#${id}`), { href: PAGE }).reasons;
+		expect(reasons("menu")).toEqual(["its words say “delete”"]);
+		expect(reasons("post")).toEqual([]);
+		expect(reasons("row")).toEqual([]);
+		// The clock ticks and a cell changes: the row's reference stays.
+		$(document, "time").textContent = "12:02";
+		$(document, "#row td:nth-child(3)").textContent = "Dinner?";
+		expect(read()).toContain('row "Bob" [e7]');
 	});
 
 	test("a custom list box's button says what it shows, but not its options, nor twice what its name says", () => {

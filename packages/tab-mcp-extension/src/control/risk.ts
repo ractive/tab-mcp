@@ -19,7 +19,7 @@ import {
 	flatParentElement,
 	formFields,
 } from "./flat.ts";
-import { nameOf, namesForRisk, roleOf } from "./outline.ts";
+import { nameOf, namesForRisk, roleOf, showsContent } from "./outline.ts";
 import { isRange } from "./slider.ts";
 import {
 	addressMatches,
@@ -350,11 +350,15 @@ function wordReasons(matches: WordMatch[], element: Element): string[] {
 /** The names of `element` whose words count; `known`: the one the step was given with, if known. */
 function wordNames(element: Element, known = ""): string[] {
 	const view = element.ownerDocument.defaultView;
-	const names = namesForRisk(
+	const role = roleOf(
 		element,
-		roleOf(element, view ? view.getComputedStyle(element) : undefined),
+		view ? view.getComputedStyle(element) : undefined,
 	);
-	return known === "" ? names : [known, ...names.slice(1)];
+	const names = namesForRisk(element, role);
+	const all = known === "" ? names : [known, ...names.slice(1)];
+	return showsContent(element, role)
+		? all.filter((name) => wordCount(name) <= 3)
+		: all;
 }
 
 /** The words that count for `target` (rule 3); `names`: `wordNames`. */

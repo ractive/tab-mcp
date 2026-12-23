@@ -24,6 +24,7 @@ import { frameNameOf, framePath, setOwnPath } from "./frame-path.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
 import { keyEvents } from "./keys.ts";
 import {
+	codeName,
 	contextOf,
 	drawnBox,
 	isDisabled,
@@ -381,6 +382,19 @@ function caretIn(field: Element): void {
 	selection.addRange(range);
 }
 
+/** The texts in the editor `field` the user can edit: not a placeholder's, nor a widget's. */
+function editableTexts(field: Element): Text[] {
+	const texts: Text[] = [];
+	const walker = field.ownerDocument.createTreeWalker(field, 4 /* SHOW_TEXT */);
+	for (let node = walker.nextNode(); node; node = walker.nextNode())
+		if (
+			/[^\s\u200b\ufeff]/.test(node.nodeValue ?? "") &&
+			(node.parentElement as HTMLElement | null)?.isContentEditable === true
+		)
+			texts.push(node as Text);
+	return texts;
+}
+
 /**
  * Whether the selection of the editor `field` is where typing needs it:
  * around all its text (`all`), or behind it. Also true where that cannot
@@ -390,15 +404,7 @@ function selectsText(field: Element, selection: Selection, all: boolean) {
 	if (selection.rangeCount === 0) return true;
 	const range = selection.getRangeAt(0);
 	if (!inFlat(range.startContainer, field)) return true;
-	const texts: Text[] = [];
-	const walker = field.ownerDocument.createTreeWalker(field, 4 /* SHOW_TEXT */);
-	for (let node = walker.nextNode(); node; node = walker.nextNode())
-		// Not a placeholder's or a widget's: the editor does not let one edit it.
-		if (
-			/[^\s\u200b\ufeff]/.test(node.nodeValue ?? "") &&
-			(node.parentElement as HTMLElement | null)?.isContentEditable === true
-		)
-			texts.push(node as Text);
+	const texts = editableTexts(field);
 	const first = texts[0];
 	const last = texts.at(-1);
 	if (!first || !last) return true;
@@ -409,6 +415,27 @@ function selectsText(field: Element, selection: Selection, all: boolean) {
 				range.comparePoint(last, end) === 0
 		: range.collapsed && range.comparePoint(last, end) <= 0;
 }
+
+/** The last paragraph of the editor `field`, where text is added: behind it, Firefox begins a new one. Not in a `div`: Draft.js loses track of text put into its own. */
+function lastBlock(field: Element): Element {
+	let block = field;
+	for (;;) {
+		const last = block.lastChild;
+		if (
+			last?.nodeType !== 1 ||
+			!/^(?:p|h[1-6]|li|ul|ol|blockquote)$/.test((last as Element).localName) ||
+			(last as HTMLElement).isContentEditable !== true
+		)
+			return block;
+		block = last as Element;
+	}
+}
+
+/** CodeMirror's Vim mode, where keys are commands (Ctrl+A counts a number up). */
+const inVimMode = (field: Element): boolean =>
+	field
+		.closest(".cm-editor")
+		?.matches(":has(.cm-vimMode, .cm-vim-panel, .cm-fat-cursor)") === true;
 
 /** The native value setter, which frameworks' trackers see. */
 function setValue(
@@ -2220,7 +2247,13 @@ export class Engine {
 	#askedElement(element: Element, atPoint: boolean): string {
 		const named = atPoint ? this.#namedAround(element) : element;
 		const { role, name } = this.#describe(named);
-		return asked(role, name, contextOf(named));
+		// Without a name, what the page's code calls it: the user is to know which.
+		const code = name === "" ? codeName(named) : undefined;
+		return asked(
+			code === undefined ? role : `${role} (unnamed: ${code})`,
+			name,
+			contextOf(named),
+		);
 	}
 
 	#asking(step: Step, reasons: string[], focus?: Element): AskStep {
@@ -2770,6 +2803,7 @@ export class Engine {
 		} else {
 			const pasted =
 				field.classList.contains("cm-content") &&
+				!inVimMode(field) &&
 				(await this.#pasteInto(field, text, clear));
 			if (pasted === "unchanged")
 				notes.push("The editor did not take the text.");
@@ -2777,7 +2811,7 @@ export class Engine {
 				const selection = document.getSelection();
 				if (selection) {
 					const range = document.createRange();
-					range.selectNodeContents(field);
+					range.selectNodeContents(clear ? field : lastBlock(field));
 					if (!clear) range.collapse(false);
 					await this.#selects(document, () => {
 						selection.removeAllRanges();
@@ -2786,7 +2820,7 @@ export class Engine {
 					// An editor that puts a selection of its own back: the text would go there.
 					if (!selectsText(field, selection, clear))
 						throw new StepError(
-							`The editor keeps its own selection, so the text would have gone elsewhere in it; nothing was typed: ${describe(resolved.role, resolved.name)}.`,
+							`The editor keeps its own selection, so the text would have gone elsewhere in it; nothing was typed (it may take it while its tab is in front): ${describe(resolved.role, resolved.name)}.`,
 						);
 				}
 				const inserted =
@@ -2835,7 +2869,7 @@ export class Engine {
 	 * Type into a CodeMirror editor as its own keys and a paste do. It keeps
 	 * its text and selection itself: it ignores another's selection while its
 	 * window is not in front, and of a long text the page has only the lines
-	 * in view. False where it did not take them (nothing was changed);
+	 * in view. False where it did not take them (at most it was emptied);
 	 * "unchanged" where it did, and its text is as before (read-only).
 	 */
 	async #pasteInto(
@@ -2865,7 +2899,14 @@ export class Engine {
 		await this.#tick(0);
 		const selection = document.getSelection();
 		if (selection && !selectsText(field, selection, all)) return false;
-		if (text === "") return !all || key("Backspace", false);
+		if (all) {
+			// Emptied first: an editor may wrap what is selected in what is pasted
+			// (an address over a word is a link in Markdown).
+			key("Backspace", false);
+			await this.#tick(0);
+			if (editableTexts(field).length > 0) return "unchanged";
+		}
+		if (text === "") return true;
 		const clipboardData = new view.DataTransfer();
 		clipboardData.setData("text/plain", text);
 		const paste = new view.ClipboardEvent("paste", {
@@ -2878,14 +2919,14 @@ export class Engine {
 		});
 		// Without the text, a paste would only empty the selection.
 		if (paste.clipboardData?.getData("text/plain") !== text) return false;
-		const words = (of: string | null) => (of ?? "").replace(/\s+/g, "");
-		const before = words(field.textContent);
+		const words = () =>
+			editableTexts(field)
+				.map((node) => node.data)
+				.join("");
+		const before = words();
 		if (field.dispatchEvent(paste)) return false;
 		await this.#tick(0);
-		const now = words(field.textContent);
-		return now === before && now !== words(text) && words(text) !== ""
-			? "unchanged"
-			: true;
+		return text.trim() !== "" && words() === before ? "unchanged" : true;
 	}
 
 	/**
