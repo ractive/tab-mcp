@@ -61,6 +61,24 @@ export const INTERACTIVE = new Set([
 	"clickable",
 ]);
 
+/**
+ * Roles of what a page shows but often makes a control of: an entry that
+ * opens, a sortable column's head, a calendar's day, a picture. Each keeps
+ * its role and gets a reference where it takes clicks (`acts`).
+ */
+const CELL_ROLES = new Set(["cell", "gridcell", "columnheader", "rowheader"]);
+const SHOWN_ROLES = new Set([
+	...CELL_ROLES,
+	"row",
+	"listitem",
+	"article",
+	"heading",
+	"paragraph",
+	"figure",
+	"img",
+	"image",
+]);
+
 /** Roles whose content is their name or value: not walked further. */
 const LEAF = new Set([
 	"textbox",
@@ -620,7 +638,11 @@ function toggleRole(element: Element): string | undefined {
 /** A control other than a box: a link, a button, a field, an element with a control's role. */
 function isControl(element: Element): boolean {
 	const role = explicitRole(element);
-	if (role !== undefined) return INTERACTIVE.has(role);
+	return role !== undefined ? INTERACTIVE.has(role) : isNative(element);
+}
+
+/** A control by its element, whatever its role: a link, a button, a field. */
+function isNative(element: Element): boolean {
 	switch (element.localName) {
 		case "a":
 			return element.hasAttribute("href");
@@ -932,7 +954,12 @@ function fullName(element: Element, role: string, hidden = false): string {
 	let name = box
 		? boxName(box)
 		: collapse(computeAccessibleName(element, nameOptions(element)));
-	if (name === "" && (role === "clickable" || box))
+	if (
+		name === "" &&
+		(role === "clickable" ||
+			box ||
+			(SHOWN_ROLES.has(role) && acts(element, role)))
+	)
 		name = spacedText(element, box ? "parts" : hidden ? "all" : "shown");
 	if (name !== "")
 		for (const value of secretValues(box ?? element))
@@ -949,15 +976,26 @@ export function nameOf(element: Element, role: string): string {
 }
 
 /**
- * The names whose words the risk check reads: the one shown, and for a
- * clickable without a role, whose text is its name, its text with what
- * is hidden in it, which the outline leaves out.
+ * The names whose words the risk check reads: the one shown (without one,
+ * what the page's code calls a control that is no field: `codeName`), and
+ * for a clickable without a control's role, whose text is its name, its
+ * text with what is hidden in it, which the outline leaves out.
  */
 export function namesForRisk(element: Element, role: string): string[] {
 	const shown = nameOf(element, role);
-	if (role !== "clickable") return [shown];
-	const all = cut(fullName(element, role, true), MAX_NAME);
-	return all === shown ? [shown] : [shown, all];
+	const names = [shown];
+	if (role === "clickable" || (SHOWN_ROLES.has(role) && acts(element, role))) {
+		const all = cut(fullName(element, role, true), MAX_NAME);
+		if (all !== shown) names.push(all);
+	}
+	if (shown === "" && !isTextField(element) && acts(element, role)) {
+		// "deleteRow" and "close-btn" as words.
+		const code = codeName(element)
+			?.replace(/([a-z])([A-Z])/g, "$1 $2")
+			.replace(/[\W_]+/g, " ");
+		if (code) names.push(code);
+	}
+	return names;
 }
 
 /** A row's context is cut here. */
@@ -1075,6 +1113,94 @@ function clickable(element: Element, style: CSSStyleDeclaration): boolean {
 	if (!parent) return true;
 	const view = element.ownerDocument.defaultView;
 	return view?.getComputedStyle(parent).cursor !== "pointer";
+}
+
+/**
+ * Whether a step acts on `element`, whose role is `role`: a control's
+ * role, or one of `SHOWN_ROLES` on an element that is a control (a
+ * calendar's `<button role="gridcell">`), takes clicks (`clickable`) or
+ * can be dragged. A cell also with `tabindex="-1"`: a grid moves the focus
+ * among its cells, and only one of them is a Tab stop.
+ */
+function acts(element: Element, role: string): boolean {
+	if (INTERACTIVE.has(role)) return true;
+	if (!SHOWN_ROLES.has(role)) return false;
+	if (isNative(element) || element.getAttribute("draggable") === "true")
+		return true;
+	if (CELL_ROLES.has(role) && element.hasAttribute("tabindex")) return true;
+	const view = element.ownerDocument.defaultView;
+	return view ? clickable(element, view.getComputedStyle(element)) : false;
+}
+
+/** Attributes in which a page's own tests name an element. */
+const TEST_NAMES = [
+	"data-testid",
+	"data-test-id",
+	"data-test",
+	"data-cy",
+	"data-qa",
+];
+/** A word of the page's code: no sentence fits in one. */
+const CODE_WORD = /^[A-Za-z][\w.-]{1,39}$/;
+/** An icon font's class for one icon ("fa-trash"), and its classes for a style or a size. */
+const ICON_CLASS =
+	/^(?:fa|icon|bi|lucide|mdi|ti|ri|ph|pi|glyphicon|codicon|octicon)-([a-z][a-z0-9-]+)$/;
+const ICON_STYLE =
+	/^(?:solid|regular|light|thin|duotone|brands|sharp|fw|lg|sm|xs|xl|spin|pulse|stack|inverse|border|icon|button|btn|wrapper|container)$/;
+/** Elements looked through for an icon. */
+const ICON_MAX = 20;
+
+/** What the page's code calls the icon `element` draws, if it says. */
+function iconWord(element: Element): string | undefined {
+	const icon = element.getAttribute("data-icon");
+	if (icon) return icon;
+	const tag = element.localName;
+	if (tag === "use") {
+		const href =
+			element.getAttribute("href") ?? element.getAttribute("xlink:href") ?? "";
+		return href.split("#")[1];
+	}
+	if (tag === "img")
+		return /([^/]+)\.(?:svg|png|gif|webp)(?:[?#].*)?$/i.exec(
+			element.getAttribute("src") ?? "",
+		)?.[1];
+	for (const name of element.classList) {
+		if (/^material-(?:icons|symbols)/.test(name))
+			return (element.textContent ?? "").trim();
+		const word = ICON_CLASS.exec(name)?.[1];
+		if (word !== undefined && !ICON_STYLE.test(word)) return word;
+	}
+	return undefined;
+}
+
+/**
+ * What the page's code calls a control without a name, such as a button
+ * that is only an icon ("close-btn", "trash"): at most two single words,
+ * or undefined. No name (a user is not told it), but better than a bare
+ * reference, and the risk check reads it.
+ */
+function codeName(element: Element): string | undefined {
+	const words = new Set<string>();
+	const add = (word: string | null | undefined) => {
+		if (word && CODE_WORD.test(word) && words.size < 2) words.add(word);
+	};
+	if (isTextField(element) || element.localName === "select")
+		add(element.getAttribute("name"));
+	else {
+		for (const name of TEST_NAMES) add(element.getAttribute(name));
+		let left = ICON_MAX;
+		const walk = (node: Element) => {
+			add(iconWord(node));
+			for (const child of childrenOf(node)) {
+				if (child.nodeType !== 1 || words.size >= 2 || --left < 0) continue;
+				for (const name of TEST_NAMES)
+					add((child as Element).getAttribute(name));
+				walk(child as Element);
+			}
+		};
+		walk(element);
+	}
+	return words.size > 0 ? [...words].join(", ") : undefined;
 }
 
 /** Whether `element` and every element it is in are shown (not left out, not hidden). */
@@ -1272,7 +1398,8 @@ function fieldValue(
 		if (tag === "input" || tag === "textarea")
 			value = (element as HTMLInputElement).value;
 		else if ((element as HTMLElement).isContentEditable)
-			value = collapse(element.textContent ?? "");
+			// Its lines apart: they are blocks, with nothing between them.
+			value = spacedText(element);
 		else value = element.getAttribute("aria-valuenow") ?? undefined;
 		return value ? cut(collapse(value), MAX_NAME * 5) : undefined;
 	}
@@ -1562,13 +1689,21 @@ class Walker {
 		const name = cut(full, MAX_NAME);
 		const states = marks(element, role);
 		let ref: string | undefined;
-		if (INTERACTIVE.has(role)) {
+		if (acts(element, role)) {
 			this.interactive++;
 			ref = this.#refs.refFor(element, role, name);
 			if (this.#options.onHover) states.push("hover");
 			states.push(ref);
 		}
-		const own = { role, name, element, ...(ref ? { ref } : {}) };
+		const own: OutlineLine = {
+			line: "",
+			role,
+			name,
+			element,
+			children: [],
+			...(ref ? { ref } : {}),
+		};
+		const code = ref && name === "" ? codeName(element) : undefined;
 		/** The line, with the name or (when it only repeats the content below) without. */
 		const lineOf = (showName: boolean) => {
 			let line = role;
@@ -1580,6 +1715,7 @@ class Walker {
 					squash(visible) !== squash(full);
 				line += `${label ? " (label)" : ""} ${quote(name)}`;
 			}
+			if (code !== undefined) line += ` (unnamed: ${code})`;
 			for (const mark of states) line += ` [${mark}]`;
 			return line;
 		};
@@ -1623,9 +1759,12 @@ class Walker {
 			children = this.#lifted(children, role, full, element);
 		// A wrapper that takes clicks around one control, with no text and
 		// no state of its own: the control's line only (dogfood d).
+		// An entry or a cell stays, without a reference of its own.
 		if (
-			role === "clickable" &&
-			states.every((mark) => mark === ref || mark === "hover")
+			ref !== undefined &&
+			(SHOWN_ROLES.has(role) ||
+				(role === "clickable" &&
+					states.every((mark) => mark === ref || mark === "hover")))
 		) {
 			const lines = children.filter((child) => !("break" in child));
 			const [only] = lines;
@@ -1637,7 +1776,9 @@ class Walker {
 				(name === "" || normalize(only.name ?? "").includes(normalize(name)))
 			) {
 				this.interactive--;
-				return only;
+				if (role === "clickable") return only;
+				states.splice(states.indexOf(ref), 1);
+				delete own.ref;
 			}
 		}
 		const shown = shownText(children);

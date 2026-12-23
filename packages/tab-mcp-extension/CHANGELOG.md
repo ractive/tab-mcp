@@ -250,6 +250,18 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   sbb.ch). Browser control now tells the page of the moves its steps make and of those the
   page makes in answer. If the page then moves the focus away from where a key was to go,
   the key is not pressed.
+- **Browser control: text goes to the right place in code editors.** CodeMirror puts its own
+  selection back while its window is not in front, so typed text landed in front of the old
+  text instead of replacing it, and the step said "Done"; at the end of a long
+  document it got lost. Browser control now types there as the editor's own keys and a paste
+  do (of its text only, not the user's clipboard). In any other editor that moves the
+  selection away it types nothing and says so. The outline keeps an editor's lines apart.
+- **Browser control: references for list entries, rows, cells, headings and pictures that take
+  clicks.** Only elements without a role of their own got one before, so a day of a calendar
+  or an entry of a list could not be clicked by its reference.
+- **Browser control: a hint for controls without a name.** A button that is only an icon now
+  says what the page's code calls it, `button (unnamed: trash)`, and the risk check reads
+  that word too.
 - **Browser control: one second to read a page, for every read.** The outline stopped after
   250 ms, `find` and an element by role and name after a second. On a large page or a busy
   computer the outline after an action was then cut, and the answer showed the page

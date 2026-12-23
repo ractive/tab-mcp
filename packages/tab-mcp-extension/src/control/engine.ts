@@ -381,6 +381,35 @@ function caretIn(field: Element): void {
 	selection.addRange(range);
 }
 
+/**
+ * Whether the selection of the editor `field` is where typing needs it:
+ * around all its text (`all`), or behind it. Also true where that cannot
+ * be told (no selection in it, as Chrome says for one in a shadow root).
+ */
+function selectsText(field: Element, selection: Selection, all: boolean) {
+	if (selection.rangeCount === 0) return true;
+	const range = selection.getRangeAt(0);
+	if (!inFlat(range.startContainer, field)) return true;
+	const texts: Text[] = [];
+	const walker = field.ownerDocument.createTreeWalker(field, 4 /* SHOW_TEXT */);
+	for (let node = walker.nextNode(); node; node = walker.nextNode())
+		// Not a placeholder's or a widget's: the editor does not let one edit it.
+		if (
+			/[^\s\u200b\ufeff]/.test(node.nodeValue ?? "") &&
+			(node.parentElement as HTMLElement | null)?.isContentEditable === true
+		)
+			texts.push(node as Text);
+	const first = texts[0];
+	const last = texts.at(-1);
+	if (!first || !last) return true;
+	const start = first.data.search(/[^\s\u200b\ufeff]/);
+	const end = last.data.replace(/[\s\u200b\ufeff]+$/, "").length;
+	return all
+		? range.comparePoint(first, start) === 0 &&
+				range.comparePoint(last, end) === 0
+		: range.collapsed && range.comparePoint(last, end) <= 0;
+}
+
 /** The native value setter, which frameworks' trackers see. */
 function setValue(
 	field: HTMLInputElement | HTMLTextAreaElement,
@@ -2739,29 +2768,33 @@ export class Engine {
 			if (view)
 				control.dispatchEvent(new view.Event("change", { bubbles: true }));
 		} else {
-			const selection = document.getSelection();
-			if (selection) {
-				const range = document.createRange();
-				range.selectNodeContents(field);
-				if (!clear) range.collapse(false);
-				// On the waits' clock: a hidden tab's timers would make it a second.
-				const changed = new Promise<void>((resolve) => {
-					document.addEventListener(
-						"selectionchange",
-						// Editors read the selection in their own handler of this event.
-						() => void this.#tick(0).then(resolve),
-						{ once: true },
-					);
-				});
-				selection.removeAllRanges();
-				selection.addRange(range);
-				await Promise.race([changed, this.#tick(SELECTION_WAIT_MS)]);
+			const pasted =
+				field.classList.contains("cm-content") &&
+				(await this.#pasteInto(field, text, clear));
+			if (pasted === "unchanged")
+				notes.push("The editor did not take the text.");
+			if (!pasted) {
+				const selection = document.getSelection();
+				if (selection) {
+					const range = document.createRange();
+					range.selectNodeContents(field);
+					if (!clear) range.collapse(false);
+					await this.#selects(document, () => {
+						selection.removeAllRanges();
+						selection.addRange(range);
+					});
+					// An editor that puts a selection of its own back: the text would go there.
+					if (!selectsText(field, selection, clear))
+						throw new StepError(
+							`The editor keeps its own selection, so the text would have gone elsewhere in it; nothing was typed: ${describe(resolved.role, resolved.name)}.`,
+						);
+				}
+				const inserted =
+					text === ""
+						? exec(document, "delete")
+						: exec(document, "insertText", false, text);
+				if (!inserted) notes.push("The editor did not take the text.");
 			}
-			const inserted =
-				text === ""
-					? exec(document, "delete")
-					: exec(document, "insertText", false, text);
-			if (!inserted) notes.push("The editor did not take the text.");
 		}
 		const said = notes.length;
 		if (submit) {
@@ -2781,6 +2814,78 @@ export class Engine {
 			} else notes.push("The field is in no form, so nothing was submitted.");
 		}
 		return { notes, ...(notes.length > said ? { explained: true } : {}) };
+	}
+
+	/** Do `select`, and wait until the page's editor has read the selection (its `selectionchange`), at most `SELECTION_WAIT_MS`. */
+	async #selects(document: Document, select: () => void): Promise<void> {
+		// On the waits' clock: a hidden tab's timers would make it a second.
+		const changed = new Promise<void>((resolve) => {
+			document.addEventListener(
+				"selectionchange",
+				// Editors read the selection in their own handler of this event.
+				() => void this.#tick(0).then(resolve),
+				{ once: true },
+			);
+		});
+		select();
+		await Promise.race([changed, this.#tick(SELECTION_WAIT_MS)]);
+	}
+
+	/**
+	 * Type into a CodeMirror editor as its own keys and a paste do. It keeps
+	 * its text and selection itself: it ignores another's selection while its
+	 * window is not in front, and of a long text the page has only the lines
+	 * in view. False where it did not take them (nothing was changed);
+	 * "unchanged" where it did, and its text is as before (read-only).
+	 */
+	async #pasteInto(
+		field: Element,
+		text: string,
+		all: boolean,
+	): Promise<boolean | "unchanged"> {
+		const document = field.ownerDocument;
+		const view = document.defaultView;
+		if (!view) throw new StepError(PAGE_CHANGED);
+		const mac = /Mac|iP/.test(view.navigator.platform);
+		/** Whether the editor took the key for its own. */
+		const key = (name: string, command: boolean) => {
+			const { down } = keyEvents({
+				key: name,
+				shift: false,
+				alt: false,
+				control: command && !mac,
+				meta: command && mac,
+			});
+			const init = { ...down, view };
+			const free = field.dispatchEvent(new view.KeyboardEvent("keydown", init));
+			field.dispatchEvent(new view.KeyboardEvent("keyup", init));
+			return !free;
+		};
+		if (!key(all ? "a" : "End", true)) return false;
+		await this.#tick(0);
+		const selection = document.getSelection();
+		if (selection && !selectsText(field, selection, all)) return false;
+		if (text === "") return !all || key("Backspace", false);
+		const clipboardData = new view.DataTransfer();
+		clipboardData.setData("text/plain", text);
+		const paste = new view.ClipboardEvent("paste", {
+			clipboardData,
+			// Firefox's own fields for it: it leaves `clipboardData` empty.
+			...{ dataType: "text/plain", data: text },
+			bubbles: true,
+			cancelable: true,
+			composed: true,
+		});
+		// Without the text, a paste would only empty the selection.
+		if (paste.clipboardData?.getData("text/plain") !== text) return false;
+		const words = (of: string | null) => (of ?? "").replace(/\s+/g, "");
+		const before = words(field.textContent);
+		if (field.dispatchEvent(paste)) return false;
+		await this.#tick(0);
+		const now = words(field.textContent);
+		return now === before && now !== words(text) && words(text) !== ""
+			? "unchanged"
+			: true;
 	}
 
 	/**
