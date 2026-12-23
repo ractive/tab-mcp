@@ -9,7 +9,7 @@ import { keepView, noteView } from "../control/view.ts";
 
 /** A page that does not answer holds a screenshot up no longer than this, twice. */
 const NOTE_MS = 500;
-/** How long noting may keep a page busy; it takes 5 to 100 ms. */
+/** How long noting may keep a page busy; it takes 5 to 40 ms, on a page of 100,000 elements 200 ms. */
 const NOTE_BUDGET_MS = 300;
 
 /** Until `work` is done, or failed, at most `ms`. */

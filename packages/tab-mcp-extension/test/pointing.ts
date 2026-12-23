@@ -226,8 +226,22 @@ export async function pointsWhereNothingMoved(h: EnginePage): Promise<void> {
 	expect(await error(stuck)).toBeUndefined();
 	expect(await hits()).toEqual(["Menu"]);
 
-	// Entries that come in above: the browser keeps in place what shows.
-	const entry = await pointIn(h, "#feed li:nth-child(20) button", 5, 5);
+	// A fixed bar with an empty part, a drawer out of sight and a text longer than the window.
+	await h.page(
+		`(() => { const side = document.createElement("div"); side.id = "side"; side.style = "position: fixed; left: 420px; top: 60px; width: 100px; background: #fff"; side.innerHTML = '<div></div><p style="position: fixed; left: -500px; top: 0; width: 400px">Drawer</p><button>Side</button><div style="height: 5000px">Long</div>'; document.body.append(side); return true; })()`,
+	);
+	const side = await pointIn(h, "#side button", 5, 5);
+	await picture(h);
+	await scroll("scrollTo(0, 620)");
+	expect(await error(side)).toBeUndefined();
+	expect(await hits()).toEqual(["Side"]);
+	await scroll("document.getElementById('side').remove()");
+
+	// Entries that come in above: the browser keeps in place what shows, one cut by the edge too.
+	await scroll(
+		"document.querySelector('#feed li:nth-child(20)').scrollIntoView({ block: 'end' }), scrollBy(0, -18)",
+	);
+	const entry = await pointIn(h, "#feed li:nth-child(20) button", 5, 3);
 	await picture(h);
 	const from = await h.page<number>("scrollY");
 	await scroll(
@@ -257,6 +271,62 @@ export async function pointsWhereNothingMoved(h: EnginePage): Promise<void> {
 		"(() => { const list = document.getElementById('list'); const rows = [...list.children]; for (const row of rows.slice(0, 2)) list.append(row); list.scrollTop = 160; for (const [i, row] of [...list.children].entries()) row.firstChild.textContent = 'Entry ' + i; })()",
 	);
 	expect(await error(listed)).toMatch(scrolled);
+
+	// Rows used again on a scroll by whole rows, at the very places of others,
+	// each with a "Delete" at the point; and a canvas that sticks there.
+	const row = {
+		"text beside the button": "Entry <button>Delete</button>",
+		"text in an attribute": '<i title="Entry"></i><button>Delete</button>',
+		"a wrapper without a box":
+			'<div style="display: contents"><b>Entry</b><button>Delete</button></div>',
+		"a slotted button": "<x-row><b>Entry</b><button>Delete</button></x-row>",
+		"cells that stick to the left":
+			'<b>Entry</b><span style="position: sticky; left: 0"><button>Delete</button></span>',
+	};
+	await h.page(`(() => {
+		customElements.define("x-row", class extends HTMLElement {
+			constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<div><slot></slot></div>"; }
+		});
+		return true;
+	})()`);
+	const again = async (inner: string) => {
+		await h.page(`(() => {
+			const list = document.getElementById("list");
+			list.innerHTML = '<div style="height: 4000px; position: relative"><div id="slice" style="position: absolute; left: 0; top: 0; width: 100%">' + Array(8).fill('<div class="again" style="height: 40px">' + ${JSON.stringify(inner)} + '</div>').join("") + '</div></div>';
+			const templates = [...document.querySelectorAll(".again")].map((row) => row.innerHTML);
+			window.draw = (first) => {
+				list.scrollTop = first * 40;
+				document.getElementById("slice").style.top = first * 40 + "px";
+				for (const [i, row] of [...document.querySelectorAll(".again")].entries()) {
+					const walk = document.createTreeWalker(row, 5);
+					while (walk.nextNode()) {
+						const node = walk.currentNode;
+						if (node.nodeType === 3 && node.nodeValue.includes("Entry")) node.nodeValue = "Entry " + (first + i);
+						if (node.nodeType === 1 && node.title) node.title = "Entry " + (first + i);
+					}
+				}
+			};
+			window.draw(0);
+			return templates.length;
+		})()`);
+		const at = await pointIn(h, ".again:nth-child(3) button", 5, 5);
+		await picture(h);
+		await scroll("window.draw(10)");
+		return at;
+	};
+	for (const [what, inner] of Object.entries(row))
+		expect([what, await error(await again(inner))]).toEqual([
+			what,
+			expect.stringMatching(scrolled),
+		]);
+	await h.page(
+		`(() => { const list = document.getElementById("list"); list.scrollTop = 0; list.innerHTML = '<div style="height: 4000px"><canvas id="cells" width="180" height="200" style="position: sticky; top: 0; display: block"></canvas></div>'; return true; })()`,
+	);
+	const cell = await pointIn(h, "#cells", 50, 50);
+	await picture(h);
+	await scroll("document.getElementById('list').scrollTop = 400");
+	expect(await error(cell)).toMatch(scrolled);
+	expect(await hits()).toEqual([]);
 
 	// Fixed in a transformed part: it scrolls with the page.
 	await scroll(
