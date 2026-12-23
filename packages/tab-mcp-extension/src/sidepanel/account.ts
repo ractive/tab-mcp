@@ -463,7 +463,7 @@ export function accountPanel(
 				? ""
 				: removing
 					? "Removing signs it out: AI apps connected to all your browsers can no longer reach it."
-					: `The browsers signed in with this e-mail address (at most ${v.maxMembers ?? 16}). Rename one to tell them apart.`,
+					: `The browsers signed in with this e-mail address (at most ${v.maxMembers ?? 16}). They share one pin. Rename one to tell them apart.`,
 		);
 		el.off.hidden = v.connected || !signedIn;
 		el.signOut.hidden = !v.connected || v.members === undefined;

@@ -77,7 +77,8 @@ async function open(request: ControlPermissions["request"] = async () => true) {
 		prompt: $("control-prompt"),
 		money: $("control-money"),
 		declined: $("control-declined"),
-		why: $<HTMLDetailsElement>("control-why"),
+		info: $("control-info"),
+		why: $("control-why"),
 		lost: $("control-lost"),
 		sites: $("control-sites"),
 		sitesList: $("control-sites-list"),
@@ -122,14 +123,14 @@ async function open(request: ControlPermissions["request"] = async () => true) {
 }
 
 describe("the levels in the panel", () => {
-	test("hidden for a tab without a control view, with its fold", async () => {
+	test("hidden for a tab without a control view, with its explanation", async () => {
 		const p = await open();
 		p.show(state());
 		expect(p.el.box.hidden).toBe(true);
-		expect(p.el.why?.hidden).toBe(true);
+		expect(p.el.box.contains(p.el.info)).toBe(true);
+		expect(p.el.box.contains(p.el.why)).toBe(true);
 		p.show(state(view()));
 		expect(p.el.box.hidden).toBe(false);
-		expect(p.el.why?.hidden).toBe(false);
 	});
 
 	test("the four levels, named for the site, each with its line; the first chosen by default", async () => {
@@ -408,21 +409,23 @@ describe("the levels in the panel", () => {
 		expect(p.el.money.hidden).toBe(true);
 	});
 
-	test("What you should know: open in a panel opened with no site above the first level; from then on only the user opens and closes it (owner, 2026-12-22)", async () => {
+	test("What you should know: behind the info button, closed until the user's click opens it, and only a click closes it (owner, 2026-12-23)", async () => {
 		const p = await open();
 		p.show(state(view({ granted: true })));
-		expect(p.el.why?.open).toBe(true);
+		expect(p.el.why.hidden).toBe(true);
+		expect(p.el.info.getAttribute("aria-label")).toBe("What you should know");
+		expect(p.el.info.getAttribute("aria-expanded")).toBe("false");
+		expect(p.el.info.getAttribute("aria-controls")).toBe(p.el.why.id);
+		p.el.info.click();
+		expect(p.el.why.hidden).toBe(false);
+		expect(p.el.why.contains(p.el.text)).toBe(true);
+		expect(p.el.info.getAttribute("aria-expanded")).toBe("true");
 		p.show(state(view({ level: 2, granted: true }), { controlSites: up(2) }));
-		expect(p.el.why?.open).toBe(true);
-		if (p.el.why) p.el.why.open = false;
+		expect(p.el.why.hidden).toBe(false);
+		p.el.info.click();
+		expect(p.el.why.hidden).toBe(true);
 		p.show(state(view({ granted: true })));
-		expect(p.el.why?.open).toBe(false);
-		// A panel opened later, with a site above it: closed.
-		const later = await open();
-		later.show(
-			state(view({ level: 3, granted: true }), { controlSites: up(3) }),
-		);
-		expect(later.el.why?.open).toBe(false);
+		expect(p.el.why.hidden).toBe(true);
 	});
 
 	test("the lost line names the host whose access went away", async () => {

@@ -5,8 +5,8 @@
  * tab" or "Unpin", the owner, 2026-11-28), under the title what the state
  * means ("Follows the tab in front." / "Stays when you switch tabs.");
  * with a tab pinned and another in front, the title goes to the pinned
- * tab, and the card ends with the tab the user is on and "Pin this tab
- * instead". Signed in (DEC-233), the line under the title names the
+ * tab, and the card ends with "Pin the current tab instead", or why there is
+ * no such button (owner, 2026-12-23). Signed in (DEC-233), the line under the title names the
  * browser of the group calls go to, and with the group's pin in another
  * browser the card shows
  * none of this browser's tabs ("A tab in <browser>", the button filled,
@@ -38,9 +38,9 @@ export interface TargetShown {
 	stateLine: string;
 	/** The title is a button that brings the pinned tab to the front. */
 	goPinned: boolean;
-	/** With a tab pinned and another in front: "You are on …", else `undefined`. */
+	/** With a tab pinned and another in front that cannot be pinned: why, else `undefined`. */
 	frontLine?: string;
-	/** "Pin this tab instead" is there: that tab in front may be pinned. */
+	/** "Pin the current tab instead" is there: that tab in front may be pinned. */
 	instead: boolean;
 	/** At the card's end: what the line under the title does not say (how to pin, until when). */
 	note: string;
@@ -95,28 +95,27 @@ export const STAYS =
 	"AI apps work in this tab, also when you switch to another.";
 /** The sentence while the pinned tab is not the one in front. */
 export const STAYS_OTHER =
-	"AI apps work in the pinned tab, also when you switch to another.";
+	"AI apps work in the pinned tab, not in the current one.";
+/** In place of "Pin the current tab instead", where that tab cannot be pinned. */
+export const NOT_READABLE =
+	"You cannot pin the current tab: tab-mcp may not read it.";
 /** The sentence while the group's pin is in another browser (DEC-233). */
 export const STAYS_ELSEWHERE =
 	"AI apps work in a tab pinned in another of your browsers.";
 
 /**
  * The line under the title, signed in (DEC-233): in which browser of the
- * group. Nothing pinned, the tab in front of this browser or of the one
- * used last; pinned in this browser, this one. (The group's pin in another
- * browser: the title names it.)
+ * group, while nothing is pinned: the tab in front of this browser or of the
+ * one used last. A tab pinned in this browser needs no word on it: the card
+ * says so when the pin is in another (`STAYS_ELSEWHERE`).
  */
 function stateLine(
 	pinned: boolean,
 	browser: TargetView["browser"],
 	other = false,
 ): string {
-	if (browser === undefined)
-		return pinned ? (other ? STAYS_OTHER : STAYS) : FOLLOWS;
-	if (pinned)
-		return other
-			? "AI apps work in the pinned tab, in this browser, also when you switch to another."
-			: "AI apps work in this tab, in this browser, also when you switch to another.";
+	if (pinned) return other ? STAYS_OTHER : STAYS;
+	if (browser === undefined) return FOLLOWS;
 	return browser.self
 		? "AI apps work in this tab, the one in front of this browser."
 		: `AI apps work in the tab in front of ${browser.label}.`;
@@ -146,9 +145,6 @@ export function targetShown(
 	const title = tab === undefined ? "–" : tab.title;
 	const pinned = target?.pinned;
 	const browser = target?.browser;
-	// Signed in, the pin is the group's (DEC-233).
-	const group =
-		browser === undefined ? "" : " All your browsers share one pin.";
 	if (pinned === undefined && target?.elsewhere !== true) {
 		const canPin = readable(tab);
 		// Not while another browser of the account has the tab in front
@@ -168,21 +164,16 @@ export function targetShown(
 			// No word on how to pin: the pin's name and tooltip say it, and
 			// a hint that repeats its button is one line too many (owner,
 			// 2026-12-06).
-			note: ownSite
-				? ""
-				: canPin
-					? group.trim()
-					: `You can pin this tab once tab-mcp may read it.${group}`,
+			note:
+				ownSite || canPin
+					? ""
+					: "You can pin this tab once tab-mcp may read it.",
 			ownSite,
 		};
 	}
 	const front = target?.front;
 	const frontPart = {
-		...(front === undefined
-			? {}
-			: {
-					frontLine: `You are on ${front.name === "" ? "a tab tab-mcp may not read" : front.name}.`,
-				}),
+		...(front === undefined || front.canPin ? {} : { frontLine: NOT_READABLE }),
 		instead: front?.canPin === true,
 	};
 	if (pinned === undefined)
@@ -211,8 +202,8 @@ export function targetShown(
 		...frontPart,
 		// The sentence over the title says what the pin does (iteration 61).
 		note: pinned.closed
-			? `The pinned tab was closed. AI apps cannot work until you unpin it or pin another tab.${group}`
-			: group.trim(),
+			? "The pinned tab was closed. AI apps cannot work until you unpin it or pin another tab."
+			: "",
 		ownSite: false,
 	};
 }

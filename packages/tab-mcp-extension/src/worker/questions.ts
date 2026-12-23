@@ -21,6 +21,7 @@ import {
 	actionAsk,
 	actionTitle,
 	insideText,
+	READS_NOTE,
 	reasonsLine,
 	stepPhrase,
 } from "../action-text.ts";
@@ -234,12 +235,20 @@ function accessText(
 		access.grant === undefined
 			? ""
 			: ` Click here to answer in the tab-mcp ${PANEL}.`;
+	// Answered from here, the panel's note is never seen.
+	const reads =
+		access.need === "screenshots" || access.grant !== undefined
+			? ""
+			: ` ${READS_NOTE}`;
 	return {
 		title: cut(accessAsk(access, host), 100),
 		// The steps' own message says who asks, and that it is another tab.
 		message:
 			steps === undefined
-				? cut(`${accessWants(view.app, view.tool)}${other}${where}`, 300)
+				? cut(
+						`${accessWants(view.app, view.tool)}${other}${reads}${where}`,
+						300,
+					)
 				: `${cut(steps, 300 - where.length)}${where}`,
 		contextMessage: `On ${insideText(host, view)} · ${CLOSE_NOTE}`,
 		buttons: access.grant === undefined ? [...NOTIFICATION_BUTTONS] : [],

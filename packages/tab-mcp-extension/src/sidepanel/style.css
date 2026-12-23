@@ -1248,7 +1248,7 @@ button.copy[data-copied] .copy-shape {
 	margin-left: auto;
 }
 
-/* "Details": a button with an "i" alone, as Copy is one with its icon. */
+/* "Details", and "What you should know" beside the levels: an "i" alone, as Copy is one with its icon. */
 button.info {
 	display: inline-flex;
 	flex: none;
@@ -1358,7 +1358,7 @@ button.info[aria-expanded="true"] {
 /*
  * Where AI apps work (DEC-230), as a sentence with "Pin" or "Unpin" beside
  * it (iteration 61), then the tab's title and its site. With a tab pinned
- * and another in front: the tab the user is on, with "Pin this tab instead".
+ * and another in front: "Pin the current tab instead".
  */
 .where {
 	display: flex;
@@ -1479,9 +1479,17 @@ button.pin[data-pinned="true"] .pin-head {
 	min-width: 0;
 }
 
+/* The levels' heading with the info button beside it, which opens the explanation under both. */
+.levels-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s2);
+}
+
 .levels-legend {
-	padding: 0;
-	margin-bottom: var(--s2);
+	min-width: 0;
+	overflow-wrap: anywhere;
 	color: var(--ink-2);
 	font-weight: 600;
 }
@@ -1537,8 +1545,8 @@ button.pin[data-pinned="true"] .pin-head {
 	overflow-wrap: anywhere;
 }
 
-.control-why {
-	margin-top: var(--s2);
+.control-why p + p {
+	margin-top: var(--s1);
 }
 
 /* A checkout or a bank: the warning's colours, as the access notice. */

@@ -111,11 +111,11 @@
 		<p id="pin-status" class="visually-hidden" role="status"></p>
 		<div id="target" class="target">
 			<p id="pin-note" class="muted small"></p>
-			<!-- A tab pinned and another in front: which one the user is on. -->
+			<!-- A tab pinned and another in front: to pin that one, or why not. -->
 			<div id="front-other" class="front-other" hidden>
-				<p id="front-line" class="front-line"></p>
+				<p id="front-line" class="front-line muted small" hidden></p>
 				<div class="buttons">
-					<button id="pin-instead" type="button" hidden>Pin this tab instead</button>
+					<button id="pin-instead" type="button" hidden>Pin the current tab instead</button>
 				</div>
 			</div>
 		</div>
@@ -151,8 +151,16 @@
 		</div>
 		<!-- What AI apps may do on the tab's site (iteration 61, model 1): four levels, the first by default; a level above it asks the browser for the site's access first. -->
 		<section id="control" class="control" hidden>
-			<fieldset class="levels" aria-describedby="control-held control-blocked control-prompt">
-				<legend id="control-legend" class="levels-legend">On this site, AI apps may</legend>
+			<div class="levels-head">
+				<p id="control-legend" class="levels-legend">On this site, AI apps may</p>
+				<!-- The explanation, opened in place by a click, never a tooltip alone (owner, 2026-12-23). -->
+				<button id="control-info" type="button" class="info" aria-label="What you should know" title="What you should know" aria-expanded="false" aria-controls="control-why"><svg class="info-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z"/><path d="M12 11v6"/><path d="M12 7.5v.01"/></svg></button>
+			</div>
+			<div id="control-why" class="control-why" hidden>
+				<p id="control-text" class="muted small"></p>
+				<p id="control-prompt" class="muted small" hidden></p>
+			</div>
+			<fieldset class="levels" aria-labelledby="control-legend" aria-describedby="control-held control-blocked control-prompt">
 				<label class="level"><input type="radio" name="control-level" id="control-level-1" value="1" aria-describedby="control-line-1"><span class="level-text"><span class="level-name">Use this page's tools</span><span id="control-line-1" class="level-line muted small"></span></span></label>
 				<label class="level"><input type="radio" name="control-level" id="control-level-2" value="2" aria-describedby="control-line-2"><span class="level-text"><span class="level-name">Also read the page</span><span id="control-line-2" class="level-line muted small"></span></span></label>
 				<label class="level"><input type="radio" name="control-level" id="control-level-3" value="3" aria-describedby="control-line-3"><span class="level-text"><span class="level-name">Also click and type, with your OK</span><span id="control-line-3" class="level-line muted small"></span></span></label>
@@ -206,12 +214,6 @@
 			</div>
 		</div>
 			<ul id="tools" class="tools" aria-label="The page's WebMCP tools"></ul>
-		</details>
-		<!-- Open until a site is above the first level, closed from then on (iteration 61). -->
-		<details id="control-why" class="why control-why" hidden>
-			<summary>What you should know</summary>
-			<p id="control-text" class="muted small"></p>
-			<p id="control-prompt" class="muted small" hidden></p>
 		</details>
 	</section>
 

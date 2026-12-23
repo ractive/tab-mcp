@@ -131,7 +131,7 @@ export type PanelCommand =
 	 */
 	| { type: "trust-remove"; issuer: string; grantId?: string }
 	/**
-	 * "Pin this tab" or "Pin this tab instead": pin tab `tabId`, the tab the
+	 * "Pin this tab" or "Pin the current tab instead": pin tab `tabId`, the tab the
 	 * panel shows or the tab in front (DEC-230).
 	 */
 	| { type: "pin"; tabId: number }

@@ -1734,7 +1734,7 @@ export class Connection {
 				return;
 			case "pin": {
 				// Only the tab the panels offer to pin now ("Pin": the tab
-				// shown, nothing pinned; "Pin this tab instead": the tab in
+				// shown, nothing pinned; "Pin the current tab instead": the tab in
 				// front, also while the group's pin is in another browser): a
 				// click on a tab shown before pins nothing.
 				const target = this.#target;

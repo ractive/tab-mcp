@@ -121,6 +121,13 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Changed
 
+- **A shorter tab card in the side panel.** With a tab pinned and another in front it says
+  "AI apps work in the pinned tab, not in the current one.", and its button is "Pin the
+  current tab instead". The line "You are on <host>." is gone; where tab-mcp may not read
+  the current tab, a line says why it cannot be pinned. That your browsers share one pin is
+  now said under "Your browsers". "What you should know" is behind an info button beside
+  "On <host>, AI apps may", closed until you click it. The question that lets an AI app
+  read, or click and type on, a site now says that what it reads goes through the relay.
 - **Browser control's keys carry their key codes (iteration 62)**, `code` and `keyCode` as
   a US keyboard has them, and a character goes to the field the page moved the focus to
   while it heard the key. An app that reads the numbers took some for other keys. A
