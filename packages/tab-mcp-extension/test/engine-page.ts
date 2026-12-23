@@ -93,6 +93,10 @@ export class EnginePage {
 		return this.#in.page<T>(expression);
 	}
 
+	world<T = unknown>(expression: string): Promise<T> {
+		return this.#in.world<T>(expression);
+	}
+
 	click(selector: string): Promise<void> {
 		return this.#in.click(selector);
 	}

@@ -559,6 +559,39 @@ describe("browser_screenshot", () => {
 		}
 	});
 
+	test("how far the page is scrolled is noted right before the capture, and kept only once there is a picture to send", async () => {
+		const done: string[] = [];
+		const with_ = (over: Partial<ControlToolsDeps>) =>
+			deps({
+				noteShown: async (tab) => {
+					done.push(`noted ${tab}`);
+					return async () => {
+						done.push("kept");
+					};
+				},
+				capture: async (_windowId, ready) => {
+					done.push("waited");
+					await ready?.();
+					done.push("captured");
+					return "data:image/png;base64,AAAA";
+				},
+				...over,
+			}).shot;
+		await with_({}).execute({}, options);
+		expect(done).toEqual(["waited", `noted ${TAB.id}`, "captured", "kept"]);
+		done.length = 0;
+		await expect(
+			Promise.resolve(
+				with_({
+					decode: async () => {
+						throw new Error("no picture");
+					},
+				}).execute({}, options),
+			),
+		).rejects.toThrow();
+		expect(done).toEqual(["waited", `noted ${TAB.id}`, "captured"]);
+	});
+
 	test("another tab in front once the camera's waits are over: no capture, nothing sent", async () => {
 		// In front at the call; another tab (or another page) when the
 		// browser would capture: with `<all_urls>` it would take that tab.

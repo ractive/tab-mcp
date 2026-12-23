@@ -38,7 +38,6 @@ import {
 	roleOf,
 	sameName,
 	takesText,
-	WALK_BUDGET_MS,
 	wholeText,
 } from "./outline.ts";
 import { isOwn } from "./own.ts";
@@ -106,6 +105,7 @@ import {
 	type Use,
 } from "./steps.ts";
 import { nextFocus } from "./tab-order.ts";
+import { scrolledSince } from "./view.ts";
 import { Mutations, type Tick, timerTick, WAITS, type Waits } from "./wait.ts";
 
 /** How long typing into an editor waits for its `selectionchange`. */
@@ -1600,8 +1600,7 @@ export class Engine {
 	 * same-origin frames too, long lists not folded): the lines of its role
 	 * whose name is the one asked for (`sameName`), with a reference when
 	 * `act` (an element a step can act on), and every line of the walk, for
-	 * the candidates an error lists. A walk may take four times as long as
-	 * a snapshot's, as a search may: a page cut short proves no match unique.
+	 * the candidates an error lists. A walk cut short proves no match unique.
 	 */
 	#lookup(
 		named: Named,
@@ -1623,10 +1622,7 @@ export class Engine {
 		const { tree, stopped, roots } = outlineTree(
 			document.body ?? document.documentElement,
 			this.refs,
-			{
-				...this.#options,
-				budgetMs: (this.#options.budgetMs ?? WALK_BUDGET_MS) * 4,
-			},
+			this.#options,
 		);
 		this.#walked(roots);
 		const lines: Rendered[] = [];
@@ -1873,7 +1869,8 @@ export class Engine {
 	 * The element at a point of the viewport (iteration 59, PR 7): what a
 	 * click there would hit, through open shadow roots and same-origin
 	 * frames. A frame of another site is refused (the extension does not
-	 * act in it), as is a point out of the viewport or on nothing.
+	 * act in it), as is a point out of the viewport or on nothing, and one
+	 * where something else has scrolled since the last screenshot (`view.ts`).
 	 */
 	#hit(point: Point): Resolved {
 		const document = this.#document;
@@ -1884,6 +1881,14 @@ export class Engine {
 				`The point ${where} is outside the page's viewport${view ? ` (${view.innerWidth}×${view.innerHeight} CSS pixels)` : ""}: give a point in the viewport, in CSS pixels (browser_screenshot's text states its size).`,
 			);
 		const hit = hitAt(document, point);
+		// Before the frame's own refusal, which tells the AI app to use the same point.
+		if (
+			!("none" in hit) &&
+			scrolledSince("frame" in hit ? hit.frame : hit.element)
+		)
+			throw new StepError(
+				`The page has scrolled since the last screenshot, so something else may be at the point ${where} now: this step did nothing. Call browser_screenshot and take the point from the new picture, or use a reference from browser_snapshot.`,
+			);
 		if ("frame" in hit) {
 			const path = framePath(hit.frame);
 			throw new StepError(

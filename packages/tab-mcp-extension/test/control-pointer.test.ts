@@ -8,13 +8,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { Engine } from "../src/control/engine.ts";
-import type { RunRequest, Step } from "../src/control/protocol.ts";
+import {
+	type RunRequest,
+	type Step,
+	VIEW_GLOBAL,
+} from "../src/control/protocol.ts";
+import { keepView, noteView } from "../src/control/view.ts";
 
 const PAGE = "https://board.example/";
 let windows: Window[] = [];
 afterEach(() => {
 	for (const w of windows) w.close();
 	windows = [];
+	Reflect.deleteProperty(globalThis, VIEW_GLOBAL);
 });
 
 function page(html: string): Document {
@@ -549,5 +555,86 @@ describe("drag (iteration 59, PR 7)", () => {
 		expect(result.error?.message).toBe(
 			"Choosing a file is for the user to do.",
 		);
+	});
+});
+
+describe("a point after the page scrolled", () => {
+	const SCROLLED =
+		/^The page has scrolled since the last screenshot, .+ \(5, 5\) now: this step did nothing\./;
+	const step: Step = { op: "click", ref: { x: 5, y: 5 } };
+
+	test("refused until the next screenshot; a failed one changes nothing", async () => {
+		const document = page(
+			`<div id="list"><button id="a">Open</button></div><textarea id="t"></textarea>`,
+		);
+		let clicks = 0;
+		$(document, "#a").addEventListener("click", () => clicks++);
+		let at = $(document, "#a");
+		hits(document, () => at);
+		const engine = new Engine(document, fast);
+		engine.snapshot();
+		const error = async () => (await run(engine, [step])).error?.message;
+		const list = $(document, "#list");
+
+		noteView(VIEW_GLOBAL, "one", 1_000, document);
+		keepView(VIEW_GLOBAL, "one", Date.now());
+		list.scrollTop = 2;
+		expect(await error()).toBeUndefined();
+		list.scrollTop = 30;
+		expect(await error()).toMatch(SCROLLED);
+		expect(clicks).toBe(1);
+
+		// Noted, but the AI app got no picture: the older one's still.
+		noteView(VIEW_GLOBAL, "two", 1_000, document);
+		expect(await error()).toMatch(SCROLLED);
+		keepView(VIEW_GLOBAL, "two", Date.now());
+		expect(await error()).toBeUndefined();
+
+		// A field's own text scrolls as it is typed into.
+		at = $(document, "#t");
+		at.scrollTop = 40;
+		expect(await error()).toBeUndefined();
+
+		// A picture whose view was not noted: no view, not the older one's.
+		at = $(document, "#a");
+		list.scrollTop = 60;
+		expect(await error()).toMatch(SCROLLED);
+		keepView(VIEW_GLOBAL, "", Date.now());
+		expect(await error()).toBeUndefined();
+	});
+
+	test("a drop target too", async () => {
+		const document = page(
+			`<div id="list"><div id="knob" tabindex="0">Knob</div></div>`,
+		);
+		const engine = new Engine(document, fast);
+		engine.snapshot();
+		noteView(VIEW_GLOBAL, "one", 1_000, document);
+		keepView(VIEW_GLOBAL, "one", Date.now());
+		$(document, "#list").scrollTop = 30;
+		hits(document, () => $(document, "#knob"));
+		const text = engine.snapshot().outline;
+		const dragged = await run(engine, [
+			{ op: "drag", ref: refOf(text, "Knob"), to: { x: 5, y: 5 } },
+		]);
+		expect(dragged.error?.message).toMatch(SCROLLED);
+	});
+
+	test("not noted in time: no view, so nothing is refused; noted after the picture was taken, neither", async () => {
+		const document = page(`<div id="list"><button id="a">Open</button></div>`);
+		hits(document, () => $(document, "#a"));
+		const engine = new Engine(document, fast);
+		engine.snapshot();
+		const list = $(document, "#list");
+		const until = Date.now();
+		for (const [budget, till] of [
+			[-1, until + 60_000],
+			[1_000, until - 1],
+		] as const) {
+			noteView(VIEW_GLOBAL, "one", budget, document);
+			keepView(VIEW_GLOBAL, "one", till);
+			list.scrollTop += 30;
+			expect((await run(engine, [step])).error).toBeUndefined();
+		}
 	});
 });

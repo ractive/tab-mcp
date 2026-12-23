@@ -11,7 +11,7 @@
  * default and at most; where the page is longer, a long list or table
  * folded to its first 30 items; a name left out where it only repeats the content below;
  * `find` for the lines with a word, `only: "controls"` for the controls
- * and headings; the walk stops after 250 ms. The tree is kept as well as
+ * and headings; the walk stops after a second. The tree is kept as well as
  * the text, for the difference after an action (PR 2b).
  */
 
@@ -29,7 +29,7 @@ export const FOLD_AT = 30;
 /** `find` shows at most this many matching lines. */
 export const MAX_MATCHES = 50;
 /** The walk stops after this long, so no page makes a call hang. */
-export const WALK_BUDGET_MS = 250;
+export const WALK_BUDGET_MS = 1_000;
 /** The visible text the `(label)` check reads, at most (a big container's is long). */
 const VISIBLE_TEXT_MAX = 4_000;
 /** Names and values are cut here. */
@@ -2146,10 +2146,8 @@ export function outline(
 		distill: find === "" && options.only === undefined,
 		...options,
 	};
-	// A search's answer is small: it may look longer before it stops.
-	const budget = find === "" ? all.budgetMs : all.budgetMs * 4;
 	refs.prune();
-	const walker = new Walker(refs, { ...all, budgetMs: budget }, root);
+	const walker = new Walker(refs, all, root);
 	const whole =
 		root === root.ownerDocument.body ||
 		root === root.ownerDocument.documentElement;
@@ -2203,8 +2201,8 @@ export function outline(
 		if (walker.stopped)
 			notes.push(
 				find === ""
-					? `(the page took over ${budget} ms to read, so the rest of it is missing; call browser_snapshot with find or ref for a part)`
-					: `(the page took over ${budget} ms to read, so its end was not searched)`,
+					? `(the page took over ${all.budgetMs} ms to read, so the rest of it is missing; call browser_snapshot with find or ref for a part)`
+					: `(the page took over ${all.budgetMs} ms to read, so its end was not searched)`,
 			);
 		return notes;
 	};

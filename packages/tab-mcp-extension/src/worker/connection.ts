@@ -178,6 +178,7 @@ import {
 } from "./targets.ts";
 import { toolDetails } from "./tool-details.ts";
 import { createTools, INSTRUCTIONS, tabOf } from "./tools.ts";
+import { noteShown } from "./view.ts";
 
 /** What a Disconnect while not connected says (it did nothing). */
 export const DISCONNECT_WHILE_DOWN =
@@ -2531,6 +2532,7 @@ export class Connection {
 				};
 			},
 			capture: (windowId, ready) => camera.take(windowId, ready),
+			noteShown,
 			firefox: FIREFOX,
 			inGroup: () => this.#signIn.group?.self !== undefined,
 			noteSite: (signal, origin) => {

@@ -524,7 +524,7 @@ describe("the snapshot's size (PR 2a)", () => {
 				"(the page took over 3 ms to read, so the rest of it is missing; call browser_snapshot with find or ref for a part)",
 			);
 			now = 0;
-			const searched = walk(document, { budgetMs: 1, find: "button" });
+			const searched = walk(document, { budgetMs: 4, find: "button" });
 			expect(searched.stopped).toBe(true);
 			expect(searched.outline).toEndWith(
 				"(the page took over 4 ms to read, so its end was not searched)",

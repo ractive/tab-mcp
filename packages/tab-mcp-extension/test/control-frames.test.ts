@@ -30,12 +30,14 @@ import {
 	FRAME_GONE,
 	FRAME_LEFT,
 	FRAME_PLACE_UNKNOWN,
+	FRAME_SCROLLED,
 	FRAME_WITH_REF,
 	noFrame,
 	type PageTarget,
 	type SiteAnswer,
 } from "../src/worker/control.ts";
 import {
+	type FrameAt,
 	type FrameChild,
 	type FrameSeen,
 	frameTab,
@@ -290,7 +292,7 @@ interface Fake {
 	top: TargetTab;
 	/** The points the tab was asked about, and whether it shows the frame there. */
 	shownAt: { x: number; y: number }[];
-	shown: boolean;
+	shown: FrameAt;
 }
 
 /** The gate for a tab of `DRIVE` whose frame f0 is of `GRID`, at (100, 50). */
@@ -310,7 +312,7 @@ function fake(more: Partial<ControlDeps> = {}): Fake {
 		cancelled: [],
 		top: TOP,
 		shownAt: [],
-		shown: true,
+		shown: "shown",
 	} as unknown as Fake;
 	f.control = new BrowserControl({
 		forCall: async () => f.top,
@@ -437,7 +439,7 @@ describe("the gate in a frame of another site", () => {
 	test("a point where the page shows something over the frame does nothing; one is moved with a frame that moved while the user was asked", async () => {
 		const f = fake();
 		await f.control.snapshot({ frame: "0" });
-		f.shown = false;
+		f.shown = "covered";
 		const ran = f.runs.length;
 		const act = () =>
 			f.control.act(
@@ -445,8 +447,10 @@ describe("the gate in a frame of another site", () => {
 				signal(),
 			);
 		await expect(act()).rejects.toThrow(FRAME_COVERED);
+		f.shown = "scrolled";
+		await expect(act()).rejects.toThrow(FRAME_SCROLLED);
 		expect(f.runs).toHaveLength(ran);
-		f.shown = true;
+		f.shown = "shown";
 		f.answers.push(() => {
 			f.frames[0]?.children.splice(0, 1, child(0, { x: 300, y: 50 }));
 			return {
@@ -481,7 +485,7 @@ describe("the gate in a frame of another site", () => {
 		]);
 
 		f.answers.push(() => {
-			f.shown = false;
+			f.shown = "covered";
 			return {
 				steps: [{ notes: [] }],
 				ask: {
