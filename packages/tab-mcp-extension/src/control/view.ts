@@ -20,9 +20,8 @@ export interface SeenView {
 	at: number;
 	/**
 	 * Whether something `element` is in, or its own content, has scrolled
-	 * since, and the browser did not keep the element where it was, showing
-	 * what it showed: in a part fixed on the screen, or an entry of a feed
-	 * when others come in above it.
+	 * since, and the browser did not keep the element where it was, in a part
+	 * fixed on the screen that shows what it showed.
 	 */
 	moved(element: Element): boolean;
 }
@@ -62,11 +61,8 @@ export function noteView(
 	const there: Element[] = [];
 	/** Those not laid out, not shown, or without a box of their own (a slot). */
 	const bare: Element[] = [];
-	/** How far each scrolled one was, and how high its content; another one that was there was at its start. */
-	const offsets = new WeakMap<
-		Element,
-		{ left: number; top: number; high: number }
-	>();
+	/** How far each scrolled one was; another one that was there was at its start. */
+	const offsets = new WeakMap<Element, { left: number; top: number }>();
 	/** False: out of time. */
 	const visit = (root: Document | ShadowRoot): boolean => {
 		for (const element of root.querySelectorAll("*")) {
@@ -78,8 +74,7 @@ export function noteView(
 			else {
 				there.push(element);
 				const { scrollLeft: left, scrollTop: top } = element;
-				if (left !== 0 || top !== 0)
-					offsets.set(element, { left, top, high: element.scrollHeight });
+				if (left !== 0 || top !== 0) offsets.set(element, { left, top });
 			}
 			if (element.shadowRoot && !visit(element.shadowRoot)) return false;
 			let inner: Document | null = null;
@@ -175,8 +170,15 @@ export function noteView(
 
 	// Two pixels: a zoomed page rounds.
 	const near = (a: number, b: number) => Math.abs(a - b) <= 2;
+	/** When a check gives up: then the point is refused. */
+	let checkUntil = 0;
 	/** Whether what shows of `element`, and of all in it, is what showed, at the same place. */
 	const same = (element: Element): boolean => {
+		if (performance.now() > checkUntil) return false;
+		// Not laid out, as in `visit`: it does not show.
+		const out =
+			element.checkVisibility?.({ contentVisibilityAuto: true }) === false;
+		if (out && !boxless(element)) return true;
 		const box = boxOf(element);
 		const was = places.get(element);
 		const children = () =>
@@ -202,23 +204,18 @@ export function noteView(
 	 * scrolled from `was`. That it is where it was is not enough: a list may
 	 * use the same row again, at the same place, for another entry. So only
 	 * where the browser keeps it there: in a part that is fixed, or sticks in
-	 * the direction it scrolled, with all of that part as it was; or as much
-	 * content came in above it as it scrolled (scroll anchoring).
+	 * the direction it scrolled, with all of that part as it was. Not an entry
+	 * kept in place while others come in above it (scroll anchoring): a log
+	 * that follows its end and uses its rows again looks the same.
 	 */
 	const stayed = (
 		element: Element,
 		scroller: Element,
-		was: { left: number; top: number; high: number } | undefined,
+		was: { left: number; top: number } | undefined,
 	): boolean => {
 		if (!placed) return false;
 		const across = !near(scroller.scrollLeft, was?.left ?? 0);
 		const down = !near(scroller.scrollTop, was?.top ?? 0);
-		if (
-			was !== undefined &&
-			!across &&
-			near(scroller.scrollTop - was.top, scroller.scrollHeight - was.high)
-		)
-			return same(element);
 		/** The outermost part that is held. */
 		let held: Element | undefined;
 		for (
@@ -237,6 +234,7 @@ export function noteView(
 			)
 				held = at;
 		}
+		checkUntil = performance.now() + budget;
 		return held !== undefined && same(held);
 	};
 	const moved = (start: Element): boolean => {

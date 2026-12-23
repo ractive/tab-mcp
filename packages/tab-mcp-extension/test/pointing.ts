@@ -15,8 +15,7 @@
  *   another site is refused, and so is a drag into it.
  * - Once the page, a scrolled area or a frame has scrolled since the last
  *   screenshot, a point in it is refused; what is still where it was is
- *   clicked: fixed or sticky, kept in place by the browser while a feed
- *   grows above it, or in a list drawn anew. Not a list's row used again for
+ *   clicked: fixed or sticky, or in a list drawn anew. Not a list's row used again for
  *   another entry, nor one that is fixed in a transformed part.
  */
 
@@ -237,11 +236,10 @@ export async function pointsWhereNothingMoved(h: EnginePage): Promise<void> {
 	expect(await hits()).toEqual(["Side"]);
 	await scroll("document.getElementById('side').remove()");
 
-	// Entries that come in above: the browser keeps in place what shows, one cut by the edge too.
-	await scroll(
-		"document.querySelector('#feed li:nth-child(20)').scrollIntoView({ block: 'end' }), scrollBy(0, -18)",
-	);
-	const entry = await pointIn(h, "#feed li:nth-child(20) button", 5, 3);
+	// Entries that come in above: the browser keeps in place what shows. It
+	// cannot be told from a log that follows its end and uses its rows again,
+	// so it is refused, and the answer names the way that works: a reference.
+	const entry = await pointIn(h, "#feed li:nth-child(20) button", 5, 5);
 	await picture(h);
 	const from = await h.page<number>("scrollY");
 	await scroll(
@@ -252,8 +250,10 @@ export async function pointsWhereNothingMoved(h: EnginePage): Promise<void> {
 		"new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
 	);
 	expect(await h.page<number>("scrollY")).toBe(from + 120);
-	expect(await error(entry)).toBeUndefined();
-	expect(await hits()).toEqual(["Entry 19 Open"]);
+	expect(await error(entry)).toMatch(
+		/or use a reference from browser_snapshot\.$/,
+	);
+	expect(await hits()).toEqual([]);
 
 	// A list drawn anew at the same place.
 	await scroll("document.getElementById('list').scrollTop = 80");
@@ -350,6 +350,20 @@ export async function longListIsNoted(h: EnginePage): Promise<void> {
 	const took = performance.now() - began;
 	// Laid out whole, it takes over a second.
 	expect(took).toBeLessThan(600);
+
+	// Nor does the check, with the list fixed and the page scrolled.
+	await h.page(
+		`(() => { const list = document.createElement("div"); list.id = "long"; list.style = "position: fixed; inset: 0 auto 0 0; width: 300px; overflow: hidden; background: #fff"; list.append(...document.body.children); document.body.append(list); document.body.style.height = "3000px"; scrollTo(0, 100); return true; })()`,
+	);
+	await h.snapshot();
+	const at = await pointIn(h, "#long button", 5, 5);
+	await picture(h);
+	await h.page("(scrollTo(0, 200), true)");
+	const checking = performance.now();
+	await h.world(
+		`globalThis[${JSON.stringify(VIEW_GLOBAL)}].seen.moved(document.elementFromPoint(${at.x}, ${at.y}))`,
+	);
+	expect(performance.now() - checking).toBeLessThan(600);
 	expect(
 		await h.world<boolean>(
 			`globalThis[${JSON.stringify(VIEW_GLOBAL)}].seen !== undefined`,
