@@ -57,10 +57,10 @@ export class PageFocus {
 		this.#document = document;
 	}
 
-	/** Hear the focus events in `view` (the top window, a same-origin frame's): the browser's too. */
+	/** Hear the focus events in `view` (the top window, a same-origin frame's): the browser's too. Per document: a frame's window object stays when it loads another page, its listeners do not. */
 	watch(view: Window): void {
-		if (this.#watched.has(view)) return;
-		this.#watched.add(view);
+		if (this.#watched.has(view.document)) return;
+		this.#watched.add(view.document);
 		const on = (type: string, hear: (target: Element) => void) =>
 			view.addEventListener(
 				type,
@@ -75,8 +75,10 @@ export class PageFocus {
 		on("focus", (target) => {
 			this.#heard = target;
 		});
-		on("blur", (target) => {
-			if (this.#heard === target) this.#heard = undefined;
+		// Whatever lost it: a move within one shadow root is not heard here, so
+		// the element last heard of may be another.
+		on("blur", () => {
+			this.#heard = undefined;
 		});
 	}
 
@@ -85,38 +87,40 @@ export class PageFocus {
 		return active && holdsFocus(active) && !isOwn(active) ? active : undefined;
 	}
 
-	/**
-	 * A run begins: where the focus is by then is no doing of a step, unless
-	 * the page moved it from where it was last told.
-	 */
+	/** A run begins: where the focus is by then is no doing of a step. */
 	begin(): void {
-		if (this.#heard === undefined) this.#seen = this.#now();
-		else this.follow();
+		this.#seen = this.#now();
 	}
 
-	/** The page may have moved the focus: tell it if so. */
-	follow(): void {
-		if (this.#now() !== this.#seen) this.tell();
+	/** The page may have moved the focus in answer to a step: tell it if so. Whether it was told anything. */
+	follow(): boolean {
+		return this.#now() !== this.#seen && this.tell();
 	}
 
-	/** A step put the focus where it is now: tell the page, unless the browser did. */
-	tell(): void {
+	/** A step put the focus where it is now, or acts there: tell the page, unless the browser did. Whether it was told anything. */
+	tell(): boolean {
+		let told = false;
 		for (let moves = 0; moves < MOST_MOVES; moves++) {
 			const now = this.#now();
 			this.#seen = now;
 			const was = this.#heard?.isConnected ? this.#heard : undefined;
-			if (now === was) return;
+			if (now === was) break;
 			// The user is in this page: the browser tells it.
 			if ((now?.ownerDocument ?? this.#document()).hasFocus()) {
 				this.#heard = now;
-				return;
+				break;
 			}
-			this.#heard = now;
+			told = true;
+			this.#heard = undefined;
 			if (was) this.#send(was, ["blur", "focusout"], now);
-			// The page may have moved the focus in answer: the next round tells of that.
-			if (now && now === this.#now())
+			// The page may have moved the focus in answer: the next round tells of
+			// that, and this one never had it.
+			if (now && now === this.#now()) {
+				this.#heard = now;
 				this.#send(now, ["focus", "focusin"], was);
+			}
 		}
+		return told;
 	}
 
 	#send(target: Element, types: string[], related: Element | undefined): void {

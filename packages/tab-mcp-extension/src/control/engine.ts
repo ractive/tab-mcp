@@ -109,6 +109,10 @@ import { nextFocus } from "./tab-order.ts";
 import { scrolledSince } from "./view.ts";
 import { Mutations, type Tick, timerTick, WAITS, type Waits } from "./wait.ts";
 
+/** After the page was told late of where the focus went: for what it shows then. */
+const FOCUS_TOLD_MS = 100;
+const FOCUS_MOVED =
+	"The page moved the focus as the key was about to be pressed, so it was not: name the element it is for with in.";
 /** How long typing into an editor waits for its `selectionchange`. */
 const SELECTION_WAIT_MS = 100;
 /** Typing key by key: after the click, between two keys, after Enter or Tab (an app moves to another cell). */
@@ -695,8 +699,9 @@ export class Engine {
 
 	/** Hear the user's own input in `view` (the top window, a same-origin frame's). */
 	#hear(view: Window | null | undefined): void {
-		if (!view || this.#heard.has(view)) return;
-		this.#heard.add(view);
+		// Per document: a frame's window object stays when it loads another page.
+		if (!view || this.#heard.has(view.document)) return;
+		this.#heard.add(view.document);
 		this.#focus.watch(view);
 		for (const type of USER_EVENTS)
 			view.addEventListener(
@@ -1173,6 +1178,15 @@ export class Engine {
 							request.changes !== undefined || request.snapshot !== undefined,
 						);
 						if (waited.stillChanging) done.stillChanging = true;
+						// The page moved the focus a moment later (a dialog that opened):
+						// what it shows for that is in the answer too.
+						if (
+							!this.#left &&
+							!this.#going() &&
+							withoutHash(location.href) === withoutHash(request.href) &&
+							this.#focus.follow()
+						)
+							await this.#tick(FOCUS_TOLD_MS);
 						reacted =
 							waited.reacted === undefined
 								? undefined
@@ -2376,9 +2390,15 @@ export class Engine {
 		shortcuts: boolean,
 	): Promise<StepResult> {
 		const near = this.#target(step) ?? this.#document.documentElement;
-		// The page may have moved the focus since the step before.
-		this.#focus.follow();
 		return guardSubmit(near, async () => {
+			if (kindOf(step).atFocus && !("ref" in step && step.ref !== undefined)) {
+				// The key goes where the focus is: the page hears that it is there,
+				// and may move it on, to an element that was not weighed.
+				const weighed = deepActive(this.#document);
+				this.#focus.tell();
+				if (deepActive(this.#document) !== weighed)
+					throw new StepError(FOCUS_MOVED);
+			}
 			const result = await kindOf(step).run(step, this.#page, {
 				href,
 				started,
@@ -2961,6 +2981,8 @@ export class Engine {
 			if (this.#userInput >= run.started)
 				throw ended(this.#stoppedAt >= run.started ? STOPPED : USER_ACTED);
 			if (Date.now() >= run.until) throw ended(TIME_UP);
+			// The page may have moved it since the last key (a cell's editor).
+			this.#focus.follow();
 			const active = deepActive(this.#document);
 			const open = takesText(active);
 			const field =
