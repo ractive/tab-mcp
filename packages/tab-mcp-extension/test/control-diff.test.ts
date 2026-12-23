@@ -224,6 +224,114 @@ describe("what changed (PR 2b)", () => {
 		expect(changes([banner], [form(200)], options)).toBeUndefined();
 	});
 
+	/** A table of `n` days with a button each, its references from `ref` on; `cell`: a day's text. */
+	const table = (n: number, ref: number, cell = (day: number) => `${day} h`) =>
+		line(
+			"table",
+			{ role: "table" },
+			Array.from({ length: n }, (_, i) =>
+				line("row", { role: "row" }, [
+					line(`cell: ${cell(i + 1)}`, { role: "cell", words: cell(i + 1) }),
+					line(`button "Edit" [e${ref + i}]`, {
+						ref: `e${ref + i}`,
+						role: "button",
+						name: "Edit",
+						words: "Edit",
+					}),
+				]),
+			),
+		);
+	const options = { max: 1_000, part: 2_000, refOf: () => "e90" };
+
+	test("a table drawn again: what changed in it, and one line for the new references of the rest", () => {
+		const after = table(30, 200, (day) => (day === 9 ? "8.5 h" : `${day} h`));
+		const found = changes([table(30, 100)], [after], options);
+		expect(found?.kind).toBe("list");
+		const lines = found?.text.split("\n") ?? [];
+		expect(lines).toEqual([
+			"  table:",
+			"    row — cell: 8.5 h:",
+			"~     cell: 8.5 h",
+			"(30 more lines were drawn again with the same text: only their references are new. Name such an element by its role and name, or call browser_snapshot with ref=e90 for the new references)",
+		]);
+		// Nothing else changed: not "Nothing changed", as the old references are gone.
+		const same = changes([table(30, 100)], [table(30, 200)], options);
+		expect(same?.text).toStartWith("(30 lines were drawn again");
+		// A row more, in the middle: the rows after it are not all changed ones.
+		const more = table(31, 200, (day) =>
+			day === 10 ? "new" : `${day > 10 ? day - 1 : day} h`,
+		);
+		expect(
+			changes([table(30, 100)], [more], options)
+				?.text.split("\n")
+				.slice(0, 5),
+		).toEqual([
+			"  table:",
+			"+   row:",
+			"+     cell: new",
+			'+     button "Edit" [e209]',
+			expect.stringMatching(/^\(30 more lines /),
+		]);
+	});
+
+	test("a few lines drawn again are listed with their new references", () => {
+		const text = listed([table(2, 100)], [table(2, 200)]);
+		expect(text).toBe(
+			[
+				"  table:",
+				"    row — cell: 1 h:",
+				'~     button "Edit" [e200]',
+				"    row — cell: 2 h:",
+				'~     button "Edit" [e201]',
+			].join("\n"),
+		);
+	});
+
+	test("a table drawn again in another order: the moved rows are told", () => {
+		const after = table(12, 200, (day) => `${day === 1 ? 12 : day - 1} h`);
+		const text = changes([table(12, 100)], [after], options)?.text ?? "";
+		expect(text).toContain("+     cell: 12 h");
+		expect(text).toContain("-   row — cell: 12 h");
+	});
+
+	test("rows with references drawn again in another order, each with a change: not told as the same rows", () => {
+		const rows = (order: number[], ref: number, price: string) =>
+			order.map((n, i) =>
+				line(`row "P${n}" [e${ref + i}]`, { ref: `e${ref + i}`, role: "row" }, [
+					line(`cell: ${price} ${n}`, { role: "cell" }),
+				]),
+			);
+		const up = Array.from({ length: 12 }, (_, i) => i);
+		const text =
+			changes(
+				[line("table", { role: "table" }, rows(up, 100, "old"))],
+				[line("table", { role: "table" }, rows(up.toReversed(), 200, "new"))],
+				{ ...options, max: 4_000 },
+			)?.text ?? "";
+		expect(text).toContain('~   row "P11" [e200]');
+		expect(text).toContain('~   row "P0" [e211]');
+	});
+
+	test("too many changes beside lines drawn again: the part or the first ones, and the line for the references", () => {
+		const other = (day: number) => `${day} hours and a comment about the day`;
+		const long = changes(
+			[line("banner"), table(100, 100)],
+			[line("banner"), table(100, 300, other)],
+			options,
+		);
+		expect(long?.kind).toBe("cut");
+		expect(long?.text.length).toBeLessThanOrEqual(1_000);
+		expect(long?.text).toMatch(/\(cut: \d+ more changed lines;.*\n\(100 more/);
+		// All of them in the part the answer has whole: no line for them.
+		const part = changes(
+			[line("banner"), table(16, 100)],
+			[line("banner"), table(16, 300, other)],
+			options,
+		);
+		expect(part?.kind).toBe("part");
+		expect(part?.text).not.toContain("drawn again");
+	});
+
 	test("the outline's tree has the plain outline's lines", () => {
 		const document = page(
 			`<main><h1>Shop</h1><a href="/p"><img alt="Shoe" src="s.png"> Shoe 12 CHF</a></main>`,

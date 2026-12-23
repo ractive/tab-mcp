@@ -157,6 +157,9 @@ export type Spot = Target | Point;
 /** A text typed at a point, key by key, at most (characters). */
 export const MAX_KEYED_TEXT = 1_000;
 
+/** Keys in one `key` step at most. */
+export const MAX_KEYS = 50;
+
 /** A coordinate of a point at most (CSS pixels; a viewport is smaller). */
 export const MAX_POINT = 100_000;
 
@@ -187,6 +190,7 @@ export type Step =
 			submit?: boolean;
 	  }
 	| { op: "select"; ref: Target; values: string[] }
+	/** One key, or several in a row with spaces between them ("Tab 0 8 3 0"): the first in `ref` or where the focus is, each other where the focus is by then. */
 	| { op: "key"; key: string; ref?: Target }
 	| {
 			op: "scroll";

@@ -404,7 +404,7 @@ describe("runs of steps", () => {
 				allowed: { index: 0, token: asked.ask?.token ?? "" },
 			}),
 		);
-		expect(after.error?.message).toBe(
+		expect(after.error?.message).toStartWith(
 			"The page changed while the user was asked; nothing was done.",
 		);
 		expect(clicked).toBe(0);

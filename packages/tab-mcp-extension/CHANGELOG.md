@@ -85,6 +85,21 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   Firefox a drag works on a page that captures the pointer (tldraw, Excalidraw, sliders).
   In Chrome a page that asks `hasPointerCapture` before it moves something still ignores
   a drag.
+- **Browser control: several keys in one step.** `{"key": "Tab 0 8 3 0"}` presses keys
+  in a row (up to 50, with spaces between them), each where the focus is by then. A time
+  field made of parts took a step per digit before. Each key is checked where it goes: one
+  that weighs something elsewhere than where the step starts, such as Enter on a button
+  after a Tab, ends the step and needs its own; none goes into a password field. The tool
+  now also says that Tab is often the surest way through a form.
+- **Browser control: where the focus is after a key.** The answer names the element that
+  has the focus after the last key step, also when the step failed, or says that nothing
+  has it. A key that went to the wrong field showed only in what it did there.
+- **Browser control: a click on a table's cell by its name.** `{"click": {"role":
+  "gridcell", "name": "9 Nov"}}` works where the page gives no sign that the cell takes
+  clicks (an element above it hears them); so do a row, a list entry, a heading or a
+  picture, and a hover or a drag. Such a click needed a point before, which is another
+  cell once the page has scrolled. One with a control in it is still refused, with the
+  controls listed.
 - **"Never ask (YOLO)" (iteration 61, PR 3, DEC-248).** One switch, under the
   levels of the site: "AI apps may do anything on every site, without asking.", the same idea as
   `--dangerously-skip-permissions` in Claude Code. While it is on, every tool a page offers
@@ -217,6 +232,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   the clickable parts inside a button (a "Step Completed" badge, an icon) are the
   button's: a wizard's step menu on Microsoft Partner Center is one line a step, no
   longer four (28 lines to 7 in the test's menu).
+- **Browser control: a table that the page draws again is one line in the changes.** Lines
+  with the same text and only new references filled the list, and what did change was cut.
+  More than 10 of them are now counted in one line, which says how to get the new
+  references; a row that was added, removed or changed is told apart from them.
 - **Browser control: no whole page after a large change (iteration 59, PR 2).** When
   the changes after `browser_act` did not fit in 4,000 characters, the answer was the
   whole page's outline, up to 50,000 characters: a dialog with a long form, or another

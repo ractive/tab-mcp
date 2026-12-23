@@ -13,6 +13,7 @@ import {
 	cutText,
 	isPoint,
 	MAX_KEYED_TEXT,
+	MAX_KEYS,
 	MAX_POINT,
 	MAX_STEPS,
 	MAX_TARGET_NAME,
@@ -36,8 +37,8 @@ export const MAX_TYPE_TEXT = 10_000;
 export const MAX_ELEMENT = 200;
 /** A `select` step's values at most. */
 export const MAX_VALUES = 50;
-/** A `key` step's key at most ("Control+Shift+ArrowDown"). */
-const MAX_KEY = 40;
+/** A `key` step's keys at most, with their spaces (`MAX_KEYS`, "Control+Shift+ArrowDown" among them). */
+const MAX_KEY = 300;
 /** A reference as the schema takes it (the engine checks its form). */
 const MAX_REF = 16;
 
@@ -281,20 +282,19 @@ const key: WorkerKind<"key"> = {
 	schema: {
 		type: "string",
 		maxLength: MAX_KEY,
-		description:
-			"Press this key: Enter, Escape, Tab, ArrowDown, a; modifiers as Shift+Tab or Control+a.",
+		description: `Press this key: Enter, Escape, Tab, ArrowDown, a; modifiers as Shift+Tab or Control+a. Several in a row with spaces between them, at most ${MAX_KEYS} ("Tab 0 8 3 0"): the first in the element, each other where the focus is by then.`,
 	},
 	options: {
 		in: reference(
 			"With key: the element (a reference, or a role and name); without it, where the focus is.",
 		),
 	},
-	example: `{"key": "Enter", "in": "e8"}`,
+	example: `{"key": "Enter", "in": "e8"} (several in a row with spaces: {"key": "Tab 0 8 3 0 Tab 1 7", "in": "e8"}, each where the focus is by then; the answer says where the focus is after the last. Tab on through a form or a grid is often surer than a click on each field, above all for a date or time field made of parts, which takes keys but no text)`,
 	parse(fields) {
 		const key = fields["key"];
 		if (typeof key !== "string" || key === "" || chars(key) > MAX_KEY)
 			throw new StepError(
-				`key takes a key name such as "Enter", "Tab" or "Shift+Tab".`,
+				`key takes a key name such as "Enter", "Tab" or "Shift+Tab", or several with spaces between them ("Tab 0 8 3 0"), at most ${MAX_KEY} characters.`,
 			);
 		const into = fields["in"];
 		return {
