@@ -1,0 +1,66 @@
+<!-- biome-ignore-all lint/a11y: markup as pages have it, with its faults -->
+<!doctype html>
+<meta charset="utf-8">
+<title>Editors</title>
+<style>
+	#calendar { display: grid; grid-template-columns: repeat(3, 40px); }
+	.opens { cursor: pointer; }
+</style>
+<!--
+	An editor that keeps a selection of its own, as CodeMirror 6 does while
+	its window is not in front: another's selection is put back, only its keys
+	move it, and a paste goes there. `?deaf`: its keys do not either;
+	`?readonly`: a paste does nothing.
+-->
+<div id="editor" class="cm-content" contenteditable="true" aria-label="Code" style="white-space: pre-wrap"><div>first line</div><div>second line</div></div>
+<div id="plain" contenteditable="true" aria-label="Note"><p>one</p><p>two</p></div>
+<div id="calendar" role="grid"><button role="gridcell">5</button><button role="gridcell" disabled>6</button><div role="gridcell" tabindex="-1">Room 7</div></div>
+<ul>
+	<li class="opens" id="mail">Mail from Ada</li>
+	<li class="opens"><a href="#news">News</a></li>
+	<li>Only text</li>
+</ul>
+<table><tr class="opens" id="row"><td>Alpha</td><td>12</td></tr></table>
+<p id="said">Clicks: 0</p>
+<button id="trash" data-testid="row-delete"><svg width="16" height="16" data-icon="trash-can"></svg></button>
+<script>
+	const editor = document.getElementById("editor");
+	const deaf = location.search === "?deaf";
+	window.clicked = [];
+	document.addEventListener("click", (e) => {
+		window.clicked.push(e.target.id || e.target.textContent);
+		document.getElementById("said").textContent = `Clicks: ${window.clicked.length}`;
+	});
+	const selection = getSelection();
+	/** The editor's own selection: all its text, its end, or (at first) its start. */
+	let own = "start";
+	const place = () => {
+		const range = document.createRange();
+		range.selectNodeContents(editor);
+		if (own !== "all") range.collapse(own === "start");
+		if (selection.rangeCount > 0) {
+			const now = selection.getRangeAt(0);
+			if (now.compareBoundaryPoints(Range.START_TO_START, range) === 0 && now.compareBoundaryPoints(Range.END_TO_END, range) === 0) return;
+		}
+		selection.removeAllRanges();
+		selection.addRange(range);
+	};
+	document.addEventListener("selectionchange", () => {
+		if (document.activeElement === editor) place();
+	});
+	editor.addEventListener("keydown", (e) => {
+		if (e.key === "Backspace" && own === "all" && location.search !== "?readonly") editor.textContent = "";
+		if (deaf || !(e.metaKey || e.ctrlKey) || (e.key !== "a" && e.key !== "End")) return;
+		own = e.key === "a" ? "all" : "end";
+		e.preventDefault();
+		place();
+	});
+	editor.addEventListener("paste", (e) => {
+		e.preventDefault();
+		if (location.search === "?readonly") return;
+		const line = document.createElement("div");
+		line.textContent = e.clipboardData.getData("text/plain");
+		if (own === "all") editor.textContent = "";
+		editor.append(line);
+	});
+</script>

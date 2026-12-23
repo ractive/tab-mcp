@@ -19,7 +19,13 @@ import {
 	flatParentElement,
 	formFields,
 } from "./flat.ts";
-import { nameOf, namesForRisk, roleOf } from "./outline.ts";
+import {
+	codeForRisk,
+	nameOf,
+	namesForRisk,
+	roleOf,
+	showsContent,
+} from "./outline.ts";
 import { isRange } from "./slider.ts";
 import {
 	addressMatches,
@@ -350,11 +356,15 @@ function wordReasons(matches: WordMatch[], element: Element): string[] {
 /** The names of `element` whose words count; `known`: the one the step was given with, if known. */
 function wordNames(element: Element, known = ""): string[] {
 	const view = element.ownerDocument.defaultView;
-	const names = namesForRisk(
+	const role = roleOf(
 		element,
-		roleOf(element, view ? view.getComputedStyle(element) : undefined),
+		view ? view.getComputedStyle(element) : undefined,
 	);
-	return known === "" ? names : [known, ...names.slice(1)];
+	const names = namesForRisk(element, role);
+	const all = known === "" ? names : [known, ...names.slice(1)];
+	return showsContent(element, role)
+		? all.filter((name) => wordCount(name) <= 3)
+		: all;
 }
 
 /** The words that count for `target` (rule 3); `names`: `wordNames`. */
@@ -383,6 +393,13 @@ function targetWords(
 		const title = target.getAttribute("title");
 		if (title) texts.push(title);
 	}
+	const view = target.ownerDocument.defaultView;
+	texts.push(
+		...codeForRisk(
+			target,
+			roleOf(target, view ? view.getComputedStyle(target) : undefined),
+		),
+	);
 	for (const text of texts)
 		for (const match of wordMatches(text))
 			if (!seen.has(match.kind)) seen.set(match.kind, match);

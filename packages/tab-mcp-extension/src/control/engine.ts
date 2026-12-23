@@ -24,8 +24,10 @@ import { frameNameOf, framePath, setOwnPath } from "./frame-path.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
 import { keyEvents } from "./keys.ts";
 import {
+	codeName,
 	contextOf,
 	drawnBox,
+	entryRest,
 	isDisabled,
 	nameOf,
 	type Outline,
@@ -37,6 +39,7 @@ import {
 	Refs,
 	type Rendered,
 	roleOf,
+	sameEntry,
 	sameName,
 	takesText,
 	wholeText,
@@ -212,7 +215,8 @@ class Several extends StepError {}
 function candidates(lines: readonly Rendered[]): string {
 	const one = (line: Rendered) => {
 		const context = line.element ? contextOf(line.element) : undefined;
-		return `${describe(line.role ?? "", cutText(line.name ?? "", MAX_CANDIDATE_NAME))}${line.ref ? ` [${line.ref}]` : ""}${context === undefined ? "" : ` in ${JSON.stringify(cutText(context, MAX_CANDIDATE_NAME))}`}`;
+		const rest = line.element && entryRest(line.element, line.role ?? "");
+		return `${describe(line.role ?? "", cutText(line.name ?? "", MAX_CANDIDATE_NAME))}${rest ? ` (${rest})` : ""}${line.ref ? ` [${line.ref}]` : ""}${context === undefined ? "" : ` in ${JSON.stringify(cutText(context, MAX_CANDIDATE_NAME))}`}`;
 	};
 	const shown = lines.slice(0, MAX_CANDIDATES).map(one).join(", ");
 	return lines.length > MAX_CANDIDATES
@@ -380,6 +384,61 @@ function caretIn(field: Element): void {
 	selection.removeAllRanges();
 	selection.addRange(range);
 }
+
+/** The texts in the editor `field` the user can edit: not a placeholder's, nor a widget's. */
+function editableTexts(field: Element): Text[] {
+	const texts: Text[] = [];
+	const walker = field.ownerDocument.createTreeWalker(field, 4 /* SHOW_TEXT */);
+	for (let node = walker.nextNode(); node; node = walker.nextNode())
+		if (
+			/[^\s\u200b\ufeff]/.test(node.nodeValue ?? "") &&
+			(node.parentElement as HTMLElement | null)?.isContentEditable === true
+		)
+			texts.push(node as Text);
+	return texts;
+}
+
+/**
+ * Whether the selection of the editor `field` is where typing needs it:
+ * around all its text (`all`), or behind it. Also true where that cannot
+ * be told (no selection in it, as Chrome says for one in a shadow root).
+ */
+function selectsText(field: Element, selection: Selection, all: boolean) {
+	if (selection.rangeCount === 0) return true;
+	const range = selection.getRangeAt(0);
+	if (!inFlat(range.startContainer, field)) return true;
+	const texts = editableTexts(field);
+	const first = texts[0];
+	const last = texts.at(-1);
+	if (!first || !last) return true;
+	const start = first.data.search(/[^\s\u200b\ufeff]/);
+	const end = last.data.replace(/[\s\u200b\ufeff]+$/, "").length;
+	return all
+		? range.comparePoint(first, start) === 0 &&
+				range.comparePoint(last, end) === 0
+		: range.collapsed && range.comparePoint(last, end) <= 0;
+}
+
+/** The last paragraph of the editor `field`, where text is added: behind it, Firefox begins a new one. Not in a `div`: Draft.js loses track of text put into its own. */
+function lastBlock(field: Element): Element {
+	let block = field;
+	for (;;) {
+		const last = block.lastChild;
+		if (
+			last?.nodeType !== 1 ||
+			!/^(?:p|h[1-6]|li|ul|ol|blockquote)$/.test((last as Element).localName) ||
+			(last as HTMLElement).isContentEditable !== true
+		)
+			return block;
+		block = last as Element;
+	}
+}
+
+/** CodeMirror's Vim mode, where keys are commands (Ctrl+A counts a number up). */
+const inVimMode = (field: Element): boolean =>
+	field
+		.closest(".cm-editor")
+		?.matches(":has(.cm-vimMode, .cm-vim-panel, .cm-fat-cursor)") === true;
 
 /** The native value setter, which frameworks' trackers see. */
 function setValue(
@@ -1844,12 +1903,20 @@ export class Engine {
 		const sameRow = contextOf(resolved.element) === resolved.context;
 		if (role !== resolved.role || !sameRow) throw new StaleRef(ref);
 		const name = nameOf(resolved.element, role);
+		const text = wholeText(resolved.element, role);
+		// An entry's name is only its first text: the rest tells its record.
+		if (
+			role !== "clickable" &&
+			text !== undefined &&
+			!sameEntry(resolved.text ?? "", text)
+		)
+			throw new StaleRef(ref, resolved.element);
 		if (
 			name !== resolved.name &&
 			// A part of a clickable shown only while the pointer is over it.
 			!(
-				resolved.text !== undefined &&
-				wholeText(resolved.element, role) === resolved.text &&
+				text !== undefined &&
+				text === resolved.text &&
 				(hasWordsOf(name, resolved.name) || hasWordsOf(resolved.name, name))
 			)
 		)
@@ -2191,7 +2258,13 @@ export class Engine {
 	#askedElement(element: Element, atPoint: boolean): string {
 		const named = atPoint ? this.#namedAround(element) : element;
 		const { role, name } = this.#describe(named);
-		return asked(role, name, contextOf(named));
+		// Without a name, what the page's code calls it: the user is to know which.
+		const code = name === "" ? codeName(named) : undefined;
+		return asked(
+			code === undefined ? role : `${role} (unnamed: ${code})`,
+			name,
+			contextOf(named),
+		);
 	}
 
 	#asking(step: Step, reasons: string[], focus?: Element): AskStep {
@@ -2739,29 +2812,33 @@ export class Engine {
 			if (view)
 				control.dispatchEvent(new view.Event("change", { bubbles: true }));
 		} else {
-			const selection = document.getSelection();
-			if (selection) {
-				const range = document.createRange();
-				range.selectNodeContents(field);
-				if (!clear) range.collapse(false);
-				// On the waits' clock: a hidden tab's timers would make it a second.
-				const changed = new Promise<void>((resolve) => {
-					document.addEventListener(
-						"selectionchange",
-						// Editors read the selection in their own handler of this event.
-						() => void this.#tick(0).then(resolve),
-						{ once: true },
-					);
-				});
-				selection.removeAllRanges();
-				selection.addRange(range);
-				await Promise.race([changed, this.#tick(SELECTION_WAIT_MS)]);
+			const pasted =
+				field.classList.contains("cm-content") &&
+				!inVimMode(field) &&
+				(await this.#pasteInto(field, text, clear));
+			if (typeof pasted === "string") notes.push(pasted);
+			if (!pasted) {
+				const selection = document.getSelection();
+				if (selection) {
+					const range = document.createRange();
+					range.selectNodeContents(clear ? field : lastBlock(field));
+					if (!clear) range.collapse(false);
+					await this.#selects(document, () => {
+						selection.removeAllRanges();
+						selection.addRange(range);
+					});
+					// An editor that puts a selection of its own back: the text would go there.
+					if (!selectsText(field, selection, clear))
+						throw new StepError(
+							`The editor keeps its own selection, so the text would have gone elsewhere in it; nothing was typed (it may take it while its tab is in front): ${describe(resolved.role, resolved.name)}.`,
+						);
+				}
+				const inserted =
+					text === ""
+						? exec(document, "delete")
+						: exec(document, "insertText", false, text);
+				if (!inserted) notes.push("The editor did not take the text.");
 			}
-			const inserted =
-				text === ""
-					? exec(document, "delete")
-					: exec(document, "insertText", false, text);
-			if (!inserted) notes.push("The editor did not take the text.");
 		}
 		const said = notes.length;
 		if (submit) {
@@ -2781,6 +2858,92 @@ export class Engine {
 			} else notes.push("The field is in no form, so nothing was submitted.");
 		}
 		return { notes, ...(notes.length > said ? { explained: true } : {}) };
+	}
+
+	/** Do `select`, and wait until the page's editor has read the selection (its `selectionchange`), at most `SELECTION_WAIT_MS`. */
+	async #selects(document: Document, select: () => void): Promise<void> {
+		// On the waits' clock: a hidden tab's timers would make it a second.
+		const changed = new Promise<void>((resolve) => {
+			document.addEventListener(
+				"selectionchange",
+				// Editors read the selection in their own handler of this event.
+				() => void this.#tick(0).then(resolve),
+				{ once: true },
+			);
+		});
+		select();
+		await Promise.race([changed, this.#tick(SELECTION_WAIT_MS)]);
+	}
+
+	/**
+	 * Type into a CodeMirror editor as its own keys and a paste do. It keeps
+	 * its text and selection itself: it ignores another's selection while its
+	 * window is not in front, and of a long text the page has only the lines
+	 * in view. False where it did not take them (at most it was emptied);
+	 * a note where it did, and has not the text (read-only, one line only).
+	 */
+	async #pasteInto(
+		field: Element,
+		text: string,
+		all: boolean,
+	): Promise<boolean | string> {
+		const document = field.ownerDocument;
+		const view = document.defaultView;
+		if (!view) throw new StepError(PAGE_CHANGED);
+		const mac = /Mac|iP/.test(view.navigator.platform);
+		/** Whether the editor took the key for its own. */
+		const key = (name: string, command: boolean) => {
+			const { down } = keyEvents({
+				key: name,
+				shift: false,
+				alt: false,
+				control: command && !mac,
+				meta: command && mac,
+			});
+			const init = { ...down, view };
+			const free = field.dispatchEvent(new view.KeyboardEvent("keydown", init));
+			field.dispatchEvent(new view.KeyboardEvent("keyup", init));
+			return !free;
+		};
+		if (!key(all ? "a" : "End", true)) return false;
+		await this.#tick(0);
+		const selection = document.getSelection();
+		if (selection && !selectsText(field, selection, all)) return false;
+		const words = () =>
+			editableTexts(field)
+				.map((node) => node.data)
+				.join("");
+		const old = words();
+		const refused = "The editor did not take the text.";
+		if (all) {
+			// Emptied first: an editor may wrap what is selected in what is pasted
+			// (an address over a word is a link in Markdown).
+			key("Backspace", false);
+			await this.#tick(0);
+			if (words() !== "") return refused;
+		}
+		if (text === "") return true;
+		const clipboardData = new view.DataTransfer();
+		clipboardData.setData("text/plain", text);
+		const paste = new view.ClipboardEvent("paste", {
+			clipboardData,
+			// Firefox's own fields for it: it leaves `clipboardData` empty.
+			...{ dataType: "text/plain", data: text },
+			bubbles: true,
+			cancelable: true,
+			composed: true,
+		});
+		// Without the text, a paste would only empty the selection.
+		if (paste.clipboardData?.getData("text/plain") !== text) return false;
+		const before = words();
+		if (field.dispatchEvent(paste)) return false;
+		await this.#tick(0);
+		if (text.trim() === "" || words() !== before) return true;
+		if (before === old) return refused;
+		// Emptied for nothing: the editor's own undo.
+		key("z", true);
+		await this.#tick(0);
+		return words() === old ? refused : `${refused} It is empty now.`;
 	}
 
 	/**
