@@ -55,6 +55,7 @@ const WAIT_MS = 750;
 
 const GLOBALS = [
 	"document",
+	"Element",
 	"HTMLElement",
 	"HTMLInputElement",
 	"HTMLDialogElement",
@@ -232,12 +233,20 @@ async function openPanel(
 		drop: () => dropped(),
 		/** Another window came to the front, or this one came back. */
 		frontChanged: () => frontChanged(),
-		/** The pointer moves over the panel, or leaves it. */
+		/**
+		 * The pointer moves over the panel, or leaves it: in its middle, unless
+		 * `at` says how far from the left edge, on the element `on`.
+		 */
 		pointer: (
 			type: "pointermove" | "pointerleave" | "pointerdown" | "pointerup",
+			{ at = win.innerWidth / 2, on = "html" } = {},
 		) =>
-			void win.document.documentElement.dispatchEvent(
-				new win.Event(type, { bubbles: type !== "pointerleave" }),
+			void win.document.querySelector(on)?.dispatchEvent(
+				new win.PointerEvent(type, {
+					bubbles: type !== "pointerleave",
+					clientX: at,
+					clientY: win.innerHeight / 2,
+				}),
 			),
 		/** The ports opened so far, and those the panel gave up on. */
 		ports: () => ({ opened, disconnected }),
@@ -1410,7 +1419,51 @@ describe("a switch to another tab", () => {
 });
 
 describe("questions in the panel", () => {
-	test("Allow needs no click for the focus: 0.5 s with the pointer over the panel do, from the question on; leaving it, or another window in front, starts again (DEC-253)", async () => {
+	test("Allow does not wait for a mouse that comes in over the panel's edge, only for the question to have shown 0.5 s (DEC-253)", async () => {
+		const panel = await openPanel();
+		panel.doc.hasFocus = () => false;
+		const allow = () => disabled(panel.$(allowOf("q1")));
+		panel.show(stateWith([tool("place_order")], [question("q1")]));
+		// There before the question had shown long enough: it waits for that.
+		panel.later(ALLOW_DELAY_MS - 100);
+		panel.pointer("pointermove", { at: 3 });
+		expect(allow()).toBe("true");
+		panel.later(100);
+		expect(allow()).toBeNull();
+		panel.pointer("pointerleave");
+		expect(allow()).toBe("true");
+		// Back over the edge: at once.
+		panel.pointer("pointermove", { at: 60 });
+		expect(allow()).toBeNull();
+		panel.pointer("pointerleave");
+		// First seen on Allow itself, however near the edge: it was there
+		// before, under something that covered the panel.
+		panel.pointer("pointermove", { at: 60, on: allowOf("q1") });
+		panel.later(ALLOW_DELAY_MS - 100);
+		expect(allow()).toBe("true");
+		panel.later(100);
+		expect(allow()).toBeNull();
+		// Another window was in front just now: not yet, over the edge or not.
+		panel.frontChanged();
+		panel.later(100);
+		panel.pointer("pointermove", { at: 3 });
+		panel.later(ALLOW_DELAY_MS - 200);
+		expect(allow()).toBe("true");
+		panel.later(100);
+		expect(allow()).toBeNull();
+		// A question that comes, or moves up, with the pointer there waits.
+		panel.show(
+			stateWith([tool("place_order")], [question("q1"), question("q2")]),
+		);
+		expect(disabled(panel.$(allowOf("q2")))).toBe("true");
+		panel.show(stateWith([tool("place_order")], [question("q2")]));
+		panel.later(WAIT_MS - 100);
+		expect(disabled(panel.$(allowOf("q2")))).toBe("true");
+		panel.later(100);
+		expect(disabled(panel.$(allowOf("q2")))).toBeNull();
+	});
+
+	test("Allow needs no click for the focus: 0.5 s with a pointer over the panel that did not come over its edge do, from the question on; leaving it, or another window in front, starts again (DEC-253)", async () => {
 		const panel = await openPanel();
 		panel.doc.hasFocus = () => false;
 		const allow = () => disabled(panel.$(allowOf("q1")));

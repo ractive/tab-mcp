@@ -63,6 +63,7 @@ import { Glow } from "./glow.ts";
 import { Liveness } from "./liveness.ts";
 import { neverAskPanel } from "./never-ask.ts";
 import {
+	ALLOWS,
 	expiredText,
 	isUnavailable,
 	questionAnnouncement,
@@ -546,8 +547,10 @@ function showConnection(s: PanelState): void {
 
 /** Since when the panel has been visible and focused, if it is. */
 let focusedSince: number | undefined;
-/** Since when the pointer has been over the panel, if it is (DEC-253). */
-let pointedSince: number | undefined;
+/** From when on the pointer over the panel counts, if it is there (`cameIn`, DEC-253). */
+let pointedFrom: number | undefined;
+/** When another window last came to the front, or this one came back. */
+let frontAt = -Infinity;
 const cards = new Map<
 	string,
 	{
@@ -807,22 +810,26 @@ function questionsMoved(): void {
 }
 
 /**
- * Allow counts once the user has been at the panel for allowDelayMs with the
- * question shown: the pointer over it or the focus in it, so that no click is
- * needed only to bring the focus (DEC-253). Leaving it starts the wait again.
+ * Allow counts once its question has been shown for allowDelayMs and the user
+ * is at the panel: the pointer over it (`cameIn` says from when on), or the
+ * focus in it for as long, so that no click is needed only to bring the focus
+ * (DEC-253). Leaving it starts again.
  */
 function arm(): void {
 	const now = Date.now();
 	const visible = document.visibilityState === "visible";
 	if (visible && document.hasFocus()) focusedSince ??= now;
 	else focusedSince = undefined;
-	if (!visible) pointedSince = undefined;
-	const here = Math.min(focusedSince ?? Infinity, pointedSince ?? Infinity);
+	if (!visible) pointedFrom = undefined;
+	const from = Math.min(
+		(focusedSince ?? Infinity) + allowDelayMs,
+		pointedFrom ?? Infinity,
+	);
 	for (const { card, waitsUntil } of cards.values())
-		setReady(card, now >= Math.max(waitsUntil, here + allowDelayMs));
+		setReady(card, now >= Math.max(waitsUntil, from));
 	updateCountdowns($("questions"), now);
 	// Why Allow waits while the user is elsewhere (the page, the AI app).
-	$("focus-hint").hidden = cards.size === 0 || here !== Infinity;
+	$("focus-hint").hidden = cards.size === 0 || from !== Infinity;
 	// `aria-disabled`, not `disabled`: a focused control keeps its focus and
 	// its place in the tab order during the wait (EQ 11).
 	for (const control of document.querySelectorAll<HTMLElement>(
@@ -865,6 +872,27 @@ setInterval(() => {
 for (const type of ["focus", "blur", "visibilitychange"])
 	window.addEventListener(type, arm);
 
+/** How far inside the panel a pointer that came over its edge shows up first. */
+const EDGE_PX = 64;
+
+/**
+ * Whether the pointer came into the panel over its edge, on its way to
+ * something: its first move is near the edge, and not on an Allow. Else it
+ * was there before, under something that covered the panel (a page's window
+ * that closed), and its next click may be meant for that.
+ */
+function cameIn(e: PointerEvent): boolean {
+	if (e.target instanceof Element && e.target.closest(ALLOWS)) return false;
+	return (
+		Math.min(
+			e.clientX,
+			e.clientY,
+			window.innerWidth - e.clientX,
+			window.innerHeight - e.clientY,
+		) <= EDGE_PX
+	);
+}
+
 /**
  * The pointer came over the panel, or left it. Only a real move counts as
  * coming: a browser also sends `pointerover` for a pointer at rest when the
@@ -872,16 +900,19 @@ for (const type of ["focus", "blur", "visibilitychange"])
  */
 window.addEventListener(
 	"pointermove",
-	() => {
-		if (pointedSince !== undefined) return;
-		pointedSince = Date.now();
+	(e) => {
+		if (pointedFrom !== undefined) return;
+		pointedFrom = Math.max(
+			frontAt + allowDelayMs,
+			Date.now() + (cameIn(e) ? 0 : allowDelayMs),
+		);
 		arm();
 	},
 	{ capture: true, passive: true },
 );
 function pointerGone(): void {
-	if (pointedSince === undefined) return;
-	pointedSince = undefined;
+	if (pointedFrom === undefined) return;
+	pointedFrom = undefined;
 	arm();
 }
 /** A button of the pointer is down in the panel. */
@@ -899,7 +930,9 @@ document.documentElement.addEventListener("pointerleave", () => {
 // but not the press in the panel that brings its own window to the front, or
 // a click on an Allow that looked ready would do nothing.
 chrome.windows.onFocusChanged.addListener(() => {
-	if (!pressed) pointerGone();
+	if (pressed) return;
+	frontAt = Date.now();
+	pointerGone();
 });
 
 /** Tell the worker whether the panel is on screen (not covered by another's). */

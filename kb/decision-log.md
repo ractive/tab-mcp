@@ -7364,6 +7364,13 @@ library's dialog in a page is unchanged.
   two. The question is in sight by then, and the page must hit Allow's place. Something
   drawn over the panel that takes no window's focus (a video's picture-in-picture) starts
   the wait again only once the mouse moves.
+- **No wait for a mouse that comes in** (owner, the same day): "Do you really need to wait
+  when the mouse enters the extension?" No: a mouse on its way in is on no button, and the
+  question was there before it. The 500 ms run from the question alone when the first move
+  in the panel is within 64 px of its edge. They run from the pointer when the first move is
+  in the middle or on an Allow (a fast mouse, or one that rested under a page's window that
+  closed), and from the last change of the front window, for a page that has the user
+  click a moving target in its window and closes it between two clicks.
 - **Unchanged:** the 750 ms after something moved under the pointer (a question that moves
   up in the dialog too), the second click of Remove, Sign out and Disconnect, and the 3 s
   of "Never ask (YOLO)".

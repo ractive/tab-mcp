@@ -6,8 +6,8 @@
  * time left to answer. The answers are buttons of one kind: nothing in their
  * look leans towards allowing (DEC-180). "Allow once" and the other answers
  * that allow start unavailable (`aria-disabled`, so a focused button keeps
- * its focus): the panel makes them available once the user has been at it
- * long enough (`setReady`, DEC-253).
+ * its focus): the panel makes them available once the user is at it
+ * and has seen the question long enough (`setReady`, DEC-253).
  */
 
 import {
@@ -86,11 +86,12 @@ export function setAvailable(button: HTMLElement, ready: boolean): void {
 	else button.setAttribute("aria-disabled", "true");
 }
 
+/** The buttons that allow. */
+export const ALLOWS = 'button[data-answer]:not([data-answer="deny"])';
+
 /** The answers that allow, of the cards under `root`: ready or not. */
 export function setReady(root: ParentNode, ready: boolean): void {
-	for (const b of root.querySelectorAll<HTMLButtonElement>(
-		'button[data-answer]:not([data-answer="deny"])',
-	))
+	for (const b of root.querySelectorAll<HTMLButtonElement>(ALLOWS))
 		setAvailable(b, ready);
 }
 
