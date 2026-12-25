@@ -1669,6 +1669,43 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		await stop();
 	});
 
+	test("an answer names the tab with this browser's id for an AI app of the group, also when the call comes before the relay's first group", async () => {
+		const { socket, stop } = await signedIn({
+			providers: PROVIDERS,
+			member: SELF,
+		});
+		const early = callTool("webmcp_tools", { tab: "1" });
+		await Bun.sleep(20);
+		socket.deliver(
+			group({
+				grants: [
+					{
+						grantId: "g1",
+						client: {
+							id: "https://claude.ai/x",
+							name: "Claude",
+							host: "claude.ai",
+						},
+						createdAt: "2026-11-26T10:00:00.000Z",
+					},
+				],
+			}),
+		);
+		expect(await early).toMatchObject({ tab: `${SELF}:1` });
+		expect(await callTool("use_tab", { tab: "1" })).toMatchObject({
+			tab: `${SELF}:1`,
+		});
+		// The relay adds the member to list_tabs itself.
+		expect(await callTool("list_tabs")).toMatchObject({ tabs: [{ tab: "1" }] });
+		// An AI app that is not the group's: the browser's own id.
+		socket.deliver(group());
+		await Bun.sleep(20);
+		expect(await callTool("webmcp_tools", { tab: "1" })).toMatchObject({
+			tab: "1",
+		});
+		await stop();
+	});
+
 	test("focus: only while nothing is pinned, once after connecting if a window has it, as one gains it and as the pin goes; never while a tab is pinned", async () => {
 		const { c, socket, stop } = await signedIn({
 			providers: PROVIDERS,

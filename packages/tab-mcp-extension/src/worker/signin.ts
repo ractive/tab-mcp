@@ -1840,6 +1840,17 @@ export class SignIn {
 
 	// --- Where calls go, while signed in ---
 
+	/** The group, waiting a moment for the relay's first `group` after a connect. */
+	async groupNow(): Promise<GroupRecord | undefined> {
+		const wait = this.#groupWait;
+		if (wait !== undefined)
+			await Promise.race([
+				wait.promise,
+				new Promise((resolve) => setTimeout(resolve, GROUP_WAIT_MS)),
+			]);
+		return this.group;
+	}
+
 	/**
 	 * The group's pin as a `TargetStore`: loaded from the relay's last
 	 * `group` (waiting a moment for the first one after a connect), saved by
@@ -1850,13 +1861,7 @@ export class SignIn {
 	targetStore(): TargetStore {
 		return {
 			load: async () => {
-				const wait = this.#groupWait;
-				if (wait !== undefined)
-					await Promise.race([
-						wait.promise,
-						new Promise((resolve) => setTimeout(resolve, GROUP_WAIT_MS)),
-					]);
-				return settingOf(this.group);
+				return settingOf(await this.groupNow());
 			},
 			save: async ({ pin }) => {
 				const group = this.#group;

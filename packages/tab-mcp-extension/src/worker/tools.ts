@@ -128,7 +128,9 @@ export type BridgeAccess = Pick<
 export function createTools(
 	tabs: TabBridge,
 	bridge: () => BridgeAccess,
-	tabName: (client: ToolCallClient | undefined) => TabName = () => tabArgument,
+	tabName: (
+		client: ToolCallClient | undefined,
+	) => Promise<TabName> = async () => tabArgument,
 ): ModelContextTool[] {
 	return [
 		{
@@ -165,7 +167,7 @@ export function createTools(
 					if (tab !== undefined) throw error;
 				}
 				const current = bridge();
-				const name = tabName(options.client);
+				const name = await tabName(options.client);
 				if (target !== undefined)
 					return listing(await current.stateOf(target), name);
 				await current.refresh();

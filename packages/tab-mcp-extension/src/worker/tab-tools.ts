@@ -82,7 +82,9 @@ export function tabTools(
 	targets: Targets,
 	chrome: TabListChrome,
 	refresh: () => Promise<void>,
-	tabName: (client: ToolCallClient | undefined) => TabName = () => tabArgument,
+	tabName: (
+		client: ToolCallClient | undefined,
+	) => Promise<TabName> = async () => tabArgument,
 ): ModelContextTool[] {
 	return [
 		{
@@ -170,7 +172,7 @@ export function tabTools(
 				// The page_<name> tools are that tab's before the answer.
 				await refresh().catch(() => {});
 				return {
-					tab: tabName(options.client)(tab.id),
+					tab: (await tabName(options.client))(tab.id),
 					pinned: true,
 					...page,
 					note: "Calls without a tab argument now go to this tab, wherever the user is, until another one is pinned or the user unpins it.",

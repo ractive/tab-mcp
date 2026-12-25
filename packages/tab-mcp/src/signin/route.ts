@@ -597,10 +597,11 @@ export function withBrowser(
 	tab: unknown,
 	labels: ReadonlyMap<string, string>,
 ): string {
-	if (typeof tab !== "string" || !/^\d{1,15}$/.test(tab) || labels.size === 0)
+	const id = typeof tab === "number" ? String(tab) : tab;
+	if (typeof id !== "string" || !/^\d{1,15}$/.test(id) || labels.size === 0)
 		return "";
 	const ids = [...labels].map(
-		([member, label]) => `${groupTab(member, tab)} in ${browserName(label)}`,
+		([member, label]) => `${groupTab(member, id)} in ${browserName(label)}`,
 	);
 	return `It does not say which browser: ${ids.join(", or ")}. `;
 }

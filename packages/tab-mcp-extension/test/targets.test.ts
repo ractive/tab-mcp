@@ -74,7 +74,7 @@ function world(
 		/** After a navigation step, before the tab is read again. */
 		afterGo?: (tabId: number) => void;
 		/** How an answer names a tab, for the AI app. */
-		tabName?: (client: ToolCallClient | undefined) => TabName;
+		tabName?: (client: ToolCallClient | undefined) => Promise<TabName>;
 		/** The docs tab's address. */
 		docsUrl?: string;
 	} = {},
@@ -294,7 +294,7 @@ describe("how an answer names a tab", () => {
 	});
 
 	test("webmcp_tools and use_tab answer with it; list_tabs with the browser's own id, to which the relay adds the member", async () => {
-		const w = world(undefined, { tabName: () => (id) => `m_one:${id}` });
+		const w = world(undefined, { tabName: async () => (id) => `m_one:${id}` });
 		expect(await w.call("webmcp_tools")).toMatchObject({ tab: "m_one:1" });
 		expect(await w.call("webmcp_tools", { tab: "2" })).toMatchObject({
 			tab: "m_one:2",

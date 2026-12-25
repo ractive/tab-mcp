@@ -80,7 +80,7 @@ export interface ControlToolsDeps {
 	/** Signed in with a group: the relay adds its line to every result. */
 	inGroup?(): boolean;
 	/** How an answer to `client` names a tab (`tabNameFor`). */
-	tabName?(client: ToolCallClient | undefined): TabName;
+	tabName?(client: ToolCallClient | undefined): Promise<TabName>;
 	/** "Recent activity" names the call with the site it read (DEC-226). */
 	noteSite?(signal: AbortSignal, origin: string): void;
 	/** Whether the extension holds `<all_urls>`, which pictures need (DEC-244); undefined: not known. */
@@ -332,7 +332,7 @@ export async function readPage(
 	const pictures = (await picturesKnownOff(deps, outcome.tab))
 		? picturesLine(deps.firefox)
 		: undefined;
-	const tabName = deps.tabName?.(what.client);
+	const tabName = await deps.tabName?.(what.client);
 	return snapshotText(outcome.tab, outcome.snapshot, own, limit, {
 		...(tabName === undefined ? {} : { tabName }),
 		...(pictures === undefined ? {} : { pictures }),
@@ -481,7 +481,13 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 						outcome.origin ?? shownOrigin(outcome.tab.url),
 					);
 					const own = await deps.ownTools(outcome.tab).catch(() => undefined);
-					return actText(outcome, steps, own, limit, deps.tabName?.(client));
+					return actText(
+						outcome,
+						steps,
+						own,
+						limit,
+						await deps.tabName?.(client),
+					);
 				} catch (error) {
 					rethrow(error);
 				}
@@ -586,7 +592,7 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 											tab,
 											fitted,
 											viewportOf(before),
-											deps.tabName?.(client),
+											await deps.tabName?.(client),
 										),
 									},
 								],

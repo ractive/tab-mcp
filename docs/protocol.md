@@ -438,9 +438,12 @@ at most 64 requests per group, the relay's session cap in all), then answers:
   was done in another tab." (or "The tab … is in …") and the `list_tabs` hint;
   `server/discover` gets the stand-in result with that text as `instructions` (relays from
   0.14 to 0.17.0 answered it with the error below, and clients fell back to the old
-  handshake and did not connect); other
-  methods get JSON-RPC error `-31001` with that text (HTTP 200, a notification 503). It
-  never goes to another browser by itself. A pin to a member that was removed from the
+  handshake and did not connect); while the pin's member is not online, `tools/list` and a
+  `subscriptions/listen` for the tool list's changes go to the member of rule 3, so that an
+  AI app that connects then has `list_tabs` and `use_tab`, and hears when the pin's member
+  is back (older relays: the error below); other
+  methods get JSON-RPC error `-31001` with that text (HTTP 200, a notification 503). A
+  tool call never goes to another browser by itself. A pin to a member that was removed from the
   group fails the same way, "The pinned tab was in a browser that is no longer signed in
   with the user's account; …".
 - no member online (rules 3 and `list_tabs`): the answers of [When the page is not

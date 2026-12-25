@@ -18,6 +18,9 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
   error; the AI app took that for an old server, fell back to the old handshake and showed
   "Unsupported protocol version: 2025-11-25". It now gets the stand-in result it gets while
   no browser is online, which says where the pinned tab is.
+  Its list of tools comes from another browser of the group then, if one is online: with
+  `list_tabs` and `use_tab` it can work in another tab, and it hears when the pinned tab's
+  browser is back. Tool calls still go to no other browser by themselves.
 - Group grants: a `tab` that is a browser's own id (`89`), which the extension's answers
   gave up to 0.7, is still refused, but the error names the ids it can mean
   (`<member>:89`), one per browser.

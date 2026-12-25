@@ -2032,7 +2032,10 @@ function startRelay(
 	 * The member a group grant's request goes to, waiting up to `waitMs` for
 	 * it (or for any member) to come online; or the answer when there is
 	 * none. A call whose `tab` names a member, or a pin, goes to that member
-	 * or fails with the reason: never to another browser.
+	 * or fails with the reason: never to another browser. Only the list of
+	 * tools, and the stream that tells of its changes, come from another one
+	 * while the pin's is not there: an AI app that connects then would have no
+	 * tool, not even list_tabs and use_tab to work in another tab.
 	 */
 	async function routeGroup(
 		g: GroupRequest,
@@ -2052,6 +2055,9 @@ function startRelay(
 		}
 		const routing = sign.routing(g.group);
 		const labelOf = (member: string) => labels.get(member) ?? "Browser";
+		const listsTools =
+			g.method === "tools/list" ||
+			(g.isListen && wantsToolChanges(g.body.value));
 		let wanted: string | undefined;
 		let tab: string | undefined;
 		let offline = "";
@@ -2072,15 +2078,17 @@ function startRelay(
 			tab = parts.tab;
 			offline = `The tab ${shown} is in ${browserName(labelOf(wanted))}, which is not online; nothing was done in another tab. ${LIST_TABS_HINT}`;
 		} else if (routing.pin !== undefined) {
-			wanted = routing.pin.member;
-			if (!labels.has(wanted)) {
+			const { member } = routing.pin;
+			if (labels.has(member)) {
+				wanted = member;
+				offline = `The pinned tab is in ${browserName(labelOf(member))}, which is not online; nothing was done in another tab. ${LIST_TABS_HINT}`;
+			} else if (!listsTools) {
 				return groupAnswer(
 					g,
 					`The pinned tab was in a browser that is no longer signed in with the user's account; nothing was done in another tab. ${LIST_TABS_HINT}`,
 					"pin_removed",
 				);
 			}
-			offline = `The pinned tab is in ${browserName(labelOf(wanted))}, which is not online; nothing was done in another tab. ${LIST_TABS_HINT}`;
 		}
 		const pick = (): GroupRoute | undefined => {
 			if (wanted !== undefined) {
@@ -2094,6 +2102,10 @@ function startRelay(
 							...(tab === undefined ? {} : { tab }),
 						};
 			}
+			return lastUsed();
+		};
+		/** The browser whose window had the focus last, else the one online last. */
+		const lastUsed = (): GroupRoute | undefined => {
 			const target = sign.target(g.group);
 			return target === undefined
 				? undefined
@@ -2121,7 +2133,7 @@ function startRelay(
 				closing ? 0 : g.waitMs,
 			);
 			if (g.req.signal.aborted) return g.closed();
-			if (!came) return none();
+			if (!came && !listsTools) return none();
 		}
 		if (waited) {
 			// The token was checked before the wait: its grant may have been
@@ -2130,7 +2142,7 @@ function startRelay(
 			if (typeof again === "string") return g.refused(again, "revoked");
 			if (g.req.signal.aborted) return g.closed();
 		}
-		route = pick();
+		route = pick() ?? (listsTools && !closing ? lastUsed() : undefined);
 		if (route === undefined) return none();
 		if (Buffer.byteLength(g.body.text) > route.session.limits.maxMessageBytes) {
 			g.logDone(413, g.method);

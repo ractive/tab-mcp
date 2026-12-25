@@ -2049,8 +2049,15 @@ export class Connection {
 	}
 
 	/** How an answer to `client` names a tab: with this browser's id for an app of the group. */
-	#tabName(client: ToolCallClient | undefined): TabName {
-		return tabNameFor(client, this.#signIn?.group);
+	async #tabName(client: ToolCallClient | undefined): Promise<TabName> {
+		// Paired with this browser alone: nothing to wait for.
+		if (
+			client?.kind !== "relay" ||
+			this.#grants.some((grant) => grant.grantId === client.grantId)
+		)
+			return tabArgument;
+		// A call can come before the first `group` of a new connection.
+		return tabNameFor(client, await this.#signIn.groupNow());
 	}
 
 	/** The sign-in's parts of the browser and the connection (DEC-233). */

@@ -870,6 +870,53 @@ describe("a listen stream follows the browser that answers", () => {
 		stream.close();
 	});
 
+	test("an AI app that connects while the pin's browser is offline lists the tools of another one, and hears when the pin's is back; its calls still go nowhere else", async () => {
+		const ctx = start();
+		const a = await member(ctx, "A");
+		const b = await member(ctx, "B");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		b.tab.send({ type: "group.pin", tab: "8" });
+		await a.group((g) => g.pin !== undefined);
+		b.tab.close();
+		await a.group((g) =>
+			g.members.some((m) => m.id === b.memberId && !m.online),
+		);
+		expect(await toolsOf(ctx, token)).toEqual(["page_info", "only_A"]);
+		const stream = await listen(ctx, token);
+		expect(stream.status).toBe(200);
+		expect(stream.changes).toHaveLength(0);
+		const refused = await call(ctx, token, "page_info");
+		expect(refused.isError).toBe(true);
+		expect(refused.content[0]?.text).toContain("which is not online");
+		expect(a.calls).toEqual([]);
+		// Pinned in A instead: calls go there, and the AI app hears of it.
+		await call(ctx, token, "use_tab", { tab: `${a.memberId}:5` });
+		await waitFor(() => stream.changes.length > 0, "the change");
+		await call(ctx, token, "page_info");
+		expect(a.calls.map((c) => c.name)).toEqual(["use_tab", "page_info"]);
+		stream.close();
+	});
+
+	test("the pin's browser left the group: an AI app still connects and lists the tools of another one; a call says why it fails", async () => {
+		const ctx = start();
+		const a = await member(ctx, "A");
+		const b = await member(ctx, "B");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		b.tab.send({ type: "group.pin", tab: "8" });
+		await a.group((g) => g.pin !== undefined);
+		a.tab.send({ type: "member.remove", member: b.memberId });
+		await a.group((g) => g.members.every((m) => m.id !== b.memberId));
+		const probe = await answer(
+			await mcpPost(ctx.address, rpc(1, "server/discover"), { token }),
+		);
+		expect(probe["error"]).toBeUndefined();
+		expect(await toolsOf(ctx, token)).toEqual(["page_info", "only_A"]);
+		const refused = await call(ctx, token, "page_info");
+		expect(refused.isError).toBe(true);
+		expect(refused.content[0]?.text).toContain("no longer signed in");
+		expect(a.calls).toEqual([]);
+	});
+
 	test("held streams leave a browser a slot for calls", async () => {
 		const ctx = start({ maxConcurrentRequests: 3 });
 		const a = await member(ctx, "A");
@@ -1191,11 +1238,11 @@ describe("list_tabs and use_tab", () => {
 				"The pinned tab is in the browser “Firefox”, which is not online",
 			),
 		});
-		// Any other request keeps the error (an AI app keeps its tool list).
-		const list = await answer(
-			await mcpPost(ctx.address, rpc(9, "tools/list"), { token }),
+		// Any other request but the list of tools keeps the error.
+		const other = await answer(
+			await mcpPost(ctx.address, rpc(9, "resources/list"), { token }),
 		);
-		expect(list["error"]).toMatchObject({ code: -31001 });
+		expect(other["error"]).toMatchObject({ code: -31001 });
 		// The same for a tab argument naming that member.
 		const named = await call(ctx, token, "reload", { tab: `${b.memberId}:5` });
 		expect(named.content[0]?.text).toContain("which is not online");
