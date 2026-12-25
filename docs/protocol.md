@@ -437,7 +437,7 @@ at most 64 requests per group, the relay's session cap in all), then answers:
   `isError`, "The pinned tab is in the browser “<label>”, which is not online; nothing
   was done in another tab." (or "The tab … is in …") and the `list_tabs` hint;
   `server/discover` gets the stand-in result with that text as `instructions` (relays from
-  0.14 to 0.17.0 answered it with the error below, and clients fell back to the old
+  0.14 up to the first 0.17 release answered it with the error below, and clients fell back to the old
   handshake and did not connect); while the pin's member is not online, `tools/list` and a
   `subscriptions/listen` for the tool list's changes go to the member of rule 3 at once, so
   that an AI app that connects then has `list_tabs` and `use_tab`. The stream stays there
