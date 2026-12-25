@@ -133,9 +133,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   for "Pin this tab", a crossed-out one for "Unpin", each with its tooltip.
 - **"Allow" in the side panel needs one click, not two.** While you were in the page, the
   first click only gave the panel the focus, and "Allow" worked 0.75 s later. Now it
-  takes the click as soon as the mouse comes over the panel, once the question has shown
-  for 0.5 s. A mouse that was there already, under a window that covered the panel, waits
-  0.5 s first.
+  takes the click as soon as the mouse comes into the panel, once the question has shown
+  for 0.5 s. It waits 0.5 s for a mouse that may have been there already, under something
+  that covered the panel: one first seen away from the panel's edge or on "Allow", or while
+  or just after another window is in front.
 - **The bar an AI app's work shows in the page looks as tab-mcp's side panel**: the logo
   first, the panel's colours, light or dark with the system, and "Stop" as its main
   buttons, no longer a black bar with an amber button.

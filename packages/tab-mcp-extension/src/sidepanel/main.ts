@@ -135,7 +135,8 @@ for (const [id, text] of Object.entries(PANEL_TEXTS)) {
  * for a notification's click), the window it serves.
  */
 const served = servedWindow(globalThis.location?.search ?? "");
-const windowId = served ?? (await chrome.windows.getCurrent()).id;
+const ownWindow = await chrome.windows.getCurrent();
+const windowId = served ?? ownWindow.id;
 // A panel window closes with the window it serves, or at once if it is gone.
 if (served !== undefined) {
 	chrome.windows.onRemoved.addListener((id) => {
@@ -549,8 +550,11 @@ function showConnection(s: PanelState): void {
 let focusedSince: number | undefined;
 /** From when on the pointer over the panel counts, if it is there (`cameIn`, DEC-253). */
 let pointedFrom: number | undefined;
-/** When another window last came to the front, or this one came back. */
+/** Whether the panel's own window was the last to come to the front, and when one last did. */
+let ownFront = ownWindow.focused === true;
 let frontAt = -Infinity;
+/** Since when the panel has been on screen, if it is: a question shows from then on. */
+let visibleSince: number | undefined;
 const cards = new Map<
 	string,
 	{
@@ -810,7 +814,7 @@ function questionsMoved(): void {
 }
 
 /**
- * Allow counts once its question has been shown for allowDelayMs and the user
+ * Allow counts once its question has been on screen for allowDelayMs and the user
  * is at the panel: the pointer over it (`cameIn` says from when on), or the
  * focus in it for as long, so that no click is needed only to bring the focus
  * (DEC-253). Leaving it starts again.
@@ -820,13 +824,15 @@ function arm(): void {
 	const visible = document.visibilityState === "visible";
 	if (visible && document.hasFocus()) focusedSince ??= now;
 	else focusedSince = undefined;
-	if (!visible) pointedFrom = undefined;
+	if (visible) visibleSince ??= now;
+	else visibleSince = pointedFrom = undefined;
 	const from = Math.min(
 		(focusedSince ?? Infinity) + allowDelayMs,
 		pointedFrom ?? Infinity,
 	);
+	const seen = (visibleSince ?? Infinity) + allowDelayMs;
 	for (const { card, waitsUntil } of cards.values())
-		setReady(card, now >= Math.max(waitsUntil, from));
+		setReady(card, now >= Math.max(waitsUntil, seen, from));
 	updateCountdowns($("questions"), now);
 	// Why Allow waits while the user is elsewhere (the page, the AI app).
 	$("focus-hint").hidden = cards.size === 0 || from !== Infinity;
@@ -878,10 +884,13 @@ const EDGE_PX = 64;
 /**
  * Whether the pointer came into the panel over its edge, on its way to
  * something: its first move is near the edge, and not on an Allow. Else it
- * was there before, under something that covered the panel (a page's window
- * that closed), and its next click may be meant for that.
+ * may have been there before, under something that covered the panel (a page's
+ * window that closed), and its next click may be meant for that. So also while
+ * another window is in front: a page can move its window off the panel without
+ * a word from the browser.
  */
 function cameIn(e: PointerEvent): boolean {
+	if (!ownFront) return false;
 	if (e.target instanceof Element && e.target.closest(ALLOWS)) return false;
 	return (
 		Math.min(
@@ -929,7 +938,8 @@ document.documentElement.addEventListener("pointerleave", () => {
 // So another window in front, and this one back, both start the wait again;
 // but not the press in the panel that brings its own window to the front, or
 // a click on an Allow that looked ready would do nothing.
-chrome.windows.onFocusChanged.addListener(() => {
+chrome.windows.onFocusChanged.addListener((front) => {
+	ownFront = front === ownWindow.id;
 	if (pressed) return;
 	frontAt = Date.now();
 	pointerGone();
