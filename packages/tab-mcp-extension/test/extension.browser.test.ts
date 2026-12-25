@@ -46,7 +46,10 @@ import { browserTempDir } from "../../../test/browser-dirs.ts";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { step } from "../../../test/step.ts";
 import { build } from "../scripts/build.ts";
-import { TEST_CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
+import {
+	TEST_ALLOW_DELAY_MS,
+	TEST_CONFIRM_DELAY_MS,
+} from "../src/sidepanel/card.ts";
 import { LOAD_TIMEOUT_MS } from "../src/worker/navigation.ts";
 import { NEVER_ASK_KEY } from "../src/worker/never-ask.ts";
 import { TEST_NOTIFICATION_GUARD_MS } from "../src/worker/questions.ts";
@@ -1907,6 +1910,35 @@ describe.skipIf(chrome === undefined)(
 			expect(await badge()).toBe("on");
 			// Routed and answered: none was made.
 			expect(await stack.worker.eval("globalThis.e2eCreated")).toEqual([]);
+		});
+
+		test("Allow with the focus in the page: the mouse moved over the panel, then one click (DEC-253)", async () => {
+			const { panel, tab } = stack;
+			await tab.activate();
+			await tab.clickAt(5, 5);
+			// DevTools gives a page the focus with its mouse events, the user's
+			// mouse does not: the panel is told that it has none.
+			await panel.eval("void (document.hasFocus = () => false)");
+			const asked = call(stack, "page_place_order", { item: "one click" });
+			const allow = `document.querySelector('[data-question] button[data-answer="allow"]')`;
+			const at = await panel.waitFor<{ x: number; y: number }>(
+				`(() => { const r = ${allow}?.getBoundingClientRect(); return r && r.width > 0 && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+			);
+			// Longer than the wait: it has not begun.
+			await Bun.sleep(5 * TEST_ALLOW_DELAY_MS);
+			const seen = () =>
+				panel.eval<[string | null, boolean]>(
+					`[${allow}.getAttribute("aria-disabled"), document.getElementById("focus-hint").hidden]`,
+				);
+			expect(await seen()).toEqual(["true", false]);
+			await panel.send("Input.dispatchMouseEvent", {
+				type: "mouseMoved",
+				...at,
+			});
+			await panel.waitFor(`${allow}.getAttribute("aria-disabled") === null`);
+			expect(await seen()).toEqual([null, true]);
+			await panel.clickAt(at.x, at.y);
+			expect((await asked).content[0]?.text).toContain("one click");
 		});
 
 		test("a panel closed during a question hands it to a notification", async () => {

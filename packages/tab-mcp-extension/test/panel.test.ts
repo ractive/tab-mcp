@@ -24,6 +24,8 @@ import {
 	disconnectAllNote,
 	ICON_AFTER,
 	introText,
+	MOVED_DELAY_MS,
+	movedDelayMs,
 	noAccessText,
 	RUNS_UNASKED,
 	type SwitchIntent,
@@ -231,15 +233,17 @@ describe("the card's clicks", () => {
 		expect(confirms(1000, 1000 + CONFIRM_DELAY_MS)).toBe(true);
 	});
 
-	test("the confirmation and the Allow wait are 750 ms in the extension, 100 ms in the test build only", () => {
+	test("the confirmation's wait is 750 ms, Allow's 500 ms, a moved control's 750 ms in the extension, 100 ms in the test build only", () => {
 		expect(CONFIRM_DELAY_MS).toBe(750);
 		expect(TEST_CONFIRM_DELAY_MS).toBe(100);
-		expect(ALLOW_DELAY_MS).toBe(750);
+		expect(ALLOW_DELAY_MS).toBe(500);
+		expect(MOVED_DELAY_MS).toBe(750);
 		expect(TEST_ALLOW_DELAY_MS).toBe(100);
 		// No `define` here, as in the store build: the panel's tests
 		// (sidepanel.test.ts) and the test above run the shipped values.
 		expect(confirmDelayMs).toBe(CONFIRM_DELAY_MS);
 		expect(allowDelayMs).toBe(ALLOW_DELAY_MS);
+		expect(movedDelayMs).toBe(MOVED_DELAY_MS);
 	});
 
 	test("the switch keeps the user's flip until the state follows, or the wait ends", () => {

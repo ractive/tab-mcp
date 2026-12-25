@@ -825,9 +825,13 @@ like any other, `chrome-extension://<id>` (A11).
   AI access on, allow a tool or answer a question.
 - **Questions.** When the side panel is open, on screen and in front in the window of the
   tab the call acts on, the question is there: its Allow buttons take a click only after
-  the panel has been in front for 750 ms, so the click that brings it forward cannot
-  approve, and the page's scripts cannot reach the panel. Its answers are buttons
-  that look alike, so the card does not lean towards allowing. Otherwise a Chrome notification
+  the mouse has been over the panel, or the focus in it, for 500 ms with the question
+  shown (DEC-253). A click already under way when the question comes cannot approve, nor
+  the second click of a double click whose first closed a window the page had put over the
+  panel: another window in front starts the wait again. Accepted: a page that covers the
+  panel with a window, takes it away and has the user click at that place more than 500 ms
+  later gets that click; the question is in sight by then. The page's scripts cannot reach
+  the panel. Its answers are buttons that look alike, so the card does not lean towards allowing. Otherwise a Chrome notification
   asks. It names the AI app (its declared name beside its verified host), the tool and,
   on a line of its own, the page's site, and the arguments in short, saying so when they
   are cut; its one button is "Allow once" (nothing allows a consequential tool for good from a

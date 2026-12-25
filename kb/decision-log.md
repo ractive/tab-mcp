@@ -7339,6 +7339,37 @@ Risks and limits: [threat model, A19](/design/threat-model.md).
 - **Left as is, for the owner to decide:** the access to all sites stays after it goes off;
   "Disconnect all AI apps" does not turn it off; the AI app is not told that it is on.
 
+## DEC-253: Allow in the side panel counts from the mouse over it, not only from the focus (owner)
+
+2026-12-25. Owner: "Having to click inside the extension, then having to wait and click
+again is always confusing." **Amends DEC-087** for the extension's side panel; the client
+library's dialog in a page is unchanged.
+
+- **What it was:** Allow worked once the panel had the focus for 750 ms with the question
+  shown. A user in the page had to click once only for the focus.
+- **Now:** once the pointer has been over the panel, or the focus in it, for 500 ms with
+  the question shown (Chrome's own permission questions ignore clicks for as long). The
+  mouse takes about that long to the button.
+- **What the wait is for stays covered.** A click under way as the question comes: the 500 ms
+  run from the question. A page's window over the panel that closes at the first click of a
+  double click: the pointer comes to the panel only then. If it rested there before the
+  window opened, `windows.onFocusChanged` starts the wait again, and only a real
+  `pointermove` begins it (browsers send `pointerover` to a pointer at rest when the layout
+  changes).
+- **The press that brings the panel's own window to the front** starts nothing again: Allow
+  looked ready, and its click counts (review; background windows get mouse moves on Windows
+  and Linux).
+- **Accepted (review):** a page covers the panel with its window, takes it away on a timer,
+  and the user clicks at that place 500 ms or more later: one click allows, before it took
+  two. The question is in sight by then, and the page must hit Allow's place. Something
+  drawn over the panel that takes no window's focus (a video's picture-in-picture) starts
+  the wait again only once the mouse moves.
+- **Unchanged:** the 750 ms after something moved under the pointer (a question that moves
+  up in the dialog too), the second click of Remove, Sign out and Disconnect, and the 3 s
+  of "Never ask (YOLO)".
+- A browser window in the background may get no mouse moves: a click into the panel still
+  starts the wait, and the hint under the question says both.
+
 ## DEC-249: The extension has one address in every browser (owner)
 
 2026-12-22. The owner asked whether Firefox needs `/s/tab-mcp-extension-firefox/mcp`. It
