@@ -482,7 +482,7 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   and Codex (the client library's steps, the commands each with a Copy), and links to the
   [connect page](https://ractive.ch/tab-mcp/connect/). A Copy the clipboard refuses
   selects the text in place to copy by hand. Connected AI apps are listed in the fold "AI apps" (its line: the names, or "None yet"), each with a dot
-  (green while connected, grey while off or connecting); while connected each has a
+  (green while connected, a grey ring while off or connecting); while connected each has a
   Disconnect button (which asks first, and takes no double click). Only the relay can
   disconnect an AI app, so while off or connecting the list has no Disconnect and says why;
   the list is kept from the relay's last one, also across a restart of the extension.
