@@ -870,8 +870,9 @@ describe("a listen stream follows the browser that answers", () => {
 		stream.close();
 	});
 
-	test("an AI app that connects while the pin's browser is offline lists the tools of another one, and hears when the pin's is back; its calls still go nowhere else", async () => {
-		const ctx = start();
+	test("an AI app that connects while the pin's browser is offline lists the tools of another one at once; its calls still go nowhere else", async () => {
+		// A call waits for the pin's browser, the list of tools does not.
+		const ctx = start({ pageWaitMs: 300 });
 		const a = await member(ctx, "A");
 		const b = await member(ctx, "B");
 		const token = await groupToken(ctx, await groupOf(ctx, a));
@@ -881,21 +882,60 @@ describe("a listen stream follows the browser that answers", () => {
 		await a.group((g) =>
 			g.members.some((m) => m.id === b.memberId && !m.online),
 		);
+		const asked = performance.now();
 		expect(await toolsOf(ctx, token)).toEqual(["page_info", "only_A"]);
 		const stream = await listen(ctx, token);
+		expect(performance.now() - asked).toBeLessThan(250);
 		expect(stream.status).toBe(200);
-		expect(stream.changes).toHaveLength(0);
+		// The stream stays on A: a change of its tools is heard.
+		await Bun.sleep(30);
+		expect(a.listens.size).toBe(1);
+		a.toolsChanged();
+		await waitFor(() => stream.changes.length === 1, "A's change");
 		const refused = await call(ctx, token, "page_info");
 		expect(refused.isError).toBe(true);
 		expect(refused.content[0]?.text).toContain("which is not online");
 		expect(a.calls).toEqual([]);
 		// Pinned in A instead: calls go there, and the AI app hears of it.
 		await call(ctx, token, "use_tab", { tab: `${a.memberId}:5` });
-		await waitFor(() => stream.changes.length > 0, "the change");
 		await call(ctx, token, "page_info");
 		expect(a.calls.map((c) => c.name)).toEqual(["use_tab", "page_info"]);
 		stream.close();
 	});
+
+	for (const when of ["before", "after"] as const)
+		test(`the pin's browser is back ${when} the AI app's listen stream opens: the AI app hears of it, and lists its tools`, async () => {
+			const ctx = start();
+			const a = await member(ctx, "A");
+			const b = await member(ctx, "B");
+			const token = await groupToken(ctx, await groupOf(ctx, a));
+			// Signed in by itself with its secret, as a browser that comes back.
+			b.tab.send({ type: "group.pin", tab: "8" });
+			await a.group((g) => g.pin !== undefined);
+			b.tab.close();
+			await a.group((g) =>
+				g.members.some((m) => m.id === b.memberId && !m.online),
+			);
+			expect(await toolsOf(ctx, token)).toEqual(["page_info", "only_A"]);
+			const back = async () => {
+				const again = new Member(ctx, "B", [], { secret: b.tab.secret });
+				await again.tab.connect();
+				await a.group((g) =>
+					g.members.some((m) => m.id === b.memberId && m.online),
+				);
+			};
+			if (when === "before") await back();
+			const stream = await listen(ctx, token);
+			if (when === "after") {
+				expect(stream.changes).toHaveLength(0);
+				await back();
+			}
+			await waitFor(() => stream.changes.length === 1, "the change");
+			expect(await toolsOf(ctx, token)).toEqual(["page_info", "only_B"]);
+			await Bun.sleep(30);
+			expect(stream.changes).toHaveLength(1);
+			stream.close();
+		});
 
 	test("the pin's browser left the group: an AI app still connects and lists the tools of another one; a call says why it fails", async () => {
 		const ctx = start();
