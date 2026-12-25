@@ -1670,13 +1670,14 @@ describe("where AI apps work (DEC-230)", () => {
 	};
 	const shop = { tabId: 5, name: "shop.example", canPin: true };
 
-	test("where AI apps work is a sentence with Pin beside it, then the tab's title (iteration 61); the card shows that tab", async () => {
+	test("where AI apps work is a sentence, then the tab's title in a box with its Pin; the card shows that tab", async () => {
 		const panel = await openPanel();
 		panel.show(at({}));
-		// The sentence, then the button, on one line; the title is the heading.
-		const line = panel.$(".where");
-		expect(line?.firstElementChild?.id).toBe("pin-state-box");
-		expect(line?.lastElementChild?.id).toBe("pin");
+		// The sentence, then the box: the title, the heading, and the button.
+		const box = panel.$(".tab-box");
+		expect(box?.previousElementSibling?.id).toBe("pin-state-box");
+		expect(box?.querySelector("#tab-title")).not.toBeNull();
+		expect(box?.lastElementChild?.id).toBe("pin");
 		expect(panel.$("#tab-card")?.getAttribute("aria-labelledby")).toBe(
 			"tab-title",
 		);
@@ -1689,7 +1690,7 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(panel.$("#tab-host")?.textContent).toBe("docs.example");
 		expect(panel.$("#tools")?.textContent).toContain("lookup");
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"AI apps work in the pinned tab, not in the current one.",
+			"AI apps work in the pinned tab, not in the current one:",
 		);
 		// At the card's end only the button: the user sees which tab is in front.
 		expect(panel.$("#front-other")?.hidden).toBe(false);
@@ -1752,7 +1753,7 @@ describe("where AI apps work (DEC-230)", () => {
 			"true",
 		);
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"AI apps work in this tab, the one in front.",
+			"AI apps work in this tab, the one in front:",
 		);
 		expect(pin()?.getAttribute("aria-describedby")).toBe("pin-state");
 		// No hint on how to pin: the button's name and tooltip say it, and
@@ -1773,7 +1774,7 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(pin()?.getAttribute("aria-label")).toBe("Unpin");
 		expect(pin()?.textContent).toBe("Unpin");
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"AI apps work in this pinned tab, also when you switch to another.",
+			"AI apps work in this pinned tab, also when you switch to another:",
 		);
 		// The sentence says it: no note under it.
 		expect(panel.$("#pin-note")?.textContent).toBe("");
@@ -2418,7 +2419,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Your AI app then opens a sign-in page. Type this code there:",
 		);
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"AI apps work in this tab, the one in front.",
+			"AI apps work in this tab, the one in front:",
 		);
 	});
 
@@ -3065,10 +3066,10 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#tab-title")?.textContent).toBe("A tab in Chrome · work");
 		// The title names the browser; the sentence says where the pin is.
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"AI apps work in a tab pinned in another of your browsers.",
+			"AI apps work in a tab pinned in another of your browsers:",
 		);
-		// The button beside it, filled: Unpin unpins for the group.
-		expect(panel.$(".where")?.lastElementChild?.id).toBe("pin");
+		// The button beside it: Unpin unpins for the group.
+		expect(panel.$(".tab-box")?.lastElementChild?.id).toBe("pin");
 		expect(panel.$("#pin")?.getAttribute("data-pinned")).toBe("true");
 		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Unpin");
 		// No link: the tab is in another browser.
@@ -3099,7 +3100,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			target: { browser: { label: "Chrome on macOS", self: true } },
 		});
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"AI apps work in this tab, the one in front of this browser.",
+			"AI apps work in this tab, the one in front of this browser:",
 		);
 		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Pin this tab");
 		expect(panel.$("#pin-note")?.textContent).toBe("");

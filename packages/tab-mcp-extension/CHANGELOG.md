@@ -129,7 +129,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   ("Sure?", a second click); the link under the list, which signed out with one click, is gone, and so is the text above it, which repeated
   what the section says already.
 - **The tab AI apps work in stands out**: its title and host are in a box with a strong
-  left edge, not plain text between the sentences.
+  left edge, not plain text between the sentences, and "Pin" or "Unpin" is in it, beside
+  the tab it pins; "Unpin" has a crossed-out pin.
 - **The "AI access" bar at the top looks like a bar, not like one more section**: it has the
   colour of the buttons, a stronger line above and under it and a shadow over what scrolls beneath.
 - **A shorter tab card in the side panel.** With a tab pinned and another in front it says
@@ -178,7 +179,7 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   switch and the connection's sentence ("Connected · Claude, ChatGPT") is always on top.
   The first-run part (what tab-mcp is, "Turn on AI access", "Connect your AI app") shows
   only until it is done. Then the tab: a sentence, "AI apps work in this tab, the one in
-  front." (pinned: "AI apps work in this pinned tab, also when you switch to another."), with a button "Pin" or "Unpin"
+  front." (pinned: "AI apps work in this pinned tab, also when you switch to another:"), with a button "Pin" or "Unpin"
   that replaces the icon-only pin and the lines "Follows the tab in front." and "Stays
   when you switch tabs."; then the tab's title and host, and browser control without its
   heading, its explanation behind "What you should know" (open until a site is above

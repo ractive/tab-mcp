@@ -1812,7 +1812,7 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 			url: `${SITE}/webmcp.html`,
 		});
 		await stack.panel.waitFor(
-			`document.getElementById("pin").dataset.pinned === "true" && document.getElementById("pin").getAttribute("aria-label") === "Unpin" && document.getElementById("pin-state").textContent === "AI apps work in the pinned tab, not in the current one." && !document.getElementById("go-pinned").hidden && !document.getElementById("pin-instead").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(SITE).host)} && [...document.querySelectorAll("#tools li")].some((li) => li.textContent.includes("get_greeting")) && document.getElementById("front-line").hidden`,
+			`document.getElementById("pin").dataset.pinned === "true" && document.getElementById("pin").getAttribute("aria-label") === "Unpin" && document.getElementById("pin-state").textContent === "AI apps work in the pinned tab, not in the current one:" && !document.getElementById("go-pinned").hidden && !document.getElementById("pin-instead").hidden && document.getElementById("tab-host").textContent === ${JSON.stringify(new URL(SITE).host)} && [...document.querySelectorAll("#tools li")].some((li) => li.textContent.includes("get_greeting")) && document.getElementById("front-line").hidden`,
 		);
 		// The other tab is still in front: calls go to the pinned one, its
 		// page tools are offered.

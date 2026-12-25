@@ -225,13 +225,13 @@ while one is. A sentence says which, and a button, a word with an icon, changes 
 
 | State | Sentence | Button |
 |---|---|---|
-| nothing pinned | "AI apps work in this tab, the one in front." | Pin |
-| a tab pinned | "AI apps work in this pinned tab, also when you switch to another." | Unpin |
-| pinned, another tab in front | "AI apps work in the pinned tab, not in the current one." | Unpin |
+| nothing pinned | "AI apps work in this tab, the one in front:" | Pin |
+| a tab pinned | "AI apps work in this pinned tab, also when you switch to another:" | Unpin |
+| pinned, another tab in front | "AI apps work in the pinned tab, not in the current one:" | Unpin |
 
 Signed in, with nothing pinned, the browser is named: "…the one in front of this
-browser." So the state is said in words, never in an icon or a
-colour alone. Under the sentence come the tab's title as a heading and its host, then
+browser:" So the state is said in words, never in an icon or a
+colour alone. Under the sentence, in a box with the button, come the tab's title as a heading and its host, then
 the levels of the site ("On <host>, AI apps may"), then a fold "This page's tools (N)" with the tools and their
 "Offer" switches (see below). So the tools and switches shown are always those of the
 tab AI apps' calls go to, never of a tab they do not work in. Pin is unavailable where the
@@ -745,10 +745,10 @@ itself once, for "Signed in as <address> with <provider>".
   apps work in" shows no tab of this browser: "A tab in <browser>" ("A tab in Chrome ·
   work"; the relay names the tab by its id only and carries no titles, so no title
   reaches this browser), no tools or switches (only the browser that holds the tab shows
-  them), the pin button filled ("Unpin" unpins for the whole group), no link to the tab,
+  them), the button "Unpin" (it unpins for the whole group), no link to the tab,
   and "Pin the current tab instead", which moves the group's pin here. With nothing
   pinned the sentence names the browser ("AI apps work in this tab, the one in front of
-  this browser."; with another browser used last, "AI apps work in the tab in front of
+  this browser:"; with another browser used last, "AI apps work in the tab in front of
   <browser>.").
   While nothing is pinned the relay picks the browser whose window had the focus last:
   this browser tells it when one of its windows gains the focus (`focus`, no address, no
