@@ -45,6 +45,7 @@ import {
 	ICON_AFTER,
 	introText,
 	libraryNotes,
+	movedDelayMs,
 	noAccessText,
 	SWITCH_WAIT_MS,
 	type SwitchIntent,
@@ -114,7 +115,8 @@ function setAccessText(element: HTMLElement, text: string): void {
 	element.replaceChildren(text.slice(0, end), icon, text.slice(end));
 }
 
-$("focus-hint").textContent = `Click into the ${PANEL} to answer.`;
+$("focus-hint").textContent =
+	`Move the mouse into the ${PANEL}, or click into it, to answer.`;
 // The button's label in one place (`allSitesButton`).
 $("allow-all").textContent = allSitesButton;
 $("allow-all-settings").textContent = allSitesButton;
@@ -544,6 +546,8 @@ function showConnection(s: PanelState): void {
 
 /** Since when the panel has been visible and focused, if it is. */
 let focusedSince: number | undefined;
+/** Since when the pointer has been over the panel, if it is (DEC-253). */
+let pointedSince: number | undefined;
 const cards = new Map<
 	string,
 	{ card: HTMLElement; shownAt: number; question: QuestionSummary }
@@ -716,7 +720,7 @@ function showDialog(open: boolean): void {
 		for (const notice of dialog.querySelectorAll(".question-notice"))
 			noticeAtTop(notice);
 		// With the close, not at its event a task later.
-		quietUntil = Date.now() + allowDelayMs;
+		quietUntil = Date.now() + movedDelayMs;
 		dialog.close();
 		arm();
 	}
@@ -734,7 +738,7 @@ $("questions").addEventListener("close", () => {
 	if (cards.size > 0) ($("questions") as HTMLDialogElement).showModal();
 	else {
 		// A close showDialog did not make (Escape): the quiet time from now.
-		quietUntil = Math.max(quietUntil, Date.now() + allowDelayMs);
+		quietUntil = Math.max(quietUntil, Date.now() + movedDelayMs);
 		arm();
 	}
 });
@@ -792,24 +796,22 @@ function expiredNotice(q: QuestionSummary): HTMLElement {
 }
 
 /**
- * Allow counts once the panel has been visible and focused for
- * allowDelayMs with the question shown; leaving it starts the wait again.
+ * Allow counts once the user has been at the panel for allowDelayMs with the
+ * question shown: the pointer over it or the focus in it, so that no click is
+ * needed only to bring the focus (DEC-253). Leaving it starts the wait again.
  */
 function arm(): void {
 	const now = Date.now();
-	if (document.visibilityState === "visible" && document.hasFocus())
-		focusedSince ??= now;
+	const visible = document.visibilityState === "visible";
+	if (visible && document.hasFocus()) focusedSince ??= now;
 	else focusedSince = undefined;
+	if (!visible) pointedSince = undefined;
+	const here = Math.min(focusedSince ?? Infinity, pointedSince ?? Infinity);
 	for (const { card, shownAt } of cards.values())
-		setReady(
-			card,
-			focusedSince !== undefined &&
-				now - Math.max(shownAt, focusedSince) >= allowDelayMs,
-		);
+		setReady(card, now - Math.max(shownAt, here) >= allowDelayMs);
 	updateCountdowns($("questions"), now);
-	// Why Allow waits while the focus is elsewhere (the page, the AI app): the
-	// wait starts only with a click into the panel (DEC-087).
-	$("focus-hint").hidden = cards.size === 0 || focusedSince !== undefined;
+	// Why Allow waits while the user is elsewhere (the page, the AI app).
+	$("focus-hint").hidden = cards.size === 0 || here !== Infinity;
 	// `aria-disabled`, not `disabled`: a focused control keeps its focus and
 	// its place in the tab order during the wait (EQ 11).
 	for (const control of document.querySelectorAll<HTMLElement>(
@@ -851,6 +853,31 @@ setInterval(() => {
 }, 100);
 for (const type of ["focus", "blur", "visibilitychange"])
 	window.addEventListener(type, arm);
+
+/**
+ * The pointer came over the panel, or left it. Only a real move counts as
+ * coming: a browser also sends `pointerover` for a pointer at rest when the
+ * layout under it changes.
+ */
+window.addEventListener(
+	"pointermove",
+	() => {
+		if (pointedSince !== undefined) return;
+		pointedSince = Date.now();
+		arm();
+	},
+	{ capture: true, passive: true },
+);
+function pointerGone(): void {
+	if (pointedSince === undefined) return;
+	pointedSince = undefined;
+	arm();
+}
+document.documentElement.addEventListener("pointerleave", pointerGone);
+// A page can open a window over the panel, under a pointer at rest, and close
+// it at the first click of a double click: the second must not be an Allow.
+// So another window in front, and this one back, both start the wait again.
+chrome.windows.onFocusChanged.addListener(pointerGone);
 
 /** Tell the worker whether the panel is on screen (not covered by another's). */
 function sendVisible(): void {
@@ -928,7 +955,7 @@ function askDetails(name: string): void {
  * page changed the text by itself.
  */
 function rowsMoved(own: boolean): void {
-	const until = Date.now() + allowDelayMs;
+	const until = Date.now() + movedDelayMs;
 	if (own) rowsQuietUntil = until;
 	else movedUntil = until;
 	arm();
@@ -1165,8 +1192,8 @@ function showTab(s: PanelState): void {
 	const shownAs = JSON.stringify([offered, allowSite.shown, tab?.origin]);
 	if ((offered.length > 0 || allowSite.shown) && shownAs !== switchesShown) {
 		if (switched)
-			toolsQuietUntil = Math.max(toolsQuietUntil, Date.now() + allowDelayMs);
-		else movedUntil = Date.now() + allowDelayMs;
+			toolsQuietUntil = Math.max(toolsQuietUntil, Date.now() + movedDelayMs);
+		else movedUntil = Date.now() + movedDelayMs;
 		arm();
 	}
 	switchesShown = shownAs;
@@ -1246,7 +1273,7 @@ function showTarget(s: PanelState): void {
 	]);
 	if (at !== pinAt) {
 		pinAt = at;
-		if (shown.canPin) pinUntil = now + allowDelayMs;
+		if (shown.canPin) pinUntil = now + movedDelayMs;
 	}
 	setAvailable(pin, pinPossible && now >= Math.max(movedUntil, pinUntil));
 	const instead = $("pin-instead");
@@ -1259,7 +1286,7 @@ function showTarget(s: PanelState): void {
 	]);
 	if (insteadIs !== insteadAt) {
 		insteadAt = insteadIs;
-		if (shown.instead) insteadUntil = now + allowDelayMs;
+		if (shown.instead) insteadUntil = now + movedDelayMs;
 	}
 	setAvailable(instead, now >= Math.max(movedUntil, insteadUntil));
 }
@@ -1311,7 +1338,7 @@ const account = accountPanel(
 	(command) => sendSignIn(command),
 	{
 		quiet: rowsQuiet,
-		waitMs: allowDelayMs,
+		waitMs: movedDelayMs,
 		pairingShown: () => !$("pairing").hidden,
 		resized: () => checkPositions(),
 	},
@@ -1344,7 +1371,7 @@ const autoConnect = autoConnectPanel(
 	(command) => sendSignIn(command),
 	{
 		quiet: rowsQuiet,
-		waitMs: allowDelayMs,
+		waitMs: movedDelayMs,
 		resized: () => checkPositions(),
 	},
 );
@@ -1680,7 +1707,7 @@ function checkPositions(): void {
 		now.tab === toolsAt.tab &&
 		now.at !== toolsAt.at
 	) {
-		const until = Date.now() + allowDelayMs;
+		const until = Date.now() + movedDelayMs;
 		if (Date.now() < ownUntil) toolsQuietUntil = until;
 		else movedUntil = until;
 		arm();

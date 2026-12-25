@@ -131,6 +131,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **The tab AI apps work in stands out**: its title and host are in a box with a strong
   left edge, not plain text between the sentences, and "Pin" or "Unpin" is in it, beside
   the tab it pins; "Unpin" has a crossed-out pin.
+- **"Allow" in the side panel needs one click, not two.** While you were in the page, the
+  first click only gave the panel the focus, and "Allow" worked 0.75 s later. Now the wait
+  starts as the mouse comes over the panel, and is 0.5 s: by the time you reach the button
+  it takes the click.
 - **The bar an AI app's work shows in the page looks as tab-mcp's side panel**: the logo
   first, the panel's colours, light or dark with the system, and "Stop" as its main
   buttons, no longer a black bar with an amber button.

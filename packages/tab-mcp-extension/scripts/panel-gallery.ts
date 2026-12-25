@@ -131,7 +131,10 @@ const STUB = `(() => {
 	window.__gallery.post = (m) => deliver(m);
 	const event = { addListener() {}, removeListener() {} };
 	window.chrome = {
-		windows: { getCurrent: async () => ({ id: 1 }) },
+		windows: {
+			getCurrent: async () => ({ id: 1 }),
+			onFocusChanged: { addListener: () => {} },
+		},
 		runtime: { id: "gallery", connect: () => port, getURL: (p) => "${ORIGIN}/" + p },
 		permissions: { contains: async () => true, request: async () => false, remove: async () => true, onAdded: event, onRemoved: event },
 		sidePanel: { open: async () => {} },

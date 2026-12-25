@@ -37,7 +37,7 @@ import {
 	displayWidth,
 	MAX_SHOWN,
 } from "../src/sidepanel/calls.ts";
-import { NEVER_ASKS } from "../src/sidepanel/card.ts";
+import { ALLOW_DELAY_MS, NEVER_ASKS } from "../src/sidepanel/card.ts";
 import { DOCK_NOTE, DOCK_NOTE_NEVER_ASK } from "../src/sidepanel/control.ts";
 import { ANSWER_MS, Liveness, SYNC_MS } from "../src/sidepanel/liveness.ts";
 import {
@@ -50,7 +50,7 @@ import {
 } from "../src/sidepanel/never-ask.ts";
 
 const SITE = "https://shop.example";
-/** The panel's waits (card.ts `ALLOW_DELAY_MS`, the shipped value). */
+/** The panel's longest wait (card.ts `MOVED_DELAY_MS`, the shipped value). */
 const WAIT_MS = 750;
 
 const GLOBALS = [
@@ -149,6 +149,7 @@ async function openPanel(
 	const sent: PanelCommand[] = [];
 	let deliver: (message: unknown) => void = () => {};
 	let dropped: () => void = () => {};
+	let frontChanged: () => void = () => {};
 	/** The ports the panel opened, and those it gave up on itself (`disconnect`). */
 	let opened = 0;
 	let disconnected = 0;
@@ -189,7 +190,14 @@ async function openPanel(
 		});
 	g["window"] = win;
 	g["chrome"] = {
-		windows: { getCurrent: async () => ({ id: 1 }) },
+		windows: {
+			getCurrent: async () => ({ id: 1 }),
+			onFocusChanged: {
+				addListener: (l: () => void) => {
+					frontChanged = l;
+				},
+			},
+		},
 		runtime: {
 			connect: newPort,
 			getURL: (path: string) =>
@@ -222,6 +230,13 @@ async function openPanel(
 		post: (message: WorkerMessage) => deliver(message),
 		/** Chrome ends the port (the worker stopped, an update, a reload). */
 		drop: () => dropped(),
+		/** Another window came to the front, or this one came back. */
+		frontChanged: () => frontChanged(),
+		/** The pointer moves over the panel, or leaves it. */
+		pointer: (type: "pointermove" | "pointerleave") =>
+			void win.document.documentElement.dispatchEvent(
+				new win.Event(type, { bubbles: type === "pointermove" }),
+			),
 		/** The ports opened so far, and those the panel gave up on. */
 		ports: () => ({ opened, disconnected }),
 		/** The panel comes on screen again (or goes, `hidden`). */
@@ -1393,6 +1408,56 @@ describe("a switch to another tab", () => {
 });
 
 describe("questions in the panel", () => {
+	test("Allow needs no click for the focus: 0.5 s with the pointer over the panel do, from the question on; leaving it, or another window in front, starts again (DEC-253)", async () => {
+		const panel = await openPanel();
+		panel.doc.hasFocus = () => false;
+		const allow = () => disabled(panel.$(allowOf("q1")));
+		const hint = () => panel.$("#focus-hint")?.hidden;
+		panel.show(stateWith([tool("place_order")], [question("q1")]));
+		// Neither the focus nor the pointer: it waits, however long, and says why.
+		panel.later(10_000);
+		expect([allow(), hint()]).toEqual(["true", false]);
+		panel.pointer("pointermove");
+		expect([allow(), hint()]).toEqual(["true", true]);
+		panel.later(ALLOW_DELAY_MS - 1);
+		// More moves do not start it again.
+		panel.pointer("pointermove");
+		expect(allow()).toBe("true");
+		panel.later(1);
+		expect(allow()).toBeNull();
+		panel.pointer("pointerleave");
+		expect([allow(), hint()]).toEqual(["true", false]);
+		panel.pointer("pointermove");
+		panel.later(ALLOW_DELAY_MS);
+		expect(allow()).toBeNull();
+		// A page's window over the panel, under a pointer at rest: closed at
+		// the first click of a double click, the second finds Allow waiting.
+		panel.frontChanged();
+		panel.later(10_000);
+		expect(allow()).toBe("true");
+		panel.take();
+		panel.$<HTMLButtonElement>(allowOf("q1"))?.click();
+		expect(panel.take()).toEqual([]);
+		panel.pointer("pointermove");
+		panel.later(ALLOW_DELAY_MS);
+		// A question that comes with the pointer there already waits as well.
+		panel.show(
+			stateWith([tool("place_order")], [question("q1"), question("q2")]),
+		);
+		expect(disabled(panel.$(allowOf("q2")))).toBe("true");
+		panel.later(ALLOW_DELAY_MS);
+		panel.$<HTMLButtonElement>(allowOf("q2"))?.click();
+		expect(panel.take()).toEqual([
+			{ type: "answer", id: "q2", answer: "allow" },
+		]);
+		// Not on screen: no pointer counts.
+		panel.visibility("hidden");
+		panel.later(0);
+		panel.visibility("visible");
+		panel.later(10_000);
+		expect(allow()).toBe("true");
+	});
+
 	test("a modal dialog; the question left after an answer waits again; a click right after the dialog closed allows nothing; the switches under it keep their look", async () => {
 		const modal: string[] = [];
 		const panel = await openPanel();
@@ -2133,7 +2198,9 @@ describe("the Firefox build's panel", () => {
 			"claude mcp add --transport http tab-mcp-browser-extension https://",
 		);
 		expect(html).not.toContain("tab-mcp-browser-extension-firefox");
-		expect(html).toContain("Click into the sidebar to answer.");
+		expect(html).toContain(
+			"Move the mouse into the sidebar, or click into it, to answer.",
+		);
 		expect(html.toLowerCase()).not.toContain("for-chrome");
 	});
 });

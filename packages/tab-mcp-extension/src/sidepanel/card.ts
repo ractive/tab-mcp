@@ -236,15 +236,20 @@ export const confirmDelayMs = TEST_BUILD
 	: CONFIRM_DELAY_MS;
 
 /**
- * How long the panel must be visible and focused, with a question shown,
- * before Allow counts; and how long a control waits after the layout moved
- * under the pointer (EQ 11).
+ * How long the user must be at the panel (the pointer over it, or the focus
+ * in it), with a question shown, before Allow counts (DEC-253). As long as
+ * Chrome's own permission questions ignore a click.
  */
-export const ALLOW_DELAY_MS = 750;
+export const ALLOW_DELAY_MS = 500;
 /** The test build's wait (`TEST_BUILD`): its tests need not sit it out. */
 export const TEST_ALLOW_DELAY_MS = 100;
 /** The wait of this build. */
 export const allowDelayMs = TEST_BUILD ? TEST_ALLOW_DELAY_MS : ALLOW_DELAY_MS;
+
+/** How long a control waits after the layout moved under the pointer (EQ 11). */
+export const MOVED_DELAY_MS = 750;
+/** The wait of this build. */
+export const movedDelayMs = TEST_BUILD ? TEST_ALLOW_DELAY_MS : MOVED_DELAY_MS;
 
 /** Whether a second click, `now`, confirms a first one at `armedAt`. */
 export function confirms(armedAt: number, now: number): boolean {
