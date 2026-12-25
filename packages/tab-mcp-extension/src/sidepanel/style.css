@@ -1462,16 +1462,18 @@ button.tab-title-link {
 }
 
 /*
- * The pin: the word ("Pin", "Unpin") with an icon before it, for what a
- * click does: a pin, crossed out for "Unpin" (owner, 2026-12-25); the
- * sentence over the box says the state in words.
+ * The pin, an icon alone, as "Copy" and "What you should know" are: what a
+ * click does, a pin, crossed out for "Unpin", its name in the tooltip
+ * (owner, 2026-12-25). The sentence over the box says the state in words.
  */
 button.pin {
 	display: inline-flex;
 	flex: none;
 	align-items: center;
 	justify-content: center;
-	gap: 6px;
+	width: 26px;
+	min-height: 26px;
+	padding: 0;
 }
 
 .pin-icon {

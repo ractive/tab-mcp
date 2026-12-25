@@ -221,7 +221,7 @@ in](#signing-in-your-browsers-as-one-group-dec-233).
 
 The panel's tab part (under "AI access", and under the first-run part until that is done)
 shows the tab AI apps work in: the tab in front while nothing is pinned, the pinned tab
-while one is. A sentence says which, and a button, a word with an icon, changes it:
+while one is. A sentence says which, and a button in the tab's box, a pin (its name in the tooltip), changes it:
 
 | State | Sentence | Button |
 |---|---|---|

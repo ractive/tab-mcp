@@ -129,8 +129,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   ("Sure?", a second click); the link under the list, which signed out with one click, is gone, and so is the text above it, which repeated
   what the section says already.
 - **The tab AI apps work in stands out**: its title and host are in a box with a strong
-  left edge, not plain text between the sentences, and "Pin" or "Unpin" is in it, beside
-  the tab it pins; "Unpin" has a crossed-out pin.
+  left edge, not plain text between the sentences. The pin is in it, a small icon: a pin
+  for "Pin this tab", a crossed-out one for "Unpin", each with its tooltip.
 - **"Allow" in the side panel needs one click, not two.** While you were in the page, the
   first click only gave the panel the focus, and "Allow" worked 0.75 s later. Now the wait
   starts as the mouse comes over the panel, and is 0.5 s: by the time you reach the button

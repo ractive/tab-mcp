@@ -586,10 +586,11 @@ describe("the tab card's texts", () => {
 			).toEqual(["Turn on AI access", "Done", "Save", "Allow"]);
 			expect(doc.querySelector(".primary")).toBeNull();
 			// Tooltips only on the buttons that are an icon alone, with their
-			// name: the two Copy buttons and the info button. The pin says its word (iteration 61).
+			// name: the two Copy buttons, the pin and the info button.
 			expect([...doc.querySelectorAll("[title]")].map((e) => e.id)).toEqual([
 				"copy",
 				"copy-code",
+				"pin",
 				"control-info",
 			]);
 			expect(doc.getElementById("copy")?.title).toBe("Copy address");

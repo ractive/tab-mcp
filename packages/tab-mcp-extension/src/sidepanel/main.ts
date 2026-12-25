@@ -1280,10 +1280,10 @@ function showTarget(s: PanelState): void {
 	// `data-pinned`, and the line under the title says the state, so nothing
 	// is in the tooltip alone.
 	pin.setAttribute("data-pinned", String(shown.pinned));
-	if (pin.getAttribute("aria-label") !== shown.pinLabel)
+	if (pin.getAttribute("aria-label") !== shown.pinLabel) {
 		pin.setAttribute("aria-label", shown.pinLabel);
-	// The word in sight (iteration 61); its name keeps "this tab".
-	setText($("pin-word"), shown.pinned ? "Unpin" : "Pin");
+		pin.title = shown.pinLabel;
+	}
 	setText($("pin-state"), shown.stateLine);
 	// Pin and Unpin change the sentence: the title under it stays.
 	$("pin-state-box").dataset["room"] = where(s.target);
