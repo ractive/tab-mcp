@@ -14,6 +14,7 @@
 
 import type {
 	ModelContextTool,
+	ToolCallClient,
 	ToolExecuteCallbackOptions,
 } from "@ractive-ch/tab-mcp-client";
 import { FIREFOX, PANEL } from "../browser.ts";
@@ -335,8 +336,12 @@ export interface NavigationChrome {
 export interface NavigationOutline {
 	/** Whether browser control is on for `origin`: the wait is the readable one. */
 	on(origin: string): Promise<boolean>;
-	/** browser_snapshot's text for the page in tab `tabId`, if browser control is on there; else undefined. */
-	read(tabId: number, signal: AbortSignal): Promise<string | undefined>;
+	/** browser_snapshot's text for `client` of the page in tab `tabId`, if browser control is on there; else undefined. */
+	read(
+		tabId: number,
+		signal: AbortSignal,
+		client?: ToolCallClient,
+	): Promise<string | undefined>;
 }
 
 /** A navigation's answer with the new page's outline as a second text block. */
@@ -568,7 +573,7 @@ async function navigation(
 	if (landed === undefined || !(await outline.on(landed).catch(() => false)))
 		return result;
 	const text = await outline
-		.read(tab.id, options.signal)
+		.read(tab.id, options.signal, options.client)
 		.catch(() => undefined);
 	// The readable wait can end before the page's deferred and module
 	// scripts ran (a page registering its WebMCP tools there): once the

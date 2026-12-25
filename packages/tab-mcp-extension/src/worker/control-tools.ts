@@ -40,7 +40,7 @@ import {
 	type Viewport,
 } from "./control-text.ts";
 import { decoded, fitPicture, toBase64 } from "./picture.ts";
-import type { SessionArea } from "./targets.ts";
+import type { SessionArea, TabName } from "./targets.ts";
 import { TAB_ARGUMENT } from "./tools.ts";
 
 /** `_meta` of the tools Claude Code loads without a tool search (decision 8). */
@@ -79,6 +79,8 @@ export interface ControlToolsDeps {
 	firefox: boolean;
 	/** Signed in with a group: the relay adds its line to every result. */
 	inGroup?(): boolean;
+	/** How an answer to `client` names a tab (`tabNameFor`). */
+	tabName?(client: ToolCallClient | undefined): Promise<TabName>;
 	/** "Recent activity" names the call with the site it read (DEC-226). */
 	noteSite?(signal: AbortSignal, origin: string): void;
 	/** Whether the extension holds `<all_urls>`, which pictures need (DEC-244); undefined: not known. */
@@ -314,6 +316,7 @@ export async function readPage(
 		| "firefox"
 		| "pictureNotes"
 		| "allSites"
+		| "tabName"
 	>,
 	what: Parameters<BrowserControl["snapshot"]>[0],
 	limit: number,
@@ -329,7 +332,9 @@ export async function readPage(
 	const pictures = (await picturesKnownOff(deps, outcome.tab))
 		? picturesLine(deps.firefox)
 		: undefined;
+	const tabName = await deps.tabName?.(what.client);
 	return snapshotText(outcome.tab, outcome.snapshot, own, limit, {
+		...(tabName === undefined ? {} : { tabName }),
 		...(pictures === undefined ? {} : { pictures }),
 		...(outcome.stale === undefined ? {} : { stale: outcome.stale }),
 	});
@@ -476,7 +481,13 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 						outcome.origin ?? shownOrigin(outcome.tab.url),
 					);
 					const own = await deps.ownTools(outcome.tab).catch(() => undefined);
-					return actText(outcome, steps, own, limit);
+					return actText(
+						outcome,
+						steps,
+						own,
+						limit,
+						await deps.tabName?.(client),
+					);
 				} catch (error) {
 					rethrow(error);
 				}
@@ -577,7 +588,12 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 									},
 									{
 										type: "text",
-										text: pictureText(tab, fitted, viewportOf(before)),
+										text: pictureText(
+											tab,
+											fitted,
+											viewportOf(before),
+											await deps.tabName?.(client),
+										),
 									},
 								],
 							};

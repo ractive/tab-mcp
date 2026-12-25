@@ -16,6 +16,7 @@
  * the call reaches the extension.
  */
 
+import type { ToolCallClient } from "@ractive-ch/tab-mcp-client";
 import { mayList, type TargetTab } from "../tabs.ts";
 
 /** The setting: the pinned tab, if one is; nothing pinned, calls go to the tab in front. */
@@ -116,6 +117,30 @@ export const PINNED_ELSEWHERE = `The pinned tab is in another of the user's brow
 
 /** The id of tab `id` as list_tabs gives it, and as the `tab` argument takes it. */
 export const tabArgument = (id: number): string => String(id);
+
+/** How an answer names a tab. */
+export type TabName = (id: number) => string;
+
+/**
+ * How an answer names a tab for an AI app: for one connected to the group's
+ * browsers `<member>:<id>`, as the relay's joined list_tabs has it (it takes
+ * no other form), for one connected to this browser alone the id as it is.
+ * list_tabs itself always answers with the plain id: the relay adds the
+ * member there.
+ */
+export const tabNameFor = (
+	client: ToolCallClient | undefined,
+	group: { self?: string; grants: readonly { grantId: string }[] } | undefined,
+): TabName => {
+	const member = group?.self;
+	if (
+		member === undefined ||
+		client?.kind !== "relay" ||
+		!group?.grants.some((grant) => grant.grantId === client.grantId)
+	)
+		return tabArgument;
+	return (id) => `${member}:${tabArgument(id)}`;
+};
 
 /** The browser's id of the tab a `tab` argument names; throws if it names none. */
 export function tabIdOf(tab: string): number {

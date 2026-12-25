@@ -620,6 +620,15 @@ describe.skipIf(chrome === undefined)(
 						expect(result.content[0]?.text).toContain(
 							`Address: ${SITE}/plain.html`,
 						);
+						// Named as `tab` takes it: the answer's own id works.
+						expect(result.content[0]?.text).toContain(
+							` · Tab ${tabOf(other)} · `,
+						);
+						const tools = await callTool(app, "webmcp_tools");
+						const { tab } = tools.structuredContent as { tab: string };
+						expect(tab).toBe(tabOf(other));
+						const again = await callTool(app, "page_info", { tab });
+						expect(again.isError).toBeFalsy();
 					},
 				);
 				await step(

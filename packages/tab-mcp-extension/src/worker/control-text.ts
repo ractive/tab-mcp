@@ -21,7 +21,7 @@ import {
 import type { TargetTab } from "../tabs.ts";
 import { stepName } from "./act.ts";
 import type { ActOutcome } from "./control.ts";
-import { tabArgument } from "./targets.ts";
+import { type TabName, tabArgument } from "./targets.ts";
 
 /**
  * A text result of a `browser_*` tool, header and notes included, at most:
@@ -98,8 +98,9 @@ export const pageLine = (
 	title: string,
 	short = false,
 	frame = "",
+	name: TabName = tabArgument,
 ) =>
-	`Page ${key} · Tab ${tabArgument(tabId)}${frame} · Address: ${cut(hideSecretParameters(url), short ? 200 : MAX_HEADER_URL)} · Title: ${cut(title, short ? 100 : MAX_HEADER_TITLE)}`;
+	`Page ${key} · Tab ${name(tabId)}${frame} · Address: ${cut(hideSecretParameters(url), short ? 200 : MAX_HEADER_URL)} · Title: ${cut(title, short ? 100 : MAX_HEADER_TITLE)}`;
 
 /** Where a page in a frame is, in the header's second line: its path and the site of the tab's page. */
 export const inFrameText = (tab: TargetTab): string =>
@@ -114,6 +115,9 @@ export const inFrameText = (tab: TargetTab): string =>
  */
 export const picturesLine = (firefox: boolean) =>
 	`Screenshots (browser_screenshot): not allowed yet; a call asks the user first, in the tab-mcp ${firefox ? "sidebar" : "side panel"}. Prefer this outline.`;
+
+/** A group member's id (`m_` and 16 characters), with room to spare. */
+const MAX_MEMBER_ID = 40;
 
 /** Why a stale page key or reference was read anew (`SnapshotOutcome.stale`), at most. */
 export const MAX_STALE_LINE = 400;
@@ -131,6 +135,9 @@ export const HEADER_ROOM =
 		"u".repeat(MAX_HEADER_URL),
 		"t".repeat(MAX_HEADER_TITLE),
 	).length +
+	// The member before a tab's id (`TabName`).
+	MAX_MEMBER_ID +
+	1 +
 	MAX_OWN_TOOLS_LINE +
 	Math.max(picturesLine(true).length, picturesLine(false).length) +
 	MAX_STALE_LINE +
@@ -157,13 +164,14 @@ export function pictureText(
 	tab: { id: number; url: string },
 	picture: { width: number; height: number },
 	viewport?: Viewport,
+	name: TabName = tabArgument,
 ): string {
 	const size = `${picture.width}×${picture.height} pixels`;
 	const page =
 		viewport === undefined
 			? ""
 			: `; the page's viewport is ${viewport.width}×${viewport.height} CSS pixels`;
-	return `A screenshot of the page as ${shownOrigin(tab.url)} shows it (the page's own content). Tab ${tabArgument(tab.id)} · Address: ${cutText(hideSecretParameters(tab.url), MAX_HEADER_URL)} · ${size}${page}.`;
+	return `A screenshot of the page as ${shownOrigin(tab.url)} shows it (the page's own content). Tab ${name(tab.id)} · Address: ${cutText(hideSecretParameters(tab.url), MAX_HEADER_URL)} · ${size}${page}.`;
 }
 
 /** Cut a result that is still over `limit` at a line, with a note. */
@@ -186,7 +194,7 @@ export function snapshotText(
 	snapshot: Snapshot,
 	own: OwnTools | undefined,
 	limit = MAX_RESULT_CHARS,
-	more: { pictures?: string; stale?: string } = {},
+	more: { pictures?: string; stale?: string; tabName?: TabName } = {},
 ): string {
 	const header = (short: boolean) => {
 		const tools = ownToolsLine(own, short);
@@ -199,6 +207,7 @@ export function snapshotText(
 				snapshot.title || tab.title,
 				short,
 				inFrameText(tab),
+				more.tabName,
 			),
 			...(tools === undefined ? [] : [tools]),
 			...(more.pictures === undefined ? [] : [more.pictures]),
@@ -302,6 +311,7 @@ export function actText(
 	steps: Step[],
 	own: OwnTools | undefined,
 	limit: number,
+	name: TabName = tabArgument,
 ): string {
 	const ran = outcome.steps.length;
 	const total = steps.length;
@@ -318,8 +328,8 @@ export function actText(
 		(left || outcome.stoppedThere !== undefined ? undefined : outcome.key);
 	const where =
 		key === undefined
-			? `Tab ${tabArgument(tab.id)}${inFrameText(tab)} · Address: ${cutText(hideSecretParameters(url), MAX_HEADER_URL)} · Title: ${cutText(title, MAX_HEADER_TITLE)}`
-			: pageLine(key, tab.id, url, title, false, inFrameText(tab));
+			? `Tab ${name(tab.id)}${inFrameText(tab)} · Address: ${cutText(hideSecretParameters(url), MAX_HEADER_URL)} · Title: ${cutText(title, MAX_HEADER_TITLE)}`
+			: pageLine(key, tab.id, url, title, false, inFrameText(tab), name);
 	const lost = outcome.lost;
 	const lines = [
 		contentLine(start),
@@ -341,7 +351,7 @@ export function actText(
 		);
 	for (const opened of outcome.opened ?? [])
 		lines.push(
-			`It opened a new tab: ${opened.url === undefined ? "(address not known)" : cutText(hideSecretParameters(opened.url), MAX_HEADER_URL)} (tab ${tabArgument(opened.tab)}).${opened.unchecked === undefined ? "" : ` ${opened.unchecked}`}`,
+			`It opened a new tab: ${opened.url === undefined ? "(address not known)" : cutText(hideSecretParameters(opened.url), MAX_HEADER_URL)} (tab ${name(opened.tab)}).${opened.unchecked === undefined ? "" : ` ${opened.unchecked}`}`,
 		);
 	for (const link of outcome.notOpened ?? [])
 		lines.push(

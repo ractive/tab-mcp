@@ -339,6 +339,24 @@ describe("browser_act's answer", () => {
 		);
 	});
 
+	test("the tab, and a tab it opened, by the name the AI app's tab argument takes", () => {
+		const name = (id: number) => `m_one:${id}`;
+		const done = [{ notes: [] }, { notes: [] }, { notes: [] }];
+		const text = actText(
+			outcome({
+				steps: done,
+				opened: [{ tab: 77, url: "https://shop.example/help" }],
+			}),
+			three,
+			undefined,
+			MAX_RESULT_CHARS,
+			name,
+		);
+		expect(text).toContain(" · Tab m_one:");
+		expect(text).toContain("https://shop.example/help (tab m_one:77).");
+		expect(text).not.toMatch(/[Tt]ab \d/);
+	});
+
 	test("a step's notes on its own line; Not done: the steps after a failure, with why", () => {
 		const text = actText(
 			outcome({

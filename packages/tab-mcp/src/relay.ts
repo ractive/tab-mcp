@@ -29,6 +29,7 @@ import { forwardedIp, ipPrefixKey, ipSessionKeys } from "./ip.ts";
 import { JwtError, type KeySource } from "./jwt.ts";
 import { createLogger, errorFields, type Logger, truncateIp } from "./log.ts";
 import {
+	discoverStandIn,
 	isRetryable,
 	type NotOpenPhase,
 	notOpenAnswer,
@@ -76,6 +77,7 @@ import {
 	toolCall,
 	toolError,
 	toolResult,
+	withBrowser,
 	withTab,
 } from "./signin/route.ts";
 import { guardStore, hasBindings, hasTrusts } from "./store/guard.ts";
@@ -560,6 +562,8 @@ function startRelay(
 	 * session (of the Chrome or the Firefox app) does not say.
 	 */
 	const groupGrantApps = new Map<string, string>();
+	/** The member that answered a group grant's last `tools/list`, by grant. */
+	const listedBy = new Map<string, string>();
 
 	/** The group grants' open listen streams, which follow the browser that answers (DEC-250). */
 	const followed = new Set<FollowedListen>();
@@ -583,6 +587,7 @@ function startRelay(
 	): void {
 		const app = groupGrantApps.get(grantId);
 		groupGrantApps.delete(grantId);
+		listedBy.delete(grantId);
 		const text = reason === "expired" ? EXPIRED_TEXT : REVOKED_TEXT;
 		let ended = 0;
 		// First: each ends its stream on the browser that has it.
@@ -1881,6 +1886,8 @@ function startRelay(
 				});
 			}
 			if (result !== RETRY) {
+				if (g.method === "tools/list")
+					remember(listedBy, g.auth.grantId, route.member);
 				const text = answeredText(route.member, route.label, route.fallback);
 				return editResponse(result, g.rpcId, (body, message) => {
 					// `use_tab` pins for the group once the member pinned it
@@ -1972,7 +1979,12 @@ function startRelay(
 		});
 		const host: FollowHost = {
 			maxEventBytes: limits.maxMessageBytes,
-			target: (group) => sign.answering(group),
+			// While the pin's is away, one that took its place keeps the stream.
+			target: (group, on) =>
+				sign.answering(group) ??
+				(on !== undefined && sign.onlineMembers(group).includes(on)
+					? on
+					: undefined),
 			granted: async (of) => {
 				try {
 					const grants = await store.listGrants(groupAddress(of), Date.now());
@@ -2012,7 +2024,12 @@ function startRelay(
 						}),
 		};
 		const listen: FollowedListen = new FollowedListen(
-			{ grantId: g.auth.grantId, group, rpcId },
+			{
+				grantId: g.auth.grantId,
+				group,
+				rpcId,
+				listedBy: listedBy.get(g.auth.grantId),
+			},
 			client,
 			first,
 			host,
@@ -2030,7 +2047,10 @@ function startRelay(
 	 * The member a group grant's request goes to, waiting up to `waitMs` for
 	 * it (or for any member) to come online; or the answer when there is
 	 * none. A call whose `tab` names a member, or a pin, goes to that member
-	 * or fails with the reason: never to another browser.
+	 * or fails with the reason: never to another browser. Only the list of
+	 * tools, and the stream that tells of its changes, come from another one
+	 * while the pin's is not there: an AI app that connects then would have no
+	 * tool, not even list_tabs and use_tab to work in another tab.
 	 */
 	async function routeGroup(
 		g: GroupRequest,
@@ -2050,6 +2070,9 @@ function startRelay(
 		}
 		const routing = sign.routing(g.group);
 		const labelOf = (member: string) => labels.get(member) ?? "Browser";
+		const listsTools =
+			g.method === "tools/list" ||
+			(g.isListen && wantsToolChanges(g.body.value));
 		let wanted: string | undefined;
 		let tab: string | undefined;
 		let offline = "";
@@ -2062,7 +2085,7 @@ function startRelay(
 			if (parts === undefined || !labels.has(parts.member)) {
 				return groupAnswer(
 					g,
-					`Not a tab id of the user's browsers from list_tabs: ${shown}. ${LIST_TABS_HINT}`,
+					`Not a tab id of the user's browsers from list_tabs: ${shown}. ${withBrowser(call.tab, labels)}${LIST_TABS_HINT}`,
 					"unknown_tab",
 				);
 			}
@@ -2070,28 +2093,35 @@ function startRelay(
 			tab = parts.tab;
 			offline = `The tab ${shown} is in ${browserName(labelOf(wanted))}, which is not online; nothing was done in another tab. ${LIST_TABS_HINT}`;
 		} else if (routing.pin !== undefined) {
-			wanted = routing.pin.member;
-			if (!labels.has(wanted)) {
+			const { member } = routing.pin;
+			if (labels.has(member)) {
+				wanted = member;
+				offline = `The pinned tab is in ${browserName(labelOf(member))}, which is not online; nothing was done in another tab. ${LIST_TABS_HINT}`;
+			} else if (!listsTools) {
 				return groupAnswer(
 					g,
 					`The pinned tab was in a browser that is no longer signed in with the user's account; nothing was done in another tab. ${LIST_TABS_HINT}`,
 					"pin_removed",
 				);
 			}
-			offline = `The pinned tab is in ${browserName(labelOf(wanted))}, which is not online; nothing was done in another tab. ${LIST_TABS_HINT}`;
 		}
 		const pick = (): GroupRoute | undefined => {
 			if (wanted !== undefined) {
 				const session = sign.memberSession(g.group, wanted);
-				return session === undefined
-					? undefined
-					: {
-							session,
-							member: wanted,
-							label: labelOf(wanted),
-							...(tab === undefined ? {} : { tab }),
-						};
+				// At once, without a wait for the pin's: the stream tells of it.
+				if (session === undefined)
+					return listsTools && !closing ? lastUsed() : undefined;
+				return {
+					session,
+					member: wanted,
+					label: labelOf(wanted),
+					...(tab === undefined ? {} : { tab }),
+				};
 			}
+			return lastUsed();
+		};
+		/** The browser whose window had the focus last, else the one online last. */
+		const lastUsed = (): GroupRoute | undefined => {
 			const target = sign.target(g.group);
 			return target === undefined
 				? undefined
@@ -2114,7 +2144,7 @@ function startRelay(
 			waited = true;
 			const came = await sign.waitForMember(
 				g.group,
-				wanted,
+				listsTools ? undefined : wanted,
 				g.req.signal,
 				closing ? 0 : g.waitMs,
 			);
@@ -2294,8 +2324,10 @@ function startRelay(
 
 	/**
 	 * An answer the relay gives for a group grant's request it cannot route
-	 * (HTTP 200): a tool result with `isError` for a tool call, else a
-	 * JSON-RPC error `-31001`; a notification gets 503.
+	 * (HTTP 200): a tool result with `isError` for a tool call, the stand-in
+	 * result for `server/discover` (an error there makes clients fall back to
+	 * the old handshake, DEC-074), else a JSON-RPC error `-31001`; a
+	 * notification gets 503.
 	 */
 	function groupAnswer(
 		g: GroupRequest,
@@ -2313,10 +2345,13 @@ function startRelay(
 			);
 		}
 		g.logDone(200, g.method, { reason });
+		const method = g.body.value["method"];
 		return new Response(
-			g.body.value["method"] === "tools/call"
+			method === "tools/call"
 				? toolError(g.rpcId, text)
-				: rpcErrorBody(g.rpcId, RelayErrorCode.pageNotOpen, text),
+				: method === "server/discover"
+					? discoverStandIn(g.rpcId, text, RELAY_INFO)
+					: rpcErrorBody(g.rpcId, RelayErrorCode.pageNotOpen, text),
 			{
 				status: 200,
 				headers: { ...corsHeaders, "content-type": "application/json" },

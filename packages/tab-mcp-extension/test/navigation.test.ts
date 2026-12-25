@@ -635,10 +635,12 @@ describe("the navigation tools", () => {
 		};
 		const sites: string[] = [];
 		const reads: number[] = [];
+		const readers: unknown[] = [];
 		const outline: NavigationOutline = {
 			on: async (origin) => sites.includes(origin),
-			read: async (tabId) => {
+			read: async (tabId, _signal, client) => {
 				reads.push(tabId);
+				readers.push(client);
 				return 'Page content of https://shop.example …\n- button "Buy" [e3]';
 			},
 		};
@@ -693,6 +695,8 @@ describe("the navigation tools", () => {
 		};
 		expect(readable).toEqual([false, false, true]);
 		expect(reads).toEqual([9, 9]);
+		// It names the tab for the AI app that called.
+		expect(readers[0]).toMatchObject({ kind: "relay" });
 		expect(on.content).toHaveLength(2);
 		expect(JSON.parse(on.content[0]?.text ?? "")).toEqual(page);
 		expect(on.content[1]?.text).toContain('button "Buy" [e3]');

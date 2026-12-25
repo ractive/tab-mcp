@@ -11,13 +11,16 @@
  * extension may read now.
  */
 
-import type { ModelContextTool } from "@ractive-ch/tab-mcp-client";
+import type {
+	ModelContextTool,
+	ToolCallClient,
+} from "@ractive-ch/tab-mcp-client";
 import { PANEL, PRODUCT } from "../browser.ts";
 import { hideSecretParameters } from "../control/fields.ts";
 import { cutText } from "../control/protocol.ts";
 import type { PageInfo } from "../messages.ts";
 import { mayList, type TargetTab } from "../tabs.ts";
-import { type Targets, tabArgument } from "./targets.ts";
+import { type TabName, type Targets, tabArgument } from "./targets.ts";
 import { TAB_ARGUMENT } from "./tools.ts";
 
 /** `list_tabs` names at most this many tabs; past that it counts them. */
@@ -79,6 +82,9 @@ export function tabTools(
 	targets: Targets,
 	chrome: TabListChrome,
 	refresh: () => Promise<void>,
+	tabName: (
+		client: ToolCallClient | undefined,
+	) => Promise<TabName> = async () => tabArgument,
 ): ModelContextTool[] {
 	return [
 		{
@@ -156,7 +162,7 @@ export function tabTools(
 				idempotentHint: true,
 				untrustedContentHint: true,
 			},
-			async execute(args) {
+			async execute(args, options) {
 				// A tab list_tabs would not list fails as an id that names none.
 				const tab = await targets.forCall(String(args["tab"]));
 				// Only a tab the extension may read now: this throws
@@ -166,7 +172,7 @@ export function tabTools(
 				// The page_<name> tools are that tab's before the answer.
 				await refresh().catch(() => {});
 				return {
-					tab: tabArgument(tab.id),
+					tab: (await tabName(options.client))(tab.id),
 					pinned: true,
 					...page,
 					note: "Calls without a tab argument now go to this tab, wherever the user is, until another one is pinned or the user unpins it.",

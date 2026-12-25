@@ -99,6 +99,14 @@ describe.skipIf(!firefoxOk)("Firefox's process for extensions ended", () => {
 					stack,
 					`bg.browser.extension.getViews({ type: "sidebar" }).map((w) => ${body})`,
 				);
+			// The panel has the worker's state: one that starts slowly would
+			// connect only after the event page ended, to the new one.
+			for (
+				const end = Date.now() + 10_000;
+				!(await sidebarTexts(stack)).join().includes("localhost");
+				await Bun.sleep(100)
+			)
+				if (Date.now() > end) throw new Error("the panel did not connect");
 			expect(
 				await views(`(() => {
 					const connect = w.chrome.runtime.connect;

@@ -91,9 +91,9 @@ function deps(over: Partial<ControlToolsDeps> = {}) {
 		firefox: false,
 		...over,
 	};
-	const [snap, , shot] = controlTools(d);
-	if (!snap || !shot) throw new Error("three tools");
-	return { snap, shot, asked };
+	const [snap, act, shot] = controlTools(d);
+	if (!snap || !act || !shot) throw new Error("three tools");
+	return { snap, act, shot, asked, d };
 }
 
 describe("browser_snapshot's text", () => {
@@ -106,6 +106,40 @@ describe("browser_snapshot's text", () => {
 				'  - button "Place order" [e10]',
 			].join("\n"),
 		);
+	});
+
+	test("the tab by the name the AI app's tab argument takes: every tool asks for it with the client", async () => {
+		const asked: unknown[] = [];
+		const over: Partial<ControlToolsDeps> = {
+			tabName: async (client) => {
+				asked.push(client);
+				return (id) => `m_one:${id}`;
+			},
+		};
+		const { control } = deps().d;
+		const { snap, act, shot } = deps({
+			...over,
+			control: {
+				...control,
+				act: async () => ({
+					tab: TAB,
+					origin: "https://shop.example",
+					steps: [{ notes: [] }],
+					key: "k3f9x2",
+				}),
+			},
+		});
+		expect(await snap.execute({}, options)).toContain(
+			"Page k3f9x2 · Tab m_one:1234 · Address",
+		);
+		expect(
+			await act.execute({ steps: [{ key: "Escape" }] }, options),
+		).toContain("Page k3f9x2 · Tab m_one:1234 · Address");
+		const picture = (await shot.execute({}, options)) as {
+			content: { text?: string }[];
+		};
+		expect(picture.content[1]?.text).toContain("Tab m_one:1234 · Address");
+		expect(asked).toEqual([options.client, options.client, options.client]);
 	});
 
 	test("the page's own tools, named so the AI app prefers them", () => {

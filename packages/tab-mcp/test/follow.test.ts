@@ -71,7 +71,7 @@ async function followed(granted: FollowHost["granted"] = async () => true) {
 	const first = exchange("first");
 	const begun = begin(first);
 	const listen = new FollowedListen(
-		{ grantId: "g", group: "old", rpcId: 1 },
+		{ grantId: "g", group: "old", rpcId: 1, listedBy: undefined },
 		exchange("client"),
 		{ session: a, exchange: first, response: await first.response },
 		{

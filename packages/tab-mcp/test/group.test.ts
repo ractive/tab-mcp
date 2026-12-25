@@ -870,6 +870,93 @@ describe("a listen stream follows the browser that answers", () => {
 		stream.close();
 	});
 
+	test("an AI app that connects while the pin's browser is offline lists the tools of another one at once; its calls still go nowhere else", async () => {
+		// A call waits for the pin's browser, the list of tools does not.
+		const ctx = start({ pageWaitMs: 300 });
+		const a = await member(ctx, "A");
+		const b = await member(ctx, "B");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		b.tab.send({ type: "group.pin", tab: "8" });
+		await a.group((g) => g.pin !== undefined);
+		b.tab.close();
+		await a.group((g) =>
+			g.members.some((m) => m.id === b.memberId && !m.online),
+		);
+		const asked = performance.now();
+		expect(await toolsOf(ctx, token)).toEqual(["page_info", "only_A"]);
+		const stream = await listen(ctx, token);
+		expect(performance.now() - asked).toBeLessThan(250);
+		expect(stream.status).toBe(200);
+		// The stream stays on A: a change of its tools is heard.
+		await Bun.sleep(30);
+		expect(a.listens.size).toBe(1);
+		a.toolsChanged();
+		await waitFor(() => stream.changes.length === 1, "A's change");
+		const refused = await call(ctx, token, "page_info");
+		expect(refused.isError).toBe(true);
+		expect(refused.content[0]?.text).toContain("which is not online");
+		expect(a.calls).toEqual([]);
+		// Pinned in A instead: calls go there, and the AI app hears of it.
+		await call(ctx, token, "use_tab", { tab: `${a.memberId}:5` });
+		await call(ctx, token, "page_info");
+		expect(a.calls.map((c) => c.name)).toEqual(["use_tab", "page_info"]);
+		stream.close();
+	});
+
+	for (const when of ["before", "after"] as const)
+		test(`the pin's browser is back ${when} the AI app's listen stream opens: the AI app hears of it, and lists its tools`, async () => {
+			const ctx = start();
+			const a = await member(ctx, "A");
+			const b = await member(ctx, "B");
+			const token = await groupToken(ctx, await groupOf(ctx, a));
+			// Signed in by itself with its secret, as a browser that comes back.
+			b.tab.send({ type: "group.pin", tab: "8" });
+			await a.group((g) => g.pin !== undefined);
+			b.tab.close();
+			await a.group((g) =>
+				g.members.some((m) => m.id === b.memberId && !m.online),
+			);
+			expect(await toolsOf(ctx, token)).toEqual(["page_info", "only_A"]);
+			const back = async () => {
+				const again = new Member(ctx, "B", [], { secret: b.tab.secret });
+				await again.tab.connect();
+				await a.group((g) =>
+					g.members.some((m) => m.id === b.memberId && m.online),
+				);
+			};
+			if (when === "before") await back();
+			const stream = await listen(ctx, token);
+			if (when === "after") {
+				expect(stream.changes).toHaveLength(0);
+				await back();
+			}
+			await waitFor(() => stream.changes.length === 1, "the change");
+			expect(await toolsOf(ctx, token)).toEqual(["page_info", "only_B"]);
+			await Bun.sleep(30);
+			expect(stream.changes).toHaveLength(1);
+			stream.close();
+		});
+
+	test("the pin's browser left the group: an AI app still connects and lists the tools of another one; a call says why it fails", async () => {
+		const ctx = start();
+		const a = await member(ctx, "A");
+		const b = await member(ctx, "B");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		b.tab.send({ type: "group.pin", tab: "8" });
+		await a.group((g) => g.pin !== undefined);
+		a.tab.send({ type: "member.remove", member: b.memberId });
+		await a.group((g) => g.members.every((m) => m.id !== b.memberId));
+		const probe = await answer(
+			await mcpPost(ctx.address, rpc(1, "server/discover"), { token }),
+		);
+		expect(probe["error"]).toBeUndefined();
+		expect(await toolsOf(ctx, token)).toEqual(["page_info", "only_A"]);
+		const refused = await call(ctx, token, "page_info");
+		expect(refused.isError).toBe(true);
+		expect(refused.content[0]?.text).toContain("no longer signed in");
+		expect(a.calls).toEqual([]);
+	});
+
 	test("held streams leave a browser a slot for calls", async () => {
 		const ctx = start({ maxConcurrentRequests: 3 });
 		const a = await member(ctx, "A");
@@ -1172,6 +1259,30 @@ describe("list_tabs and use_tab", () => {
 		expect(result.content[0]?.text).toBe(
 			"The pinned tab is in the browser “Firefox”, which is not online; nothing was done in another tab. Call list_tabs for the tabs you may use, then pass tab with the call, or use_tab to pin one.",
 		);
+		// The era probe succeeds, with the reason: an error there makes AI apps
+		// fall back to the old handshake, and they do not connect at all.
+		const probed = await mcpPost(ctx.address, rpc("probe", "server/discover"), {
+			token,
+		});
+		expect(probed.status).toBe(200);
+		const probe = await answer(probed);
+		expect(probe["error"]).toBeUndefined();
+		expect(probe["id"]).toBe("probe");
+		expect(probe["result"]).toMatchObject({
+			resultType: "complete",
+			supportedVersions: ["2026-07-28"],
+			capabilities: { tools: { listChanged: true } },
+			ttlMs: 0,
+			cacheScope: "private",
+			instructions: expect.stringContaining(
+				"The pinned tab is in the browser “Firefox”, which is not online",
+			),
+		});
+		// Any other request but the list of tools keeps the error.
+		const other = await answer(
+			await mcpPost(ctx.address, rpc(9, "resources/list"), { token }),
+		);
+		expect(other["error"]).toMatchObject({ code: -31001 });
 		// The same for a tab argument naming that member.
 		const named = await call(ctx, token, "reload", { tab: `${b.memberId}:5` });
 		expect(named.content[0]?.text).toContain("which is not online");
@@ -1401,6 +1512,22 @@ describe("browser control tools take tab (iteration 57)", () => {
 			expect(result.content[0]?.text).toContain("Call list_tabs");
 		}
 		expect(a.calls).toEqual([]);
+	});
+
+	test("a browser's own tab id is refused with the ids it can mean, one per browser", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		const b = await member(ctx, "Firefox");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		const text = async (tab: string) =>
+			(await callAt(ctx, APP, token, "browser_click", { tab, ref: "e1" }))
+				.content[0]?.text;
+		const plain = await text("89");
+		expect(plain).toContain("It does not say which browser: ");
+		expect(plain).toContain(`${a.memberId}:89 in the browser “work Chrome”`);
+		expect(plain).toContain(`${b.memberId}:89 in the browser “Firefox”`);
+		expect(await text("m_nobody:89")).not.toContain("which browser");
+		expect([...a.calls, ...b.calls]).toEqual([]);
 	});
 
 	test("a page's tool called browser_x (page_browser_x) keeps its tab, byte for byte; the call follows the focus", async () => {

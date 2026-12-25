@@ -38,8 +38,8 @@ export function wantsToolChanges(body: Record<string, unknown>): boolean {
 
 /** What following needs from the relay. */
 export interface FollowHost {
-	/** The browser of the group that answers now, if one is online. */
-	target(group: string): TabSession | undefined;
+	/** The browser of the group that answers now, if one is online; `on` has the stream. */
+	target(group: string, on: TabSession | undefined): TabSession | undefined;
 	/** The AI app's request sent to this browser, or `undefined` if it has no room. */
 	open(session: TabSession): Exchange | undefined;
 	/** Whether the grant still exists; `undefined` if the store cannot say. */
@@ -87,7 +87,13 @@ export class FollowedListen {
 	 * is the AI app's, not started yet.
 	 */
 	constructor(
-		ids: { grantId: string; group: string; rpcId: RpcId },
+		ids: {
+			grantId: string;
+			group: string;
+			rpcId: RpcId;
+			/** The member whose tools the AI app listed last, if the relay knows. */
+			listedBy: string | undefined;
+		},
 		client: Exchange,
 		first: { session: TabSession; exchange: Exchange; response: Response },
 		host: FollowHost,
@@ -98,6 +104,10 @@ export class FollowedListen {
 		this.client = client;
 		this.#host = host;
 		this.#session = first.session;
+		// Another browser answers since its list: it hears of that first.
+		this.#untold =
+			ids.listedBy !== undefined &&
+			ids.listedBy !== first.session.member?.memberId;
 		this.#upstream = {
 			session: first.session,
 			exchange: first.exchange,
@@ -121,7 +131,7 @@ export class FollowedListen {
 	check(): void {
 		// Until the first browser acknowledged it, the answer is that browser's.
 		if (this.client.done || !this.#acknowledged) return;
-		const target = this.#host.target(this.group);
+		const target = this.#host.target(this.group, this.#session);
 		if (target === this.#session) return;
 		this.#drop();
 		this.#retryMs = RETRY_MS;
@@ -232,6 +242,7 @@ export class FollowedListen {
 			this.client.onChunk(event.raw);
 			// Another one may answer since the request was sent.
 			this.check();
+			if (this.#upstream === upstream) this.#tell();
 			return;
 		}
 		// The browser's answer ends its own stream. Before the first
