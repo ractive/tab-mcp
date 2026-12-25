@@ -1473,13 +1473,14 @@ describe.skipIf(chrome === undefined)("the test build (host access)", () => {
 						`Offer, off: tab-mcp leaves the tool out on ${SITE}, for every connected AI app. tab-mcp asks you before the tools marked “always asks”; about the others, the AI app decides.`,
 						// Only the buttons that are an icon alone, with their name: the
 						// Copy buttons (the address, the two commands, the code), "What
-						// you should know" beside the levels and each tool's "Details" (DEC-235). The pin says "Pin" or
-						// "Unpin" in words since iteration 61.
+						// you should know" beside the levels and each tool's "Details" (DEC-235), and the pin
+						// ("Pin this tab" or "Unpin").
 						[
 							"copy",
 							"copy",
 							"copy",
 							"copy-code",
+							"pin",
 							"control-info",
 							"info",
 							"info",
