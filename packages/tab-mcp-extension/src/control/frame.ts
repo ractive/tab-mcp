@@ -1,7 +1,7 @@
 /**
  * The frame around a page while an AI app uses it through browser control
  * (iteration 57, "The visible stop"): a coloured edge and a small label,
- * "tab-mcp: <AI app> is using this page" (and "Never ask (YOLO) is on" while it
+ * the logo and "tab-mcp: <AI app> is using this page" (and "Never ask (YOLO) is on" while it
  * is, iteration 61), with Stop. Drawn in a closed
  * shadow root (the page cannot reach into it, and snapshots do not walk
  * it), with `pointer-events: none` but on Stop, and marked as the
@@ -34,6 +34,48 @@ export function appLabel(app: string): string {
 	return name || "An AI app";
 }
 
+/**
+ * The logo (`packages/tab-mcp/scripts/favicon.svg`), made of elements: as an
+ * image, a page's Content-Security-Policy could keep it out.
+ */
+const LOGO: readonly (readonly [string, Record<string, string>])[] = [
+	["rect", { width: "64", height: "64", rx: "14", fill: "#1d4ed8" }],
+	[
+		"path",
+		{
+			d: "M32 22l3.4-7A3.5 3.5 0 0 1 38.6 13h9.8a3.5 3.5 0 0 1 3.2 2l3.4 7z",
+			fill: "#fff",
+			"fill-opacity": ".45",
+		},
+	],
+	[
+		"path",
+		{
+			d: "M9 49V26a5 5 0 0 1 5-5h.5l3.7-7.4A3.5 3.5 0 0 1 21.3 12h9.4a3.5 3.5 0 0 1 3.1 1.6L37.5 21H50a5 5 0 0 1 5 5v23a5 5 0 0 1-5 5H14a5 5 0 0 1-5-5z",
+			fill: "#fff",
+		},
+	],
+	["rect", { x: "22", y: "35.5", width: "20", height: "5", fill: "#1d4ed8" }],
+	["circle", { cx: "21", cy: "38", r: "6", fill: "#1d4ed8" }],
+	["circle", { cx: "43", cy: "38", r: "6", fill: "#1d4ed8" }],
+];
+
+function logo(document: Document): Element {
+	const SVG = "http://www.w3.org/2000/svg";
+	const svg = document.createElementNS(SVG, "svg");
+	svg.setAttribute("class", "logo");
+	svg.setAttribute("viewBox", "0 0 64 64");
+	svg.setAttribute("aria-hidden", "true");
+	for (const [name, attributes] of LOGO) {
+		const part = document.createElementNS(SVG, name);
+		for (const [key, value] of Object.entries(attributes))
+			part.setAttribute(key, value);
+		svg.append(part);
+	}
+	return svg;
+}
+
+/** The side panel's colours (`sidepanel/style.css`), light and dark: a test compares them. */
 const STYLE = `
 :host { all: initial; }
 .edge {
@@ -45,6 +87,13 @@ const STYLE = `
 	pointer-events: none;
 }
 .label {
+	--sheet: #ffffff;
+	--ink: #1b2130;
+	--edge: #7b8291;
+	--strong: #1b2130;
+	--on-strong: #ffffff;
+	--focus: #1a55c2;
+	--danger: #b3261e;
 	position: fixed;
 	right: 12px;
 	bottom: 12px;
@@ -52,34 +101,48 @@ const STYLE = `
 	box-sizing: border-box;
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	padding: 6px 6px 6px 12px;
-	border-radius: 8px;
-	background: #1d1d22;
-	color: #ffffff;
-	font: 13px/1.3 system-ui, sans-serif;
-	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+	gap: 8px;
+	padding: 8px;
+	border: 1px solid var(--edge);
+	border-radius: 10px;
+	background: var(--sheet);
+	color: var(--ink);
+	font: 13px/19px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
 	pointer-events: none;
 }
+@media (prefers-color-scheme: dark) {
+	.label {
+		--sheet: #1a1e27;
+		--ink: #eceef3;
+		--edge: #737c8e;
+		--strong: #eceef3;
+		--on-strong: #11141a;
+		--focus: #8fb8ff;
+		--danger: #ff8f85;
+	}
+}
+.logo { flex: none; width: 20px; height: 20px; }
 .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app { unicode-bidi: isolate; font-weight: 600; }
 .app::before { content: attr(data-app); }
-.never { flex: none; font-weight: 600; color: #ffb4ab; }
+.never { flex: none; font-weight: 600; color: var(--danger); }
 .never[hidden] { display: none; }
 button {
 	pointer-events: auto;
 	flex: none;
 	font: inherit;
 	font-weight: 600;
-	color: #1d1d22;
-	background: #ffb000;
-	border: 0;
+	margin-left: 4px;
+	color: var(--on-strong);
+	background: var(--strong);
+	border: 1px solid var(--strong);
 	border-radius: 6px;
 	padding: 4px 12px;
 	cursor: pointer;
 }
-button:hover { background: #ffc640; }
-button:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+button:hover { background: color-mix(in srgb, var(--strong) 84%, var(--sheet)); }
+button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 `;
 
 const matches = (element: Element, selector: string): boolean => {
@@ -291,7 +354,7 @@ export class Frame {
 			this.hide();
 			this.#onStop();
 		});
-		label.append(text, never, stop);
+		label.append(logo(document), text, never, stop);
 		root.append(style, edge, label);
 		this.#host = host;
 		this.#app = app;

@@ -131,6 +131,9 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **The tab AI apps work in stands out**: its title and host are in a box with a strong
   left edge, not plain text between the sentences, and "Pin" or "Unpin" is in it, beside
   the tab it pins; "Unpin" has a crossed-out pin.
+- **The bar an AI app's work shows in the page looks as tab-mcp's side panel**: the logo
+  first, the panel's colours, light or dark with the system, and "Stop" as its main
+  buttons, no longer a black bar with an amber button.
 - **The "AI access" bar at the top looks like a bar, not like one more section**: it has the
   colour of the buttons, a stronger line above and under it and a shadow over what scrolls beneath.
 - **A shorter tab card in the side panel.** With a tab pinned and another in front it says

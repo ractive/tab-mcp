@@ -116,6 +116,7 @@ describe("the page's frame", () => {
 		expect(
 			[...(caught.root().querySelector(".label")?.children ?? [])]
 				.map(shownText)
+				.filter((text) => text !== "")
 				.join(" "),
 		).toBe(
 			"tab-mcp: Claude is using this page · Never ask (YOLO) is on · Stop",
@@ -123,6 +124,42 @@ describe("the page's frame", () => {
 		expect(caught.root().querySelector(".text")?.contains(never)).toBe(false);
 		frame.show("Claude");
 		expect(never.hidden).toBe(true);
+	});
+
+	test("the bar in the page looks as the side panel: its colours, light and dark, and tab-mcp's logo", async () => {
+		const document = page(``);
+		const caught = rootOf(document);
+		new Frame(document, () => {}).show("Claude");
+		const tokens = (css: string) =>
+			Object.fromEntries(
+				[...css.matchAll(/(--[\w-]+):\s*(#[0-9a-f]+);/g)].map((m) => [
+					m[1],
+					m[2],
+				]),
+			);
+		const DARK = "@media (prefers-color-scheme: dark)";
+		const panel = await Bun.file(
+			new URL("../src/sidepanel/style.css", import.meta.url),
+		).text();
+		const parts = (css: string) => {
+			const [light = "", dark = ""] = css.split(DARK);
+			return [tokens(light), tokens(dark)];
+		};
+		const bar = parts(caught.root().querySelector("style")?.textContent ?? "");
+		const theirs = parts(panel);
+		for (const i of [0, 1]) {
+			expect(Object.keys(bar[i] ?? {}).length).toBe(7);
+			expect(theirs[i]).toMatchObject(bar[i] ?? {});
+		}
+		// The logo, part by part, as the relay's and the extension's icon.
+		const icon = await Bun.file(
+			new URL("../../tab-mcp/scripts/favicon.svg", import.meta.url),
+		).text();
+		const drawn = [...(caught.root().querySelector(".logo")?.children ?? [])];
+		expect(drawn.length).toBe(6);
+		for (const part of drawn)
+			for (const name of part.getAttributeNames())
+				expect(icon).toContain(`${name}="${part.getAttribute(name)}"`);
 	});
 
 	test("the AI app's name: no control or bidi characters, cut; a frame that cannot be drawn fails nothing; it takes itself away after FRAME_MAX_MS", () => {
