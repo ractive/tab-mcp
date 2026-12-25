@@ -89,6 +89,38 @@ export function restartedDuringCallText(): string {
 }
 
 /**
+ * A stand-in for the page's own `server/discover` result, with why it is not
+ * there as `instructions`: the era probe must succeed (a non-modern error
+ * makes dual-era clients fall back to `initialize`, which this relay
+ * refuses), and `ttlMs: 0` makes clients ask the page again as soon as they
+ * need it.
+ */
+export function discoverStandIn(
+	id: RpcId,
+	text: string,
+	relay: RelayInfo,
+): string {
+	return JSON.stringify({
+		jsonrpc: "2.0",
+		id,
+		result: {
+			resultType: "complete",
+			supportedVersions: [MCP_PROTOCOL_VERSION],
+			capabilities: { tools: { listChanged: true } },
+			instructions: text,
+			ttlMs: 0,
+			cacheScope: "private",
+			_meta: {
+				"io.modelcontextprotocol/serverInfo": {
+					name: relay.name,
+					version: relay.version,
+				},
+			},
+		},
+	});
+}
+
+/**
  * The JSON-RPC message the relay answers with (at HTTP 200) when the page is
  * not open, or `undefined` for a notification (that keeps an HTTP error
  * status: the spec requires one for a notification the server cannot accept).
@@ -120,29 +152,8 @@ export function notOpenAnswer(
 			},
 		});
 	}
-	if (method === "server/discover") {
-		// A stand-in for the page's own result: the era probe must succeed (a
-		// non-modern error makes dual-era clients fall back to `initialize`), and
-		// `ttlMs: 0` makes clients ask the page again as soon as they need it.
-		return JSON.stringify({
-			jsonrpc: "2.0",
-			id,
-			result: {
-				resultType: "complete",
-				supportedVersions: [MCP_PROTOCOL_VERSION],
-				capabilities: { tools: { listChanged: true } },
-				instructions: phaseText(phase, appName),
-				ttlMs: 0,
-				cacheScope: "private",
-				_meta: {
-					"io.modelcontextprotocol/serverInfo": {
-						name: relay.name,
-						version: relay.version,
-					},
-				},
-			},
-		});
-	}
+	if (method === "server/discover")
+		return discoverStandIn(id, phaseText(phase, appName), relay);
 	return JSON.stringify({
 		jsonrpc: "2.0",
 		id,

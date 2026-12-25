@@ -108,6 +108,24 @@ describe("browser_snapshot's text", () => {
 		);
 	});
 
+	test("the tab by the name the AI app's tab argument takes: every tool asks for it with the client", async () => {
+		const asked: unknown[] = [];
+		const { snap, shot } = deps({
+			tabName: (client) => {
+				asked.push(client);
+				return (id) => `m_one:${id}`;
+			},
+		});
+		expect(await snap.execute({}, options)).toContain(
+			"Page k3f9x2 · Tab m_one:1234 · Address",
+		);
+		const picture = (await shot.execute({}, options)) as {
+			content: { text?: string }[];
+		};
+		expect(picture.content[1]?.text).toContain("Tab m_one:1234 · Address");
+		expect(asked).toEqual([options.client, options.client]);
+	});
+
 	test("the page's own tools, named so the AI app prefers them", () => {
 		expect(ownToolsLine({ names: ["search"], byCall: false })).toBe(
 			"This page offers 1 tool of its own: search; call them with webmcp_call (arguments: webmcp_tools); prefer them.",

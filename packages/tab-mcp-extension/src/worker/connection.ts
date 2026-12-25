@@ -15,6 +15,7 @@ import {
 	type ModelContextTool,
 	type ReplacedDetail,
 	TabMcp,
+	type ToolCallClient,
 } from "@ractive-ch/tab-mcp-client";
 import {
 	CodeFiller,
@@ -172,9 +173,11 @@ import { tabTools } from "./tab-tools.ts";
 import {
 	chromeSession,
 	sessionTargetStore,
+	type TabName,
 	type TargetStore,
 	Targets,
 	tabArgument,
+	tabNameFor,
 } from "./targets.ts";
 import { toolDetails } from "./tool-details.ts";
 import { createTools, INSTRUCTIONS, tabOf } from "./tools.ts";
@@ -774,6 +777,7 @@ export class Connection {
 		for (const tool of createTools(
 			{ current: (tab) => targets.forCall(tab), page: askPage },
 			() => bridge,
+			(client) => this.#tabName(client),
 		))
 			void mcp.registerTool(recent.wrap(tool));
 		// The tabs an AI app may use, and pinning one (DEC-230).
@@ -781,6 +785,7 @@ export class Connection {
 			targets,
 			{ tabs: normalTabs, front: tabInFront, page: askPage },
 			() => bridge.refresh(),
+			(client) => this.#tabName(client),
 		))
 			void mcp.registerTool(recent.wrap(tool));
 		// Navigation (iteration 27, DEC-121): to another origin it asks
@@ -2043,6 +2048,11 @@ export class Connection {
 		return this.#signIn?.group?.grants ?? [];
 	}
 
+	/** How an answer to `client` names a tab: with this browser's id for an app of the group. */
+	#tabName(client: ToolCallClient | undefined): TabName {
+		return tabNameFor(client, this.#signIn?.group);
+	}
+
 	/** The sign-in's parts of the browser and the connection (DEC-233). */
 	#signInHost(): SignInHost {
 		return {
@@ -2535,6 +2545,7 @@ export class Connection {
 			noteShown,
 			firefox: FIREFOX,
 			inGroup: () => this.#signIn.group?.self !== undefined,
+			tabName: (client) => this.#tabName(client),
 			noteSite: (signal, origin) => {
 				if (origin !== "null") recent.note(signal, { site: origin });
 			},
@@ -2565,7 +2576,7 @@ export class Connection {
 				this.#control.announced &&
 				(this.#control.levelAt(origin) >= 2 ||
 					(await this.#control.neverAsk.active()) !== undefined),
-			read: async (tabId, signal) => {
+			read: async (tabId, signal, client) => {
 				if (!this.#control.announced) return undefined;
 				const deps = this.#controlToolsDeps(bridge);
 				const limit = resultLimit(undefined, deps.inGroup?.() ?? false);
@@ -2574,7 +2585,8 @@ export class Connection {
 				if (origin === undefined || this.#control.levelAt(origin) < 2)
 					await this.#withoutAsking(signal);
 				return readPage(
-					deps,
+					// Named for the caller, which is not asked about the site here.
+					{ ...deps, tabName: () => this.#tabName(client) },
 					{ tab: tabArgument(tabId), quiet: true },
 					limit,
 					signal,

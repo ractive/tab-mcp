@@ -29,6 +29,7 @@ import { forwardedIp, ipPrefixKey, ipSessionKeys } from "./ip.ts";
 import { JwtError, type KeySource } from "./jwt.ts";
 import { createLogger, errorFields, type Logger, truncateIp } from "./log.ts";
 import {
+	discoverStandIn,
 	isRetryable,
 	type NotOpenPhase,
 	notOpenAnswer,
@@ -76,6 +77,7 @@ import {
 	toolCall,
 	toolError,
 	toolResult,
+	withBrowser,
 	withTab,
 } from "./signin/route.ts";
 import { guardStore, hasBindings, hasTrusts } from "./store/guard.ts";
@@ -2062,7 +2064,7 @@ function startRelay(
 			if (parts === undefined || !labels.has(parts.member)) {
 				return groupAnswer(
 					g,
-					`Not a tab id of the user's browsers from list_tabs: ${shown}. ${LIST_TABS_HINT}`,
+					`Not a tab id of the user's browsers from list_tabs: ${shown}. ${withBrowser(call.tab, labels)}${LIST_TABS_HINT}`,
 					"unknown_tab",
 				);
 			}
@@ -2294,8 +2296,10 @@ function startRelay(
 
 	/**
 	 * An answer the relay gives for a group grant's request it cannot route
-	 * (HTTP 200): a tool result with `isError` for a tool call, else a
-	 * JSON-RPC error `-31001`; a notification gets 503.
+	 * (HTTP 200): a tool result with `isError` for a tool call, the stand-in
+	 * result for `server/discover` (an error there makes clients fall back to
+	 * the old handshake, DEC-074), else a JSON-RPC error `-31001`; a
+	 * notification gets 503.
 	 */
 	function groupAnswer(
 		g: GroupRequest,
@@ -2313,10 +2317,13 @@ function startRelay(
 			);
 		}
 		g.logDone(200, g.method, { reason });
+		const method = g.body.value["method"];
 		return new Response(
-			g.body.value["method"] === "tools/call"
+			method === "tools/call"
 				? toolError(g.rpcId, text)
-				: rpcErrorBody(g.rpcId, RelayErrorCode.pageNotOpen, text),
+				: method === "server/discover"
+					? discoverStandIn(g.rpcId, text, RELAY_INFO)
+					: rpcErrorBody(g.rpcId, RelayErrorCode.pageNotOpen, text),
 			{
 				status: 200,
 				headers: { ...corsHeaders, "content-type": "application/json" },

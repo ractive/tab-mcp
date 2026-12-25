@@ -1172,6 +1172,30 @@ describe("list_tabs and use_tab", () => {
 		expect(result.content[0]?.text).toBe(
 			"The pinned tab is in the browser “Firefox”, which is not online; nothing was done in another tab. Call list_tabs for the tabs you may use, then pass tab with the call, or use_tab to pin one.",
 		);
+		// The era probe succeeds, with the reason: an error there makes AI apps
+		// fall back to the old handshake, and they do not connect at all.
+		const probed = await mcpPost(ctx.address, rpc("probe", "server/discover"), {
+			token,
+		});
+		expect(probed.status).toBe(200);
+		const probe = await answer(probed);
+		expect(probe["error"]).toBeUndefined();
+		expect(probe["id"]).toBe("probe");
+		expect(probe["result"]).toMatchObject({
+			resultType: "complete",
+			supportedVersions: ["2026-07-28"],
+			capabilities: { tools: { listChanged: true } },
+			ttlMs: 0,
+			cacheScope: "private",
+			instructions: expect.stringContaining(
+				"The pinned tab is in the browser “Firefox”, which is not online",
+			),
+		});
+		// Any other request keeps the error (an AI app keeps its tool list).
+		const list = await answer(
+			await mcpPost(ctx.address, rpc(9, "tools/list"), { token }),
+		);
+		expect(list["error"]).toMatchObject({ code: -31001 });
 		// The same for a tab argument naming that member.
 		const named = await call(ctx, token, "reload", { tab: `${b.memberId}:5` });
 		expect(named.content[0]?.text).toContain("which is not online");
@@ -1401,6 +1425,22 @@ describe("browser control tools take tab (iteration 57)", () => {
 			expect(result.content[0]?.text).toContain("Call list_tabs");
 		}
 		expect(a.calls).toEqual([]);
+	});
+
+	test("a browser's own tab id is refused with the ids it can mean, one per browser", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome");
+		const b = await member(ctx, "Firefox");
+		const token = await groupToken(ctx, await groupOf(ctx, a));
+		const text = async (tab: string) =>
+			(await callAt(ctx, APP, token, "browser_click", { tab, ref: "e1" }))
+				.content[0]?.text;
+		const plain = await text("89");
+		expect(plain).toContain("It does not say which browser: ");
+		expect(plain).toContain(`${a.memberId}:89 in the browser “work Chrome”`);
+		expect(plain).toContain(`${b.memberId}:89 in the browser “Firefox”`);
+		expect(await text("m_nobody:89")).not.toContain("which browser");
+		expect([...a.calls, ...b.calls]).toEqual([]);
 	});
 
 	test("a page's tool called browser_x (page_browser_x) keeps its tab, byte for byte; the call follows the focus", async () => {

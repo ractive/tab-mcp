@@ -270,6 +270,11 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Fixed
 
+- **A tab's id in an answer is one that `tab` takes, also when you are signed in.** The
+  answers of `webmcp_tools`, `use_tab`, `browser_snapshot`, `browser_act` and
+  `browser_screenshot`, and a navigation's outline, named the tab by the browser's own id
+  (`89`), which the relay refuses from an AI app connected to all your browsers. They now
+  name it as `list_tabs` does, with the browser (`<member>:89`).
 - **Browser control: a page hears where the focus goes while its window is not in front.**
   The browsers send focus events only in the window and tab the user is in. While the user
   worked elsewhere, a field whose suggestions open on focus stayed shut (the stations on

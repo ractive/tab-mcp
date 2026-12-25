@@ -4,12 +4,15 @@
  * `page_<name>`; `list_tabs` and `use_tab` from `tab-tools.ts`.
  */
 
-import type { ModelContextTool } from "@ractive-ch/tab-mcp-client";
+import type {
+	ModelContextTool,
+	ToolCallClient,
+} from "@ractive-ch/tab-mcp-client";
 import { PANEL, PRODUCT } from "../browser.ts";
 import type { PageInfo } from "../messages.ts";
 import type { TargetTab } from "../tabs.ts";
 import type { BridgeState, PageToolBridge } from "./bridge.ts";
-import { tabArgument } from "./targets.ts";
+import { type TabName, tabArgument } from "./targets.ts";
 
 /** What the tools need from Chrome: the tab a call goes to, and its page. */
 export interface TabBridge {
@@ -71,13 +74,16 @@ export type Listing = Omit<BridgeState, "tabId" | "documentId"> & {
  * schema is instead (its `page_<name>` tool, or the arguments' check in
  * `webmcp_call`; for another tab's tools only the latter).
  */
-export function listing(state: BridgeState): Listing {
+export function listing(
+	state: BridgeState,
+	name: TabName = tabArgument,
+): Listing {
 	let room = MAX_LISTED_SCHEMAS;
 	// The page's id is the worker's own business (DEC-223's bookkeeping);
 	// the tab's is the one list_tabs gives and `tab` takes (DEC-230).
 	const { documentId: _, tabId, ...shown } = state;
 	return {
-		...(tabId !== undefined ? { tab: tabArgument(tabId) } : {}),
+		...(tabId !== undefined ? { tab: name(tabId) } : {}),
 		...shown,
 		tools: state.tools.map((tool) => {
 			// Not offered: no schema of either kind (DEC-144).
@@ -122,6 +128,7 @@ export type BridgeAccess = Pick<
 export function createTools(
 	tabs: TabBridge,
 	bridge: () => BridgeAccess,
+	tabName: (client: ToolCallClient | undefined) => TabName = () => tabArgument,
 ): ModelContextTool[] {
 	return [
 		{
@@ -146,7 +153,7 @@ export function createTools(
 				properties: { tab: TAB_ARGUMENT },
 			},
 			annotations: { readOnlyHint: true, untrustedContentHint: true },
-			async execute(args) {
+			async execute(args, options) {
 				const tab = tabOf(args);
 				let target: TargetTab | undefined;
 				try {
@@ -158,9 +165,11 @@ export function createTools(
 					if (tab !== undefined) throw error;
 				}
 				const current = bridge();
-				if (target !== undefined) return listing(await current.stateOf(target));
+				const name = tabName(options.client);
+				if (target !== undefined)
+					return listing(await current.stateOf(target), name);
 				await current.refresh();
-				return listing(current.state);
+				return listing(current.state, name);
 			},
 		},
 		{

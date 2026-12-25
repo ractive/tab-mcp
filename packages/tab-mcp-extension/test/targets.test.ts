@@ -9,6 +9,8 @@
 import { describe, expect, test } from "bun:test";
 import type {
 	ModelContextTool,
+	RelayClient,
+	ToolCallClient,
 	ToolExecuteCallbackOptions,
 } from "@ractive-ch/tab-mcp-client";
 import type { PageInfo, PageTool } from "../src/messages.ts";
@@ -21,9 +23,11 @@ import {
 	memorySession,
 	parseTargetSetting,
 	sessionTargetStore,
+	type TabName,
 	type TargetSetting,
 	Targets,
 	tabIdOf,
+	tabNameFor,
 } from "../src/worker/targets.ts";
 import { createTools } from "../src/worker/tools.ts";
 
@@ -69,6 +73,8 @@ function world(
 		confirm?: () => Promise<void>;
 		/** After a navigation step, before the tab is read again. */
 		afterGo?: (tabId: number) => void;
+		/** How an answer names a tab, for the AI app. */
+		tabName?: (client: ToolCallClient | undefined) => TabName;
 		/** The docs tab's address. */
 		docsUrl?: string;
 	} = {},
@@ -181,6 +187,7 @@ function world(
 		...createTools(
 			{ current: (tab) => targets.forCall(tab), page },
 			() => bridge,
+			more.tabName,
 		),
 		...tabTools(
 			targets,
@@ -190,6 +197,7 @@ function world(
 				page,
 			},
 			() => bridge.refresh(),
+			more.tabName,
 		),
 		...navigationTools(
 			{
@@ -261,6 +269,42 @@ describe("the setting", () => {
 		expect(tabIdOf("12")).toBe(12);
 		for (const bad of ["", "1.5", "-1", "a:1", " 1", "1e3"])
 			expect(() => tabIdOf(bad)).toThrow(LIST_TABS_HINT);
+	});
+});
+
+describe("how an answer names a tab", () => {
+	const group = { self: "m_one", grants: [{ grantId: "of-the-group" }] };
+	const app = (grantId: string): RelayClient => ({
+		kind: "relay",
+		grantId,
+		id: "https://client.example/app.json",
+		host: "client.example",
+	});
+
+	test("with this browser's id for an app of the signed-in group, whose tab argument needs it; as it is for any other", () => {
+		expect(tabNameFor(app("of-the-group"), group)(89)).toBe("m_one:89");
+		// Paired with this browser alone, while it is signed in.
+		expect(tabNameFor(app("paired-here"), group)(89)).toBe("89");
+		expect(tabNameFor(app("of-the-group"), undefined)(89)).toBe("89");
+		// Signed in, before the relay said which member this is.
+		expect(tabNameFor(app("of-the-group"), { grants: group.grants })(89)).toBe(
+			"89",
+		);
+		expect(tabNameFor(undefined, group)(89)).toBe("89");
+	});
+
+	test("webmcp_tools and use_tab answer with it; list_tabs with the browser's own id, to which the relay adds the member", async () => {
+		const w = world(undefined, { tabName: () => (id) => `m_one:${id}` });
+		expect(await w.call("webmcp_tools")).toMatchObject({ tab: "m_one:1" });
+		expect(await w.call("webmcp_tools", { tab: "2" })).toMatchObject({
+			tab: "m_one:2",
+		});
+		expect(await w.call("use_tab", { tab: "2" })).toMatchObject({
+			tab: "m_one:2",
+		});
+		expect(await w.call("list_tabs")).toMatchObject({
+			tabs: [{ tab: "1" }, { tab: "2" }],
+		});
 	});
 });
 

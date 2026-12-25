@@ -9,6 +9,19 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
+## Unreleased
+
+### Fixed
+
+- Group grants: an AI app connects while the browser with the pinned tab is offline (or no
+  longer in the group). The relay answered its first request, `server/discover`, with an
+  error; the AI app took that for an old server, fell back to the old handshake and showed
+  "Unsupported protocol version: 2025-11-25". It now gets the stand-in result it gets while
+  no browser is online, which says where the pinned tab is.
+- Group grants: a `tab` that is a browser's own id (`89`), which the extension's answers
+  gave up to 0.7, is still refused, but the error names the ids it can mean
+  (`<member>:89`), one per browser.
+
 ## [0.17.0][relay-0.17.0] - 2026-12-22
 
 ### Changed

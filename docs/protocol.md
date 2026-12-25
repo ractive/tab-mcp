@@ -381,7 +381,8 @@ advice to call `use_tab` first); a tab of the answering member itself is accepte
    and tunnels the call. A `tab` that is not `<member>:<tab>`, or names no member of the
    group, is answered by the relay: a tool result with `isError` that ends with "Call
    list_tabs for the tabs you may use, then pass tab with the call, or use_tab to pin
-   one."
+   one." A browser's own id (`89`) does not say which browser: the relay guesses none, and
+   the answer names the ids it can mean, one per member.
 2. Otherwise, while a tab is pinned: the pin's member. The relay does not add a
    `tab` argument: the pinned member holds the pin itself (it has it from `group`) and
    sends a call without `tab` to the pinned tab, the `page_<name>` tools included, which
@@ -434,7 +435,10 @@ at most 64 requests per group, the relay's session cap in all), then answers:
 
 - the member a `tab` argument or the pin names is not online: a tool result with
   `isError`, "The pinned tab is in the browser “<label>”, which is not online; nothing
-  was done in another tab." (or "The tab … is in …") and the `list_tabs` hint; other
+  was done in another tab." (or "The tab … is in …") and the `list_tabs` hint;
+  `server/discover` gets the stand-in result with that text as `instructions` (relays from
+  0.14 to 0.17.0 answered it with the error below, and clients fell back to the old
+  handshake and did not connect); other
   methods get JSON-RPC error `-31001` with that text (HTTP 200, a notification 503). It
   never goes to another browser by itself. A pin to a member that was removed from the
   group fails the same way, "The pinned tab was in a browser that is no longer signed in

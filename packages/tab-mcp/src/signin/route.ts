@@ -588,6 +588,23 @@ export function answeredText(
 	return `Answered by ${browserName(label)} (its tabs are ${member}:<id> in list_tabs).${why}`;
 }
 
+/**
+ * For a `tab` that is a browser's own id (`89`, as extensions before 0.8 give
+ * it in their answers): it does not say which browser, so nothing is guessed,
+ * but the ids it can mean are named. Empty for anything else.
+ */
+export function withBrowser(
+	tab: unknown,
+	labels: ReadonlyMap<string, string>,
+): string {
+	if (typeof tab !== "string" || !/^\d{1,15}$/.test(tab) || labels.size === 0)
+		return "";
+	const ids = [...labels].map(
+		([member, label]) => `${groupTab(member, tab)} in ${browserName(label)}`,
+	);
+	return `It does not say which browser: ${ids.join(", or ")}. `;
+}
+
 /** A tab as the joined `list_tabs` names it. */
 export interface GroupListedTab {
 	tab: string;
