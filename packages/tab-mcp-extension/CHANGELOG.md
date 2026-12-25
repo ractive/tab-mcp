@@ -121,6 +121,11 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Changed
 
+- **A browser that is not online shows a grey ring, not a grey dot**, under "Your
+  browsers"; so does a connected AI app while AI access is off or connecting. The dark grey
+  dot was hard to tell from the green one.
+- **The "AI access" bar at the top looks like a bar, not like one more section**: it has the
+  colour of the buttons, a stronger line under it and a shadow over what scrolls beneath.
 - **A shorter tab card in the side panel.** With a tab pinned and another in front it says
   "AI apps work in the pinned tab, not in the current one.", and its button is "Pin the
   current tab instead". The line "You are on <host>." is gone; where tab-mcp may not read

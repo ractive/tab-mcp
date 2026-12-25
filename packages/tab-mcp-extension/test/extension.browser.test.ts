@@ -2082,7 +2082,7 @@ describe.skipIf(chrome === undefined)(
 					];
 				})()`),
 			).toEqual([true, false, "solid"]);
-			// Off: the app stays paired, its dot grey, the list "Paired".
+			// Off: the app stays paired, its dot a ring, the list "Paired".
 			const appRow = () =>
 				stack.panel.eval<[number, boolean, string | null, string]>(`(() => {
 					const list = document.getElementById("grants");
@@ -2101,7 +2101,8 @@ describe.skipIf(chrome === undefined)(
 			);
 			const off = await appRow();
 			expect(off.slice(0, 3)).toEqual([1, false, "Connected AI apps"]);
-			expect(off[3]).not.toBe(green);
+			expect(green).not.toBe("rgba(0, 0, 0, 0)");
+			expect(off[3]).toBe("rgba(0, 0, 0, 0)");
 			// No Disconnect while off: only the relay can disconnect an AI app,
 			// and the panel says so (EQ 8).
 			const offView = () =>

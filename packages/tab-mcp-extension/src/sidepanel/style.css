@@ -14,6 +14,8 @@
 	--wash: #ebe8e0;
 	/* Behind the questions' dialog: dims the panel */
 	--scrim: #1b213066;
+	/* Under the bar: it lies over what scrolls */
+	--shadow: #1b213033;
 	/* Text; meta and placeholders */
 	--ink: #1b2130;
 	--ink-2: #535c6e;
@@ -66,6 +68,7 @@
 		--sheet: #1a1e27;
 		--wash: #242a37;
 		--scrim: #000000a3;
+		--shadow: #000000a0;
 		--ink: #eceef3;
 		--ink-2: #a6aebd;
 		--rule: #2b313d;
@@ -702,14 +705,19 @@ main
 	border-top: 0;
 }
 
-/* The bar: AI access, its switch, the connection's sentence; it stays in sight. */
+/*
+ * The bar: AI access, its switch, the connection's sentence; it stays in
+ * sight. A sheet with an edge and a shadow over what scrolls under it, so it
+ * does not read as one more section.
+ */
 .bar {
 	position: sticky;
 	top: 0;
 	z-index: 2;
 	padding: var(--s3) var(--s4) 10px;
-	background: var(--paper);
-	border-bottom: 1px solid var(--rule);
+	background: var(--sheet);
+	border-bottom: 1px solid var(--edge);
+	box-shadow: 0 2px 8px var(--shadow);
 }
 
 .bar .state {
@@ -946,6 +954,12 @@ html:has(#questions[open]) {
 .state[data-state="on"] .dot,
 .grants .dot.on {
 	background: var(--ok);
+}
+
+/* Not connected, not online: a ring, so the shape says it, not the colour alone. */
+.grants .dot:not(.on) {
+	border: 2px solid var(--edge);
+	background: none;
 }
 
 /* The paired AI apps, each with Disconnect: rows between rules. */
