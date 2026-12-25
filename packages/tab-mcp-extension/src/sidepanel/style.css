@@ -716,7 +716,8 @@ main
 	z-index: 2;
 	padding: var(--s3) var(--s4) 10px;
 	background: var(--sheet);
-	border-bottom: 1px solid var(--edge);
+	/* On top too: the browser's own title above the panel is as white. */
+	border-block: 1px solid var(--edge);
 	box-shadow: 0 2px 8px var(--shadow);
 }
 
