@@ -7356,8 +7356,17 @@ library's dialog in a page is unchanged.
   window opened, `windows.onFocusChanged` starts the wait again, and only a real
   `pointermove` begins it (browsers send `pointerover` to a pointer at rest when the layout
   changes).
-- **Unchanged:** the 750 ms after something moved under the pointer, the second click of
-  Remove, Sign out and Disconnect, and the 3 s of "Never ask (YOLO)".
+- **The press that brings the panel's own window to the front** starts nothing again: Allow
+  looked ready, and its click counts (review; background windows get mouse moves on Windows
+  and Linux).
+- **Accepted (review):** a page covers the panel with its window, takes it away on a timer,
+  and the user clicks at that place 500 ms or more later: one click allows, before it took
+  two. The question is in sight by then, and the page must hit Allow's place. Something
+  drawn over the panel that takes no window's focus (a video's picture-in-picture) starts
+  the wait again only once the mouse moves.
+- **Unchanged:** the 750 ms after something moved under the pointer (a question that moves
+  up in the dialog too), the second click of Remove, Sign out and Disconnect, and the 3 s
+  of "Never ask (YOLO)".
 - A browser window in the background may get no mouse moves: a click into the panel still
   starts the wait, and the hint under the question says both.
 

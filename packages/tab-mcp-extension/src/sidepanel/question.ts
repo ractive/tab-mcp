@@ -6,8 +6,8 @@
  * time left to answer. The answers are buttons of one kind: nothing in their
  * look leans towards allowing (DEC-180). "Allow once" and the other answers
  * that allow start unavailable (`aria-disabled`, so a focused button keeps
- * its focus): the panel makes them available once it has been in front long
- * enough (`setReady`).
+ * its focus): the panel makes them available once the user has been at it
+ * long enough (`setReady`, DEC-253).
  */
 
 import {
@@ -349,8 +349,8 @@ export function questionCard(
 		b.type = "button";
 		b.textContent = text;
 		b.dataset["answer"] = value;
-		// The answers that allow only once the page has been in front a
-		// while: the click that brings it forward cannot approve.
+		// The answers that allow only once the user has been at the panel a
+		// while: a click already under way cannot approve.
 		if (value !== "deny") setAvailable(b, false);
 		b.addEventListener("click", () => {
 			if (!isUnavailable(b)) answer(value);

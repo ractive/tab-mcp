@@ -550,7 +550,12 @@ let focusedSince: number | undefined;
 let pointedSince: number | undefined;
 const cards = new Map<
 	string,
-	{ card: HTMLElement; shownAt: number; question: QuestionSummary }
+	{
+		card: HTMLElement;
+		/** Before then its Allow takes no click: it just came, or moved. */
+		waitsUntil: number;
+		question: QuestionSummary;
+	}
 >();
 /** Each question's arguments, sent once before the state that lists it. */
 const args = new Map<string, string>();
@@ -639,10 +644,8 @@ function showQuestions(questions: QuestionSummary[], expired: string[]): void {
 			removed = true;
 		}
 	if (removed) {
-		// Every question left moved up in the dialog: it waits again, as if
-		// just shown.
-		const now = Date.now();
-		for (const entry of cards.values()) entry.shownAt = now;
+		// Every question left moved up in the dialog: it waits again.
+		questionsMoved();
 	}
 	for (const q of questions)
 		if (!cards.has(q.id)) {
@@ -653,8 +656,11 @@ function showQuestions(questions: QuestionSummary[], expired: string[]): void {
 			// Above the focus hint, which then comes and goes under the
 			// questions and moves none of their buttons.
 			$("focus-hint").before(card);
-			const now = Date.now();
-			cards.set(q.id, { card, shownAt: now, question: q });
+			cards.set(q.id, {
+				card,
+				waitsUntil: Date.now() + allowDelayMs,
+				question: q,
+			});
 			// A short line for screen readers, not the card with its arguments
 			// (up to 1 MiB) as a live region (EQ 11).
 			announce(questionAnnouncement(q));
@@ -782,17 +788,22 @@ function expiredNotice(q: QuestionSummary): HTMLElement {
 		if (!notice.isConnected) return;
 		const inDialog = notice.parentElement?.id === "questions";
 		notice.remove();
-		// In the dialog the questions below it moved up: they wait again as
-		// if just shown. At the top it floats over the panel: nothing moves.
+		// In the dialog the questions below it moved up: they wait again. At
+		// the top it floats over the panel: nothing moves.
 		if (inDialog) {
-			const now = Date.now();
-			for (const entry of cards.values()) entry.shownAt = now;
+			questionsMoved();
 			arm();
 		}
 	};
 	dismiss.addEventListener("click", remove);
 	setTimeout(remove, NOTICE_MS);
 	return notice;
+}
+
+/** The questions moved in the dialog, perhaps under the pointer: each waits as whatever moved. */
+function questionsMoved(): void {
+	const until = Date.now() + movedDelayMs;
+	for (const entry of cards.values()) entry.waitsUntil = until;
 }
 
 /**
@@ -807,8 +818,8 @@ function arm(): void {
 	else focusedSince = undefined;
 	if (!visible) pointedSince = undefined;
 	const here = Math.min(focusedSince ?? Infinity, pointedSince ?? Infinity);
-	for (const { card, shownAt } of cards.values())
-		setReady(card, now - Math.max(shownAt, here) >= allowDelayMs);
+	for (const { card, waitsUntil } of cards.values())
+		setReady(card, now >= Math.max(waitsUntil, here + allowDelayMs));
 	updateCountdowns($("questions"), now);
 	// Why Allow waits while the user is elsewhere (the page, the AI app).
 	$("focus-hint").hidden = cards.size === 0 || here !== Infinity;
@@ -873,11 +884,23 @@ function pointerGone(): void {
 	pointedSince = undefined;
 	arm();
 }
-document.documentElement.addEventListener("pointerleave", pointerGone);
+/** A button of the pointer is down in the panel. */
+let pressed = false;
+window.addEventListener("pointerdown", () => (pressed = true), true);
+for (const type of ["pointerup", "pointercancel"])
+	window.addEventListener(type, () => (pressed = false), true);
+document.documentElement.addEventListener("pointerleave", () => {
+	pressed = false;
+	pointerGone();
+});
 // A page can open a window over the panel, under a pointer at rest, and close
 // it at the first click of a double click: the second must not be an Allow.
-// So another window in front, and this one back, both start the wait again.
-chrome.windows.onFocusChanged.addListener(pointerGone);
+// So another window in front, and this one back, both start the wait again;
+// but not the press in the panel that brings its own window to the front, or
+// a click on an Allow that looked ready would do nothing.
+chrome.windows.onFocusChanged.addListener(() => {
+	if (!pressed) pointerGone();
+});
 
 /** Tell the worker whether the panel is on screen (not covered by another's). */
 function sendVisible(): void {

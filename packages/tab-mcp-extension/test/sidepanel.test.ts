@@ -233,9 +233,11 @@ async function openPanel(
 		/** Another window came to the front, or this one came back. */
 		frontChanged: () => frontChanged(),
 		/** The pointer moves over the panel, or leaves it. */
-		pointer: (type: "pointermove" | "pointerleave") =>
+		pointer: (
+			type: "pointermove" | "pointerleave" | "pointerdown" | "pointerup",
+		) =>
 			void win.document.documentElement.dispatchEvent(
-				new win.Event(type, { bubbles: type === "pointermove" }),
+				new win.Event(type, { bubbles: type !== "pointerleave" }),
 			),
 		/** The ports opened so far, and those the panel gave up on. */
 		ports: () => ({ opened, disconnected }),
@@ -1458,6 +1460,46 @@ describe("questions in the panel", () => {
 		expect(allow()).toBe("true");
 	});
 
+	test("the click that brings the panel's window to the front is not lost: Allow looked ready (DEC-253)", async () => {
+		const panel = await openPanel();
+		panel.doc.hasFocus = () => false;
+		panel.show(stateWith([tool("place_order")], [question("q1")]));
+		panel.pointer("pointermove");
+		panel.later(ALLOW_DELAY_MS);
+		panel.take();
+		// The press activates the window, before the click it ends in.
+		panel.pointer("pointerdown");
+		panel.frontChanged();
+		panel.doc.hasFocus = () => true;
+		panel.later(80);
+		panel.pointer("pointerup");
+		panel.$<HTMLButtonElement>(allowOf("q1"))?.click();
+		expect(panel.take()).toEqual([
+			{ type: "answer", id: "q1", answer: "allow" },
+		]);
+	});
+
+	test("a press on an Allow that is not ready makes it no readier: the page's window over the panel closed at the first click of a double click (DEC-253)", async () => {
+		const panel = await openPanel();
+		panel.doc.hasFocus = () => false;
+		panel.show(stateWith([tool("place_order")], [question("q1")]));
+		panel.pointer("pointermove");
+		panel.later(ALLOW_DELAY_MS);
+		// The page's window opens under the pointer at rest.
+		panel.frontChanged();
+		panel.later(5_000);
+		// Its first click closed it; the second is in the panel, and the
+		// browser says only then that the window is back in front.
+		panel.pointer("pointermove");
+		panel.pointer("pointerdown");
+		panel.frontChanged();
+		panel.later(80);
+		panel.pointer("pointerup");
+		panel.take();
+		panel.$<HTMLButtonElement>(allowOf("q1"))?.click();
+		expect(panel.take()).toEqual([]);
+	});
+
 	test("a modal dialog; the question left after an answer waits again; a click right after the dialog closed allows nothing; the switches under it keep their look", async () => {
 		const modal: string[] = [];
 		const panel = await openPanel();
@@ -1493,7 +1535,11 @@ describe("questions in the panel", () => {
 		// The question left moved up in the dialog: its Allow waits again.
 		panel.show(stateWith([tool("place_order")], [question("q2")]));
 		expect(disabled(panel.$(allowOf("q2")))).toBe("true");
-		panel.later(WAIT_MS);
+		// As long as whatever moved, longer than one that just came.
+		panel.later(WAIT_MS - 1);
+		expect(disabled(panel.$(allowOf("q2")))).toBe("true");
+		panel.later(1);
+		expect(disabled(panel.$(allowOf("q2")))).toBeNull();
 		panel
 			.$<HTMLButtonElement>(`[data-question="q2"] button[data-answer="deny"]`)
 			?.click();
