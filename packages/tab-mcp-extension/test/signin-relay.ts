@@ -291,7 +291,7 @@ export const ACCOUNT_VIEW = `(() => {
 		problem: shown("sign-in-problem") ?? shown("account-problem"),
 		notice: shown("account-notice-box") === null ? null : document.getElementById("account-notice").textContent,
 		members: [...document.querySelectorAll("#members li")].map((li) => li.querySelector(".app")?.textContent ?? li.textContent),
-		signOut: !document.getElementById("sign-out").hidden,
+		signOut: document.querySelector("#members [data-sign-out]") !== null,
 	};
 })()`;
 

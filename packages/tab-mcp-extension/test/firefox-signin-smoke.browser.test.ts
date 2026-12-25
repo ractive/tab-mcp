@@ -23,6 +23,7 @@ import {
 } from "bun:test";
 import { browserTests } from "../../../test/browser-gate.ts";
 import { SIGN_IN_DECLINED } from "../src/browser.ts";
+import { TEST_CONFIRM_DELAY_MS } from "../src/sidepanel/card.ts";
 import { findFirefox } from "./firefox.ts";
 import { useFirefox } from "./firefox-e2e.ts";
 import {
@@ -106,8 +107,13 @@ describe.skipIf(!firefoxOk)("signing in at the relay (Firefox)", () => {
 	});
 
 	test("Sign out: the panel offers the sign-in again", async () => {
-		await side.panel.waitFor(READY("#sign-out"));
-		await side.panel.eval(`document.getElementById("sign-out").click()`);
+		// In this browser's row, asked first, as Remove.
+		const signOut = "#members button[data-sign-out]";
+		await side.panel.waitFor(READY(signOut));
+		const click = `document.querySelector(${JSON.stringify(signOut)}).click()`;
+		await side.panel.eval(click);
+		await Bun.sleep(TEST_CONFIRM_DELAY_MS + 50);
+		await side.panel.eval(click);
 		const shown = await untilView(side, relay, (v) => v.buttons.length > 0);
 		expect(shown).toMatchObject({
 			buttons: ["google", "github"],

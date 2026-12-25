@@ -372,8 +372,12 @@ describe.skipIf(chrome === undefined)(
 		});
 
 		test("Sign out: the relay ends it, the panel offers the sign-in again", async () => {
-			await a.panel.waitFor(READY("#sign-out"));
-			await a.panel.click("#sign-out");
+			// In this browser's row, asked first, as Remove.
+			const signOut = "#members button[data-sign-out]";
+			await a.panel.waitFor(READY(signOut));
+			await a.panel.click(signOut);
+			await Bun.sleep(TEST_CONFIRM_DELAY_MS + 50);
+			await a.panel.click(signOut);
 			const shown = await untilView(a, relay, (v) => v.buttons.length > 0);
 			expect(shown).toMatchObject({
 				buttons: ["google", "github"],

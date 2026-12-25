@@ -1307,7 +1307,6 @@ const account = accountPanel(
 		members: $("members"),
 		membersNote: $("members-note"),
 		off: $("account-off"),
-		signOut: $("sign-out"),
 	},
 	(command) => sendSignIn(command),
 	{

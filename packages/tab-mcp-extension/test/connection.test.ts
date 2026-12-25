@@ -1369,7 +1369,6 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 					self: false,
 				},
 			],
-			maxMembers: 16,
 			grants: [],
 			// The providers this relay offers: any signs in with the same address.
 			ways: ["Google", "Microsoft"],

@@ -9,7 +9,7 @@
  * no such button (owner, 2026-12-23). Signed in (DEC-233), the line under the title names the
  * browser of the group calls go to, and with the group's pin in another
  * browser the card shows
- * none of this browser's tabs ("A tab in <browser>", the button filled,
+ * none of this browser's tabs ("A tab in <browser>", the button "Unpin",
  * "Unpin" unpinning for the group, no link): that browser alone shows the
  * tab's tools and switches. The state is said in text, never in a tooltip
  * alone (DEC-160).
@@ -28,7 +28,7 @@ export interface TargetShown {
 	title: string;
 	/** The group's pin is in another browser: no tab of this one, no tools. */
 	elsewhere: boolean;
-	/** A tab is pinned: the icon is a filled pin (crossed out while not) and the button pressed. */
+	/** A tab is pinned: the button is "Unpin", its pin crossed out. */
 	pinned: boolean;
 	/** Nothing pinned: whether the button can pin the tab shown (the extension may read it). */
 	canPin: boolean;
@@ -88,20 +88,20 @@ const readable = (
 ): tab is TabView & { tabId: number } =>
 	tab?.tabId !== undefined && tab.webmcp !== undefined;
 
-/** The sentence over the title while nothing is pinned (iteration 61). */
-export const FOLLOWS = "AI apps work in this tab, the one in front.";
+/** The sentence over the tab's box while nothing is pinned (iteration 61). */
+export const FOLLOWS = "AI apps work in this tab, the one in front:";
 /** The sentence over the title while a tab is pinned. */
 export const STAYS =
-	"AI apps work in this tab, also when you switch to another.";
+	"AI apps work in this pinned tab, also when you switch to another:";
 /** The sentence while the pinned tab is not the one in front. */
 export const STAYS_OTHER =
-	"AI apps work in the pinned tab, not in the current one.";
+	"AI apps work in the pinned tab, not in the current one:";
 /** In place of "Pin the current tab instead", where that tab cannot be pinned. */
 export const NOT_READABLE =
 	"You cannot pin the current tab: tab-mcp may not read it.";
 /** The sentence while the group's pin is in another browser (DEC-233). */
 export const STAYS_ELSEWHERE =
-	"AI apps work in a tab pinned in another of your browsers.";
+	"AI apps work in a tab pinned in another of your browsers:";
 
 /**
  * The line under the title, signed in (DEC-233): in which browser of the
@@ -116,8 +116,9 @@ function stateLine(
 ): string {
 	if (pinned) return other ? STAYS_OTHER : STAYS;
 	if (browser === undefined) return FOLLOWS;
+	// Another browser's tab: not the one the box shows, so no colon.
 	return browser.self
-		? "AI apps work in this tab, the one in front of this browser."
+		? "AI apps work in this tab, the one in front of this browser:"
 		: `AI apps work in the tab in front of ${browser.label}.`;
 }
 

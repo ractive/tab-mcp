@@ -716,7 +716,8 @@ main
 	z-index: 2;
 	padding: var(--s3) var(--s4) 10px;
 	background: var(--sheet);
-	border-bottom: 1px solid var(--edge);
+	/* On top too: the browser's own title above the panel is as white. */
+	border-block: 1px solid var(--edge);
 	box-shadow: 0 2px 8px var(--shadow);
 }
 
@@ -1370,24 +1371,6 @@ button.info[aria-expanded="true"] {
 }
 
 /*
- * Where AI apps work (DEC-230), as a sentence with "Pin" or "Unpin" beside
- * it (iteration 61), then the tab's title and its site. With a tab pinned
- * and another in front: "Pin the current tab instead".
- */
-.where {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: var(--s2);
-}
-
-.where-line {
-	min-width: 0;
-	margin: 0;
-	padding-top: 4px;
-}
-
-/*
  * Room for the other text a box can show (`data-room`), so that nothing
  * around it moves when a click changes it: both in one cell, one unseen.
  */
@@ -1413,14 +1396,45 @@ button.info[aria-expanded="true"] {
 	visibility: hidden;
 }
 
-.tab-card .tab-title {
+/*
+ * Where AI apps work (DEC-230): a sentence, then the tab, its title and site
+ * with "Pin" or "Unpin" beside them. A sheet with a strong left edge, so that
+ * it stands out from the sentences around it and is no button. Where the pin
+ * does not fit beside the title, it goes under it.
+ */
+.tab-box {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s2);
+	padding: var(--s2) var(--s3);
+	border: 1px solid var(--rule);
+	border-left: 4px solid var(--strong);
+	border-radius: var(--r-control);
+	background: var(--sheet);
+}
+
+/* Its room is for two lines: a sentence of one stays by the box it leads to. */
+#pin-state-box {
+	align-items: end;
+}
+
+.tab-box-text {
+	display: flex;
+	flex: 1 1 9em;
+	flex-direction: column;
+	gap: 2px;
 	min-width: 0;
-	margin: var(--s1) 0 0;
 	overflow-wrap: anywhere;
 }
 
-.tab-card .tab-title ~ #tab-host {
-	margin-top: -6px;
+.tab-box-text > #tab-host:empty {
+	display: none;
+}
+
+.tab-box > .pin {
+	flex: none;
+	margin-left: auto;
 }
 
 /* The pinned tab's title, while another tab is in front: it goes there. */
@@ -1448,9 +1462,9 @@ button.tab-title-link {
 }
 
 /*
- * The pin: the word ("Pin", "Unpin") with an icon before it, an outlined pin
- * while nothing is pinned and a filled one while the tab is (iteration 61);
- * the sentence beside it says the state in words.
+ * The pin: the word ("Pin", "Unpin") with an icon before it, for what a
+ * click does: a pin, crossed out for "Unpin" (owner, 2026-12-25); the
+ * sentence over the box says the state in words.
  */
 button.pin {
 	display: inline-flex;
@@ -1469,8 +1483,8 @@ button.pin {
 	stroke-linejoin: round;
 }
 
-button.pin[data-pinned="true"] .pin-head {
-	fill: currentColor;
+button.pin[data-pinned="false"] .pin-off {
+	display: none;
 }
 
 /* What AI apps may do on the site (iteration 61, model 1): the levels, a sheet of rows under the tab. */
