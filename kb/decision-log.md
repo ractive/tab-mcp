@@ -6577,7 +6577,8 @@ had not decided, marked (open) where the owner may want otherwise.
     and after the panel's own changes (an armed button, a rename, "+ Connect another
     AI app"), as the pin and "Pin this tab instead" do for their places (looked at
     then too). "Sign out" acts on one click and sits under the members: it waits
-    after it came or moved. The two-click buttons (Remove, Disconnect) keep their
+    after it came or moved (since 2026-12-25, owner: it is a button in this browser's
+    row, asked first as Remove, and waits no more). The two-click buttons (Remove, Disconnect) keep their
     armed state by browser or app, not by row: a row that takes an armed one's place
     is not armed. A sign-in's problem that cannot be shown by the buttons (not
     connected, or "Connect your AI app" closed) shows in "Your browsers", which shows

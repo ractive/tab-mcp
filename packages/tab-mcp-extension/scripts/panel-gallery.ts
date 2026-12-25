@@ -276,7 +276,6 @@ const signedIn = (more: Partial<SignInView> = {}): SignInView => ({
 			providerName: "GitHub",
 		},
 	],
-	maxMembers: 16,
 	ways: ["Google", "Microsoft", "GitHub"],
 	grants: [CHATGPT],
 	...more,

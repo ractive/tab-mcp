@@ -124,6 +124,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **A browser that is not online shows a grey ring, not a grey dot**, under "Your
   browsers"; so does a connected AI app while AI access is off or connecting. The dark grey
   dot was hard to tell from the green one.
+- **"Sign out" is a button in this browser's row**, under "Your browsers", where the other
+  browsers have "Remove": it does the same for this browser. It asks first as "Remove" does
+  ("Sure?", a second click); the link under the list, which signed out with one click, is gone, and so is the text above it, which repeated
+  what the section says already.
 - **The "AI access" bar at the top looks like a bar, not like one more section**: it has the
   colour of the buttons, a stronger line under it and a shadow over what scrolls beneath.
 - **A shorter tab card in the side panel.** With a tab pinned and another in front it says
@@ -172,7 +176,7 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   switch and the connection's sentence ("Connected · Claude, ChatGPT") is always on top.
   The first-run part (what tab-mcp is, "Turn on AI access", "Connect your AI app") shows
   only until it is done. Then the tab: a sentence, "AI apps work in this tab, the one in
-  front." (pinned: "…, also when you switch to another."), with a button "Pin" or "Unpin"
+  front." (pinned: "AI apps work in this pinned tab, also when you switch to another."), with a button "Pin" or "Unpin"
   that replaces the icon-only pin and the lines "Follows the tab in front." and "Stays
   when you switch tabs."; then the tab's title and host, and browser control without its
   heading, its explanation behind "What you should know" (open until a site is above

@@ -9,7 +9,7 @@ export const OWN_CLICKS = `(async () => {
 	const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 	const fold = document.getElementById("tools-fold");
 	const allow = document.getElementById("allow-site");
-	const greyed = () => document.querySelectorAll('#tools-fold input[aria-disabled="true"], #sign-out[aria-disabled="true"]').length;
+	const greyed = () => document.querySelectorAll('#tools-fold input[aria-disabled="true"]').length;
 	const until = async (what) => { for (let i = 0; i < 60 && !what(); i++) await wait(50); };
 	const settled = () => greyed() === 0 && !document.body.hasAttribute("data-quiet");
 	const ready = async () => { await wait(50); await until(settled); };

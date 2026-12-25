@@ -226,7 +226,7 @@ while one is. A sentence says which, and a button, a word with an icon, changes 
 | State | Sentence | Button |
 |---|---|---|
 | nothing pinned | "AI apps work in this tab, the one in front." | Pin |
-| a tab pinned | "AI apps work in this tab, also when you switch to another." | Unpin |
+| a tab pinned | "AI apps work in this pinned tab, also when you switch to another." | Unpin |
 | pinned, another tab in front | "AI apps work in the pinned tab, not in the current one." | Unpin |
 
 Signed in, with nothing pinned, the browser is named: "…the one in front of this
@@ -749,7 +749,7 @@ itself once, for "Signed in as <address> with <provider>".
   and "Pin the current tab instead", which moves the group's pin here. With nothing
   pinned the sentence names the browser ("AI apps work in this tab, the one in front of
   this browser."; with another browser used last, "AI apps work in the tab in front of
-  <browser>."). That the browsers share one pin is said under "Your browsers".
+  <browser>.").
   While nothing is pinned the relay picks the browser whose window had the focus last:
   this browser tells it when one of its windows gains the focus (`focus`, no address, no
   title, no tab), once after connecting if one has it, and when the pin goes; while a tab

@@ -167,7 +167,6 @@ export interface SignInView {
 	 * signs another browser into the group with the same address.
 	 */
 	ways?: string[];
-	maxMembers?: number;
 	/** The AI apps connected to every browser of the group. */
 	grants?: GrantView[];
 	/**
@@ -1930,7 +1929,6 @@ export class SignIn {
 					? {}
 					: { providerName: this.#nameOf(x.provider) }),
 			}));
-			view.maxMembers = group.maxMembers;
 			view.grants = group.grants;
 			view.ways = (this.#providers ?? []).map((p) => p.name);
 			const auto = this.#autoConnectView(group, account);

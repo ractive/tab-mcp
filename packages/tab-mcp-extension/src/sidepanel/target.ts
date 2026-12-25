@@ -92,7 +92,7 @@ const readable = (
 export const FOLLOWS = "AI apps work in this tab, the one in front.";
 /** The sentence over the title while a tab is pinned. */
 export const STAYS =
-	"AI apps work in this tab, also when you switch to another.";
+	"AI apps work in this pinned tab, also when you switch to another.";
 /** The sentence while the pinned tab is not the one in front. */
 export const STAYS_OTHER =
 	"AI apps work in the pinned tab, not in the current one.";

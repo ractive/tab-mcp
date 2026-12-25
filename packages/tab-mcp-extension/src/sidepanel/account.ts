@@ -11,8 +11,9 @@
  * own, shows only while signed in (or with a notice): "Signed in as
  * <address> with <provider>" and that the address connects the browsers
  * (DEC-239), the group's members (this browser first, tagged "This
- * browser"), each with the provider it signed in with, with Rename and Remove (asked in the panel first, no
- * `confirm()`), a notice when a browser joined, and Sign out. The AI apps
+ * browser"), each with the provider it signed in with, with Rename and
+ * Remove, this browser's own called Sign out (both asked in the panel first,
+ * no `confirm()`), and a notice when a browser joined. The AI apps
  * connected to all of them are in the AI access card's list, with the
  * others (main.ts). The worker does the rest (`worker/signin.ts`).
  *
@@ -128,7 +129,6 @@ export interface AccountElements {
 	members: HTMLElement;
 	membersNote: HTMLElement;
 	off: HTMLElement;
-	signOut: HTMLElement;
 }
 
 const setText = (element: HTMLElement, text: string) => {
@@ -162,7 +162,7 @@ export function accountPanel(
 	let renameHeight = 0;
 	/** Renaming just started: its field takes the focus once. */
 	let focusRename = false;
-	/** Armed: the members whose Remove, the grants whose Disconnect, was clicked once. */
+	/** Armed: the members whose Remove (this browser's: Sign out) was clicked once. */
 	const armed = new Map<
 		string,
 		{ at: number; timer: ReturnType<typeof setTimeout> }
@@ -301,23 +301,33 @@ export function accountPanel(
 					redraw();
 				}),
 			);
-			if (!member.self) {
-				const key = `member:${member.id}`;
-				const isArmed = armed.has(key);
-				const remove = button("Remove", { remove: member.id }, () => {
-					if (arm(key)) send({ type: "remove-member", member: member.id });
-				});
-				if (isArmed) {
-					steadyLabel(remove, SURE, "Remove");
-					remove.setAttribute(
-						"aria-label",
-						`Remove ${member.label}? Click again`,
+			// The same for every row: removing this browser is signing it out.
+			const isArmed = armed.has(member.id);
+			const label = member.self ? "Sign out" : "Remove";
+			const remove = button(
+				label,
+				member.self ? { signOut: member.id } : { remove: member.id },
+				() => {
+					if (!arm(member.id)) return;
+					send(
+						member.self
+							? { type: "sign-out" }
+							: { type: "remove-member", member: member.id },
 					);
-				}
-				// Armed, it is another button to the eye too (DEC-160).
-				remove.toggleAttribute("data-armed", isArmed);
-				actions.append(remove);
+				},
+			);
+			if (isArmed) {
+				steadyLabel(remove, SURE, label);
+				remove.setAttribute(
+					"aria-label",
+					member.self
+						? "Sign out this browser? Click again"
+						: `Remove ${member.label}? Click again`,
+				);
 			}
+			// Armed, it is another button to the eye too (DEC-160).
+			remove.toggleAttribute("data-armed", isArmed);
+			actions.append(remove);
 			li.append(actions);
 		}
 		return li;
@@ -328,10 +338,6 @@ export function accountPanel(
 		draw();
 		options.resized?.();
 	}
-
-	/** Until when "Sign out" takes no click: it came or moved (a member came or went above it). */
-	let signOutUntil = 0;
-	let signOutAt = "";
 
 	/** Draw `view` again: after a state, a click that armed something, a rename. */
 	function draw(): void {
@@ -455,27 +461,18 @@ export function accountPanel(
 			field.focus();
 			field.setSelectionRange(draft[0] ?? null, draft[1] ?? null);
 		}
-		const removing = [...armed.keys()].some((k) => k.startsWith("member:"));
-		el.membersNote.hidden = members.length === 0;
+		const removing = members.find((m) => armed.has(m.id));
+		// Only what the armed button does (owner, 2026-12-25).
+		el.membersNote.hidden = removing === undefined;
 		setText(
 			el.membersNote,
-			members.length === 0
+			removing === undefined
 				? ""
-				: removing
-					? "Removing signs it out: AI apps connected to all your browsers can no longer reach it."
-					: `The browsers signed in with this e-mail address (at most ${v.maxMembers ?? 16}). They share one pin. Rename one to tell them apart.`,
+				: removing.self
+					? "Signing out: AI apps connected to all your browsers can no longer reach this browser."
+					: "Removing signs it out: AI apps connected to all your browsers can no longer reach it.",
 		);
 		el.off.hidden = v.connected || !signedIn;
-		el.signOut.hidden = !v.connected || v.members === undefined;
-		// One click signs out: after it came or moved under the pointer (a
-		// browser joined or left above it, the notice came or went), it waits
-		// as the other buttons that act at once (ES 5).
-		const signOutIs = signOutPlace();
-		if (signOutIs !== signOutAt) {
-			signOutAt = signOutIs;
-			if (!el.signOut.hidden) signOutUntil = Date.now() + options.waitMs;
-		}
-		setAvailable(el.signOut, Date.now() >= signOutUntil);
 		if (focused !== undefined) {
 			const [key, value] = focused;
 			const attribute = `data-${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
@@ -501,10 +498,6 @@ export function accountPanel(
 	el.noticeOk.addEventListener("click", () =>
 		send({ type: "dismiss-sign-in-notice" }),
 	);
-	el.signOut.addEventListener("click", () => {
-		if (isUnavailable(el.signOut) || options.quiet()) return;
-		send({ type: "sign-out" });
-	});
 	// Shows a code and grants nothing: no wait. The link goes away with the
 	// click, so the focus moves to the heading the code is under.
 	el.codeInsteadButton.addEventListener("click", () => {
@@ -513,11 +506,6 @@ export function accountPanel(
 		redraw();
 		el.wayThis.focus();
 	});
-
-	/** Whether "Sign out" shows, and where. */
-	function signOutPlace(): string {
-		return JSON.stringify([el.signOut.hidden, el.signOut.offsetTop]);
-	}
 
 	/** Which sign-in buttons show, and where. */
 	function signInPlace(): string {
@@ -533,7 +521,6 @@ export function accountPanel(
 		/** The user moved the buttons themselves (a fold): no wait for that. */
 		settle(): void {
 			if (view === undefined) return;
-			signOutAt = signOutPlace();
 			shownAs = signInPlace();
 		},
 		show(s: PanelState): void {
@@ -554,9 +541,8 @@ export function accountPanel(
 				el.signInAgain,
 			])
 				setAvailable(b, now >= Math.max(movedUntil, until));
-			setAvailable(el.signOut, now >= signOutUntil);
 		},
 		/** Until when the buttons wait (the panel's timer looks again till then). */
-		until: () => Math.max(until, signOutUntil),
+		until: () => until,
 	};
 }

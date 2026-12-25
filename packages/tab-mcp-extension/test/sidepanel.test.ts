@@ -1773,7 +1773,7 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(pin()?.getAttribute("aria-label")).toBe("Unpin");
 		expect(pin()?.textContent).toBe("Unpin");
 		expect(panel.$("#pin-state")?.textContent).toBe(
-			"AI apps work in this tab, also when you switch to another.",
+			"AI apps work in this pinned tab, also when you switch to another.",
 		);
 		// The sentence says it: no note under it.
 		expect(panel.$("#pin-note")?.textContent).toBe("");
@@ -2399,7 +2399,6 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 					providerName: "GitHub",
 				},
 			],
-			maxMembers: 16,
 			ways: ["Google", "Microsoft", "GitHub"],
 			grants: [{ grantId: "g_group", name: "Claude", host: "claude.ai" }],
 			...more,
@@ -2546,7 +2545,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#account")?.hidden).toBe(false);
 		expect(panel.$("#account-notice-box")?.hidden).toBe(false);
 		expect(panel.$("#signed-in")?.hidden).toBe(true);
-		expect(panel.$("#sign-out")?.hidden).toBe(true);
+		expect(panel.$("[data-sign-out]")).toBeNull();
 	});
 
 	test("signed in: the address with the provider, that the address connects the browsers; the browsers with this one marked and their provider", async () => {
@@ -2576,9 +2575,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#address-note")?.textContent).toBe(
 			"Your e-mail address connects your browsers. Sign in with the same address in your other browsers, with Google or GitHub.",
 		);
-		expect(panel.$("#members-note")?.textContent).toBe(
-			"The browsers signed in with this e-mail address (at most 16). They share one pin. Rename one to tell them apart.",
-		);
+		expect(panel.$("#members-note")?.hidden).toBe(true);
 		expect(panel.$("#sign-in")?.hidden).toBe(true);
 		expect(texts(panel, "#members .app")).toEqual([
 			"Chrome on macOS This browser online · with Microsoft",
@@ -2596,15 +2593,15 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Chrome on macOS This browser online",
 		]);
 		panel.show(signedIn());
-		// This browser has no Remove: its own is Sign out.
+		// This browser's Remove is Sign out.
 		expect(texts(panel, `#members li[data-member="${SELF}"] button`)).toEqual([
 			"Rename",
+			"Sign out",
 		]);
 		expect(texts(panel, `#members li[data-member="${OTHER}"] button`)).toEqual([
 			"Rename",
 			"Remove",
 		]);
-		expect(panel.$("#sign-out")?.hidden).toBe(false);
 		// The labels are text, never markup.
 		panel.show(
 			signedIn({
@@ -2612,15 +2609,31 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			}),
 		);
 		expect(panel.$("#members b")).toBeNull();
+	});
+
+	test("Sign out in this browser's row asks first, as Remove does: a second click, not a double click", async () => {
+		const panel = await openPanel();
+		panel.show(signedIn());
+		const signOut = () =>
+			panel.$<HTMLButtonElement>(
+				`#members li[data-member="${SELF}"] button[data-sign-out]`,
+			);
 		panel.take();
-		// It came: it waits a moment, as the buttons that act on one click do.
-		expect(disabled(panel.$("#sign-out"))).toBe("true");
-		panel.$<HTMLButtonElement>("#sign-out")?.click();
+		signOut()?.click();
+		expect(signOut()?.textContent).toBe("Sure?");
+		expect(signOut()?.hasAttribute("data-armed")).toBe(true);
+		expect(signOut()?.getAttribute("aria-label")).toBe(
+			"Sign out this browser? Click again",
+		);
+		expect(panel.$("#members-note")?.textContent).toBe(
+			"Signing out: AI apps connected to all your browsers can no longer reach this browser.",
+		);
+		signOut()?.click();
 		expect(panel.take()).toEqual([]);
 		panel.later(WAIT_MS);
-		expect(disabled(panel.$("#sign-out"))).toBeNull();
-		panel.$<HTMLButtonElement>("#sign-out")?.click();
+		signOut()?.click();
 		expect(panel.take()).toEqual([{ type: "sign-out" }]);
+		expect(signOut()?.textContent).toBe("Sign out");
 	});
 
 	test("the dock (iteration 61): who works where, said once per run; Stop sends stop-tab, the focus stays in the panel, and the stop is said", async () => {
@@ -2744,6 +2757,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		// Still no Remove for it, wherever the relay put it.
 		expect(texts(panel, `#members li[data-member="${SELF}"] button`)).toEqual([
 			"Rename",
+			"Sign out",
 		]);
 		// Renaming it: the field, with its name alone (not the tag).
 		panel.$<HTMLButtonElement>(`[data-rename="${SELF}"]`)?.click();
@@ -2816,7 +2830,6 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 					{ id: SELF, label: "Chrome on macOS", online: true, self: true },
 					{ id: OTHER, label: "work Chrome", online: true, self: false },
 				],
-				maxMembers: 16,
 				grants: [],
 			},
 		});
@@ -2968,7 +2981,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Signed in as ada@example.com with Google",
 		);
 		expect(panel.$("#account-off")?.hidden).toBe(false);
-		expect(panel.$("#sign-out")?.hidden).toBe(true);
+		expect(panel.$("[data-sign-out]")).toBeNull();
 		expect(panel.doc.querySelectorAll("#members li").length).toBe(0);
 	});
 
@@ -3089,11 +3102,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"AI apps work in this tab, the one in front of this browser.",
 		);
 		expect(panel.$("#pin")?.getAttribute("aria-label")).toBe("Pin this tab");
-		// That the browsers share one pin is said under "Your browsers".
 		expect(panel.$("#pin-note")?.textContent).toBe("");
-		expect(panel.$("#members-note")?.textContent).toContain(
-			"They share one pin.",
-		);
 		// Nothing pinned and another browser used last: said so.
 		panel.show({
 			...signedIn(),
@@ -3141,19 +3150,14 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		]);
 	});
 
-	test("a fold the user opened is no move: neither the next state nor the next click greys the tools' switches or Sign out (owner, 2026-12-22)", async () => {
+	test("a fold the user opened is no move: neither the next state nor the next click greys the tools' switches (owner, 2026-12-22)", async () => {
 		const panel = await openPanel();
 		// happy-dom lays nothing out: no place while folded, as in Firefox.
 		const fold = panel.$<HTMLDetailsElement>("#tools-fold");
 		const list = panel.$("#tools");
-		const signOut = panel.$<HTMLButtonElement>("#sign-out");
-		if (fold === null || list === null || signOut === null)
-			throw new Error("no panel");
+		if (fold === null || list === null) throw new Error("no panel");
 		Object.defineProperty(list, "offsetTop", {
 			get: () => (fold.open ? 400 : 0),
-		});
-		Object.defineProperty(signOut, "offsetTop", {
-			get: () => (fold.open ? 900 : 500),
 		});
 		const state = {
 			...signedIn(),
@@ -3163,7 +3167,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		panel.later(WAIT_MS);
 		const greyed = () =>
 			["search", "add"].filter((n) => disabled(panel.$(switchOf(n))) === "true")
-				.length + (disabled(signOut) === "true" ? 1 : 0);
+				.length;
 		expect(greyed()).toBe(0);
 		for (const open of [true, false, true]) {
 			fold.open = open;
@@ -3175,17 +3179,14 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(greyed()).toBe(0);
 	});
 
-	test("the tools' switches wait unseen where the user's own click moved them, in the disabled look where they moved by themselves; a button always shows its wait (owner, 2026-12-22)", async () => {
+	test("the tools' switches wait unseen where the user's own click moved them, in the disabled look where they moved by themselves (owner, 2026-12-22)", async () => {
 		const panel = await openPanel();
 		const fold = panel.$<HTMLDetailsElement>("#tools-fold");
 		const list = panel.$("#tools");
-		const signOut = panel.$<HTMLButtonElement>("#sign-out");
-		if (fold === null || list === null || signOut === null)
-			throw new Error("no panel");
+		if (fold === null || list === null) throw new Error("no panel");
 		fold.open = true;
 		let top = 400;
 		Object.defineProperty(list, "offsetTop", { get: () => top });
-		Object.defineProperty(signOut, "offsetTop", { get: () => top + 500 });
 		const state = {
 			...signedIn(),
 			tab: stateWith([tool("search")]).tab,
@@ -3198,12 +3199,9 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		top = 380;
 		panel.show(state);
 		expect(disabled(offer())).toBeNull();
-		// One click signs out: a button that looks ready takes the click.
-		expect(disabled(signOut)).toBe("true");
 		// The guard is there all the same.
 		panel.take();
 		offer()?.click();
-		signOut.click();
 		expect(panel.take()).toEqual([]);
 		panel.later(WAIT_MS);
 		offer()?.click();
@@ -3213,7 +3211,6 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		top = 420;
 		panel.show(state);
 		expect(disabled(offer())).toBe("true");
-		expect(disabled(signOut)).toBe("true");
 	});
 
 	test("an armed Remove stays with its browser when the list changes, and a new row is not armed", async () => {
@@ -3269,7 +3266,6 @@ describe("your browsers: a rename while states come (review 2, DEC-233)", () => 
 				{ id: SELF, label: "Chrome on macOS", online: true, self: true },
 				{ id: OTHER, label: "work Chrome", online, self: false },
 			],
-			maxMembers: 16,
 			grants: [],
 		},
 	});
@@ -3297,7 +3293,7 @@ describe("your browsers: a rename while states come (review 2, DEC-233)", () => 
 		expect(panel.doc.activeElement).toBe(field);
 		expect([after?.selectionStart, after?.selectionEnd]).toEqual([2, 6]);
 		// Focus elsewhere: a later state does not take it back to the field.
-		panel.$<HTMLButtonElement>("#sign-out")?.focus();
+		panel.$<HTMLButtonElement>("[data-sign-out]")?.focus();
 		panel.show(state(false));
 		await Promise.resolve();
 		expect(panel.doc.activeElement).not.toBe(field);
@@ -3353,7 +3349,6 @@ describe("Settings > Auto-connect (iteration 55)", () => {
 					providerName: "Google",
 				},
 			],
-			maxMembers: 16,
 			ways: ["Google"],
 			grants: [],
 			...(autoConnect === undefined ? {} : { autoConnect }),
