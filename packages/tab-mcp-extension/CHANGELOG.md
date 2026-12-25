@@ -128,6 +128,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   browsers have "Remove": it does the same for this browser. It asks first as "Remove" does
   ("Sure?", a second click); the link under the list, which signed out with one click, is gone, and so is the text above it, which repeated
   what the section says already.
+- **The tab AI apps work in stands out**: its title and host are in a box with a strong
+  left edge, not plain text between the sentences.
 - **The "AI access" bar at the top looks like a bar, not like one more section**: it has the
   colour of the buttons, a stronger line under it and a shadow over what scrolls beneath.
 - **A shorter tab card in the side panel.** With a tab pinned and another in front it says

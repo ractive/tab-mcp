@@ -1413,14 +1413,28 @@ button.info[aria-expanded="true"] {
 	visibility: hidden;
 }
 
-.tab-card .tab-title {
+/*
+ * The tab AI apps work in: a sheet with a strong left edge, so that it
+ * stands out from the sentences around it and is no button.
+ */
+.tab-box {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: var(--s2) var(--s3);
+	border: 1px solid var(--rule);
+	border-left: 4px solid var(--strong);
+	border-radius: var(--r-control);
+	background: var(--sheet);
+}
+
+.tab-box > .tab-title {
 	min-width: 0;
-	margin: var(--s1) 0 0;
 	overflow-wrap: anywhere;
 }
 
-.tab-card .tab-title ~ #tab-host {
-	margin-top: -6px;
+.tab-box > #tab-host:empty {
+	display: none;
 }
 
 /* The pinned tab's title, while another tab is in front: it goes there. */
