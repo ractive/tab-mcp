@@ -1848,7 +1848,7 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(panel.take()).toEqual([{ type: "unpin" }]);
 	});
 
-	test("the pin: a word named for what a click does (Pin, Unpin), no pressed toggle; the sentence beside it says the state", async () => {
+	test("the pin: an icon named for what a click does (Pin this tab, Unpin), in its tooltip too, no pressed toggle; the sentence over it says the state", async () => {
 		const panel = await openPanel();
 		const pin = () => panel.$<HTMLButtonElement>("#pin");
 		panel.show(at());
@@ -1856,10 +1856,10 @@ describe("where AI apps work (DEC-230)", () => {
 		// Named for the action, so no toggle: "Unpin, pressed" would say the
 		// opposite of the state.
 		expect(pin()?.hasAttribute("aria-pressed")).toBe(false);
-		// The word in sight; its name says the word and what it acts on.
-		expect(pin()?.textContent).toBe("Pin");
+		// An icon alone: its name in the tooltip (owner, 2026-12-25).
+		expect(pin()?.textContent).toBe("");
 		expect(pin()?.getAttribute("aria-label")).toBe("Pin this tab");
-		expect(pin()?.title).toBe("");
+		expect(pin()?.title).toBe("Pin this tab");
 		expect(pin()?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
 			"true",
 		);
@@ -1883,7 +1883,7 @@ describe("where AI apps work (DEC-230)", () => {
 		expect(pin()?.getAttribute("data-pinned")).toBe("true");
 		expect(pin()?.hasAttribute("aria-pressed")).toBe(false);
 		expect(pin()?.getAttribute("aria-label")).toBe("Unpin");
-		expect(pin()?.textContent).toBe("Unpin");
+		expect(pin()?.title).toBe("Unpin");
 		expect(panel.$("#pin-state")?.textContent).toBe(
 			"AI apps work in this pinned tab, also when you switch to another:",
 		);
@@ -1922,7 +1922,7 @@ describe("where AI apps work (DEC-230)", () => {
 			"This is your AI app's own website.",
 		);
 		expect(own()?.textContent).toContain(
-			"Here it sees only its own chat. Go to the tab it should work in and click “Pin” there.",
+			"Here it sees only its own chat. Go to the tab it should work in and click the pin there.",
 		);
 		// "To keep AI apps in this tab, click the pin" would say the
 		// opposite: the card's end has nothing to say and is not there.
