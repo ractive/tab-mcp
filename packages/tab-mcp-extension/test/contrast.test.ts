@@ -298,7 +298,7 @@ describe("the style sheet's rules", () => {
 		expect(css).not.toMatch(/var\(--[\w-]+\s*,/);
 	});
 
-	test("nothing is dimmed by opacity, and no shadow but the bar's and the pinned button's has a blur; the glow's halo alone is blurred and breathes (DEC-225)", () => {
+	test("nothing is dimmed by opacity, and no shadow but the bar's has a blur; the glow's halo alone is blurred and breathes (DEC-225)", () => {
 		const OPACITY = /(^|[;\s{])opacity\s*:/;
 		const FILTER = /(^|[;\s])filter\s*:/;
 		const HALO = ".switch[data-calling]::after";
@@ -307,11 +307,6 @@ describe("the style sheet's rules", () => {
 			// The bar lies over what scrolls (owner, 2026-12-25).
 			if (r.selector === ".bar")
 				expect(r.body).toContain("box-shadow: 0 2px 8px var(--shadow);");
-			// Pressed in while a tab is pinned (owner, 2026-12-26).
-			else if (r.selector === 'button.pin[data-pinned="true"]')
-				expect(r.body).toContain(
-					"box-shadow: inset 1px 2px 4px 1px var(--pressed);",
-				);
 			else
 				for (const m of r.body.matchAll(/box-shadow:\s*([^;]+);/g))
 					expect(m[1]).toMatch(/^(none|(inset )?0 0 0 1px var\(--[\w-]+\))$/);

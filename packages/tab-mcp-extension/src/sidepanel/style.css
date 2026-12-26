@@ -1490,20 +1490,20 @@ button.pin[data-pinned="false"] .pin-off {
 }
 
 /*
- * Pinned: on, as the switches are, green, and pressed in (owner, 2026-12-26:
- * only the icon changed). As they do, it keeps its colour while it takes no
- * click for a moment.
+ * Pinned: on, flat as the rest: the green of the switches as a ring and the
+ * icon, on a tint of it (owner, 2026-12-26: only the icon changed; a soft
+ * inner shadow did not match the panel). As the switches do, it keeps its
+ * look while it takes no click for a moment.
  */
 button.pin[data-pinned="true"] {
-	--pressed: color-mix(in srgb, var(--ok) 45%, black);
-	border-color: var(--pressed) var(--ok) var(--ok) var(--pressed);
-	background: var(--ok);
-	box-shadow: inset 1px 2px 4px 1px var(--pressed);
-	color: var(--on-strong);
+	border-color: var(--ok);
+	background: color-mix(in srgb, var(--ok) 16%, var(--sheet));
+	box-shadow: inset 0 0 0 1px var(--ok);
+	color: var(--ok);
 }
 
 button.pin[data-pinned="true"]:hover:not(:disabled, [aria-disabled="true"]) {
-	background: color-mix(in srgb, var(--ok) 84%, var(--paper));
+	background: color-mix(in srgb, var(--ok) 26%, var(--sheet));
 }
 
 /* What AI apps may do on the site (iteration 61, model 1): the levels, a sheet of rows under the tab. */

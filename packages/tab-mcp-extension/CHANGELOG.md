@@ -130,7 +130,7 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   what the section says already.
 - **The tab AI apps work in stands out**: its title and host are in a box with a strong
   left edge, not plain text between the sentences. The pin is in it, a small icon: a pin
-  for "Pin this tab", a crossed-out one on green, pressed in, for "Unpin", each with its tooltip.
+  for "Pin this tab", a crossed-out one with a green ring for "Unpin", each with its tooltip.
 - **"Allow" in the side panel needs one click, not two.** While you were in the page, the
   first click only gave the panel the focus, and "Allow" worked 0.75 s later. Now it
   takes the click as soon as the mouse comes into the panel, once the question has shown
