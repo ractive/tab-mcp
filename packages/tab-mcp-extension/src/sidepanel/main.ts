@@ -787,7 +787,7 @@ function expiredNotice(q: QuestionSummary): HTMLElement {
 	text.textContent = expiredText(q);
 	const dismiss = document.createElement("button");
 	dismiss.type = "button";
-	dismiss.className = "quiet small";
+	dismiss.className = "small";
 	dismiss.textContent = "OK";
 	dismiss.setAttribute("aria-label", "Dismiss");
 	notice.append(text, dismiss);

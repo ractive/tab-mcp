@@ -10,6 +10,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { BADGE_LOOK } from "../src/look.ts";
 
 const css = await Bun.file(
@@ -324,6 +325,23 @@ describe("the style sheet's rules", () => {
 		expect(
 			all.find((r) => r.selector === BREATH)?.body.match(/opacity: [\d.]+/g),
 		).toEqual(["opacity: 0.2", "opacity: 0.95"]);
+	});
+
+	test("what acts is a button with an edge: only the pinned tab's title, which goes there, has a link's look (owner, 2026-12-26)", async () => {
+		const dir = join(import.meta.dir, "../src/sidepanel");
+		const sources = await Promise.all(
+			[...new Bun.Glob("*.{html,ts}").scanSync(dir)].map((name) =>
+				Bun.file(join(dir, name)).text(),
+			),
+		);
+		const classes = sources
+			.flatMap((s) => [...s.matchAll(/class(?:Name)?\s*=\s*"([^"]*)"/g)])
+			.map((m) => (m[1] ?? "").split(" "));
+		expect(classes.filter((c) => c.includes("link"))).toEqual([
+			["link", "tab-title-link"],
+		]);
+		expect(classes.filter((c) => c.includes("quiet"))).toEqual([]);
+		expect(plain.some((r) => /\.quiet\b/.test(r.selector))).toBe(false);
 	});
 
 	test("a button that takes no click has colours of its own, for disabled and aria-disabled alike; a switch keeps saying on or off (owner, 2026-12-22)", () => {
