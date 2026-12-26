@@ -3,7 +3,10 @@
  * recognised by address and answered with why. A short list on purpose:
  * the sites where browser control would undo the extension's own
  * boundaries, not a guess at "dangerous" sites (decision 1). Checked for
- * the page in the tab at every call and for the page an action leads to.
+ * the page in the tab at every call and for the page an action leads to,
+ * and by the page itself for the frames of its own site it reads into
+ * (`blockedFrame`): it has no address but its own to go by, so this module
+ * is the worker's and the page's.
  */
 
 import { mayList } from "../tabs.ts";
@@ -224,4 +227,19 @@ export function blockedReason(
 		case "vault":
 			return "Browser control never works on a password manager's vault: every password is in one page.";
 	}
+}
+
+/**
+ * Why browser control may not work in a frame of the page's own site whose
+ * document is at `url`, for the AI app; `undefined` if it may. The worker
+ * checked the page's address, and with it the host: the relay and the
+ * connected AI apps' sites, which only it knows, are blocked for the page
+ * already. What a frame can add is its own path and query (an account's
+ * settings, an OAuth consent, a vault). `about:blank`, `srcdoc` and `blob:`
+ * have no site of their own: they are judged as the page around them.
+ */
+export function blockedFrame(url: string): string | undefined {
+	return /^https?:/i.test(url)
+		? blockedReason(url, { relay: "", appHosts: [] })
+		: undefined;
 }

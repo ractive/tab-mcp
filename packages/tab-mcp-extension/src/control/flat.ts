@@ -25,6 +25,16 @@ export function flatParentElement(element: Element): Element | null {
 	return parent?.nodeType === 1 ? (parent as Element) : null;
 }
 
+/** `document` and the pages its frame is in, up to the tab's own (all of one origin). */
+export function documentsUp(document: Document): Document[] {
+	const all = [document];
+	for (;;) {
+		const frame = all.at(-1)?.defaultView?.frameElement;
+		if (!frame) return all;
+		all.push(frame.ownerDocument);
+	}
+}
+
 /** `closest` in the flat tree. */
 export function closestFlat(
 	element: Element,

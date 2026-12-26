@@ -113,14 +113,29 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   named as one), choosing files, tools you left out, and browser control
   on the sites tab-mcp never controls or where your organisation turned it off (then the
   switch cannot be turned on). Connecting a new AI app asks too, "Always allow" or not. **It ends** with "Turn off" in the panel, with Stop (in the
-  panel or the page), with AI access off, when you take the access to all sites away, and
+  panel or the page), with "Disconnect all AI apps", with AI access off, when you take the access to all sites away, and
   when you quit the browser; a call that ran under it ends too. It is for this browser
   only and never stored beyond the browser's session. While it is on, the panel shows a
   red strip, the icon the badge "YOLO", the page's frame "Never ask (YOLO) is on", and the levels
   are shown as held; your own choice per site is kept and counts again afterwards.
+- **"Disconnect all AI apps" turns "Never ask (YOLO)" off too (DEC-254)**, from Settings and
+  from the notice that a new AI app replaced another. While it is on, the text before the
+  second click says so.
+- **AI apps are told while "Never ask (YOLO)" is on (DEC-254)**: a line in
+  `browser_snapshot`, `page_info` and `list_tabs`, and once per AI app in `browser_act`, says
+  that the user turned the questions off and actions run at once. It is gone once the
+  switch is off.
 
 ### Changed
 
+- **Browser control asks at a single-page app's checkout too (DEC-254).** A route in the
+  address's hash (`#/checkout`, `#!/cart/payment`) counts as a path does; a jump within the
+  page (`#payment-methods`) does not.
+- **Browser control judges a frame of the page's own site by its own address too
+  (DEC-254).** A checkout or account settings page in such a frame asks before a step in
+  it; one that shows a sign-in, a consent page or another address browser control never
+  works on is neither read nor worked in, as if it were the page itself. "Never ask" does
+  not lift that.
 - **A browser that is not online shows a grey ring, not a grey dot**, under "Your
   browsers"; so does a connected AI app while AI access is off or connecting. The dark grey
   dot was hard to tell from the green one.

@@ -720,8 +720,8 @@ things stay shut:
   The worker does not take the panel's word for the access: it asks the browser itself.
 - **What it needs is checked again for each call**: AI access on, no policy, `<all_urls>`
   held. Whatever ends one of them turns it off: AI access off or taken over, the policy,
-  the access removed in the browser, Stop in the panel or a page, "Turn off", the
-  browser's end. A policy that cannot be read at a start counts as one that forbids it.
+  the access removed in the browser, Stop in the panel or a page, "Turn off", "Disconnect
+  all AI apps" (DEC-254), the browser's end. A policy that cannot be read at a start counts as one that forbids it.
 - **Kept in `storage.session` only**, `{ since }`: content scripts have no access at the
   default access level, the browser empties it when it quits (on macOS closing the last
   window does not quit). A worker that starts again reads it back and checks the
@@ -742,8 +742,15 @@ things stay shut:
 - **It is in sight**: a red strip in the panel, the badge "YOLO", the page's frame, and
   "Never ask" at each call in Recent activity that would have asked. With the panel
   closed only the badge and the frame say it; a question's "?" covers the badge.
-- It outlasts the panel, the AI app's conversation and "Disconnect all AI apps"; no time
-  limit. The access to all sites stays after it, until removed in Settings.
+- **AI apps are told (DEC-254)**: `browser_snapshot` in each answer, `page_info` and
+  `list_tabs` in their note, `browser_act` once per AI app, say that the user turned the
+  questions off and that actions run at once. The words are tab-mcp's own, outside the page's
+  text, and state facts: they neither invite nor forbid. A careful AI app can ask its user
+  itself; an injected instruction can point to the line too, and gains nothing that the
+  switch had not given. A page can write the same words into its own text, where they
+  change nothing: the questions still come.
+- It outlasts the panel, the AI app's conversation and the disconnecting of a single AI
+  app; no time limit. The access to all sites stays after it, until removed in Settings.
 
 **Pictures need access to all sites (DEC-244,
 [iteration 60](/iterations/iteration-60-pictures-without-click.md)).** Chrome 156 and
@@ -877,6 +884,15 @@ what an injected instruction can reach:
   none`), or a transparent frame over the page's own picture, passes, as it does for the
   user's own click; the risk check then weighs the element that is hit. A tab whose frames do not answer (one behind a dialog) refuses after 5 s and
   holds up no other call.
+- **Frames of the page's own site (DEC-254)**: the page's engine reads them with the page,
+  so the worker's check of the tab's address does not see theirs. The engine judges the
+  frame, and every page between it and the tab's, by its own address: a blocked one (a
+  sign-in, a consent page, GitHub's settings) is one line in the outline, and a step on an
+  element in it, at a point in it or by a key while the focus is in it is refused as a hard
+  rule, also by a reference from before the frame went there and with "Never ask" on; a
+  checkout or settings address asks. `about:blank`, `srcdoc` and `blob:` have no address
+  that says anything: the page around them counts. The user's own input in such a frame
+  still ends a run. A screenshot shows the frame, as it does other sites'.
 - **Typing at a point (iteration 62)**: a click there, then the text key by key where the
   page put the focus, for an app that draws its page itself. Each key is checked where it
   goes: into a text field only, never one recognised as for a password, a card or a code,
@@ -951,7 +967,8 @@ What remains (also under "Residual risks"):
   through a button named with an icon, change settings. The AI app may then pass the data
   on with its other tools, outside tab-mcp.
 - The word lists miss languages and wordings; the checkout rule misses addresses without
-  those words; a key handler on an element that is not a field is caught only as "a
+  those words, and a route in the hash that does not begin with `/` or `!` (`#checkout`),
+  which cannot be told from a jump within the page (DEC-254); a key handler on an element that is not a field is caught only as "a
   shortcut"; password and card fields are recognised by heuristics, and a field named
   otherwise is typed into and shown. A page's own script that puts a password into its
   address under a parameter not named as one: the address is shown as it is. A GET

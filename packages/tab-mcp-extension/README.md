@@ -115,7 +115,9 @@ what the AI app wants to do and on which site, why you are asked, the AI app's o
 for the element, and the text it would type. Allow once runs that step and ends the
 call there; Don't allow, or no answer in 60 s, runs nothing more. There is no "Always
 allow" for an action. At level 3 one question lists every step of the call; when none of
-them looks risky it offers "Stop asking on <host>", which puts the site at level 4. tab-mcp
+them looks risky it offers "Stop asking on <host>", which puts the site at level 4. A single-page
+app's address counts by its route too (`#/checkout`, `#!/cart/payment`), a jump to a heading
+(`#payment-methods`) does not. tab-mcp
 cannot recognise every risky action. Typing into a password or payment card field is
 refused at every level.
 
@@ -127,6 +129,12 @@ two holds. A site that is not allowed yet is asked about by itself; the question
 frame's site too, which "Give access to all sites" in Settings gives. Stop puts both sites
 back at the first level. A frame inside a web component (an open shadow root) is found too; one
 in a closed shadow root is not.
+
+A frame of the page's own site is read and worked in with the page, and judged by its own
+address as well (DEC-254): one that shows a checkout or account settings asks before a
+step in it, and one at an address browser control never works on (a sign-in, GitHub's
+settings) is a line without its content, and no step works in it. A frame without an
+address of its own (`about:blank`, `srcdoc`) counts as the page around it.
 
 A Tab in a step moves the focus where the browser's own Tab would: elements with a
 positive `tabindex` first, then in the page's order, through open shadow roots and slots.
@@ -182,12 +190,14 @@ off, or where an organization turned browser control off by policy.
 
 **It goes off** with "Turn off" in the strip or the switch (one click), with Stop in the
 panel or in the page's frame, with AI access off (also when another program took the
-address over), when the access to all sites is taken away, when the policy arrives, and
+address over), with "Disconnect all AI apps", when the access to all sites is taken away, when the policy arrives, and
 when you quit the browser. It is kept in `storage.session` alone, for this browser: the
 service worker may stop and start with it on, a browser start finds it off, and so does an
 update of the extension. On macOS closing the last window does not quit the browser.
 Another relay in Settings ends it too.
-What it does not go off with: closing the panel, "Disconnect all AI apps", or time.
+What it does not go off with: closing the panel, disconnecting a single AI app, or time.
+"Disconnect all AI apps" says before its second click that it turns this off too, while it
+is on; with no AI app connected it acts at the first click, and turns this off as well.
 
 A call that runs under it ends as it goes off, and the AI app is told; a page's tool is
 asked to cancel. What the call did by then is done, and a step, a page's tool that does
@@ -203,8 +213,12 @@ site is kept, and counts again once it is off. The question that connects a new 
 ("Fill in the code for me") still asks: Never ask covers what AI apps do, not which. It asks
 while Never ask (YOLO) is on also where you chose "Always allow" for the AI app's host.
 
-The AI app is not told that it is on: the tools' descriptions still say that tab-mcp asks
-the user first.
+AI apps are told while it is on, so that they know nobody will be asked (DEC-254): "The
+user turned tab-mcp's questions off: while browser_snapshot says so, actions run at once
+and nobody is asked first." `browser_snapshot` (and the outline a navigation returns) says
+it each time, `page_info` and `list_tabs` in their `note`, `browser_act` once per AI app
+after it went on. Once it is off, the line is gone from the next answer. The tools'
+descriptions do not change: they still say that tab-mcp asks the user first.
 
 ### Where calls go (DEC-230)
 

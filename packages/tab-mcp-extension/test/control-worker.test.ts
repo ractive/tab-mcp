@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, jest, spyOn, test } from "bun:test";
+import { blockedReason, registrableDomain } from "../src/control/blocked.ts";
 import {
 	ACT_BUDGET_MS,
 	type RunRequest,
@@ -15,7 +16,6 @@ import {
 	TIME_UP,
 } from "../src/control/protocol.ts";
 import type { TargetTab } from "../src/tabs.ts";
-import { blockedReason, registrableDomain } from "../src/worker/blocked.ts";
 import {
 	BEING_ASKED,
 	BrowserControl,

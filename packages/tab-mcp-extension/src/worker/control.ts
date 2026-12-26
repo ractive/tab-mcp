@@ -20,6 +20,7 @@
 import type { RelayClient } from "@ractive-ch/tab-mcp-client";
 import { PANEL } from "../browser.ts";
 import { checkoutPage, originOf } from "../control/address.ts";
+import { type BlockedContext, blockedReason } from "../control/blocked.ts";
 import {
 	askOf,
 	gate,
@@ -55,7 +56,6 @@ import {
 } from "../control/protocol.ts";
 import { glowAfterMs } from "../sidepanel/glow.ts";
 import type { FrameView, TargetTab } from "../tabs.ts";
-import { type BlockedContext, blockedReason } from "./blocked.ts";
 import { documentIsGone } from "./browser-errors.ts";
 import { type FrameAt, type FrameSeen, frameTab } from "./control-frames.ts";
 import type { ControlSites } from "./control-sites.ts";
@@ -168,7 +168,7 @@ export function declinedLevel(
  * step nor the one that held, which would say what is on the page.
  */
 export const NEVER_DONE =
-	"tab-mcp does not do this, whatever the user allows: it never types or chooses in password and card fields, chooses files, or puts what is in such a field into an address. The user has to do that themselves. The user was not asked, and nothing was done.";
+	"tab-mcp does not do this, whatever the user allows: it never types or chooses in password and card fields, chooses files, puts what is in such a field into an address, or works in a frame that shows a sign-in, account settings or password manager page. The user has to do that themselves. The user was not asked, and nothing was done.";
 
 /** A step whose page fired `beforeunload` and stayed (a download, a cancelled navigation). */
 export const STAYED =

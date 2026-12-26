@@ -158,6 +158,14 @@ describe("the AI access card", () => {
 		).toBe(
 			"This disconnects every AI app connected to this browser. Each one has to be connected again with a new code. It also signs this browser out: the AI apps connected to all your browsers can no longer reach this one. Click again to confirm.",
 		);
+		// "Never ask" goes off with it (DEC-254): said only while it is on.
+		expect(
+			disconnectAllNote({ ...base, grants: [claude], neverAsk: true }),
+		).toBe(
+			"This disconnects every AI app connected to this browser. Each one has to be connected again with a new code. It also turns off Never ask (YOLO). Click again to confirm.",
+		);
+		// Nothing to disconnect: it acts at once, and asks nothing.
+		expect(disconnectAllNote({ ...base, neverAsk: true })).toBe("");
 	});
 
 	test("the first look says what the extension does and names the relay (EQ 7)", () => {

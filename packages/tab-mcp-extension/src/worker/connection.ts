@@ -136,6 +136,7 @@ import {
 	navigationTools,
 	settledPage,
 } from "./navigation.ts";
+import { type NeverAskLine, neverAskLine } from "./never-ask.ts";
 import { notificationApi } from "./notifications.ts";
 import { PanelWindows } from "./panel-window.ts";
 import { camera } from "./picture.ts";
@@ -483,6 +484,8 @@ export class Connection {
 	readonly #targets: Targets;
 	/** Browser control (iteration 57): the sites, the policy, the gate. */
 	readonly #control: ControlHost;
+	/** What AI apps are told while "Never ask" is on (DEC-254). */
+	readonly #neverAskLine: NeverAskLine;
 	/** The `browser_*` tools as registered on a connection, until taken back. */
 	#controlTools: { mcp: TabMcp; abort: AbortController } | undefined;
 	/** Signed in at the relay, and the group (DEC-233). */
@@ -582,6 +585,7 @@ export class Connection {
 			pageTools: async (tab) => pageToolNames(this.#bridge, tab),
 			working: () => this.#tellPanels(),
 		});
+		this.#neverAskLine = neverAskLine(this.#control.neverAsk);
 		[this.#mcp, this.#bridge] = this.#create(relay);
 		this.#watch(this.#mcp);
 	}
@@ -778,6 +782,7 @@ export class Connection {
 			{ current: (tab) => targets.forCall(tab), page: askPage },
 			() => bridge,
 			(client) => this.#tabName(client),
+			this.#neverAskLine,
 		))
 			void mcp.registerTool(recent.wrap(tool));
 		// The tabs an AI app may use, and pinning one (DEC-230).
@@ -786,6 +791,7 @@ export class Connection {
 			{ tabs: normalTabs, front: tabInFront, page: askPage },
 			() => bridge.refresh(),
 			(client) => this.#tabName(client),
+			this.#neverAskLine,
 		))
 			void mcp.registerTool(recent.wrap(tool));
 		// Navigation (iteration 27, DEC-121): to another origin it asks
@@ -1499,6 +1505,7 @@ export class Connection {
 			}
 			if (
 				command.type === "stop" ||
+				command.type === "disconnect-all" ||
 				(command.type === "set-relay" && this.#mayUseRelay(command.relay))
 			)
 				this.#control.neverAsk.off();
@@ -2553,6 +2560,7 @@ export class Connection {
 			firefox: FIREFOX,
 			inGroup: () => this.#signIn.group?.self !== undefined,
 			tabName: (client) => this.#tabName(client),
+			neverAskLine: this.#neverAskLine,
 			noteSite: (signal, origin) => {
 				if (origin !== "null") recent.note(signal, { site: origin });
 			},
@@ -2593,7 +2601,11 @@ export class Connection {
 					await this.#withoutAsking(signal);
 				return readPage(
 					// Named for the caller, which is not asked about the site here.
-					{ ...deps, tabName: () => this.#tabName(client) },
+					{
+						...deps,
+						tabName: () => this.#tabName(client),
+						neverAskLine: () => this.#neverAskLine(client),
+					},
 					{ tab: tabArgument(tabId), quiet: true },
 					limit,
 					signal,

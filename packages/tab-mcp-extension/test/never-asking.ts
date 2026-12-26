@@ -12,6 +12,7 @@
 
 import { expect } from "bun:test";
 import { declinedLevel } from "../src/worker/control.ts";
+import { NEVER_ASK_NOW } from "../src/worker/never-ask.ts";
 import {
 	type Acting,
 	refOf,
@@ -160,6 +161,8 @@ export async function actsWithoutAsking(h: NeverAsking): Promise<void> {
 	})()`);
 	try {
 		const { page, text } = await snapshot(h);
+		// The AI app is told, where it reads the page (DEC-254).
+		expect(text).toContain(NEVER_ASK_NOW);
 		const before = (await state(h)).orders;
 		const done = await h.call("browser_act", {
 			page,

@@ -6,10 +6,13 @@
  */
 
 import { describe, expect, spyOn, test } from "bun:test";
+import type { ToolCallClient } from "@ractive-ch/tab-mcp-client";
 import {
 	NEVER_ASK_KEY,
+	NEVER_ASK_NOW,
 	NEVER_ASK_OFF,
 	NeverAsk,
+	neverAskLine,
 } from "../src/worker/never-ask.ts";
 import { memorySession } from "../src/worker/targets.ts";
 
@@ -227,6 +230,36 @@ describe("Never ask (DEC-248)", () => {
 		} finally {
 			warn.mockRestore();
 		}
+	});
+
+	test("what AI apps are told (DEC-254): facts, only while it is on; where it is said once, once per AI app each time it goes on", async () => {
+		const { it, s } = setup();
+		const line = neverAskLine(it);
+		const app = (grantId: string) =>
+			({ kind: "relay", grantId, host: "claude.ai" }) as ToolCallClient;
+		expect(await line(app("a"))).toBeUndefined();
+		expect(await line(app("a"), true)).toBeUndefined();
+		await it.turnOn();
+		// Told where it is always said: not again where it is said once.
+		expect(await line(app("a"))).toBe(NEVER_ASK_NOW);
+		expect(await line(app("a"))).toBe(NEVER_ASK_NOW);
+		expect(await line(app("a"), true)).toBeUndefined();
+		// Another AI app has not had it.
+		expect(await line(app("b"), true)).toBe(NEVER_ASK_NOW);
+		expect(await line(app("b"), true)).toBeUndefined();
+		it.off();
+		expect(await line(app("a"))).toBeUndefined();
+		await Bun.sleep(2);
+		await it.turnOn();
+		expect(await line(app("a"), true)).toBe(NEVER_ASK_NOW);
+		// The access gone without an event: not said, and off.
+		s.held = false;
+		expect(await line(app("a"))).toBeUndefined();
+		expect(it.since).toBeUndefined();
+		// It invites nothing, and names where to see whether it still holds.
+		expect(NEVER_ASK_NOW).toContain("while browser_snapshot says so");
+		expect(NEVER_ASK_NOW).not.toMatch(/free|safe|allowed|may|please|YOLO/i);
+		expect(NEVER_ASK_NOW.length).toBeLessThan(130);
 	});
 
 	test("content scripts cannot reach the session's storage: nothing in the extension opens it to them, and nothing keeps the switch anywhere else", async () => {

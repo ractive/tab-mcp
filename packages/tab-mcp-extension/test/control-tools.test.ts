@@ -35,6 +35,7 @@ import {
 	TOO_LARGE,
 	viewportOf,
 } from "../src/worker/control-tools.ts";
+import { NEVER_ASK_NOW } from "../src/worker/never-ask.ts";
 import {
 	base64Length,
 	Camera,
@@ -106,6 +107,45 @@ describe("browser_snapshot's text", () => {
 				'  - button "Place order" [e10]',
 			].join("\n"),
 		);
+	});
+
+	test("while Never ask is on, a line of its own before the page's tools; browser_act says it only to an AI app that has not had it (DEC-254)", async () => {
+		const asked: unknown[] = [];
+		const { control } = deps().d;
+		const over = (line: string | undefined): Partial<ControlToolsDeps> => ({
+			neverAskLine: async (client, unlessTold) => {
+				asked.push([(client as { host?: string }).host, unlessTold]);
+				return line;
+			},
+			ownTools: async () => ({ names: ["search"], byCall: false }),
+			control: {
+				...control,
+				act: async () => ({
+					tab: TAB,
+					origin: "https://shop.example",
+					steps: [{ notes: [] }],
+					key: "k3f9x2",
+				}),
+			},
+		});
+		const steps = { page: "k3f9x2", steps: [{ click: "e10" }] };
+		const on = deps(over(NEVER_ASK_NOW));
+		const text = String(await on.snap.execute({}, options)).split("\n");
+		expect(text[2]).toBe(NEVER_ASK_NOW);
+		expect(text[3]).toStartWith("This page offers 1 tool of its own");
+		expect(String(await on.act.execute(steps, options)).split("\n")[2]).toBe(
+			NEVER_ASK_NOW,
+		);
+		expect(asked).toEqual([
+			["claude.ai", undefined],
+			["claude.ai", true],
+		]);
+		const off = deps(over(undefined));
+		for (const answer of [
+			await off.snap.execute({}, options),
+			await off.act.execute(steps, options),
+		])
+			expect(String(answer)).not.toContain("questions off");
 	});
 
 	test("the tab by the name the AI app's tab argument takes: every tool asks for it with the client", async () => {
