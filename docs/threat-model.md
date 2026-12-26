@@ -1453,7 +1453,9 @@ later and add their own limits here):
   values of query parameters named as passwords or card numbers. A frame of another site
   is one line; the AI app can read it by its name, only where the user allowed the
   frame's site and the page's (the lower level of the two holds), and neither it nor a
-  page around it is blocked (below).
+  page around it is blocked (below). A frame of the page's own site is read with the page,
+  unless its own address is a blocked one: then it is one line too, and nothing in it can
+  be read or acted on.
 - **No way to widen its own permissions**: no tool changes a setting; the panel is the
   extension's page, out of a content script's reach. The relay's pages (pairing), the
   connected AI apps' own sites, AI vendors' consoles, sign-in and consent pages (with
@@ -1476,8 +1478,12 @@ What remains:
 - On a switched-on site an injection can read what the user could read there (private
   mail, account data) and hand it to the AI app, which may pass it on with its other
   tools, outside tab-mcp.
-- A picture shows what the page shows: other origins' frames that the outline leaves
-  out, and card digits as typed.
+- A picture shows what the page shows: frames that the outline leaves out (another
+  origin's, or one at a blocked address), and card digits as typed.
+- With "Never ask (YOLO)" on, a switch the user turns on in the panel after a warning,
+  nothing asks before an AI app acts on what a page's text told it, on any site. AI apps
+  are told that nobody is asked, in neutral words; that is information for a careful AI
+  app, not a protection. "Disconnect all AI apps" turns the switch off too.
 - Invisible text in names and by styling (above).
 - Switching a site on also gives AI apps that site's tabs without a click (`page_info`,
   `list_tabs`, the page's tools), as "Give access to all sites" does for every site.

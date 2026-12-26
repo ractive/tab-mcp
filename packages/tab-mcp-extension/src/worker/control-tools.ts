@@ -39,6 +39,7 @@ import {
 	snapshotText,
 	type Viewport,
 } from "./control-text.ts";
+import type { NeverAskLine } from "./never-ask.ts";
 import { decoded, fitPicture, toBase64 } from "./picture.ts";
 import type { SessionArea, TabName } from "./targets.ts";
 import { TAB_ARGUMENT } from "./tools.ts";
@@ -81,6 +82,8 @@ export interface ControlToolsDeps {
 	inGroup?(): boolean;
 	/** How an answer to `client` names a tab (`tabNameFor`). */
 	tabName?(client: ToolCallClient | undefined): Promise<TabName>;
+	/** What the answers say while "Never ask" is on (DEC-254). */
+	neverAskLine?: NeverAskLine;
 	/** "Recent activity" names the call with the site it read (DEC-226). */
 	noteSite?(signal: AbortSignal, origin: string): void;
 	/** Whether the extension holds `<all_urls>`, which pictures need (DEC-244); undefined: not known. */
@@ -317,6 +320,7 @@ export async function readPage(
 		| "pictureNotes"
 		| "allSites"
 		| "tabName"
+		| "neverAskLine"
 	>,
 	what: Parameters<BrowserControl["snapshot"]>[0],
 	limit: number,
@@ -333,8 +337,10 @@ export async function readPage(
 		? picturesLine(deps.firefox)
 		: undefined;
 	const tabName = await deps.tabName?.(what.client);
+	const neverAsk = await deps.neverAskLine?.(what.client);
 	return snapshotText(outcome.tab, outcome.snapshot, own, limit, {
 		...(tabName === undefined ? {} : { tabName }),
+		...(neverAsk === undefined ? {} : { neverAsk }),
 		...(pictures === undefined ? {} : { pictures }),
 		...(outcome.stale === undefined ? {} : { stale: outcome.stale }),
 	});
@@ -487,6 +493,8 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 						own,
 						limit,
 						await deps.tabName?.(client),
+						// Turned on since the AI app's last snapshot: said once here.
+						await deps.neverAskLine?.(client, true),
 					);
 				} catch (error) {
 					rethrow(error);

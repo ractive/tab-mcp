@@ -113,6 +113,7 @@ export function disconnectAllLabel(state: PanelState): string {
  * it replaces this browser's secret, so every AI app connected to it has to
  * connect again, and, signed in (DEC-233), this browser leaves the group of
  * its account, which the AI apps connected to all of them reached it through.
+ * "Never ask" goes off with it (DEC-254), said while it is on.
  */
 export function disconnectAllNote(state: PanelState): string {
 	const own = state.grants.length > 0;
@@ -126,6 +127,7 @@ export function disconnectAllNote(state: PanelState): string {
 		signedIn
 			? `${own ? "It also signs" : "This signs"} this browser out: the AI apps connected to all your browsers can no longer reach this one.`
 			: "",
+		state.neverAsk === true ? "It also turns off Never ask (YOLO)." : "",
 		"Click again to confirm.",
 	];
 	return parts.filter((p) => p !== "").join(" ");

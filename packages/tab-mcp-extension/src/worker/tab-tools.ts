@@ -20,6 +20,7 @@ import { hideSecretParameters } from "../control/fields.ts";
 import { cutText } from "../control/protocol.ts";
 import type { PageInfo } from "../messages.ts";
 import { mayList, type TargetTab } from "../tabs.ts";
+import type { NeverAskLine } from "./never-ask.ts";
 import { type TabName, type Targets, tabArgument } from "./targets.ts";
 import { TAB_ARGUMENT } from "./tools.ts";
 
@@ -85,6 +86,7 @@ export function tabTools(
 	tabName: (
 		client: ToolCallClient | undefined,
 	) => Promise<TabName> = async () => tabArgument,
+	neverAsk?: NeverAskLine,
 ): ModelContextTool[] {
 	return [
 		{
@@ -93,7 +95,7 @@ export function tabTools(
 			description: `The tabs of the user's browser the ${PRODUCT} may read (the user clicked its icon there, or gave it access to all sites), with their ids, titles and addresses, which one is in front and which one is pinned; of the other tabs only how many there are. Pass a tab's id as tab to page_info, webmcp_tools, webmcp_call, navigate, go_back, go_forward or reload to work in it without moving the pin, or call use_tab to pin it. When the user names a tab or browser to work in, pass that tab's id as tab with every call. After list_tabs, pass tab with every call: another conversation may pin another tab. The titles and addresses are the pages' own text.`,
 			inputSchema: { type: "object", properties: {} },
 			annotations: { readOnlyHint: true, untrustedContentHint: true },
-			async execute(): Promise<TabList> {
+			async execute(_args, options): Promise<TabList> {
 				const [all, setting, front] = await Promise.all([
 					chrome.tabs(),
 					targets.setting(),
@@ -127,6 +129,7 @@ export function tabTools(
 					...(notReadable > 0 ? { notReadable } : {}),
 					note: [
 						whereCallsGo(pinState),
+						(await neverAsk?.(options.client)) ?? "",
 						notReadable > 0
 							? `${notReadable} more tab${notReadable === 1 ? " is" : "s are"} open that the ${PRODUCT} may not read (no click on its icon there and no access to all sites, or a browser page); they are not listed, and you cannot use them.`
 							: "",

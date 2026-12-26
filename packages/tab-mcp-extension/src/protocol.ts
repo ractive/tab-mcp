@@ -377,7 +377,7 @@ export interface ControlView {
 	level: Level;
 	/** The browser grants the origin already: a level above 1 asks nothing. */
 	granted: boolean;
-	/** Why it can never be switched on here (`worker/blocked.ts`). */
+	/** Why it can never be switched on here (`control/blocked.ts`). */
 	blocked?:
 		| { kind: "app"; name: string }
 		| { kind: "relay" | "console" | "sign-in" | "vault" };

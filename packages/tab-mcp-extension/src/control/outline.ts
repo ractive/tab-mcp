@@ -16,6 +16,7 @@
  */
 
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
+import { blockedFrame } from "./blocked.ts";
 import { dateFormat, isTextField, secretKind, secretOf } from "./fields.ts";
 import { flatParentElement, inFlat } from "./flat.ts";
 import { frameLine, framePath, frameSite } from "./frame-path.ts";
@@ -489,7 +490,7 @@ export interface OutlineLine {
 	value?: string;
 	ref?: string;
 	element?: Element;
-	/** A frame of another site: a way into content, so with `only: "controls"` too. */
+	/** A frame of another site, or one that is not read: a way into content, so with `only: "controls"` too. */
 	frame?: true;
 }
 
@@ -1585,6 +1586,8 @@ class Walker {
 	 * engine's waits and its user-input watch cover.
 	 */
 	readonly roots = new Set<Document | ShadowRoot>();
+	/** The frames' documents not read (`blockedFrame`): the engine only hears the user's own input there. */
+	readonly unread: Document[] = [];
 
 	/** The element the outline is of: a label's field outside it is not in the answer. */
 	readonly #root: Element;
@@ -1967,6 +1970,19 @@ class Walker {
 		}
 		const name = collapse(frame.title || frame.name || "");
 		if (document?.body) {
+			// Its own address counts too, not only the page's the worker checked.
+			const blocked = blockedFrame(document.location?.href ?? "");
+			if (blocked !== undefined) {
+				this.unread.push(document);
+				return [
+					{
+						line: `frame${name ? ` ${quote(name)}` : ""}: not read. ${blocked}`,
+						name,
+						children: [],
+						frame: true,
+					},
+				];
+			}
 			this.roots.add(document);
 			const children = this.children(document.body, true);
 			return [
@@ -2372,6 +2388,8 @@ export interface Outline {
 	elements: number;
 	/** The open shadow roots and same-origin frames walked (`Walker.roots`). */
 	roots: (Document | ShadowRoot)[];
+	/** The frames' documents not read (`Walker.unread`). */
+	unread: Document[];
 }
 
 /** The outline of `root` (the document's body, or a reference's element). */
@@ -2457,6 +2475,7 @@ export function outline(
 		interactive: walker.interactive,
 		elements: walker.elements,
 		roots: [...walker.roots],
+		unread: walker.unread,
 	};
 }
 
@@ -2472,6 +2491,8 @@ export function outlineTree(
 	tree: Rendered[];
 	stopped: boolean;
 	roots: (Document | ShadowRoot)[];
+	/** The frames' documents not read (`Walker.unread`). */
+	unread: Document[];
 } {
 	const all: OutlineOptions = { ...DEFAULTS, ...options, distill: true };
 	refs.prune();
@@ -2481,5 +2502,6 @@ export function outlineTree(
 		tree: render(nodes, { refs, fold: false, folded: 0 }),
 		stopped: walker.stopped,
 		roots: [...walker.roots],
+		unread: walker.unread,
 	};
 }

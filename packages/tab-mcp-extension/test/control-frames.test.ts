@@ -1,11 +1,14 @@
 /**
  * Browser control in a frame of another site (iteration 62): how a frame
  * is named and found, where its points are, and the gate with two sites,
- * with the browser and the pages faked.
+ * with the browser and the pages faked. At the end, the page's own frames
+ * (same-origin), which the engine reads as part of it and judges by their
+ * own address too (DEC-254).
  */
 
 import { describe, expect, test } from "bun:test";
 import { insideText } from "../src/action-text.ts";
+import { Engine } from "../src/control/engine.ts";
 import {
 	frameLine,
 	frameNameOf,
@@ -19,6 +22,7 @@ import type {
 	AskMode,
 	RunRequest,
 	RunResult,
+	Step,
 } from "../src/control/protocol.ts";
 import { STOPPED } from "../src/control/protocol.ts";
 import type { TargetTab } from "../src/tabs.ts";
@@ -45,6 +49,7 @@ import {
 	placesOf,
 } from "../src/worker/control-frames.ts";
 import { insidePage } from "../src/worker/control-host.ts";
+import { $, putInFrame, testPages } from "./control-dom.ts";
 
 const DRIVE = "https://drive.example";
 const GRID = "https://grid.example";
@@ -752,5 +757,157 @@ describe("the gate in a frame of another site", () => {
 		expect(gone.stoppedThere).toBe(FRAME_LEFT);
 		expect(gone.snapshot).toBeUndefined();
 		expect(g.runs).toHaveLength(ran + 1);
+	});
+});
+
+describe("a frame of the page's own site, by its own address (DEC-254)", () => {
+	const { page } = testPages();
+	const GIT = "https://github.com";
+	const CONSENT = `${GIT}/oauth?client_id=a&redirect_uri=b`;
+	const WHY = /^It is in a frame of the page\. Browser control never works on/;
+
+	/** A page with a frame at `url`, the engine, and what a run of `steps` does. */
+	function framed(url: string) {
+		const top = `${GIT}/ada/app`;
+		const outer = page(
+			`<button id="out">Out</button><iframe id="f" title="Part" tabindex="0"></iframe>`,
+			top,
+		);
+		const inner = page(
+			`<h2>Tokens</h2><button id="in">Make one</button><input id="name" aria-label="Name">`,
+			url,
+		);
+		putInFrame(outer, "#f", inner);
+		let clicks = 0;
+		$(inner, "#in").addEventListener("click", () => clicks++);
+		const engine = new Engine(outer, {
+			layout: false,
+			waits: {
+				reaction: 5,
+				late: 5,
+				quiet: 5,
+				cap: 50,
+				ready: 20,
+				waitFor: 20,
+			},
+		});
+		return {
+			outer,
+			inner,
+			engine,
+			clicks: () => clicks,
+			ref: (name: string) => {
+				const line = engine
+					.snapshot()
+					.outline.split("\n")
+					.find((l) => l.includes(`"${name}"`));
+				const ref = /\[(e\d+)\]/.exec(line ?? "")?.[1];
+				if (ref === undefined) throw new Error(`no ref for ${name}`);
+				return ref;
+			},
+			/** The frame's page goes to `to` without a load (`pushState`). */
+			goes: (to: string) =>
+				(
+					inner.defaultView as unknown as {
+						happyDOM: { setURL(url: string): void };
+					}
+				).happyDOM.setURL(to),
+			run: (steps: Step[], more: Partial<RunRequest> = {}) =>
+				engine.run({
+					key: engine.key,
+					origin: GIT,
+					href: top,
+					ask: "risky",
+					steps,
+					...more,
+				}),
+		};
+	}
+
+	test("one at an address browser control never works on is not read: its line says so, also by find and wait_for; any other is", async () => {
+		for (const url of [`${GIT}/settings/tokens`, CONSENT]) {
+			const f = framed(url);
+			for (const only of [undefined, "controls"] as const) {
+				const { outline } = f.engine.snapshot(only ? { only } : {});
+				expect(outline).toMatch(
+					/- frame "Part": not read\. Browser control never works on sign-in/,
+				);
+				expect(outline).toContain('button "Out"');
+				expect(outline).not.toMatch(/Tokens|Make one|Name/);
+			}
+			expect(f.engine.snapshot({ find: "Tokens" }).matches).toBe(0);
+			const waited = await f.run([{ op: "wait_for", text: "Tokens" }]);
+			expect(waited.error).toBeDefined();
+		}
+		// No address of its own: the page around it was checked.
+		for (const url of [`${GIT}/ada/app/issues`, "about:blank", "about:srcdoc"])
+			expect(framed(url).engine.snapshot().outline).toContain("Tokens");
+	});
+
+	test("nothing is done in it, with Never ask too: by a reference from before it went there, at a point, by a key where the focus is", async () => {
+		for (const neverAsk of [undefined, true] as const) {
+			const more = neverAsk ? { neverAsk } : {};
+			const f = framed(`${GIT}/ada/app/issues`);
+			const button = f.ref("Make one");
+			const name = f.ref("Name");
+			expect((await f.run([{ op: "click", ref: button }], more)).error).toBe(
+				undefined,
+			);
+			expect(f.clicks()).toBe(1);
+			f.goes(`${GIT}/settings/tokens`);
+			f.outer.elementsFromPoint = () => [$(f.outer, "#f")];
+			f.inner.elementsFromPoint = () => [$(f.inner, "#in")];
+			($(f.outer, "#f") as HTMLElement).focus();
+			($(f.inner, "#name") as HTMLElement).focus();
+			for (const step of [
+				{ op: "click", ref: button },
+				{ op: "hover", ref: button },
+				{ op: "scroll", direction: "down", ref: button },
+				{ op: "type", ref: name, text: "x" },
+				{ op: "click", ref: { x: 5, y: 5 } },
+				{ op: "drag", ref: button, to: name },
+				{ op: "key", key: "Enter" },
+				{ op: "key", key: "Tab" },
+			] as Step[]) {
+				const { error, steps } = await f.run([step], more);
+				expect([step.op, error?.message]).toEqual([
+					step.op,
+					expect.stringMatching(WHY),
+				]);
+				// Not what has the focus there, either.
+				expect(error?.message).not.toContain("Name");
+				expect(steps).toEqual([]);
+			}
+			expect(f.clicks()).toBe(1);
+			expect(($(f.inner, "#name") as HTMLInputElement).value).toBe("");
+			// Nor read by a reference.
+			const read = await f.run([], { snapshot: { ref: button } });
+			expect(read.error?.message).toMatch(WHY);
+			expect(read.snapshot).toBeUndefined();
+		}
+	});
+
+	test("before the user is asked about the site: refused, so nobody raises a site for it", async () => {
+		const f = framed(`${GIT}/ada/app/issues`);
+		const ref = f.ref("Make one");
+		f.goes(`${GIT}/settings/tokens`);
+		const described = await f.run([{ op: "click", ref }], {
+			describe: true,
+			ask: "every",
+		});
+		expect(described.error).toMatchObject({ refused: true });
+		expect(described.ask).toBeUndefined();
+	});
+
+	test("a checkout in it asks before a click, though the page around it is none", async () => {
+		const f = framed(`${GIT}/ada/app#/checkout`);
+		const { ask } = await f.run([{ op: "click", ref: f.ref("Make one") }]);
+		expect(ask?.reasons).toEqual([
+			"the page is a checkout or an account's settings",
+		]);
+		expect((await f.run([{ op: "click", ref: f.ref("Out") }])).ask).toBe(
+			undefined,
+		);
+		expect(f.clicks()).toBe(0);
 	});
 });

@@ -7338,6 +7338,40 @@ Risks and limits: [threat model, A19](/design/threat-model.md).
   where it was clicked.
 - **Left as is, for the owner to decide:** the access to all sites stays after it goes off;
   "Disconnect all AI apps" does not turn it off; the AI app is not told that it is on.
+  (Decided by DEC-254: the access stays; the other two changed.)
+
+## DEC-254: "Disconnect all AI apps" ends "Never ask", AI apps are told of it, and the checkout and blocked-address rules see hash routes and same-origin frames (owner)
+
+2026-12-26. Settles what DEC-248 left open and two open points of
+[iteration 59](/iterations/iteration-59-browser-control-round-2.md). Risks and limits:
+[threat model, A19](/design/threat-model.md).
+
+- **"Disconnect all AI apps" turns "Never ask (YOLO)" off**, from Settings and from the
+  "replaced" notice, as the command arrives, before any grant is ended. Who disconnects
+  everything wants it to stop; the next AI app should not find the switch on. Its note
+  before the second click says so only while the switch is on. Disconnecting one AI app
+  leaves it on.
+- **AI apps are told**, in one line: "The user turned tab-mcp's questions off: while
+  browser_snapshot says so, actions run at once and nobody is asked first." Facts, no advice.
+  It names where to look, so that an old answer in the conversation does not count after the
+  switch went off. `browser_snapshot` says it each time, as an AI app reads the page before
+  it acts; `page_info` and `list_tabs` in their `note`; `browser_act` once per AI app after
+  the switch went on, for one that acts on with an older snapshot. Not in the tools'
+  descriptions: a client reads them once, so they would be wrong after a change. It costs
+  119 characters per answer that has it, none while the switch is off.
+- **A route in the hash counts as a path**: what begins with `#/`, `#!/` or `#!`, up to a
+  `?`, goes through the same words as the path. Anything else is a jump within the page
+  (`#payment-methods`, `#tag/Orders`, `#:~:text=`). **Accepted:** a router without a slash
+  (`#checkout`) is missed, as it looks like an anchor; a route whose words only sound like it
+  (`#/docs/payment-methods`) asks, as the same path does.
+- **A same-origin frame is judged by its own address too**, beside the page's and those
+  between: a checkout or settings page in it asks; a blocked address is a hard rule. The
+  outline has one line for such a frame, and no step works in it, "Never ask" on or not.
+  Only the kinds of blocked address that a path can tell are looked for: the host is the
+  page's, which the worker checked. `about:blank`, `srcdoc` and `blob:` count as the page
+  around them.
+- **Unchanged:** pairing asks while "Never ask" is on; the access to all sites stays after
+  it goes off; every other risk rule.
 
 ## DEC-253: Allow in the side panel counts from the mouse over it, not only from the focus (owner)
 

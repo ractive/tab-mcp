@@ -12,6 +12,7 @@ import { PANEL, PRODUCT } from "../browser.ts";
 import type { PageInfo } from "../messages.ts";
 import type { TargetTab } from "../tabs.ts";
 import type { BridgeState, PageToolBridge } from "./bridge.ts";
+import type { NeverAskLine } from "./never-ask.ts";
 import { type TabName, tabArgument } from "./targets.ts";
 
 /** What the tools need from Chrome: the tab a call goes to, and its page. */
@@ -131,6 +132,7 @@ export function createTools(
 	tabName: (
 		client: ToolCallClient | undefined,
 	) => Promise<TabName> = async () => tabArgument,
+	neverAsk?: NeverAskLine,
 ): ModelContextTool[] {
 	return [
 		{
@@ -143,7 +145,11 @@ export function createTools(
 				properties: { tab: TAB_ARGUMENT },
 			},
 			annotations: { readOnlyHint: true, untrustedContentHint: true },
-			execute: async (args) => tabs.page(await tabs.current(tabOf(args))),
+			async execute(args, options) {
+				const page = await tabs.page(await tabs.current(tabOf(args)));
+				const note = await neverAsk?.(options.client);
+				return note === undefined ? page : { ...page, note };
+			},
 		},
 		{
 			name: "webmcp_tools",

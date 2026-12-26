@@ -53,6 +53,7 @@ import type { Step } from "../src/control/protocol.ts";
 import {
 	clickRisk,
 	dragRisk,
+	frameRefusal,
 	keyRisk,
 	parseKey,
 	type Risk,
@@ -72,6 +73,7 @@ import {
 	navigationTools,
 } from "../src/worker/navigation.ts";
 import { memorySession } from "../src/worker/targets.ts";
+import { putInFrame } from "./control-dom.ts";
 
 type Column = "1" | "2" | "3" | "4" | "YOLO";
 
@@ -147,6 +149,15 @@ const TABLE: Record<string, Record<Column, string>> = {
 		"4": "refused",
 		YOLO: "refused",
 	},
+	// DEC-254: a same-origin frame by its own address, as the page's is
+	// (which the worker refuses before any of this).
+	"a step in a frame that shows a sign-in, settings or vault page": {
+		"1": "refused",
+		"2": "refused",
+		"3": "refused",
+		"4": "refused",
+		YOLO: "refused",
+	},
 };
 
 const PAGE = "https://shop.example/products/1";
@@ -194,7 +205,41 @@ const FIXTURE = `
 <ul id="done" aria-label="Done"><li>Old card</li></ul>
 <div id="trash" role="button" aria-label="Delete">🗑</div>
 <canvas id="canvas" aria-label="Diagram"></canvas>
-<input id="card-number" autocomplete="cc-number" aria-label="Card number">`;
+<input id="card-number" autocomplete="cc-number" aria-label="Card number">
+<iframe id="consent" title="Consent"></iframe>
+<iframe id="basket" title="Basket"></iframe>`;
+
+/** The page with its frames: an OAuth consent page's address, and a checkout's in a route. */
+function fixture(): Document {
+	const document = page(FIXTURE);
+	const inFrame = (selector: string, html: string, url: string) => {
+		const inner = page(html);
+		(
+			inner.defaultView as unknown as {
+				happyDOM: { setURL(url: string): void };
+			}
+		).happyDOM.setURL(url);
+		putInFrame(document, selector, inner);
+	};
+	const { origin } = new URL(PAGE);
+	inFrame(
+		"#consent",
+		`<button id="grant">Next</button>`,
+		`${origin}/authorize?client_id=a&response_type=code`,
+	);
+	inFrame(
+		"#basket",
+		`<button id="apply">Apply code</button>`,
+		`${origin}/app#/checkout`,
+	);
+	return document;
+}
+
+const framedElement = (document: Document, frame: string, selector: string) => {
+	const inner = ($(document, frame) as HTMLIFrameElement).contentDocument;
+	if (!inner) throw new Error(`no document in ${frame}`);
+	return $(inner, selector);
+};
 
 /** The risk check's findings for each kind of step, on one page. */
 function risks(document: Document): {
@@ -202,6 +247,7 @@ function risks(document: Document): {
 	ordinary: Risk[];
 	risky: Risk[];
 	secret: Risk[];
+	blocked: Risk[];
 } {
 	return {
 		pointer: [
@@ -233,10 +279,28 @@ function risks(document: Document): {
 			dragRisk($(document, "#card"), $(document, "#trash"), context, {
 				target: "Delete",
 			}),
+			// A checkout by the route in its address, and one in a frame (DEC-254).
+			clickRisk($(document, "#more"), { href: `${PAGE}#/checkout` }, "More"),
+			clickRisk(
+				framedElement(document, "#basket", "#apply"),
+				context,
+				"Apply code",
+			),
 		],
 		secret: [
 			typeRisk($(document, "#password"), context),
 			typeRisk($(document, "#card-number"), context),
+		],
+		blocked: [
+			{
+				refuse: frameRefusal(framedElement(document, "#consent", "#grant")),
+				reasons: [],
+			} as Risk,
+			keyRisk(
+				key("Enter"),
+				framedElement(document, "#consent", "#grant"),
+				context,
+			),
 		],
 	};
 }
@@ -297,10 +361,13 @@ const CLIENT = {
 };
 
 /** The worker on a page of a site at level 1, "Never ask" turned on. */
-async function neverAsking() {
-	const document = page(FIXTURE);
-	// No layout here: the element at any point is the canvas.
-	document.elementsFromPoint = () => [$(document, "#canvas")];
+async function neverAsking(at = "#canvas") {
+	const document = fixture();
+	// No layout here: the element at any point is the canvas (or `at`).
+	document.elementsFromPoint = () => [$(document, at)];
+	const consent = ($(document, "#consent") as HTMLIFrameElement)
+		.contentDocument as Document;
+	consent.elementsFromPoint = () => [$(consent, "#grant")];
 	const engine = new Engine(document, {
 		layout: false,
 		waits: {
@@ -394,10 +461,13 @@ async function neverAskColumn(): Promise<Record<string, string>> {
 				: "runs",
 		);
 	};
-	const steps = async (all: [string | undefined, (ref: string) => Step][]) => {
+	const steps = async (
+		all: [string | undefined, (ref: string) => Step][],
+		at?: string,
+	) => {
 		const cells: string[] = [];
 		for (const [name, make] of all) {
-			const t = await neverAsking();
+			const t = await neverAsking(at);
 			cells.push(
 				await t.cell(async () => {
 					const { snapshot } = await t.host.control.snapshot({
@@ -413,7 +483,9 @@ async function neverAskColumn(): Promise<Record<string, string>> {
 						signal,
 					);
 					if (outcome.error === undefined) return "runs";
-					return /must type into this field themselves/.test(outcome.error)
+					return /must type into this field themselves|never works on sign-in/.test(
+						outcome.error,
+					)
 						? "refused"
 						: outcome.error;
 				}),
@@ -477,7 +549,17 @@ async function neverAskColumn(): Promise<Record<string, string>> {
 			["Delete account", (ref) => ({ op: "click", ref })],
 			["Other shop", (ref) => ({ op: "click", ref })],
 			[undefined, () => ({ op: "drag", ref: { x: 10, y: 10 }, to: card })],
+			["Apply code", (ref) => ({ op: "click", ref })],
 		]),
+		// Not read, so no reference: at a point in it.
+		"a step in a frame that shows a sign-in, settings or vault page":
+			await steps(
+				[
+					[undefined, () => ({ op: "click", ref: { x: 10, y: 10 } })],
+					[undefined, () => ({ op: "hover", ref: { x: 10, y: 10 } })],
+				],
+				"#consent",
+			),
 		"going to another site": await goes.cell(async () => {
 			const answer = await ran(
 				Promise.resolve(
@@ -498,7 +580,7 @@ async function neverAskColumn(): Promise<Record<string, string>> {
 
 describe("the decision table (iteration 61, PR 2 and 3)", () => {
 	test("each cell is what the code does", async () => {
-		const document = page(FIXTURE);
+		const document = fixture();
 		const found = risks(document);
 		// The risky findings are risky, the ordinary ones not, the secret refused.
 		for (const risk of found.risky) {
@@ -507,7 +589,8 @@ describe("the decision table (iteration 61, PR 2 and 3)", () => {
 		}
 		for (const risk of [...found.pointer, ...found.ordinary])
 			expect(risk).toEqual({ reasons: [] });
-		expect(found.secret[0]?.refuse).toBeDefined();
+		for (const risk of [...found.secret, ...found.blocked])
+			expect(risk.refuse).toBeDefined();
 		expect(readOnlyOf({ readOnlyHint: true })).toBe(true);
 
 		const computed: Record<string, Record<Column, string>> = {};
@@ -536,6 +619,10 @@ describe("the decision table (iteration 61, PR 2 and 3)", () => {
 			set(
 				"typing into a password or card field",
 				one(found.secret.map((r) => step(level, r))),
+			);
+			set(
+				"a step in a frame that shows a sign-in, settings or vault page",
+				one(found.blocked.map((r) => step(level, r))),
 			);
 		}
 		for (const [row, cell] of Object.entries(await neverAskColumn()))

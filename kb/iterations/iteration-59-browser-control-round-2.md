@@ -365,6 +365,7 @@ agents. Here are the ones for what this iteration touches and the lows not taken
     click in both browsers); a cover in the page over the frame is now noticed (`reach`).
     **Not built: the blocked-address check of a same-origin frame's own address, and the
     checkout rule on it.** Both would change what is refused or asked: the owner decides.
+    (Built 2026-12-26, DEC-254.)
   - L5 Stop marks the origin at once: 0.6.1 (`siteOff`, `control-worker.test.ts`).
   - L6 `window.find`: it holds, in Chrome and Firefox: it finds text in the frame's closed
     shadow root, so a page could try the AI apps' names. The name is now generated content,
@@ -646,8 +647,8 @@ referenced line whose marks change is a `~` line), as `[selected]` does for a ta
       typing, frames, shadow roots, `wait_for`).
 - [x] The test gate retired; `control.test.ts` split by module.
 - [x] `firefox-control-full.browser.test.ts`; the message-pinning tests per browser.
-- [x] The missing tests and lows of finding 10; the small items of finding 16. (Open, for
-      the owner: hash-routed checkout, and a same-origin frame's own address.)
+- [x] The missing tests and lows of finding 10; the small items of finding 16. (Hash-routed
+      checkout and a same-origin frame's own address: built 2026-12-26, DEC-254.)
 - [x] The scripted benchmark records and guards the ideal call count per task.
 
 ### PR 7: hover, click at a point, drag (only after decision A)

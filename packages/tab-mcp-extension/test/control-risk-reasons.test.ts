@@ -9,13 +9,14 @@ import { checkoutPage } from "../src/control/address.ts";
 import { outline, Refs } from "../src/control/outline.ts";
 import {
 	clickRisk,
+	dragRisk,
 	keyRisk,
 	parseKey,
 	scrollRisk,
 	selectRisk,
 	typeRisk,
 } from "../src/control/risk.ts";
-import { $, PAGE, testPages } from "./control-dom.ts";
+import { $, PAGE, putInFrame, testPages } from "./control-dom.ts";
 
 const { page } = testPages();
 
@@ -181,6 +182,72 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(reasons(`<a href="#main">Skip to content</a>`, "a", cart)).toEqual(
 			[],
 		);
+	});
+
+	test("a single-page app's checkout: the route in the address's fragment counts as a path does; an anchor does not", () => {
+		for (const [hash, is] of [
+			["#/checkout", true],
+			["#!/cart/payment", true],
+			["#!cart", true],
+			["#/de/Warenkorb?step=2", true],
+			["#/account/delete", true],
+			["#/orders/12#top", true],
+			["#/products/1", false],
+			["#/", false],
+			// The route's path only, as for an address.
+			["#/search?q=payment", false],
+			["#/articles/1#payment", false],
+			// Anchors, texts to scroll to, a page's own state.
+			["#payment-methods", false],
+			["#checkout", false],
+			["#tag/Orders", false],
+			["#:~:text=pay/order", false],
+			["#tab=billing", false],
+			["#", false],
+		] as const)
+			expect([hash, checkoutPage(`https://shop.example/app${hash}`)]).toEqual([
+				hash,
+				is,
+			]);
+		const why = "the page is a checkout or an account's settings";
+		const route = "https://shop.example/#/checkout";
+		expect(reasons(`<button>Apply</button>`, "button", route)).toEqual([why]);
+		expect(reasons(`<a href="#/help">Help</a>`, "a", route)).toEqual([]);
+		expect(
+			reasons(
+				`<button>Apply</button>`,
+				"button",
+				"https://news.example/how-to#payment-methods",
+			),
+		).toEqual([]);
+	});
+
+	test("a same-origin frame is weighed by its own address too, and by every page around it", () => {
+		const why = "the page is a checkout or an account's settings";
+		const weigh = (top: string, middle: string, inner: string) => {
+			const outer = page(`<iframe id="f"></iframe>`, top);
+			const between = page(`<iframe id="f"></iframe>`, middle);
+			const frame = page(`<button>Apply</button><i id="to">Slot</i>`, inner);
+			putInFrame(outer, "#f", between);
+			putInFrame(between, "#f", frame);
+			const context = { href: top };
+			return [
+				clickRisk($(frame, "button"), context).reasons,
+				dragRisk($(frame, "#to"), $(frame, "#to"), context).reasons,
+				// The page around it stays what it is.
+				clickRisk($(outer, "#f"), context).reasons,
+			];
+		};
+		const shop = "https://shop.example";
+		for (const frame of [`${shop}/checkout`, `${shop}/app#/checkout`])
+			expect(weigh(PAGE, `${shop}/app`, frame)).toEqual([[why], [why], []]);
+		// `srcdoc` has no address of its own: the frame around it counts.
+		expect(weigh(PAGE, `${shop}/checkout`, "about:srcdoc")).toEqual([
+			[why],
+			[why],
+			[],
+		]);
+		expect(weigh(PAGE, `${shop}/app`, "about:blank")).toEqual([[], [], []]);
 	});
 
 	test("downloads ask; choosing a file is refused", () => {

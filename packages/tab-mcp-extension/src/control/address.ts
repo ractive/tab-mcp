@@ -33,7 +33,7 @@ export function shownOrigin(url: string): string {
 	return parseAddress(url)?.origin ?? url;
 }
 
-/** An address without its fragment: a fragment changes no check. */
+/** An address without its fragment, which changes no check of the worker's (the checkout rule reads it in the page, at each step). */
 export const withoutHash = (href: string): string => href.split("#")[0] ?? "";
 
 /**
@@ -72,11 +72,32 @@ const CHECKOUT_WORDS = new Set([
 	"carrello",
 ]);
 
-/** Rule 4: the page's address says checkout or account settings. */
+/**
+ * The route a single-page app keeps in the address's fragment, as a path;
+ * "" where the fragment is none. A route starts with a slash (`#/checkout`)
+ * or is a hashbang (`#!/cart`, `#!cart`): what routers write. Anything else
+ * is an anchor, the id of an element in the page (`#payment-methods` in an
+ * article, `#tag/Orders` in an API's reference), a text to scroll to
+ * (`#:~:text=`) or a page's own state (`#tab=billing`). A router without
+ * the slash (`#checkout`) reads the same as an anchor and is not told
+ * apart. The route's own query and fragment are not its path.
+ */
+function hashRoute(hash: string): string {
+	const route = /^#(?:!\/?|\/)([^?#]*)/.exec(hash)?.[1];
+	return route === undefined ? "" : `/${route}`;
+}
+
+/** Rule 4: the page's address says checkout or account settings, in its path or in the route in its fragment. */
 export function checkoutPage(page: string): boolean {
 	const url = parseAddress(page, page);
-	if (!url) return false;
-	const path = url.pathname.toLowerCase();
+	return (
+		url !== undefined &&
+		(checkoutPath(url.pathname) || checkoutPath(hashRoute(url.hash)))
+	);
+}
+
+function checkoutPath(pathname: string): boolean {
+	const path = pathname.toLowerCase();
 	if (path.includes("account/delete") || path.includes("settings/security"))
 		return true;
 	return path
