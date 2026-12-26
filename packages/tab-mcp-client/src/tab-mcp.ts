@@ -1155,10 +1155,13 @@ export class TabMcp extends EventTarget {
 			},
 			grantAdded: (grant) => {
 				if (!current()) return;
-				this.#setGrants([
-					...this.#grants.filter((g) => g.grantId !== grant.grantId),
-					grant,
-				]);
+				// One it lists already (renamed) stays in its place.
+				const same = (g: Grant) => g.grantId === grant.grantId;
+				this.#setGrants(
+					this.#grants.some(same)
+						? this.#grants.map((g) => (same(g) ? grant : g))
+						: [...this.#grants, grant],
+				);
 			},
 			grantRemoved: (grantId) => {
 				if (!current()) return;

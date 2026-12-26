@@ -27,7 +27,9 @@ Becomes `SECURITY.md` (reporting, supported versions) and `docs/threat-model.md`
    the page's own app (but not existing grants' tokens).
    A **pairing code** while it is valid: the address is the app's, so the code alone
    selects the page.
-5. **The token store** (SQLite file): token hashes and grant metadata.
+5. **The token store** (SQLite file): token hashes and grant metadata, with the name a user
+   gave the AI app and the browser and system it was connected with ("Firefox on macOS",
+   DEC-255).
 6. **The user's attention**: pairing dialogs and confirmations must not be spammed or
    confusing.
 7. **The relay's availability and its operator's bill.**
@@ -621,6 +623,10 @@ gets any of it.
   DEC-231).
 - A member sees labels, member ids, sign-in times and who is online, never address ids,
   tabs or display names; any member can rename or remove any other.
+- Any member can rename the group's AI apps too, so the panel shows the app's own name and
+  verified host beside the user's name, and questions use only those two. The browser an
+  app was connected with comes from the `User-Agent`: a hint, from fixed lists, that decides
+  nothing (DEC-255).
 - The store keeps an unkeyed SHA-256 of prefix, provider and stable id (the relay has no
   secret to key it with): a copy of the store reveals which public GitHub accounts
   signed in. No e-mail address or name is stored or logged.

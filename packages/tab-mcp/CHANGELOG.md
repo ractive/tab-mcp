@@ -9,6 +9,25 @@ All notable changes to the relay `@ractive-ch/tab-mcp`, released with the Git ta
 The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
 `ghcr.io/ractive/tab-mcp`, tagged with the version.
 
+## Unreleased
+
+### Added
+
+- **AI apps can be renamed, and say which browser they were connected with** (DEC-255), so
+  that several connections of one AI app can be told apart. For a tab that names
+  `grant.names` in its `hello`: the messages `grant.rename` (an AI app of the page) and
+  `group.grant.rename` (one of the group, by any of its browsers, and all of them see it),
+  the fields `label` and `browser` of a grant, and `session.grantNames`. Every other tab gets
+  the grants as before.
+- The relay notes the browser and system that finished an AI app's sign-in, such as "Firefox
+  on macOS": no version, no whole `User-Agent`, no IP address, and nothing when it does not
+  know the browser. It is what the browser says of itself, not checked. AI apps connected
+  before this version, and those of auto-connect, have none.
+- `TokenStore`: the optional method `renameGrant` and the optional field `browser` of a
+  token record, both in the conformance suite. A store without `renameGrant` works as
+  before, and tabs are offered no renaming. The SQLite store goes to schema 11 by itself
+  (relays from schema 6 on can still open the file).
+
 ## [0.17.1][relay-0.17.1] - 2026-12-25
 
 ### Fixed

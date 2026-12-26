@@ -50,6 +50,8 @@ import type { TargetSetting, TargetStore } from "./targets.ts";
  * this extension's words would describe wrongly.
  */
 export const SIGN_IN_CAPABILITY = "signin.v2";
+/** Also named there: the relay then says the AI apps' names, and takes new ones. */
+export const GRANT_NAMES_CAPABILITY = "grant.names";
 
 /** A provider the relay offers, in the order to show them. */
 export interface Provider {
@@ -478,6 +480,17 @@ export function parseSessionSignIn(v: unknown):
 		: { providers, ...offered };
 }
 
+/** What a grant of the relay's says beyond the app itself: its user's name, and a hint. */
+export function grantNames(v: unknown): Pick<GrantView, "label" | "browser"> {
+	if (!isObject(v)) return {};
+	const label = str(v["label"]) ? text(v["label"], 64) : "";
+	const browser = str(v["browser"]) ? text(v["browser"], 64) : "";
+	return {
+		...(label === "" ? {} : { label }),
+		...(browser === "" ? {} : { browser }),
+	};
+}
+
 function parseGrant(v: unknown): GrantView | undefined {
 	if (!isObject(v) || !str(v["grantId"]) || !isObject(v["client"]))
 		return undefined;
@@ -487,6 +500,7 @@ function parseGrant(v: unknown): GrantView | undefined {
 		grantId: v["grantId"],
 		name: str(name) ? text(name, 64) : "",
 		host: text(host, 253),
+		...grantNames(v),
 	};
 	const auto = v["autoConnect"];
 	if (isObject(auto) && isIssuer(auto["issuer"]) && str(auto["name"]))
@@ -639,8 +653,10 @@ export function redirectErrorText(
 	}
 }
 
-/** Why a message about the group was refused (`error` with `for`), in the panel's words. */
-function refusedText(code: string, about: string): string | undefined {
+const APP_GONE = "That AI app is no longer connected.";
+
+/** Why a message about the group or an AI app was refused (`error` with `for`), in the panel's words. */
+export function refusedText(code: string, about: string): string | undefined {
 	if (code === "store_unavailable")
 		return "The change could not be saved. Try again in a moment.";
 	if (code !== "unknown_id") return undefined;
@@ -648,6 +664,9 @@ function refusedText(code: string, about: string): string | undefined {
 		case "member.rename":
 		case "member.remove":
 			return "That browser is no longer signed in with your e-mail address.";
+		case "grant.rename":
+		case "group.grant.rename":
+			return APP_GONE;
 		case "group.grant.revoke":
 			// Gone already: the next `group` lists the grants as they are.
 			return undefined;
@@ -664,6 +683,7 @@ export const SIGN_IN_MESSAGES: ReadonlySet<string> = new Set([
 	"group.pin",
 	"group.unpin",
 	"group.grant.revoke",
+	"group.grant.rename",
 	"trust.add",
 	"trust.remove",
 ]);
@@ -1402,6 +1422,16 @@ export class SignIn {
 		this.#problem = undefined;
 		if (!this.#host.send({ type: "member.remove", member }))
 			this.#notConnected();
+	}
+
+	/** Name an AI app of the group, "" for none; whether it is one. */
+	renameGrant(grantId: string, label: string): boolean {
+		if (this.#member === undefined) return false;
+		if (!this.#group?.grants.some((g) => g.grantId === grantId)) return false;
+		this.#problem = undefined;
+		if (!this.#host.send({ type: "group.grant.rename", grantId, label }))
+			this.#notConnected();
+		return true;
 	}
 
 	/** Disconnect an AI app from the whole group. */

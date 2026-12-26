@@ -16,7 +16,7 @@ import {
 	type TrustRecord,
 } from "./types.ts";
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 /**
  * The oldest schema a relay must know to use a file of this version safely,
  * kept in the file's `meta` table (review of PR 65). A relay refuses a file
@@ -43,6 +43,9 @@ const SCHEMA_VERSION = 10;
  * `issuer` (auto-connect). It stays 6: an older relay ignores the table,
  * and reads an auto-connect grant as a pairing-page group grant, which it
  * never refreshes (it has no refresh token).
+ * Version 11 adds the `grant_names` table and the tokens' `browser`. It
+ * stays 6: an older relay ignores both, and a grant it refreshes loses only
+ * the hint which browser it was made with.
  */
 const MIN_READER_VERSION = 6;
 /** The reuse window of used refresh tokens (DEC-091), for the version 4 step. */
@@ -65,6 +68,7 @@ interface Row {
 	client_auth: string | null;
 	group_key: string | null;
 	issuer: string | null;
+	browser: string | null;
 }
 
 function toRecord(row: Row): TokenRecord {
@@ -87,6 +91,7 @@ function toRecord(row: Row): TokenRecord {
 		record.clientAuth = "private_key_jwt";
 	if (row.group_key !== null) record.group = row.group_key;
 	if (row.issuer !== null) record.issuer = row.issuer;
+	if (row.browser !== null) record.browser = row.browser;
 	return record;
 }
 
@@ -209,7 +214,8 @@ export class SqliteTokenStore implements TokenStore {
 				client_auth TEXT,
 				app TEXT NOT NULL DEFAULT '',
 				group_key TEXT,
-				issuer TEXT
+				issuer TEXT,
+				browser TEXT
 			) STRICT`);
 			// Version 3: the subject of identity-bound grants (DEC-077).
 			const columns = this.#db.query("PRAGMA table_info(tokens)").all() as {
@@ -265,6 +271,17 @@ export class SqliteTokenStore implements TokenStore {
 			if (!columns.some((c) => c.name === "issuer")) {
 				this.#db.run("ALTER TABLE tokens ADD COLUMN issuer TEXT");
 			}
+			// Version 11: the browser a grant was made with, and the names
+			// users gave grants. By grant, not by token: a refresh that runs
+			// while a grant is renamed cannot bring the old name back.
+			if (!columns.some((c) => c.name === "browser")) {
+				this.#db.run("ALTER TABLE tokens ADD COLUMN browser TEXT");
+			}
+			this.#db.run(`CREATE TABLE IF NOT EXISTS grant_names (
+				grant_id TEXT PRIMARY KEY,
+				label TEXT NOT NULL,
+				keep_until INTEGER NOT NULL
+			) STRICT`);
 			// Version 9: groups are verified e-mail addresses (DEC-239). The
 			// bindings of before are keyed by account and keep working: they
 			// are marked `legacy`, and their account's next sign-in moves them
@@ -318,6 +335,8 @@ export class SqliteTokenStore implements TokenStore {
 			.query("UPDATE bindings SET group_key = $prefix || member_id")
 			.run({ prefix: REKEYED_PREFIX });
 		this.#db.run("DELETE FROM tokens WHERE group_key IS NOT NULL");
+		this.#db.run(`DELETE FROM grant_names WHERE NOT EXISTS
+			(SELECT 1 FROM tokens WHERE tokens.grant_id = grant_names.grant_id)`);
 		this.#db.run("DELETE FROM trusts");
 	}
 
@@ -407,10 +426,10 @@ export class SqliteTokenStore implements TokenStore {
 			.query(
 				`INSERT OR REPLACE INTO tokens (hash, kind, grant_id, address_id, client_id,
 				client_name, scopes, grant_created_at, issued_at, expires_at, used_at, subject,
-				client_auth, app, group_key, issuer)
+				client_auth, app, group_key, issuer, browser)
 				VALUES ($hash, $kind, $grant_id, $address_id, $client_id, $client_name,
 				$scopes, $grant_created_at, $issued_at, $expires_at, $used_at, $subject,
-				$client_auth, $app, $group_key, $issuer)`,
+				$client_auth, $app, $group_key, $issuer, $browser)`,
 			)
 			.run({
 				hash: r.hash,
@@ -429,6 +448,7 @@ export class SqliteTokenStore implements TokenStore {
 				app: r.app,
 				group_key: r.group ?? null,
 				issuer: r.issuer ?? null,
+				browser: r.browser ?? null,
 			});
 	}
 
@@ -475,6 +495,18 @@ export class SqliteTokenStore implements TokenStore {
 	}
 
 	#delete(selector: RevokeSelector): number {
+		if ("grantId" in selector) {
+			this.#db
+				.query("DELETE FROM grant_names WHERE grant_id = $id")
+				.run({ id: selector.grantId });
+		} else {
+			this.#db
+				.query(
+					`DELETE FROM grant_names WHERE grant_id IN
+					(SELECT grant_id FROM tokens WHERE address_id = $id)`,
+				)
+				.run({ id: selector.addressId });
+		}
 		const result =
 			"grantId" in selector
 				? this.#db
@@ -489,11 +521,50 @@ export class SqliteTokenStore implements TokenStore {
 	async listGrants(addressId: string, now: number): Promise<GrantSummary[]> {
 		const rows = this.#db
 			.query(
-				`SELECT * FROM tokens WHERE address_id = $addressId AND expires_at > $now
+				`SELECT tokens.*, grant_names.label AS label FROM tokens
+				LEFT JOIN grant_names ON grant_names.grant_id = tokens.grant_id
+				WHERE address_id = $addressId AND expires_at > $now
 				AND (kind = 'access' OR used_at IS NULL)`,
 			)
-			.all({ addressId, now }) as Row[];
-		return summarizeGrants(rows.map(toRecord), now);
+			.all({ addressId, now }) as (Row & { label: string | null })[];
+		const labels = new Map(rows.map((r) => [r.grant_id, r.label]));
+		return summarizeGrants(
+			rows.map(toRecord),
+			now,
+			(grantId) => labels.get(grantId) ?? undefined,
+		);
+	}
+
+	async renameGrant(
+		addressId: string,
+		grantId: string,
+		label: string | undefined,
+		now: number,
+		keepUntil: number,
+	): Promise<boolean> {
+		return this.#db.transaction(() => {
+			const live = this.#db
+				.query(
+					`SELECT 1 FROM tokens WHERE address_id = $address_id
+					AND grant_id = $grant_id AND expires_at > $now
+					AND (kind = 'access' OR used_at IS NULL)`,
+				)
+				.get({ address_id: addressId, grant_id: grantId, now });
+			if (live === null) return false;
+			if (label === undefined) {
+				this.#db
+					.query("DELETE FROM grant_names WHERE grant_id = $grant_id")
+					.run({ grant_id: grantId });
+			} else {
+				this.#db
+					.query(
+						`INSERT OR REPLACE INTO grant_names (grant_id, label, keep_until)
+						VALUES ($grant_id, $label, $keep_until)`,
+					)
+					.run({ grant_id: grantId, label, keep_until: keepUntil });
+			}
+			return true;
+		})();
 	}
 
 	async deleteExpired(now: number): Promise<number> {
@@ -510,9 +581,16 @@ export class SqliteTokenStore implements TokenStore {
 				WHERE bindings.group_key = trusts.group_key AND bindings.expires_at > $now)`,
 			)
 			.run({ now });
-		return this.#db
+		const deleted = this.#db
 			.query("DELETE FROM tokens WHERE expires_at <= $now")
 			.run({ now }).changes;
+		this.#db
+			.query(
+				`DELETE FROM grant_names WHERE keep_until <= $now AND NOT EXISTS
+				(SELECT 1 FROM tokens WHERE tokens.grant_id = grant_names.grant_id)`,
+			)
+			.run({ now });
+		return deleted;
 	}
 
 	/** One statement: inserted, or an expired entry replaced; a live one stays. */

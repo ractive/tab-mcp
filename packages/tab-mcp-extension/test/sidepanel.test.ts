@@ -3454,6 +3454,89 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 	});
 });
 
+describe("renaming an AI app", () => {
+	const GROUP = { grantId: "g2", name: "Claude", host: "claude.ai" };
+	const state = (more: Partial<PanelState> = {}): PanelState => ({
+		...stateWith([]),
+		renameApps: true,
+		signIn: { providers: [], connected: true, members: [], grants: [GROUP] },
+		...more,
+	});
+	const open = async (s: PanelState) => {
+		const panel = await openPanel();
+		panel.show(s);
+		const rename = (id: string) =>
+			panel.$<HTMLButtonElement>(`#grants button[data-rename-app="${id}"]`);
+		/** Rename `id` to `text`; what the panel then sends. */
+		const name = (id: string, text: string) => {
+			rename(id)?.click();
+			const input = panel.$<HTMLInputElement>("#grants input");
+			if (input === null) throw new Error("no field");
+			const was = [input.value, input.placeholder];
+			input.value = text;
+			panel.take();
+			panel
+				.$<HTMLFormElement>("#grants form")
+				?.dispatchEvent(
+					new (g["Event"] as typeof Event)("submit", { cancelable: true }),
+				);
+			expect(panel.$("#grants input")).toBeNull();
+			return { was, sent: panel.take() };
+		};
+		return { panel, rename, name };
+	};
+
+	test("this browser's and the group's; its own name, or none, takes the user's name away", async () => {
+		const { panel, name } = await open(state());
+		const renamed = (grantId: string, label: string) => ({
+			type: "rename-app" as const,
+			grantId,
+			label,
+		});
+		expect(name("g1", " Laptop ")).toEqual({
+			was: ["Claude", "Claude"],
+			sent: [renamed("g1", "Laptop")],
+		});
+		expect(name("g2", "Desk").sent).toEqual([renamed("g2", "Desk")]);
+		// Nothing changed: nothing sent.
+		expect(name("g1", "Claude").sent).toEqual([]);
+		expect(name("g1", "").sent).toEqual([]);
+		panel.show(
+			state({
+				grants: [
+					{ grantId: "g1", name: "Claude", host: "claude.ai", label: "Laptop" },
+				],
+			}),
+		);
+		const row = panel.$("#grants li");
+		expect(row?.querySelector(".app-name")?.textContent).toBe("Laptop");
+		expect(row?.querySelector(".host")?.textContent).toBe("Claude · claude.ai");
+		expect(name("g1", "Laptop").sent).toEqual([]);
+		expect(name("g1", "")).toEqual({
+			was: ["Laptop", "Claude"],
+			sent: [renamed("g1", "")],
+		});
+		expect(name("g1", "Claude").sent).toEqual([renamed("g1", "")]);
+	});
+
+	test("the field stays while states come; not offered while off or by a relay that keeps no names", async () => {
+		const { panel, rename } = await open(state());
+		rename("g2")?.click();
+		const field = panel.$<HTMLInputElement>("#grants input");
+		if (field === null) throw new Error("no field");
+		field.value = "De";
+		panel.show(state({ calling: true }));
+		expect(panel.$<HTMLInputElement>("#grants input")).toBe(field);
+		expect(field.value).toBe("De");
+		const { renameApps: _, ...older } = state();
+		for (const s of [older, state({ status: "off" })]) {
+			const other = await open(s);
+			expect(other.panel.$("#grants li")).not.toBeNull();
+			expect(other.rename("g1")).toBeNull();
+		}
+	});
+});
+
 describe("your browsers: a rename while states come (review 2, DEC-233)", () => {
 	const SELF = "m_self000000000000";
 	const OTHER = "m_other00000000000";

@@ -412,7 +412,7 @@ async function member(
 	ctx: Ctx,
 	name: string,
 	tabsOf: FakeTab[] = [],
-	options: { sse?: boolean; app?: string } = {},
+	options: { sse?: boolean; app?: string; capabilities?: unknown } = {},
 ): Promise<Member> {
 	const m = new Member(ctx, name, tabsOf, options);
 	await m.tab.connect();
@@ -1410,6 +1410,76 @@ describe("the group's grants", () => {
 			code: "unknown_id",
 			for: "group.grant.revoke",
 		});
+	});
+});
+
+describe("the names of the group's AI apps (grant.names)", () => {
+	const NAMES = ["signin.v2", "grant.names"];
+
+	test("any member names one, all of them see it at once; an older extension sees the grants as before", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome", [], { capabilities: NAMES });
+		const b = await member(ctx, "Firefox", [], { capabilities: NAMES });
+		const old = await member(ctx, "old Chrome", [], {
+			capabilities: ["signin.v2"],
+		});
+		await groupToken(ctx, await groupOf(ctx, a), "g_group");
+		a.tab.send({
+			type: "group.grant.rename",
+			grantId: "g_group",
+			label: "Laptop",
+		});
+		for (const m of [a, b])
+			await m.group((g) => g.grants[0]?.label === "Laptop");
+		const seen = await old.group((g) => g.grants.length === 1);
+		expect(Object.keys(seen.grants[0] ?? {}).sort()).toEqual([
+			"client",
+			"createdAt",
+			"grantId",
+		]);
+		old.tab.send({
+			type: "group.grant.rename",
+			id: "r1",
+			grantId: "g_group",
+			label: "x",
+		});
+		expect(await old.tab.next("error")).toMatchObject({ code: "unknown_type" });
+		b.tab.send({ type: "group.grant.rename", grantId: "g_group", label: "" });
+		for (const m of [a, b])
+			await m.group(
+				(g) => g.grants.length === 1 && g.grants[0]?.label === undefined,
+			);
+	});
+
+	test("not a grant of another group, nor one's own address's, nor once signed out", async () => {
+		const ctx = start();
+		const a = await member(ctx, "work Chrome", [], { capabilities: NAMES });
+		await groupToken(ctx, "another-group", "g_other");
+		await issueAccessToken(
+			ctx.store,
+			{
+				grantId: "g_page",
+				addressId: a.tab.addressId,
+				app: APP,
+				clientId: "https://client.example/cimd.json",
+				clientName: "Test client",
+			},
+			{ ttlMs: 3_600_000 },
+		);
+		await groupToken(ctx, await groupOf(ctx, a), "g_group");
+		const refused = async (grantId: string) => {
+			a.tab.send({ type: "group.grant.rename", grantId, label: "x" });
+			expect(await a.tab.next("error")).toMatchObject({
+				code: "unknown_id",
+				for: "group.grant.rename",
+				grantId,
+			});
+		};
+		await refused("g_other");
+		await refused("g_page");
+		a.tab.send({ type: "signin.out" });
+		await a.tab.next("signin.ended");
+		await refused("g_group");
 	});
 });
 

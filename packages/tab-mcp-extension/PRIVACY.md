@@ -159,8 +159,9 @@ pinned tab's id and "Never ask" alone in the browser's session storage, as said 
   that relay (the address the AI app is given is the same for every installation; the
   secret is what tells them apart);
 - the AI apps connected to it, as the relay last listed them: for each, the relay's id of
-  its grant, the name the AI app gives itself and its verified host (for example
-  `claude.ai`), so that the panel can show them while AI access is off; replaced by the
+  its grant, the name the AI app gives itself, its verified host (for example
+  `claude.ai`), the name the user gave it and the browser it was connected with (for
+  example "Firefox on macOS"), so that the panel can show them while AI access is off; replaced by the
   relay's list whenever it connects, emptied by "Disconnect all AI apps" and when the relay
   changes;
 - the tools the user left out, per site ("Offer" off): the site's origin and the tool
@@ -204,7 +205,8 @@ disconnects an AI app, and 90 days after it connected at the latest.
 To the relay the user chose, and only while AI access is on:
 
 - the connection to the relay and the connecting of an AI app (the relay stores a grant for
-  each connected AI app; see the relay's own policy below);
+  each connected AI app, with the name the user gives it, if any, and the browser and system
+  it was connected with, such as "Firefox on macOS"; see the relay's own policy below);
 - what the connected AI app asks for: the address, title and language of the tab AI
   apps work in (the tab in front, or the pinned tab), or of another tab the extension
   may read that the AI app names (`page_info`; the address with its query and
@@ -282,8 +284,8 @@ extension is installed, and learns nothing else from it.
 What goes to the relay for it, beyond the connection itself: a name for this browser
 ("Chrome on macOS" by default, or what the user renames it to), shown to the group's
 other browsers; the code; for GitHub with several addresses, the address chosen; the
-user's renames and removals of the group's browsers, the
-browser's id of a tab they pin and that they unpin (a number, nothing of its page); and,
+user's renames and removals of the group's browsers, the names the user gives the AI
+apps, the browser's id of a tab they pin and that they unpin (a number, nothing of its page); and,
 while nothing is pinned only, that a window of this browser gained the focus (no address, no title, no tab), so that AI apps' calls
 go to the browser in use. The relay sends back the e-mail address to show, once (and,
 for GitHub with several, the list to choose from), and the group: its browsers' names,

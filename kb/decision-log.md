@@ -7481,3 +7481,29 @@ connected again by hand. **Amends iteration 57's "accepted"** for group grants.
   tools differ nearly always).
 - **Relay only.** Members see ordinary listen requests and `http.cancel`; every extension
   since groups exist works with it. One page's address is unchanged: its stream ends with it.
+
+## DEC-255: AI apps can be renamed, and say which browser they were connected with (owner)
+
+2026-12-26. The owner had "Claude Code" three times under "AI apps" and could not tell them
+apart. The relay knows an AI app's client id, name, host, a grant id and a date, nothing of
+the computer or the person's account. **The owner chose** a rename as for the browsers and a
+default hint, and **rejected every date** ("connected on", "last used").
+
+- **The name belongs to the grant**, not to its tokens: a table of its own (SQLite schema
+  11), so a refresh that runs during a rename cannot bring the old name back. An auto-connect
+  grant has no refresh token and comes back under the same id; its name waits for it, for up
+  to a grant's lifetime.
+- **Who may rename:** whoever may disconnect. A page its own, any browser of a group the
+  group's, and all of them see the name at once. An empty name takes it away.
+- **The app's own name and verified host always stay visible** beside the user's, since one
+  browser of a group can name an app for all. Questions and "Recent activity" keep to those two.
+- **The hint is the browser that finished the sign-in**, family and system from fixed lists
+  ("Firefox on macOS"): no version, no header, no address. Unknown browsers, app windows
+  (Electron, Android's WebView) and auto-connect give none. Brave and others that call
+  themselves Chrome are "Chrome", and an iPad's Safari says macOS.
+- **Its words are "connected using Firefox on macOS"**, last in the small line: "signed in
+  with" stands in the same panel for the provider ("Signed in as … with Google").
+- **Compatibility:** a capability `grant.names`; without it a tab gets the grants as before,
+  and the messages are unknown types. `session.grantNames` tells the extension to show
+  "Rename"; an older relay does not send it. The token store's `renameGrant` is optional.
+- The client library offers no renaming: a page has few AI apps, and no one asked.

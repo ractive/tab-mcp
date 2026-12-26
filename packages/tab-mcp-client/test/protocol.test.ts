@@ -465,6 +465,16 @@ describe("grants", () => {
 		await revoked; // settles on the removal (CU 10)
 	});
 
+	test("grant.added for a grant it lists (renamed) takes its place", async () => {
+		const second = { ...GRANT, grantId: "g_2" };
+		relay.grants = [GRANT, second];
+		await t.connect();
+		const changed = nextEvent<{ grants: Grant[] }>(t, "grantschange");
+		const renamed = { ...GRANT, label: "Work" };
+		relay.send({ type: "grant.added", grant: renamed });
+		expect((await changed).detail.grants).toEqual([renamed, second]);
+	});
+
 	test("revoke() rejects while not connected", async () => {
 		relay.grants = [GRANT];
 		await t.connect();

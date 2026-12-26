@@ -34,6 +34,14 @@ export const SIGN_IN_CAPABILITY = "signin.v1";
  */
 export const SIGN_IN_V2_CAPABILITY = "signin.v2";
 
+/**
+ * `hello.capabilities`: the tab shows and changes the names its user gives
+ * the connected AI apps. Only a session that names it gets `label` and
+ * `browser` in its grants, `session.grantNames`, and may send `grant.rename`
+ * and `group.grant.rename`; any other gets the grants as before.
+ */
+export const GRANT_NAMES_CAPABILITY = "grant.names";
+
 /** The longest e-mail address in `signin.choose` and `signin.pick` (defined in `signin/email.ts`). */
 export { MAX_EMAIL };
 
@@ -94,6 +102,13 @@ export interface GrantInfo {
 	grantId: string;
 	client: { id: string; name: string; host: string };
 	createdAt: string;
+	/** `grant.names` only: the name a user gave the app; absent, none. */
+	label?: string;
+	/**
+	 * `grant.names` only: the browser and system the app was connected with
+	 * ("Firefox on macOS"), as its User-Agent said. A hint: nothing checks it.
+	 */
+	browser?: string;
 	/**
 	 * `signin.v2` only, in `group.grants` (iteration 55): an auto-connect
 	 * grant, made through the group's trust of this issuer. Its
@@ -150,6 +165,11 @@ export interface SessionMessage {
 	expiresAt: string;
 	limits: Limits;
 	grants: GrantInfo[];
+	/**
+	 * `grant.names` only: the AI apps can be renamed here (`grant.rename`,
+	 * `group.grant.rename`). Absent where the token store keeps no names.
+	 */
+	grantNames?: true;
 	/**
 	 * The providers this browser can sign in with (DEC-231): only to a session
 	 * that named `signin.v1` and whose app may sign in.
@@ -366,6 +386,10 @@ export interface PairingOpenMessage {
 	expiresAt: string;
 	expiresInMs: number;
 }
+/**
+ * A grant was made for this address, or changed (`grant.names` only: it was
+ * renamed): it takes the place of the one with its id.
+ */
 export interface GrantAddedMessage {
 	type: "grant.added";
 	grant: GrantInfo;
@@ -394,7 +418,7 @@ export interface ErrorMessage {
 	 * so that a page with several of them pending settles the right one.
 	 */
 	for?: ErrorAnswers;
-	/** With `for: "grant.revoke"`: the grant of that message. */
+	/** With `for: "grant.revoke"` or another message about one grant: its grant. */
 	grantId?: string;
 	/** With `for: "member.rename"` or `"member.remove"`: the member of that message. */
 	member?: string;
@@ -412,6 +436,8 @@ export type ErrorAnswers =
 	| "group.unpin"
 	| "group.pin"
 	| "group.grant.revoke"
+	| "grant.rename"
+	| "group.grant.rename"
 	| "trust.add"
 	| "trust.remove";
 export type RelayMessage =
@@ -512,6 +538,16 @@ export interface GroupGrantRevokeMessage {
 	grantId: string;
 }
 /**
+ * `grant.names` only: name an AI app of this address (`grant.rename`,
+ * answered by `grant.added`) or of the whole group (`group.grant.rename`,
+ * answered by `group` to every member). An empty `label` takes the name away.
+ */
+export interface GrantRenameMessage {
+	type: "grant.rename" | "group.grant.rename";
+	grantId: string;
+	label: string;
+}
+/**
  * `signin.v2` only (iteration 55): allow auto-connect from an issuer for the
  * whole group. Answered by `group` to every member, or `trust.failed`.
  */
@@ -604,6 +640,7 @@ export type TabMessage =
 	| GroupUnpinMessage
 	| GroupPinMessage
 	| GroupGrantRevokeMessage
+	| GrantRenameMessage
 	| TrustAddMessage
 	| TrustRemoveMessage
 	| FocusMessage
@@ -680,6 +717,11 @@ export interface ParseOptions {
 	 * `trust.remove` are messages.
 	 */
 	signInV2?: boolean;
+	/**
+	 * The session was told `grantNames`: `grant.rename` is a message, and
+	 * with `signIn` `group.grant.rename`.
+	 */
+	grantNames?: boolean;
 }
 
 /** The sign-in messages, known only to a session that offers sign-in. */
@@ -692,6 +734,7 @@ const SIGN_IN_TYPES: ReadonlySet<string> = new Set([
 	"group.unpin",
 	"group.pin",
 	"group.grant.revoke",
+	"group.grant.rename",
 	"focus",
 ]);
 
@@ -733,6 +776,8 @@ export function parseTabMessage(
 	const bad = (error: string): ParseResult =>
 		id === undefined ? { ok: false, error } : { ok: false, error, id };
 	if (
+		((type === "grant.rename" || type === "group.grant.rename") &&
+			options.grantNames !== true) ||
 		(SIGN_IN_TYPES.has(type) && options.signIn !== true) ||
 		(SIGN_IN_V2_TYPES.has(type) &&
 			(options.signIn !== true || options.signInV2 !== true))
@@ -856,6 +901,15 @@ export function parseTabMessage(
 			const grantId = v["grantId"];
 			if (!isId(grantId)) return bad("group.grant.revoke.grantId missing");
 			return { ok: true, message: { type, grantId } };
+		}
+		case "grant.rename":
+		case "group.grant.rename": {
+			const { grantId, label } = v;
+			if (!isId(grantId)) return bad(`${type}.grantId missing`);
+			if (label !== "" && !isLabel(label)) {
+				return bad(`${type}.label must be at most ${MAX_LABEL} characters`);
+			}
+			return { ok: true, message: { type, grantId, label } };
 		}
 		case "trust.add":
 		case "trust.remove": {

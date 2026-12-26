@@ -554,6 +554,104 @@ export function tokenStoreConformance(
 			expect(await store.getBinding(notOld.addressId, now)).toEqual(notOld);
 		});
 
+		test("the browser of a grant, if kept, round-trips, and listGrants names it", async () => {
+			const r = record({ browser: "Firefox on macOS" });
+			await store.put(r);
+			const plain = record({ grantId: "g_plain" });
+			await store.put(plain);
+			const got = await store.get(r.hash);
+			// A store may drop it: it is only a hint.
+			expect([undefined, r.browser]).toContain(got?.browser);
+			const grants = await store.listGrants("addr-a", now);
+			expect(grants.find((g) => g.grantId === "g_1")?.browser).toBe(
+				got?.browser as string,
+			);
+			const without = await store.get(plain.hash);
+			expect(without !== undefined && "browser" in without).toBe(false);
+		});
+
+		const labelOf = async (grantId = "g_1", address = "addr-a", at = now) =>
+			(await store.listGrants(address, at)).find((g) => g.grantId === grantId)
+				?.label;
+
+		test("renameGrant, if implemented: names a live grant of the address, and takes the name away", async () => {
+			if (store.renameGrant === undefined) return;
+			await store.put(record());
+			await store.put(record({ grantId: "g_2" }));
+			const grants = await store.listGrants("addr-a", now);
+			expect(grants.some((g) => "label" in g)).toBe(false);
+			expect(await store.renameGrant("addr-a", "g_1", "Work", now, now)).toBe(
+				true,
+			);
+			expect(await labelOf()).toBe("Work");
+			expect(await labelOf("g_2")).toBeUndefined();
+			expect(await store.renameGrant("addr-b", "g_1", "x", now, now)).toBe(
+				false,
+			);
+			expect(await store.renameGrant("addr-a", "none", "x", now, now)).toBe(
+				false,
+			);
+			const late = now + 3_600_000;
+			expect(await store.renameGrant("addr-a", "g_1", "x", late, late)).toBe(
+				false,
+			);
+			expect(await labelOf()).toBe("Work");
+			expect(
+				await store.renameGrant("addr-a", "g_1", undefined, now, now),
+			).toBe(true);
+			expect(await labelOf()).toBeUndefined();
+		});
+
+		test("renameGrant, if implemented: the name outlives the tokens it was given with", async () => {
+			if (store.renameGrant === undefined) return;
+			const old = record({ kind: "refresh", expiresAt: now + 10 });
+			await store.put(old);
+			await store.renameGrant("addr-a", "g_1", "Work", now, now);
+			await store.put(record({ kind: "refresh" }));
+			await store.markUsed(old.hash, now, now + 5);
+			await store.deleteExpired(now + 10);
+			expect(await store.get(old.hash)).toBeUndefined();
+			expect(await labelOf("g_1", "addr-a", now + 10)).toBe("Work");
+		});
+
+		test("renameGrant, if implemented: a revocation ends the name", async () => {
+			if (store.renameGrant === undefined) return;
+			const later = now + 86_400_000;
+			for (const selector of [{ grantId: "g_1" }, { addressId: "addr-a" }]) {
+				await store.put(record());
+				await store.renameGrant("addr-a", "g_1", "Work", now, later);
+				await store.revoke(selector, { now, keepUntil: now });
+				await store.deleteExpired(now);
+				await store.put(record({ grantCreatedAt: now + 1 }));
+				expect(await labelOf()).toBeUndefined();
+			}
+		});
+
+		test("renameGrant, if implemented: without tokens a name is kept until keepUntil", async () => {
+			if (store.renameGrant === undefined) return;
+			const end = now + 100;
+			await store.put(record({ expiresAt: now + 10 }));
+			await store.renameGrant("addr-a", "g_1", "Work", now, end);
+			await store.deleteExpired(end - 1);
+			await store.put(record({ expiresAt: now + 50 }));
+			expect(await labelOf()).toBe("Work");
+			await store.deleteExpired(end);
+			await store.put(record());
+			expect(await labelOf()).toBeUndefined();
+		});
+
+		test("renameGrant, if implemented: a group's grant keeps its name through a merge", async () => {
+			if (
+				store.renameGrant === undefined ||
+				store.mergeLegacyGroup === undefined
+			)
+				return;
+			await store.put(record({ addressId: "group:old", group: "old" }));
+			await store.renameGrant("group:old", "g_1", "Work", now, now);
+			await store.mergeLegacyGroup("old", "new", 16, now);
+			expect(await labelOf("g_1", "group:new")).toBe("Work");
+		});
+
 		test("markUsed succeeds once, then fails", async () => {
 			const r = record({ kind: "refresh" });
 			await store.put(r);

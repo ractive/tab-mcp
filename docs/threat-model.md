@@ -35,7 +35,9 @@ See the [protocol](protocol.md) for the details.
    real page once that is connected again (A4).
 5. **A pairing code while it is valid.** The address is the same for every page of an
    app, so the code alone decides which page an AI app is paired with (A1).
-6. **The token store** (a SQLite file by default): token hashes and grant details, and
+6. **The token store** (a SQLite file by default): token hashes and grant details (with the
+   name a user gave the AI app and the browser and system it was connected with, such as
+   "Firefox on macOS"), and
    with browser sign-in the bindings: a keyed hash of each signed-in e-mail address (for
    a sign-in of before DEC-239, an unkeyed hash of the account until it is merged or
    ends), the browsers' labels and when they signed in (A16).
@@ -1274,6 +1276,15 @@ to the group reaches (A17).
   more to another than end its sign-in. A rename or removal is checked against the
   sender's own binding in the store first, so a browser that was removed meanwhile can
   no longer act; a browser removed while it connects is told once it is connected.
+- **AI apps' names** (DEC-255). A page's tab renames only its own address's AI apps; any
+  member renames any AI app of its group, as it may disconnect it, checked against its own
+  binding in the store first. So a member can give one a name that misleads the others. The
+  extension therefore shows the app's own name and its verified host beside the user's name,
+  and questions name the app only by those two. Names are cleaned of invisible and
+  direction-changing characters and cut at 64. "connected using Firefox on macOS" comes from
+  the `User-Agent` of the browser that finished the sign-in, which anyone can set: it is
+  shown last, as a hint, and nothing is decided by it. The relay takes it from fixed lists of
+  names, so no text of the header gets into the store, a log or a panel.
 - **What the relay keeps.** The group: an HMAC-SHA256 of the normalised address with
   the relay's hash key (`TAB_MCP_HASH_KEY`, at least 32 bytes; the relay does not start
   with sign-in and without it), the provider each browser signed in with, its label and

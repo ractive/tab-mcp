@@ -17,7 +17,9 @@ import {
 import { CODE_FIELD_SCRIPT } from "../src/oauth/code-field-script.ts";
 import { scriptHash } from "../src/oauth/html.ts";
 import { normalizeCode, type PairingMethod } from "../src/oauth/pairing.ts";
+import type { GrantAddedMessage, RelayMessage } from "../src/protocol.ts";
 import type { CreateRelayOptions, RelayTestHooks } from "../src/relay.ts";
+import { MemoryTokenStore } from "../src/store/memory.ts";
 import {
 	APP,
 	mcpPost,
@@ -1084,6 +1086,117 @@ describe("RFC 6749 §4.1.3/§5.1/§5.2: token endpoint, authorization code", () 
 			await toolsList(ctx.r.relay.addressFor("nobody"), body.access_token),
 		).toBe(401);
 		expect(await toolsList(ctx.address, body.access_token)).toBe(200);
+	});
+});
+
+describe("an AI app's name and browser (grant.names)", () => {
+	const FIREFOX =
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0";
+	const withFirefox = async (tabOptions: TabOptions) => {
+		const ctx = await setup({}, {}, tabOptions);
+		ctx.browser = new TestBrowser(ctx.r.url, { "user-agent": FIREFOX });
+		return ctx;
+	};
+	const listed = async (ctx: Ctx) =>
+		(await ctx.r.store.listGrants(ctx.tab.addressId, Date.now()))[0];
+
+	test("the page's browser is noted, family and system only; a name is told, cleaned, and both survive a refresh and a new session", async () => {
+		const ctx = await withFirefox({ capabilities: ["grant.names"] });
+		expect(ctx.tab.session?.grantNames).toBe(true);
+		const first = await tokens(ctx);
+		const { grant } = (await ctx.tab.next("grant.added")) as GrantAddedMessage;
+		expect(grant.browser).toBe("Firefox on macOS");
+		expect(grant).not.toHaveProperty("label");
+		ctx.tab.send({
+			type: "grant.rename",
+			grantId: grant.grantId,
+			label: " Work\u200b laptop ",
+		});
+		const renamed = { ...grant, label: "Work laptop" };
+		expect(await ctx.tab.next("grant.added")).toEqual({
+			type: "grant.added",
+			grant: renamed,
+		} as RelayMessage);
+		expect((await refresh(ctx, first.refresh_token)).status).toBe(200);
+		expect(await listed(ctx)).toMatchObject({
+			label: "Work laptop",
+			browser: "Firefox on macOS",
+		});
+		const next = new ScriptedTab(ctx.r.wsUrl, {
+			secret: ctx.tab.secret,
+			capabilities: ["grant.names"],
+		});
+		tabs.push(next);
+		expect((await next.connect()).grants).toEqual([renamed]);
+		// Nothing of the header itself is kept or logged.
+		expect(ctx.r.logs.lines.join("\n")).not.toContain("Gecko");
+		// An empty name takes it away.
+		next.send({ type: "grant.rename", grantId: grant.grantId, label: "" });
+		expect(await next.next("grant.added")).toEqual({
+			type: "grant.added",
+			grant,
+		} as RelayMessage);
+		expect(await listed(ctx)).not.toHaveProperty("label");
+	});
+
+	test("a tab that did not name grant.names gets the grants as before, and grant.rename is no message of its", async () => {
+		const ctx = await withFirefox({});
+		expect(ctx.tab.session).not.toHaveProperty("grantNames");
+		await tokens(ctx);
+		const { grant } = (await ctx.tab.next("grant.added")) as GrantAddedMessage;
+		expect(Object.keys(grant).sort()).toEqual([
+			"client",
+			"createdAt",
+			"grantId",
+		]);
+		ctx.tab.send({
+			type: "grant.rename",
+			id: "r1",
+			grantId: grant.grantId,
+			label: "x",
+		});
+		expect(await ctx.tab.next("error")).toMatchObject({
+			id: "r1",
+			code: "unknown_type",
+		});
+		const again = new ScriptedTab(ctx.r.wsUrl, { secret: ctx.tab.secret });
+		tabs.push(again);
+		expect((await again.connect()).grants).toEqual([grant]);
+	});
+
+	test("only a grant of the tab's own address can be named; a name needs a visible character and at most 64", async () => {
+		const ctx = await withFirefox({ capabilities: ["grant.names"] });
+		await tokens(ctx);
+		const { grant } = (await ctx.tab.next("grant.added")) as GrantAddedMessage;
+		const other = new ScriptedTab(ctx.r.wsUrl, {
+			capabilities: ["grant.names"],
+		});
+		tabs.push(other);
+		await other.connect();
+		other.send({ type: "grant.rename", grantId: grant.grantId, label: "x" });
+		expect(await other.next("error")).toMatchObject({
+			code: "unknown_id",
+			for: "grant.rename",
+			grantId: grant.grantId,
+		});
+		for (const label of ["\u200b", "x".repeat(65), 7]) {
+			ctx.tab.send({ type: "grant.rename", grantId: grant.grantId, label });
+			expect(await ctx.tab.next("error")).toMatchObject({
+				code: "bad_message",
+			});
+		}
+		expect(await listed(ctx)).not.toHaveProperty("label");
+	});
+
+	test("a store without renameGrant: no renaming is offered, the browser still shows", async () => {
+		const store = new MemoryTokenStore();
+		Object.assign(store, { renameGrant: undefined });
+		const ctx = await setup({ store }, {}, { capabilities: ["grant.names"] });
+		expect(ctx.tab.session).not.toHaveProperty("grantNames");
+		ctx.browser = new TestBrowser(ctx.r.url, { "user-agent": FIREFOX });
+		await tokens(ctx);
+		const { grant } = (await ctx.tab.next("grant.added")) as GrantAddedMessage;
+		expect(grant.browser).toBe("Firefox on macOS");
 	});
 });
 

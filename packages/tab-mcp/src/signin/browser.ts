@@ -33,6 +33,7 @@ import { readBodyWithDeadline } from "../body.ts";
 import type { RelayConfig, SignInProviderId } from "../config.ts";
 import { signInAllowed } from "../config.ts";
 import { constantTimeEqual, randomBase64url } from "../crypto.ts";
+import { grantInfo, renameGrant, withoutNames } from "../grants.ts";
 import { networkKey } from "../ip.ts";
 import { JwtError } from "../jwt.ts";
 import { errorFields, type Logger, truncateKey } from "../log.ts";
@@ -43,6 +44,7 @@ import { needsAdminApproval, OidcError } from "../oauth/oidc.ts";
 import {
 	type AutoConnectOffer,
 	type GrantInfo,
+	type GrantRenameMessage,
 	type GroupAutoConnect,
 	type GroupMember,
 	type GroupMessage,
@@ -54,7 +56,7 @@ import {
 	type TrustFailure,
 } from "../protocol.ts";
 import { RateLimiter } from "../ratelimit.ts";
-import { clientHost, type TabSession } from "../session.ts";
+import type { TabSession } from "../session.ts";
 import { hasTrusts } from "../store/guard.ts";
 import {
 	type BindingRecord,
@@ -747,13 +749,7 @@ export class BrowserSignIn {
 			grants = (
 				await this.#host.store.listGrants(groupAddress(group), Date.now())
 			).map((g) => ({
-				grantId: g.grantId,
-				client: {
-					id: g.clientId,
-					name: g.clientName,
-					host: clientHost(g.clientId),
-				},
-				createdAt: new Date(g.createdAt).toISOString(),
+				...grantInfo(g),
 				...(g.issuer === undefined
 					? {}
 					: {
@@ -772,8 +768,13 @@ export class BrowserSignIn {
 			listed = false;
 		}
 		const autoConnect = await this.#groupAutoConnect(group, bindings, state);
-		// `signin.v1` sessions see the grants without `autoConnect`.
-		const grantsV1 = grants.map(({ autoConnect: _a, ...g }) => g);
+		// `signin.v1` sessions see the grants without `autoConnect`, those
+		// that did not name `grant.names` without their names.
+		const grantsFor = (s: TabSession): GrantInfo[] =>
+			grants.map(({ autoConnect, ...g }) => ({
+				...(s.grantNames ? g : withoutNames(g)),
+				...(s.signInV2 && autoConnect !== undefined ? { autoConnect } : {}),
+			}));
 		const sessions = this.onlineMembers(group);
 		const online = new Set(sessions.map((s) => s.member?.memberId));
 		const members: GroupMember[] = bindings.map((b) => ({
@@ -808,7 +809,7 @@ export class BrowserSignIn {
 				members: s.signInV2 ? membersV2 : members,
 				...(state.pin === undefined ? {} : { pin: { ...state.pin } }),
 				...(focus === undefined ? {} : { focus }),
-				grants: s.signInV2 ? grants : grantsV1,
+				grants: grantsFor(s),
 				...(s.signInV2 && member.legacy ? { legacy: true } : {}),
 				// Trusts are an e-mail group's only (DEC-239).
 				...(s.signInV2 && autoConnect !== undefined && !member.legacy
@@ -1369,6 +1370,44 @@ export class BrowserSignIn {
 			by: "member",
 		});
 		this.#host.groupGrantRemoved(member.group, grantId, "revoked");
+	}
+
+	/** `group.grant.rename`: any member names an AI app of the group; every member hears of it. */
+	async renameGroupGrant(
+		session: TabSession,
+		about: GrantRenameMessage,
+		label: string,
+	): Promise<void> {
+		const member = session.member;
+		if (member === undefined) {
+			session.refused("unknown_id", "this browser is not signed in", about);
+			return;
+		}
+		try {
+			if (!(await this.#stillMember(session, member))) {
+				session.refused("unknown_id", "this browser is not signed in", about);
+				return;
+			}
+			const renamed = await renameGrant(
+				this.#host.store,
+				groupAddress(member.group),
+				about.grantId,
+				label,
+				this.#host.config.grantLifetimeMs,
+			);
+			if (renamed === undefined) {
+				session.refused("unknown_id", "unknown grant", about);
+				return;
+			}
+		} catch (error) {
+			this.#host.logger.error("store.error", {
+				op: "renameGrant",
+				...errorFields(error),
+			});
+			session.refused("store_unavailable", STORE_TEXT, about);
+			return;
+		}
+		void this.#announce(member.group);
 	}
 
 	/** A group's grants changed (one added or removed): its members hear of it. */

@@ -80,7 +80,7 @@ export const OWN_CLICKS = `(async () => {
 	}
 	// Disconnect asks first: its second click finds it where the first was.
 	// Only where an AI app is connected with a code (Chrome's test).
-	const disconnect = () => document.querySelector("#grants button");
+	const disconnect = () => document.querySelector("#grants button[data-grant]");
 	if (disconnect()) {
 		document.body.style.width = "310px";
 		const apps = document.getElementById("apps-fold");

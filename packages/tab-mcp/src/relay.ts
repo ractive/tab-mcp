@@ -22,6 +22,7 @@ import {
 	type RpcId,
 	rpcErrorBody,
 } from "./exchange.ts";
+import { clientHost } from "./grants.ts";
 import { commonHeaderRoutes, withCommonHeaders } from "./headers.ts";
 import { APPLE_TOUCH_ICON, FAVICON_ICO, FAVICON_SVG } from "./icons.ts";
 import { MISMATCH_TEXT, TabAssertionVerifier } from "./identity.ts";
@@ -49,7 +50,7 @@ import {
 	type RelayMessage,
 	SUBPROTOCOL,
 } from "./protocol.ts";
-import { clientHost, STORE_UNAVAILABLE_TEXT, TabSession } from "./session.ts";
+import { STORE_UNAVAILABLE_TEXT, TabSession } from "./session.ts";
 import { AccountPairing } from "./signin/accounts.ts";
 import { BrowserSignIn, type GroupTarget } from "./signin/browser.ts";
 import {

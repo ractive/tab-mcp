@@ -26,6 +26,7 @@
 import type { PanelCommand, PanelState, SignInView } from "../protocol.ts";
 import { confirms } from "./card.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
+import { focusKeeper, RowRename } from "./rename.ts";
 import { SURE, steadyLabel } from "./steady.ts";
 
 /**
@@ -158,12 +159,6 @@ export function accountPanel(
 	let shownAs = "";
 	/** Signed in, the code was asked for with the link: shown until "Connect your AI app" closes. */
 	let codeAsked = false;
-	/** The member being renamed, if any. */
-	let renaming: string | undefined;
-	/** The row's height before: its field takes no less, so that nothing under it moves. */
-	let renameHeight = 0;
-	/** Renaming just started: its field takes the focus once. */
-	let focusRename = false;
 	/** Armed: the members whose Remove (this browser's: Sign out) was clicked once. */
 	const armed = new Map<
 		string,
@@ -231,39 +226,6 @@ export function accountPanel(
 	): HTMLElement {
 		const li = document.createElement("li");
 		li.dataset["member"] = member.id;
-		if (renaming === member.id) {
-			const form = document.createElement("form");
-			form.className = "member-rename";
-			const input = document.createElement("input");
-			input.type = "text";
-			input.value = member.label;
-			input.maxLength = 64;
-			input.setAttribute("aria-label", `New name for ${member.label}`);
-			const save = document.createElement("button");
-			save.type = "submit";
-			save.className = "small strong";
-			save.textContent = "Save";
-			const cancel = button("Cancel", {}, () => {
-				renaming = undefined;
-				redraw();
-			});
-			form.append(input, save, cancel);
-			form.addEventListener("submit", (event) => {
-				event.preventDefault();
-				const label = input.value.trim();
-				if (label !== "" && label !== member.label)
-					send({ type: "rename-member", member: member.id, label });
-				renaming = undefined;
-				redraw();
-			});
-			li.append(form);
-			li.style.minHeight = `${renameHeight}px`;
-			if (focusRename) {
-				focusRename = false;
-				queueMicrotask(() => input.focus());
-			}
-			return li;
-		}
 		// Two lines, the same in every row: the dot and the name, then the
 		// state, small; the buttons at the end, under it where they do not fit.
 		const who = document.createElement("span");
@@ -295,14 +257,7 @@ export function accountPanel(
 		if (connected) {
 			const actions = document.createElement("span");
 			actions.className = "member-buttons";
-			actions.append(
-				button("Rename", { rename: member.id }, () => {
-					renaming = member.id;
-					renameHeight = li.offsetHeight;
-					focusRename = true;
-					redraw();
-				}),
-			);
+			actions.append(renaming.button(member.id, li, "rename"));
 			// The same for every row: removing this browser is signing it out.
 			const isArmed = armed.has(member.id);
 			const label = member.self ? "Sign out" : "Remove";
@@ -334,6 +289,8 @@ export function accountPanel(
 		}
 		return li;
 	}
+
+	const renaming = new RowRename(el.members, redraw);
 
 	/** Drawn again outside a state (an armed button, a rename): the panel checks what moved. */
 	function redraw(): void {
@@ -435,42 +392,23 @@ export function accountPanel(
 		setText(el.signInProblem, problemByButtons ? (v.problem ?? "") : "");
 		// The rows are made anew: a keyboard user's focus goes back to the
 		// same button of the same row.
-		const focused =
-			document.activeElement instanceof HTMLElement &&
-			el.card.contains(document.activeElement)
-				? Object.entries(document.activeElement.dataset)[0]
-				: undefined;
+		const refocus = focusKeeper(el.card);
 		// This browser first, the others in the relay's order.
 		const members = (v.members ?? []).toSorted(
 			(a, b) => Number(b.self) - Number(a.self),
 		);
-		if (renaming !== undefined && !members.some((m) => m.id === renaming))
-			renaming = undefined;
-		// The row being renamed stays as it is, with what was typed, its
-		// selection and its focus: a state that comes meanwhile (a member
-		// online, a notice) must not take the draft away.
-		const editing =
-			renaming === undefined
-				? null
-				: el.members.querySelector<HTMLElement>(
-						`li[data-member="${CSS.escape(renaming)}"]`,
-					);
-		const field = editing?.querySelector("input") ?? null;
-		const draft =
-			field !== null && document.activeElement === field
-				? [field.selectionStart, field.selectionEnd]
-				: undefined;
-		el.members.replaceChildren(
-			...members.map((m) =>
-				m.id === renaming && field !== null && editing !== null
-					? editing
-					: memberRow(m, v.connected),
-			),
+		renaming.show(
+			members.map((m) => ({
+				id: m.id,
+				data: { member: m.id },
+				name: m.label,
+				save: (label) => {
+					if (label !== "" && label !== m.label)
+						send({ type: "rename-member", member: m.id, label });
+				},
+				row: () => memberRow(m, v.connected),
+			})),
 		);
-		if (field !== null && draft !== undefined) {
-			field.focus();
-			field.setSelectionRange(draft[0] ?? null, draft[1] ?? null);
-		}
 		const removing = members.find((m) => armed.has(m.id));
 		// Only what the armed button does (owner, 2026-12-25).
 		el.membersNote.hidden = removing === undefined;
@@ -483,15 +421,7 @@ export function accountPanel(
 					: "Removing signs it out: AI apps connected to all your browsers can no longer reach it.",
 		);
 		el.off.hidden = v.connected || !signedIn;
-		if (focused !== undefined) {
-			const [key, value] = focused;
-			const attribute = `data-${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
-			el.card
-				.querySelector<HTMLElement>(
-					`[${attribute}="${CSS.escape(value ?? "")}"]`,
-				)
-				?.focus();
-		}
+		refocus();
 	}
 
 	// Signs in, as the sign-in buttons do: it waits after it came or moved (ES 5).

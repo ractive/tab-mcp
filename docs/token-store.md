@@ -58,6 +58,7 @@ interface TokenRecord {
   clientAuth?: "private_key_jwt"; // the grant needs the AI app's client assertion
   group?: string;         // a group grant: the group it was made for (DEC-232)
   issuer?: string;        // an auto-connect grant: the issuer of its identity assertion
+  browser?: string;       // what the app was connected with, "Firefox on macOS": a hint
 }
 
 interface GrantSummary {
@@ -67,6 +68,8 @@ interface GrantSummary {
   scopes: string[];
   createdAt: number;
   subject?: string;       // the grant's subject, if it has one
+  browser?: string;       // the grant's browser, if it has one
+  label?: string;         // the name a user gave it (renameGrant), if any
 }
 
 type RevokeSelector = { grantId: string } | { addressId: string };
@@ -98,6 +101,10 @@ used refresh tokens. A store that drops it does not break anything open: the rel
 finds no page at `group:<group>` and answers that the page is not open. The conformance
 suite checks the round trip.
 
+`browser` is the browser and system the user connected the AI app with (DEC-255), for
+display only. Store it and return it unchanged (and leave the key out when it was not
+set); a store that drops it loses only that line in the list of AI apps.
+
 ```ts
 interface RevokeOptions {
   now: number;
@@ -110,6 +117,7 @@ interface TokenStore {
   markUsed(hash: string, now: number, keepUntil: number): Promise<boolean>;
   revoke(selector: RevokeSelector, options: RevokeOptions): Promise<number>;
   listGrants(addressId: string, now: number): Promise<GrantSummary[]>;
+  renameGrant?(addressId: string, grantId: string, label: string | undefined, now: number, keepUntil: number): Promise<boolean>;
   deleteExpired(now: number): Promise<number>;
   claimNonce?(key: string, expiresAt: number, now: number): Promise<boolean>;
   // Browser sign-in (DEC-231): all five or none.
@@ -141,6 +149,7 @@ epoch.
 | `markUsed` | Set `usedAt` to `now` if it is not set yet, and in the same step lower `expiresAt` to `keepUntil` if that is earlier (never raise it). Return `true` only for the call that set it; `false`, changing nothing, if it was already used or does not exist. |
 | `revoke` | Delete every token of the grant, or of the address id (every grant of one page), leave a tombstone until `keepUntil`, and return how many tokens were deleted. |
 | `listGrants` | The grants of an address id that still have a usable token at `now` (an unexpired access token, or an unexpired and unused refresh token), oldest grant first. The page uses it to list connected apps. |
+| `renameGrant` | Optional (DEC-255): name a grant, `undefined` taking its name away; `listGrants` then gives it as `label`. Return `false`, changing nothing, unless `listGrants` lists the grant for that address id at `now`. The name belongs to the grant, not to a token: keep it apart from the token records, so that it survives new tokens (also of a refresh that runs at the same time) and `mergeLegacyGroup`, and delete it with the grant in `revoke` and in `checkHashKey`'s `"changed"`. `deleteExpired` should drop the name of a grant without any token once `keepUntil` has passed; until then a grant that comes back under the same id (auto-connect) has its name again. Without it the relay offers no renaming. |
 | `deleteExpired` | Delete every record with `expiresAt <= now` and every tombstone whose `keepUntil` has passed. Return how many records were deleted. The relay calls it every 10 minutes. It should also drop `claimNonce` entries whose `expiresAt` has passed. |
 | `claimNonce` | Optional (DEC-106): remember `key` (a hash of an AI app's client id and the `jti` of its client assertion) until `expiresAt`. Return `true` for the one call that recorded it, `false` while it is remembered; an entry with `expiresAt <= now` counts as absent. Atomic like `markUsed` (Redis `SET key 1 PXAT expiresAt NX`, SQL `INSERT … ON CONFLICT DO UPDATE … WHERE expires_at <= now`). Without it the relay keeps used `jti`s in its own memory, until it restarts. `expiresAt` is at most about six minutes ahead, and the relay writes at most 10 000 live entries per AI app host, so the table stays small. |
 | `putBinding`, `getBinding`, `listBindings`, `renameBinding`, `deleteBinding` | Optional, all five or none (DEC-231): the sign-ins of browsers, one `BindingRecord` per address id (`group`, an HMAC of the verified e-mail address with the relay's hash key, DEC-239, or with `legacy: true` the account's key of a sign-in made before; `memberId`, unique; `provider`, `app`, `label`, `createdAt`, `expiresAt`, `legacy?`). Store `legacy` and return it unchanged, absent when false; the relay never writes `true`, but a store that keeps bindings from before DEC-239 sets it on them. A binding with `expiresAt <= now` counts as absent in every method, and `deleteExpired` should drop it. `putBinding` inserts or replaces the binding of the record's address id and returns `"full"`, storing nothing, when the group already has `maxMembers` live bindings of other addresses; counting and writing are one atomic step (a transaction), so two browsers cannot both take a group's last place. `listBindings` returns a group's live bindings oldest first (`createdAt`, then `memberId`). `renameBinding` changes the label of a live member of the group and returns whether there was one. `deleteBinding` deletes the binding of an address id or of a member id in a group and returns it. `revoke` leaves bindings alone. A group's pin (DEC-232) is not stored: the relay keeps it in memory. A relay with `TAB_MCP_SIGN_IN_APPS` refuses to start with a store that lacks them. |

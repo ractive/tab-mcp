@@ -38,6 +38,8 @@ export interface GrantInput {
 	clientAuth?: "private_key_jwt";
 	/** A group grant's group (DEC-232). */
 	group?: string;
+	/** The browser it was made with, a hint (`TokenRecord.browser`). */
+	browser?: string;
 }
 
 /**
@@ -72,6 +74,7 @@ export async function issueTokenPair(
 		...(grant.subject === undefined ? {} : { subject: grant.subject }),
 		...(grant.clientAuth === undefined ? {} : { clientAuth: grant.clientAuth }),
 		...(grant.group === undefined ? {} : { group: grant.group }),
+		...(grant.browser === undefined ? {} : { browser: grant.browser }),
 	};
 	const accessExpires = Math.min(
 		now + options.accessTtlMs,

@@ -19,6 +19,7 @@ import {
 import {
 	type Answer,
 	CONNECT_EVENT,
+	type GrantView,
 	PANEL_PORT,
 	type PanelCommand,
 	type PanelState,
@@ -38,6 +39,7 @@ import {
 	allowDelayMs,
 	allowSiteView,
 	alwaysAllowSite,
+	appDetails,
 	appNames,
 	cardView,
 	confirms,
@@ -48,6 +50,7 @@ import {
 	libraryNotes,
 	movedDelayMs,
 	noAccessText,
+	ownName,
 	SWITCH_WAIT_MS,
 	type SwitchIntent,
 	switchExpiry,
@@ -73,6 +76,7 @@ import {
 	setReady,
 	updateCountdowns,
 } from "./question.ts";
+import { focusKeeper, RowRename } from "./rename.ts";
 import { copyButton, copyText, SELECTED, setupSteps } from "./setup.ts";
 import { SURE, steadyLabel } from "./steady.ts";
 import { cardSubject, targetShown, where } from "./target.ts";
@@ -408,6 +412,57 @@ const glow = new Glow((on) =>
 	$("ai-switch").closest(".switch")?.toggleAttribute("data-calling", on),
 );
 
+const appRename = new RowRename($("grants"), () => {
+	if (state) showConnection(state);
+});
+
+/**
+ * An AI app's row. It says the state (a green dot: connected); the buttons
+ * act. The same two lines in every row: the dot and the name, then, small,
+ * its host and what else tells it from another. A name the user gave comes
+ * first and the app's own then stands before the host, so that a name never
+ * hides which app it is.
+ */
+function appRow(
+	s: PanelState,
+	grant: GrantView,
+	group: boolean,
+	disconnect: boolean,
+): HTMLElement {
+	const li = document.createElement("li");
+	const app = document.createElement("span");
+	app.className = "app stacked";
+	const dot = document.createElement("span");
+	// Green only while connected: off, connecting or retrying the
+	// apps keep their access but cannot reach the tab now.
+	dot.className = s.status === "on" ? "dot on" : "dot";
+	dot.setAttribute("aria-hidden", "true");
+	const name = document.createElement("span");
+	name.className = "app-name";
+	name.textContent = grant.label ?? ownName(grant);
+	app.append(dot, name);
+	const where = appDetails(grant, group);
+	if (where !== "") {
+		const host = document.createElement("span");
+		host.className = "host";
+		host.textContent = where;
+		app.append(" ", host);
+	}
+	li.append(app);
+	// Both go through the relay: only while connected (EQ 8).
+	if (!disconnect) return li;
+	const button = disconnectButton(grant, group);
+	if (s.renameApps !== true) {
+		li.append(button);
+		return li;
+	}
+	const actions = document.createElement("span");
+	actions.className = "member-buttons";
+	actions.append(appRename.button(grant.grantId, li, "renameApp"), button);
+	li.append(actions);
+	return li;
+}
+
 function showConnection(s: PanelState): void {
 	glow.update(s);
 	// Adding another app ends with the connection, or once none is paired.
@@ -446,11 +501,7 @@ function showConnection(s: PanelState): void {
 	);
 	// A keyboard user's focus stays on the app's Disconnect, which is made
 	// anew: the second Enter of the two-step Disconnect must find it.
-	const focused =
-		document.activeElement instanceof HTMLElement &&
-		document.activeElement.closest("#grants") !== null
-			? document.activeElement.dataset["grant"]
-			: undefined;
+	const refocus = focusKeeper($("grants"));
 	// One list: the AI apps connected to this browser, then those connected
 	// to all the browsers of its account (DEC-233), marked so.
 	const listed = [
@@ -465,50 +516,21 @@ function showConnection(s: PanelState): void {
 			: appNames(listed.map(({ grant }) => grant)),
 	);
 	$("apps-none").hidden = listed.length > 0 || view.addApp;
-	$("grants").replaceChildren(
-		...listed.map(({ grant, group }) => {
-			const li = document.createElement("li");
-			// The row says the state (a green dot: connected); the button acts.
-			// The same two lines in every row: the dot and the name, then
-			// the host (and "all your browsers"), small.
-			const app = document.createElement("span");
-			app.className = "app stacked";
-			const dot = document.createElement("span");
-			// Green only while connected: off, connecting or retrying the
-			// apps keep their access but cannot reach the tab now.
-			dot.className = s.status === "on" ? "dot on" : "dot";
-			dot.setAttribute("aria-hidden", "true");
-			const name = document.createElement("span");
-			name.className = "app-name";
-			name.textContent = grant.name || grant.host;
-			app.append(dot, name);
-			const where = [
-				grant.name ? grant.host : "",
-				group && grant.autoConnect !== undefined
-					? `auto-connect from ${grant.autoConnect.name}`
-					: "",
-				group ? "all your browsers" : "",
-			]
-				.filter((t) => t !== "")
-				.join(" · ");
-			if (where !== "") {
-				const host = document.createElement("span");
-				host.className = "host";
-				host.textContent = where;
-				app.append(" ", host);
-			}
-			// Disconnect goes through the relay: only while connected (EQ 8).
-			li.append(app);
-			if (view.disconnect) li.append(disconnectButton(grant, group));
-			return li;
-		}),
+	appRename.show(
+		listed.map(({ grant, group }) => ({
+			id: grant.grantId,
+			name: grant.label ?? ownName(grant),
+			placeholder: ownName(grant),
+			save: (typed) => {
+				// Its own name typed out is no name of the user's.
+				const label = typed === ownName(grant) ? "" : typed;
+				if (label !== (grant.label ?? ""))
+					send({ type: "rename-app", grantId: grant.grantId, label });
+			},
+			row: () => appRow(s, grant, group, view.disconnect),
+		})),
 	);
-	if (focused !== undefined)
-		$("grants")
-			.querySelector<HTMLButtonElement>(
-				`button[data-grant="${CSS.escape(focused)}"]`,
-			)
-			?.focus();
+	refocus();
 	syncPairing(view.pairing);
 	$("pairing").hidden = !view.pairing;
 	$("add-app").hidden = !view.addApp;

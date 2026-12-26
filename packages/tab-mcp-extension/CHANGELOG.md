@@ -16,6 +16,13 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Added
 
+- **Rename an AI app.** "Rename" in its row under "AI apps", as in a browser's row, so that
+  three times "Claude Code" can be told apart. Your name comes first; the app's own name and
+  its verified host stay under it. An empty name brings the app's own back. An AI app
+  connected to all your browsers has the new name in all of them at once. The row also says
+  which browser it was connected with, as that browser gave it: "connected using Firefox on
+  macOS". Both need a relay that offers them (the first after 0.17.1); with an older one the
+  list is as before. Questions keep naming the app by its own name and host (DEC-255).
 - **Browser control: an element by its role and name (iteration 59, PR 4).** A
   `browser_act` step can name its element by its role and name as the outline shows
   them, `{"click": {"role": "menuitem", "name": "Delete"}}`, instead of a reference:
@@ -125,7 +132,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   browsers"; so does a connected AI app while AI access is off or connecting. The dark grey
   dot was hard to tell from the green one.
 - **An AI app connected several times is named once, with how many**: "Claude Code (3)" in
-  the "AI access" bar and beside "AI apps", not the name three times.
+  the "AI access" bar and beside "AI apps", not the name three times. One you renamed is
+  listed under your name for it.
 - **The first look says when to sign in**: "Already use tab-mcp in another browser?" comes
   before the address, whose box is now "Or connect an AI app to only this browser". The
   sign-in was marked "Optional", and the address looked like the way in for everyone.

@@ -40,6 +40,7 @@ const METHODS = [
 	"markUsed",
 	"revoke",
 	"listGrants",
+	"renameGrant",
 	"deleteExpired",
 	"claimNonce",
 	...BINDING_METHODS,
@@ -65,7 +66,7 @@ export function hasTrusts(
 /**
  * The same store, with every failure of its methods (a rejection or a
  * synchronous throw) turned into a rejected `StoreFailure`. Results pass
- * through unchanged; `claimNonce`, `checkHashKey` and `close` stay optional.
+ * through unchanged; the optional methods stay optional.
  */
 export function guardStore(store: TokenStore): TokenStore {
 	const guarded: Record<string, unknown> = {};
