@@ -240,7 +240,7 @@ jobs:
 
   publish:
     needs: release
-    uses: ractive/release-workflows/.github/workflows/chrome-extension-publish.yml@e481d39debc964c304c97327982d28431bc9604a # v0.8.2
+    uses: ractive/release-workflows/.github/workflows/chrome-extension-publish.yml@403da0c15ed9afe7b49e33093e772ced534b3e2b # v0.8.3
     # The job runs in the environment chrome-web-store, whose secrets a
     # reusable workflow sees only when the caller passes them on: inherit
     # (the repository has no secrets of its own, so only the environment's).
@@ -264,7 +264,7 @@ jobs:
     # not hold back the other. Each waits for the owner's approval in its own
     # environment.
     needs: release
-    uses: ractive/release-workflows/.github/workflows/edge-extension-publish.yml@e481d39debc964c304c97327982d28431bc9604a # v0.8.2
+    uses: ractive/release-workflows/.github/workflows/edge-extension-publish.yml@403da0c15ed9afe7b49e33093e772ced534b3e2b # v0.8.3
     # The environment edge-add-ons (required reviewer, tags extension-v* only)
     # holds EDGE_CLIENT_ID and EDGE_API_KEY; inherit passes them on, as above.
     secrets: inherit
@@ -304,7 +304,7 @@ jobs:
     # Beside the other two, not after them: one store's failure does not hold
     # back the others. Waits for the owner's approval in its own environment.
     needs: release
-    uses: ractive/release-workflows/.github/workflows/firefox-extension-publish.yml@e481d39debc964c304c97327982d28431bc9604a # v0.8.2
+    uses: ractive/release-workflows/.github/workflows/firefox-extension-publish.yml@403da0c15ed9afe7b49e33093e772ced534b3e2b # v0.8.3
     # The environment firefox-add-ons (required reviewer, tags extension-v*
     # only) holds AMO_JWT_ISSUER and AMO_JWT_SECRET; inherit passes them on.
     secrets: inherit
