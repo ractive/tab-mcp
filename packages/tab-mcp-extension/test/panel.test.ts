@@ -197,6 +197,18 @@ describe("the AI access card", () => {
 		});
 	});
 
+	test("several of one AI app: its name once, with how many", () => {
+		const code = (grantId: string) => ({
+			grantId,
+			name: "Claude Code",
+			host: "claude.ai",
+		});
+		const grants = [code("g1"), claude, code("g2"), code("g3")];
+		expect(cardView({ ...base, status: "on", grants }, false).stateText).toBe(
+			"Connected · Claude Code (3), Claude",
+		);
+	});
+
 	test("apps paired: their names, + Connect another AI app, the address hidden until asked", () => {
 		const state: PanelState = {
 			...base,

@@ -47,6 +47,20 @@ export interface CardView {
 	grantsNote: string;
 }
 
+/** The connected AI apps by name, each name once: "Claude Code (3), ChatGPT". */
+export function appNames(
+	grants: readonly { name: string; host: string }[],
+): string {
+	const counts = new Map<string, number>();
+	for (const g of grants) {
+		const name = g.name || g.host;
+		counts.set(name, (counts.get(name) ?? 0) + 1);
+	}
+	return [...counts]
+		.map(([name, n]) => (n > 1 ? `${name} (${n})` : name))
+		.join(", ");
+}
+
 /** The card for `state`; `adding`: the user asked to add another app. */
 export function cardView(state: PanelState, adding: boolean): CardView {
 	const connected = state.status === "waiting" || state.status === "on";
@@ -54,11 +68,10 @@ export function cardView(state: PanelState, adding: boolean): CardView {
 	const grants = [...state.grants, ...(state.signIn?.grants ?? [])];
 	const paired = grants.length > 0;
 	const pairing = connected && (!paired || adding);
-	const names = grants.map((g) => g.name || g.host);
 	return {
 		stateText:
 			state.status === "on"
-				? `Connected · ${names.join(", ")}`
+				? `Connected · ${appNames(grants)}`
 				: state.status === "off" && paired
 					? "AI access is off · your AI apps are kept for next time"
 					: STATUS_TEXT[state.status],

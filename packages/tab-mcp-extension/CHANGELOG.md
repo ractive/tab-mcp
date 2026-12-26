@@ -124,6 +124,11 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **A browser that is not online shows a grey ring, not a grey dot**, under "Your
   browsers"; so does a connected AI app while AI access is off or connecting. The dark grey
   dot was hard to tell from the green one.
+- **An AI app connected several times is named once, with how many**: "Claude Code (3)" in
+  the "AI access" bar and beside "AI apps", not the name three times.
+- **The first look says when to sign in**: "Already use tab-mcp in another browser?" comes
+  before the address, whose box is now "Or connect an AI app to only this browser". The
+  sign-in was marked "Optional", and the address looked like the way in for everyone.
 - **"Sign out" is a button in this browser's row**, under "Your browsers", where the other
   browsers have "Remove": it does the same for this browser. It asks first as "Remove" does
   ("Sure?", a second click); the link under the list, which signed out with one click, is gone, and so is the text above it, which repeated

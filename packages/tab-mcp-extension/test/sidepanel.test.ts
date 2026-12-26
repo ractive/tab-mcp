@@ -2614,6 +2614,7 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		expect(panel.$("#account")?.hidden).toBe(true);
 		expect(panel.$("#sign-in-box")?.hidden).toBe(true);
 		expect(panel.$("#pairing-account")?.hidden).toBe(true);
+		expect(panel.$("#pairing h3")?.textContent).toBe("Connect your AI app");
 		expect(panel.$("#code-intro")?.textContent).toBe(
 			"Your AI app then opens a sign-in page. Type this code there:",
 		);
@@ -2641,7 +2642,11 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 			"Sign in for all your browsers",
 		);
 		expect(panel.$("#sign-in-intro")?.textContent).toBe(
-			"Optional. Sign in with the same e-mail address in each browser you use. Your AI app then connects once and works in all of them, without a code.",
+			"Already use tab-mcp in another browser? Sign in with the same e-mail address and your AI apps work here too, with nothing to add or type. If not, sign in here first: your AI app then connects once for all your browsers.",
+		);
+		// The address below is for this browser alone, and says so.
+		expect(panel.$("#pairing h3")?.textContent).toBe(
+			"Or connect an AI app to only this browser",
 		);
 		expect(panel.$("#code-intro")?.textContent).toBe(
 			"Your AI app then opens a sign-in page. Type this code there:",
