@@ -1490,18 +1490,19 @@ button.pin[data-pinned="false"] .pin-off {
 }
 
 /*
- * Pinned: on, as the switches are, green (owner, 2026-12-26: only the icon
- * changed). As they do, it keeps its colour while it takes no click for a
- * moment.
+ * Pinned: on, as the switches are, green, and pressed in (owner, 2026-12-26:
+ * only the icon changed). As they do, it keeps its colour while it takes no
+ * click for a moment.
  */
 button.pin[data-pinned="true"] {
-	border-color: var(--ok);
+	--pressed: color-mix(in srgb, var(--ok) 45%, black);
+	border-color: var(--pressed) var(--ok) var(--ok) var(--pressed);
 	background: var(--ok);
+	box-shadow: inset 1px 2px 4px 1px var(--pressed);
 	color: var(--on-strong);
 }
 
 button.pin[data-pinned="true"]:hover:not(:disabled, [aria-disabled="true"]) {
-	border-color: color-mix(in srgb, var(--ok) 84%, var(--paper));
 	background: color-mix(in srgb, var(--ok) 84%, var(--paper));
 }
 
