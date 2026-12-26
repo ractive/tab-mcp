@@ -555,10 +555,12 @@ A tool that asks first asks in the side panel when the panel is open in the wind
 tab the tool acts on, that window is in front, and the panel is not covered by another
 extension's panel for the tab (a question it shows goes out as a notification once it is
 covered): "Allow once" works once the
-mouse has been over the panel, or the focus in it, for 500 ms, so one click is enough and
-a click already under way when the question came cannot approve (DEC-253;
-until then they keep their focus and place in the tab order, `aria-disabled`, and take
-no click). The panel's question names the AI app and the tool, then, each on a line of
+question has been on screen for 500 ms and the mouse has come into the panel over its edge,
+so one click is enough and a click already under way when the question came cannot approve.
+The focus in the panel does too, after 500 ms, and so does a mouse that may have been under
+something that covered the panel: first seen more than 64 px from its edge or on a button
+that allows, or while or just after another window is in front (DEC-253; until then the buttons that allow keep their focus and
+place in the tab order, `aria-disabled`, and take no click). The panel's question names the AI app and the tool, then, each on a line of
 its own, the site the tool acts on ("Site (verified)") and the page's title for the tool
 ("Title (from the page)"), the arguments in full (they scroll when long) and the seconds
 left to answer. Its buttons look alike: none is drawn to be the one to click. Under them

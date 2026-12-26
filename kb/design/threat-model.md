@@ -462,9 +462,11 @@ did, by connecting the extension.
 - **Questions (iteration 26).** With the panel open and on screen in the focused window
   of the tab the call acts on (not covered by another extension's panel for the tab,
   which the panel reports as it changes; a covered panel hands its questions to
-  notifications), the question is there, and Allow arms only after the pointer
-  has been over the panel, or the focus in it, for 500 ms with the question shown, so a
-  click under way cannot approve (DEC-253, before it 750 ms of the focus alone);
+  notifications), the question is there, and Allow arms only once the question has
+  been on screen for 500 ms and the pointer has come in over the panel's edge, or has been over it,
+  or the focus in it, for 500 ms, so a click under way cannot approve (DEC-253, before it
+  750 ms of the focus alone); a pointer that turns up in the panel's middle or on an Allow,
+  or while another window is in front or within 500 ms of it, may have been under a page's window;
   the page's scripts cannot reach the panel at all. Otherwise a Chrome notification asks.
   It names the AI app by its verified host beside its declared name, the tool (the
   page's title cut to 60 characters on its own) and, on a line of its own, its site, so

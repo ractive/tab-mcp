@@ -1938,6 +1938,23 @@ describe.skipIf(chrome === undefined)(
 			});
 			await panel.waitFor(`${allow}.getAttribute("aria-disabled") === null`);
 			expect(await seen()).toEqual([null, true]);
+			// Out, and in again over the edge: at once, read as the panel has
+			// handled the move.
+			await panel.eval(
+				`document.documentElement.dispatchEvent(new PointerEvent("pointerleave"))`,
+			);
+			expect(await seen()).toEqual(["true", false]);
+			await panel.eval(
+				`void addEventListener("pointermove", (e) => { globalThis.e2eCameIn = [e.clientX, ${allow}.getAttribute("aria-disabled")]; }, { once: true })`,
+			);
+			await panel.send("Input.dispatchMouseEvent", {
+				type: "mouseMoved",
+				x: 4,
+				y: at.y,
+			});
+			expect(
+				await panel.waitFor<[number, string | null]>("globalThis.e2eCameIn"),
+			).toEqual([4, null]);
 			await panel.clickAt(at.x, at.y);
 			expect((await asked).content[0]?.text).toContain("one click");
 		});

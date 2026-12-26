@@ -236,9 +236,10 @@ export const confirmDelayMs = TEST_BUILD
 	: CONFIRM_DELAY_MS;
 
 /**
- * How long the user must be at the panel (the pointer over it, or the focus
- * in it), with a question shown, before Allow counts (DEC-253). As long as
- * Chrome's own permission questions ignore a click.
+ * How long a question must have been shown before its Allow counts, and how
+ * long the focus must have been in the panel, or a pointer that did not come
+ * in over the panel's edge over it (DEC-253). As long as Chrome's own
+ * permission questions ignore a click.
  */
 export const ALLOW_DELAY_MS = 500;
 /** The test build's wait (`TEST_BUILD`): its tests need not sit it out. */

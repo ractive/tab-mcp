@@ -55,6 +55,7 @@ const WAIT_MS = 750;
 
 const GLOBALS = [
 	"document",
+	"Element",
 	"HTMLElement",
 	"HTMLInputElement",
 	"HTMLDialogElement",
@@ -149,7 +150,7 @@ async function openPanel(
 	const sent: PanelCommand[] = [];
 	let deliver: (message: unknown) => void = () => {};
 	let dropped: () => void = () => {};
-	let frontChanged: () => void = () => {};
+	let frontChanged: (id: number) => void = () => {};
 	/** The ports the panel opened, and those it gave up on itself (`disconnect`). */
 	let opened = 0;
 	let disconnected = 0;
@@ -191,9 +192,9 @@ async function openPanel(
 	g["window"] = win;
 	g["chrome"] = {
 		windows: {
-			getCurrent: async () => ({ id: 1 }),
+			getCurrent: async () => ({ id: 1, focused: true }),
 			onFocusChanged: {
-				addListener: (l: () => void) => {
+				addListener: (l: (id: number) => void) => {
 					frontChanged = l;
 				},
 			},
@@ -230,14 +231,23 @@ async function openPanel(
 		post: (message: WorkerMessage) => deliver(message),
 		/** Chrome ends the port (the worker stopped, an update, a reload). */
 		drop: () => dropped(),
-		/** Another window came to the front, or this one came back. */
-		frontChanged: () => frontChanged(),
-		/** The pointer moves over the panel, or leaves it. */
+		/** Another window came to the front, or the panel's own came back (`own`). */
+		frontChanged: (which: "other" | "own") =>
+			frontChanged(which === "own" ? 1 : 7),
+		/**
+		 * The pointer moves over the panel, or leaves it: in its middle, unless
+		 * `x` or `y` says how far from the left or the top, on the element `on`.
+		 */
 		pointer: (
 			type: "pointermove" | "pointerleave" | "pointerdown" | "pointerup",
+			{ x = win.innerWidth / 2, y = win.innerHeight / 2, on = "html" } = {},
 		) =>
-			void win.document.documentElement.dispatchEvent(
-				new win.Event(type, { bubbles: type !== "pointerleave" }),
+			void win.document.querySelector(on)?.dispatchEvent(
+				new win.PointerEvent(type, {
+					bubbles: type !== "pointerleave",
+					clientX: x,
+					clientY: y,
+				}),
 			),
 		/** The ports opened so far, and those the panel gave up on. */
 		ports: () => ({ opened, disconnected }),
@@ -1410,7 +1420,83 @@ describe("a switch to another tab", () => {
 });
 
 describe("questions in the panel", () => {
-	test("Allow needs no click for the focus: 0.5 s with the pointer over the panel do, from the question on; leaving it, or another window in front, starts again (DEC-253)", async () => {
+	test("Allow does not wait for a mouse that comes in over the panel's edge, only for the question to have shown 0.5 s (DEC-253)", async () => {
+		const panel = await openPanel();
+		panel.doc.hasFocus = () => false;
+		const allow = () => disabled(panel.$(allowOf("q1")));
+		panel.show(stateWith([tool("place_order")], [question("q1")]));
+		// There before the question had shown long enough: it waits for that.
+		panel.later(ALLOW_DELAY_MS - 100);
+		panel.pointer("pointermove", { x: 3 });
+		expect(allow()).toBe("true");
+		panel.later(100);
+		expect(allow()).toBeNull();
+		panel.pointer("pointerleave");
+		expect(allow()).toBe("true");
+		// Back over the edge: at once.
+		panel.pointer("pointermove", { x: 60 });
+		expect(allow()).toBeNull();
+		panel.pointer("pointerleave");
+		// First seen on Allow itself, however near the edge: it was there
+		// before, under something that covered the panel.
+		panel.pointer("pointermove", { x: 60, on: allowOf("q1") });
+		panel.later(ALLOW_DELAY_MS - 100);
+		expect(allow()).toBe("true");
+		panel.later(100);
+		expect(allow()).toBeNull();
+		// Every edge does, and no further in than 64 px.
+		const { innerWidth: width, innerHeight: height } = window;
+		for (const [at, ready] of [
+			[{ x: 64 }, true],
+			[{ x: 65 }, false],
+			[{ x: width - 64 }, true],
+			[{ x: width - 65 }, false],
+			[{ y: 64 }, true],
+			[{ y: 65 }, false],
+			[{ y: height - 64 }, true],
+			[{ y: height - 65 }, false],
+		] as const) {
+			panel.pointer("pointerleave");
+			panel.pointer("pointermove", at);
+			expect([at, allow()]).toEqual([at, ready ? null : "true"]);
+		}
+		// A page's window in front: it can move off the panel without a word
+		// from the browser, so the edge says nothing.
+		panel.frontChanged("other");
+		panel.later(10_000);
+		panel.pointer("pointermove", { x: 3 });
+		expect(allow()).toBe("true");
+		panel.later(ALLOW_DELAY_MS);
+		expect(allow()).toBeNull();
+		// Another window was in front just now: not yet, over the edge or not.
+		panel.frontChanged("own");
+		panel.later(100);
+		panel.pointer("pointermove", { x: 3 });
+		panel.later(ALLOW_DELAY_MS - 200);
+		expect(allow()).toBe("true");
+		panel.later(100);
+		expect(allow()).toBeNull();
+		// Shown while the panel was not on screen: seen only from now on.
+		panel.visibility("hidden");
+		panel.later(10_000);
+		panel.visibility("visible");
+		panel.pointer("pointermove", { x: 3 });
+		expect(allow()).toBe("true");
+		panel.later(ALLOW_DELAY_MS);
+		expect(allow()).toBeNull();
+		// A question that comes, or moves up, with the pointer there waits.
+		panel.show(
+			stateWith([tool("place_order")], [question("q1"), question("q2")]),
+		);
+		expect(disabled(panel.$(allowOf("q2")))).toBe("true");
+		panel.show(stateWith([tool("place_order")], [question("q2")]));
+		panel.later(WAIT_MS - 100);
+		expect(disabled(panel.$(allowOf("q2")))).toBe("true");
+		panel.later(100);
+		expect(disabled(panel.$(allowOf("q2")))).toBeNull();
+	});
+
+	test("Allow needs no click for the focus: 0.5 s with a pointer over the panel that did not come over its edge do, from the question on; leaving it, or another window in front, starts again (DEC-253)", async () => {
 		const panel = await openPanel();
 		panel.doc.hasFocus = () => false;
 		const allow = () => disabled(panel.$(allowOf("q1")));
@@ -1434,7 +1520,7 @@ describe("questions in the panel", () => {
 		expect(allow()).toBeNull();
 		// A page's window over the panel, under a pointer at rest: closed at
 		// the first click of a double click, the second finds Allow waiting.
-		panel.frontChanged();
+		panel.frontChanged("other");
 		panel.later(10_000);
 		expect(allow()).toBe("true");
 		panel.take();
@@ -1469,7 +1555,7 @@ describe("questions in the panel", () => {
 		panel.take();
 		// The press activates the window, before the click it ends in.
 		panel.pointer("pointerdown");
-		panel.frontChanged();
+		panel.frontChanged("own");
 		panel.doc.hasFocus = () => true;
 		panel.later(80);
 		panel.pointer("pointerup");
@@ -1486,13 +1572,13 @@ describe("questions in the panel", () => {
 		panel.pointer("pointermove");
 		panel.later(ALLOW_DELAY_MS);
 		// The page's window opens under the pointer at rest.
-		panel.frontChanged();
+		panel.frontChanged("other");
 		panel.later(5_000);
 		// Its first click closed it; the second is in the panel, and the
 		// browser says only then that the window is back in front.
 		panel.pointer("pointermove");
 		panel.pointer("pointerdown");
-		panel.frontChanged();
+		panel.frontChanged("own");
 		panel.later(80);
 		panel.pointer("pointerup");
 		panel.take();

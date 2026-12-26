@@ -824,11 +824,13 @@ like any other, `chrome-extension://<id>` (A11).
   accepted says that the page's tools changed. A compromised page can therefore not turn
   AI access on, allow a tool or answer a question.
 - **Questions.** When the side panel is open, on screen and in front in the window of the
-  tab the call acts on, the question is there: its Allow buttons take a click only after
-  the mouse has been over the panel, or the focus in it, for 500 ms with the question
-  shown (DEC-253). A click already under way when the question comes cannot approve, nor
-  the second click of a double click whose first closed a window the page had put over the
-  panel: another window in front starts the wait again. Accepted: a page that covers the
+  tab the call acts on, the question is there: its Allow buttons take a click only once
+  the question has been on screen for 500 ms and the mouse has come into the panel over its edge, or
+  has been over it, or the focus in it, for 500 ms (DEC-253). A click already under way when
+  the question comes cannot approve, nor the second click of a double click whose first
+  closed a window the page had put over the panel: a mouse first seen in the middle of the
+  panel or on an Allow button waits, and so does any mouse while another window is in front
+  and for 500 ms after. Accepted: a page that covers the
   panel with a window, takes it away and has the user click at that place more than 500 ms
   later gets that click; the question is in sight by then. The page's scripts cannot reach
   the panel. Its answers are buttons that look alike, so the card does not lean towards allowing. Otherwise a Chrome notification
