@@ -426,7 +426,20 @@ export function engineCases(h: () => EnginePage): void {
 		expect(refused.steps).toEqual([]);
 		expect(refused.error?.message).toStartWith("It is in a frame of the page.");
 		expect(await p.page(`${same}.clicks`)).toBeFalsy();
-		// The user's own click in it still ends a run.
+		// The page's own route.
+		await goes("window", "#/checkout");
+		expect((await p.act(add)).ask?.reasons).toEqual(why);
+		expect((await state(p)).count).toBe(1);
+	});
+
+	test("the user's own click in a frame that is not read (DEC-254) ends a run too", async () => {
+		const p = await h().open("control.html");
+		// Before the first look, so that the frame was never read.
+		await p.page(
+			'document.getElementById("same").contentWindow.history.replaceState(null, "", "/oauth?client_id=a&redirect_uri=b")',
+		);
+		const text = (await p.snapshot()).outline;
+		expect(text).toContain('frame "Same frame": not read.');
 		const acting = p.act([
 			{ op: "click", ref: refOf(text, "Unlock") },
 			{ op: "click", ref: refOf(text, "Locked") },
@@ -436,10 +449,7 @@ export function engineCases(h: () => EnginePage): void {
 		expect((await acting).ended?.message).toBe(
 			"The user is using the page; nothing more was done.",
 		);
-		// The page's own route.
-		await goes("window", "#/checkout");
-		expect((await p.act(add)).ask?.reasons).toEqual(why);
-		expect((await state(p)).count).toBe(1);
+		expect((await state(p)).locked).toBe(0);
 	});
 
 	test("the page cannot find out which AI app it is: the frame's name is no text for window.find (L6)", async () => {
