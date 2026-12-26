@@ -204,8 +204,10 @@ button.strong:hover:not(:disabled, [aria-disabled="true"]) {
 	background: color-mix(in srgb, var(--strong) 84%, var(--paper));
 }
 
-/* A quiet one is its words: Copy, Disconnect all AI apps, Remove access to all sites. */
-button.quiet,
+/*
+ * A link is its words, and only what goes somewhere is one: the pinned tab's
+ * title. Whatever does something has a button's edge (owner, 2026-12-26).
+ */
 button.link {
 	min-height: 24px;
 	padding: 0;
@@ -216,7 +218,6 @@ button.link {
 	text-align: start;
 }
 
-button.quiet:hover:not(:disabled, [aria-disabled="true"]),
 button.link:hover:not(:disabled, [aria-disabled="true"]) {
 	background: none;
 	text-decoration: underline;
@@ -249,7 +250,7 @@ button:is(:disabled, [aria-disabled="true"]) {
 	cursor: default;
 }
 
-button:is(.quiet, .link):is(:disabled, [aria-disabled="true"]) {
+button.link:is(:disabled, [aria-disabled="true"]) {
 	border-color: transparent;
 	background: none;
 }
@@ -1809,6 +1810,16 @@ button.pin[data-pinned="true"]:hover:not(:disabled, [aria-disabled="true"]) {
 }
 
 /* Settings > Access to all sites (iteration 61): the one place for the permission. */
+.allowed-all {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s2);
+}
+
+.allowed-all[hidden] {
+	display: none;
+}
+
 .all-sites {
 	display: flex;
 	flex-direction: column;

@@ -180,7 +180,7 @@ export function siteItems(
 		name.append(what);
 		const button = document.createElement("button");
 		button.type = "button";
-		button.className = "quiet small";
+		button.className = "small";
 		button.textContent = "Remove";
 		button.dataset["origin"] = origin;
 		button.setAttribute(
