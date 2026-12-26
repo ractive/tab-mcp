@@ -1489,6 +1489,22 @@ button.pin[data-pinned="false"] .pin-off {
 	display: none;
 }
 
+/*
+ * Pinned: on, as the switches are, green (owner, 2026-12-26: only the icon
+ * changed). As they do, it keeps its colour while it takes no click for a
+ * moment.
+ */
+button.pin[data-pinned="true"] {
+	border-color: var(--ok);
+	background: var(--ok);
+	color: var(--on-strong);
+}
+
+button.pin[data-pinned="true"]:hover:not(:disabled, [aria-disabled="true"]) {
+	border-color: color-mix(in srgb, var(--ok) 84%, var(--paper));
+	background: color-mix(in srgb, var(--ok) 84%, var(--paper));
+}
+
 /* What AI apps may do on the site (iteration 61, model 1): the levels, a sheet of rows under the tab. */
 .control {
 	display: flex;
