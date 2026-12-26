@@ -93,7 +93,7 @@ export function alwaysItems(
 		name.textContent = host;
 		const remove = document.createElement("button");
 		remove.type = "button";
-		remove.className = "quiet small";
+		remove.className = "small";
 		remove.textContent = "Remove";
 		remove.dataset["host"] = host;
 		remove.setAttribute("aria-label", `Remove ${host}: ask again`);

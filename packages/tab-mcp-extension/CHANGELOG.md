@@ -144,6 +144,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **The first look says when to sign in**: "Already use tab-mcp in another browser?" comes
   before the address, whose box is now "Or connect an AI app to only this browser". The
   sign-in was marked "Optional", and the address looked like the way in for everyone.
+- **Everything that does something is a button.** "Remove" at a site, "Disconnect all AI
+  apps", "Remove access to all sites", "+ Connect another AI app", "All" under "Recent
+  activity" and a few more looked like links beside buttons that do the same kind of thing.
+  What looks like a link now goes somewhere.
 - **"Sign out" is a button in this browser's row**, under "Your browsers", where the other
   browsers have "Remove": it does the same for this browser. It asks first as "Remove" does
   ("Sure?", a second click); the link under the list, which signed out with one click, is gone, and so is the text above it, which repeated
