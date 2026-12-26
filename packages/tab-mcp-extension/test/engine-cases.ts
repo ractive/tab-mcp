@@ -423,7 +423,7 @@ export function engineCases(h: () => EnginePage): void {
 		);
 		expect(text).not.toContain("Button in a frame");
 		const refused = await p.act(inFrame);
-		expect(refused.error).toMatchObject({ refused: true });
+		expect(refused.steps).toEqual([]);
 		expect(refused.error?.message).toStartWith("It is in a frame of the page.");
 		expect(await p.page(`${same}.clicks`)).toBeFalsy();
 		// The user's own click in it still ends a run.
