@@ -16,12 +16,12 @@
 		"directory": "packages/tab-mcp-extension"
 	},
 	"dependencies": {
-		"@cfworker/json-schema": "4.1.8",
+		"@cfworker/json-schema": "4.1.9",
 		"@ractive-ch/tab-mcp-client": "workspace:*",
 		"dom-accessibility-api": "0.7.1"
 	},
 	"devDependencies": {
-		"@modelcontextprotocol/client": "2.5.0",
+		"@modelcontextprotocol/client": "2.6.0",
 		"@ractive-ch/tab-mcp": "workspace:*",
 		"@types/chrome": "0.3.10",
 		"happy-dom": "21.0.4",

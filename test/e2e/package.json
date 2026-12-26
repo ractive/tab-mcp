@@ -6,7 +6,7 @@
 		"@ractive-ch/tab-mcp-client": "workspace:*"
 	},
 	"devDependencies": {
-		"@modelcontextprotocol/client": "2.5.0",
+		"@modelcontextprotocol/client": "2.6.0",
 		"@ractive-ch/tab-mcp": "workspace:*"
 	}
 }

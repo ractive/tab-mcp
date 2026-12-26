@@ -37,8 +37,8 @@
 		"websocket"
 	],
 	"devDependencies": {
-		"@modelcontextprotocol/client": "2.5.0",
-		"@modelcontextprotocol/server": "2.5.0",
+		"@modelcontextprotocol/client": "2.6.0",
+		"@modelcontextprotocol/server": "2.6.0",
 		"oauth4webapi": "3.8.9"
 	},
 	"exports": {
