@@ -99,6 +99,8 @@ export interface AccountElements {
 	card: HTMLElement;
 	/** "Sign in for all your browsers": the box before "Connect your AI app", signed out. */
 	signInBox: HTMLElement;
+	/** The heading of "Connect your AI app", which says it is for this browser only while the sign-in's box is there. */
+	pairingHeading: HTMLElement;
 	/** Signed in, under "Connect your AI app": which provider to choose, and the link to the code. */
 	way: HTMLElement;
 	/** The headings "All your browsers" and "Only this browser": only with both ways shown. */
@@ -361,6 +363,14 @@ export function accountPanel(
 			v === undefined ||
 			(!signedIn && v.notice === undefined && !problemInCard);
 		el.signInBox.hidden = !signInBox;
+		// Someone whose AI apps are connected to their other browsers took the
+		// address for the way in, and had a second connection (owner).
+		setText(
+			el.pairingHeading,
+			signInBox
+				? "Or connect an AI app to only this browser"
+				: "Connect your AI app",
+		);
 		// Signed in, the account is the way in: the code is put away until
 		// the link asks for it, and comes back put away the next time.
 		const group = offers ? pairingGroupText(v) : "";

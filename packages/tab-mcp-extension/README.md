@@ -626,8 +626,9 @@ waiting already, the panel says so: type the code, or reload the page once answe
 
 With a relay that offers it (the hosted relay from 0.14 on, DEC-231 and DEC-232),
 the two ways in are kept apart. Signed out, a box "Sign in for all your browsers" (the
-providers' buttons) comes before "Connect your AI app", which shows the code as it does
-without sign-in. Signed in, the box is gone and "Connect your AI app" shows the
+providers' buttons) asks "Already use tab-mcp in another browser?" and comes before the
+address and the code, which are then under "Or connect an AI app to only this browser"
+(without sign-in: "Connect your AI app"). Signed in, the box is gone and "Connect your AI app" shows the
 group's way: on the AI app's sign-in page, any of the relay's providers with the same
 e-mail address, and a link
 "Connect an AI app to only this browser" that brings the code back until it closes.

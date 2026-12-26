@@ -38,6 +38,7 @@ import {
 	allowDelayMs,
 	allowSiteView,
 	alwaysAllowSite,
+	appNames,
 	cardView,
 	confirms,
 	disconnectAllLabel,
@@ -461,7 +462,7 @@ function showConnection(s: PanelState): void {
 		$("apps-value"),
 		listed.length === 0
 			? "None yet"
-			: listed.map(({ grant }) => grant.name || grant.host).join(", "),
+			: appNames(listed.map(({ grant }) => grant)),
 	);
 	$("apps-none").hidden = listed.length > 0 || view.addApp;
 	$("grants").replaceChildren(
@@ -1376,6 +1377,7 @@ const account = accountPanel(
 	{
 		card: $("account"),
 		signInBox: $("sign-in-box"),
+		pairingHeading: $("pairing-heading"),
 		way: $("pairing-account"),
 		wayAll: $("way-all"),
 		wayThis: $("way-this"),
