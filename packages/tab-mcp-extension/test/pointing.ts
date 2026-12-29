@@ -122,6 +122,43 @@ const picture = (h: EnginePage) =>
 		`(() => { (${noteView})(${JSON.stringify(VIEW_GLOBAL)}, "r", 300); (${keepView})(${JSON.stringify(VIEW_GLOBAL)}, "r", Date.now()); return true; })()`,
 	);
 
+/**
+ * A bar that sticks at the top, under a page's fixed header, with the page
+ * scrolled to its end (Partner Center's "Save & Continue"); one that sticks
+ * at the bottom under a fixed notice. A click scrolls to where the bar is
+ * without sticking. One the header covers there too is refused, by name.
+ */
+export async function stickyUnderHeader(h: EnginePage): Promise<void> {
+	await h.page(`(() => {
+		document.body.innerHTML = \`
+			<header style="position: fixed; top: 0; left: 0; right: 0; height: 60px; background: #333; z-index: 9"><button style="width: 100%; height: 60px">Site menu</button></header>
+			<button id="under" style="position: absolute; top: 5px; left: 5px">Under</button>
+			<main style="padding-top: 80px">
+				<div style="position: sticky; top: 0; background: #fff"><button id="save">Save form</button></div>
+				<p style="height: 6000px">Form</p>
+				<div style="position: sticky; bottom: 0; background: #fff"><button id="send">Next page</button></div>
+				<p id="end" style="height: 80px">End</p>
+			</main>
+			<footer style="position: fixed; bottom: 0; left: 0; right: 0; height: 60px; background: #ddd; z-index: 9">Notice</footer>\`;
+		window.hits = [];
+		for (const id of ["under", "save", "send"])
+			document.getElementById(id).onclick = () => window.hits.push(id);
+		return true;
+	})()`);
+	const text = (await h.snapshot()).outline;
+	await h.page("(scrollTo(0, 1e6), true)");
+	const save = await h.act([{ op: "click", ref: refOf(text, "Save form") }]);
+	expect(save.error).toBeUndefined();
+	await h.page("(scrollTo(0, 0), true)");
+	const send = await h.act([{ op: "click", ref: refOf(text, "Next page") }]);
+	expect(send.error).toBeUndefined();
+	const under = await h.act([{ op: "click", ref: refOf(text, "Under") }]);
+	expect(under.error?.message).toBe(
+		'Another element covers it: button "Site menu".',
+	);
+	expect(await h.page<string[]>("window.hits")).toEqual(["save", "send"]);
+}
+
 export async function pointsAfterScrolling(h: EnginePage): Promise<void> {
 	await h.page(`(() => {
 		const parts = document.createElement("template");

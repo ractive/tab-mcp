@@ -30,6 +30,14 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **A button that waits no longer stays dead on a busy computer.** The panel looked for the
   wait's end for 0.2 seconds only; a browser that ran it later left the button grey until
   the panel had the focus again.
+- **Browser control: a button that sticks under a page's fixed header can be clicked.**
+  With the page scrolled down, a click on it failed with "Another element covers it". The
+  page is now scrolled to where the button is not under the header, or the footer.
+- **Browser control: a check box with a link in its words is a check box.** "I accept the
+  terms", drawn by the page over a hidden box, was a "clickable" without its state. It now
+  says `[checked]` or not, and the link has its own line.
+- **Browser control: `find` takes a role.** `find: "textbox"` found nothing unless the word
+  was in the page's text; where no text has it, it now gives the elements with that role.
 
 ## [0.8.0][extension-0.8.0] - 2026-12-29
 

@@ -20,6 +20,7 @@ import {
 	pointing,
 	pointsAfterScrolling,
 	pointsWhereNothingMoved,
+	stickyUnderHeader,
 } from "./pointing.ts";
 import { timesheet } from "./timesheet.ts";
 
@@ -306,6 +307,10 @@ export function engineCases(h: () => EnginePage): void {
 
 	test("hover, a click at a point and drag (iteration 59, PR 7): a menu on mouseenter, a canvas, HTML drag and drop, a knob on pointer events, frames", async () => {
 		await pointing(await h().open("pointer.html"));
+	});
+
+	test("a click on what sticks under a fixed header or footer scrolls to where it does not stick; one covered there too is refused", async () => {
+		await stickyUnderHeader(await h().open("pointer.html"));
 	});
 
 	test("a point is refused once the page, an area or a frame around it has scrolled since the last screenshot; what is fixed on the screen is clicked", async () => {

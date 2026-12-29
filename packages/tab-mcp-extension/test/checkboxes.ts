@@ -30,6 +30,12 @@ const BOXES: readonly [string, string, boolean, string][] = [
 	["radio", "Express", false, "exp"],
 	["checkbox", "Show in search", true, "search"],
 	["checkbox", "Plan A", false, "plan-a"],
+	[
+		"checkbox",
+		"I do not sell user data, outside of the approved use cases",
+		true,
+		"certify-sell",
+	],
 ];
 
 /** A box's line as the outline writes it. */
@@ -47,6 +53,8 @@ export async function checkBoxes(h: EnginePage): Promise<void> {
 	});
 	// No wrapper or label of a box has a line of its own.
 	expect(text).not.toContain("clickable");
+	// A link in a box's words stays a link of its own.
+	expect(text).toMatch(/- link "approved use cases" \[e\d+\]/);
 	// Every box clicked, and the radio buttons not on: the others go off with them.
 	const steps: Step[] = BOXES.flatMap(([role, , checked], i) =>
 		role === "checkbox" || !checked
@@ -65,6 +73,8 @@ export async function checkBoxes(h: EnginePage): Promise<void> {
 			lineOf(role, name, !checked, refs[i] as string),
 		),
 	);
+	// The click on the box did not follow the link in its words.
+	expect(await h.page("location.hash")).toBe("");
 	expect(await h.page("window.boxes()")).toEqual(
 		Object.fromEntries(BOXES.map(([, , checked, key]) => [key, !checked])),
 	);

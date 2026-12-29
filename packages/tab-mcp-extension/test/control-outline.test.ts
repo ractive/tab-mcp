@@ -571,6 +571,14 @@ describe("the snapshot's size (PR 2a)", () => {
 		]);
 		expect(walk(document, { find: "deliv" }).matches).toBe(3);
 		expect(walk(document, { find: "xyz" }).outline).toBe("No line has “xyz”.");
+		// A role, where no text has it (dogfooding a store's form).
+		const links = walk(document, { find: "Link" });
+		expect(links.matches).toBe(1);
+		expect(links.outline.split("\n")).toEqual([
+			"- contentinfo:",
+			'  - link "Delivery terms" [e1]',
+			"(no line's text has “Link”: these are the elements with that role)",
+		]);
 		const many = page(
 			Array.from({ length: 60 }, (_, i) => `<p>match ${i}</p>`).join(""),
 		);
@@ -843,6 +851,8 @@ describe("check boxes a page draws over a hidden native one", () => {
 				'- radio "Express" [e9]',
 				'- checkbox "Show in search" [checked] [e10]',
 				'- checkbox "Plan A" [e11]',
+				'- checkbox "I do not sell user data, outside of the approved use cases" [checked] [e12]',
+				'- link "approved use cases" [e13]',
 			].join("\n"),
 		);
 	});
@@ -940,6 +950,42 @@ describe("check boxes a page draws over a hidden native one", () => {
 				"\n",
 			),
 		);
+	});
+
+	test("a hidden box with a link in its words (Partner Center's certifications): the box's line with its state, then the link; once per link", async () => {
+		const document = page(
+			`<div class="row" tabindex="0"><input type="checkbox" id="sell" checked style="opacity:0"><label for="sell"><span aria-hidden="true">✓</span><span>I do not sell data outside of the <a href="/cases">approved use cases</a></span></label></div>
+			<label id="terms"><input type="checkbox" style="display:none"> Follow the <a href="/terms">terms</a> and the <span role="link" tabindex="0">rules</span></label>
+			<label><input type="checkbox" style="display:none"> Keep <button>Why?</button></label>`,
+		);
+		const text = lines(document);
+		expect(text.split("\n").slice(0, 5)).toEqual([
+			'- checkbox "I do not sell data outside of the approved use cases" [checked] [e1]',
+			'- link "approved use cases" [e2]',
+			'- checkbox "Follow the terms and the rules" [e3]',
+			'- link "terms" [e4]',
+			'- link "rules" [e5]',
+		]);
+		// Another control than a link is not the box's words.
+		expect(text).toMatch(/button .*Why\?/);
+		expect(text).not.toMatch(/checkbox "Keep/);
+		const engine = new Engine(document, fast);
+		const { outline: shown } = engine.snapshot();
+		const result = await engine.run({
+			key: engine.key,
+			origin: new URL(PAGE).origin,
+			href: PAGE,
+			ask: "risky",
+			steps: [
+				{ op: "click", ref: refOf(shown, "Follow the terms and the rules") },
+			],
+			changes: { batch: "b1", first: true },
+		});
+		expect(result.error).toBeUndefined();
+		expect(result.changes).toBe(
+			'~ checkbox "Follow the terms and the rules" [checked] [e3]',
+		);
+		expect(document.defaultView?.location.href).toBe(PAGE);
 	});
 
 	test("not only a box's parts: a label with a link in it, a card with more than its box's name, two boxes in one wrapper; a clickable's blocks spaced", () => {
