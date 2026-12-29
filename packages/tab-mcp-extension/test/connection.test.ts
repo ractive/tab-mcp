@@ -28,7 +28,7 @@ import { SECRET_IN_ADDRESS } from "../src/worker/decide.ts";
 import { FillSetting } from "../src/worker/fill.ts";
 import { memoryKv } from "../src/worker/kv.ts";
 import type { ManagedRelay } from "../src/worker/managed.ts";
-import { NEVER_ASK_OFF } from "../src/worker/never-ask.ts";
+import { NEVER_ASK_NOW, NEVER_ASK_OFF } from "../src/worker/never-ask.ts";
 import { ARGS_CUT_NOTE } from "../src/worker/questions.ts";
 import { RecentCalls } from "../src/worker/recent.ts";
 import { CachedSecretStorage } from "../src/worker/secret.ts";
@@ -3343,6 +3343,31 @@ describe("Never ask (YOLO), from the panel (DEC-248)", () => {
 		await until(() => !fake.session.has("neverAsk"), "forgotten");
 	});
 
+	test("AI apps are told where they look first, for as long as it is on: page_info, list_tabs, browser_snapshot; not once it is off (DEC-254)", async () => {
+		const made = await connection({ aiOn: true });
+		const panel = fakePanel();
+		const receive = made.c.addPanel(panel.port);
+		receive({ type: "hello", windowId: 1 });
+		const told = async () => {
+			const said = [];
+			for (const name of ["page_info", "list_tabs"])
+				said.push(
+					((await callTool(name)) as { note?: string }).note?.includes(
+						NEVER_ASK_NOW,
+					) === true,
+				);
+			return said;
+		};
+		expect(await told()).toEqual([false, false]);
+		receive({ type: "never-ask", on: true });
+		await until(() => panel.state()?.neverAsk === true, "on");
+		expect(await told()).toEqual([true, true]);
+		// What the page says of itself is as before.
+		expect(await callTool("page_info")).toMatchObject({ title: "Shop" });
+		receive({ type: "never-ask", on: false });
+		expect(await told()).toEqual([false, false]);
+	});
+
 	test("what ends it: AI access off, Stop in the panel's dock (also once the call has ended), Stop in the page, the policy, the access to all sites", async () => {
 		const ends: [
 			string,
@@ -3350,6 +3375,12 @@ describe("Never ask (YOLO), from the panel (DEC-248)", () => {
 			boolean,
 		][] = [
 			["AI access off", (t) => t.receive({ type: "stop" }), true],
+			[
+				// Settings' button and the notice's of a takeover send the same.
+				"Disconnect all AI apps",
+				(t) => t.receive({ type: "disconnect-all" }),
+				true,
+			],
 			[
 				"Stop, nothing running",
 				(t) => t.receive({ type: "stop-tab", tabId: 1 }),

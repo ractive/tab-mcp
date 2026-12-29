@@ -131,9 +131,9 @@ is on: the AI apps the user connected may then read, screenshot, click and type 
 site the user can open, and use every tool a page offers, without a question. The user turns
 it on in the side panel, after a warning, and gives the extension access to all sites for it.
 Typing into the fields it recognises as password or payment card fields stays refused, and
-the sites named below stay closed to browser control. It goes off when the user turns it
-off, presses Stop, turns AI access off, takes the access to all sites away or quits the
-browser.
+the sites named below stay closed to browser control. The AI apps are told that it is on.
+It goes off when the user turns it off, presses Stop, disconnects all AI apps, turns AI
+access off, takes the access to all sites away or quits the browser.
 
 What it reads goes only through the relay the user chose to the AI app; nothing of it
 is stored. The extension stores the sites the user put above the first level, with their

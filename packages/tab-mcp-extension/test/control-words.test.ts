@@ -62,5 +62,13 @@ describe("the word check", () => {
 			words("https://a.example/wiki/Patrician_(post-Roman_Europe)"),
 		).toEqual([]);
 		expect(words("https://a.example/buy")).toEqual([]);
+		// A route in the fragment as a path (DEC-254), an anchor not.
+		expect(words("https://a.example/#/account/delete")).toEqual(["delete"]);
+		expect(words("https://a.example/app#!/newsletter/unsubscribe")).toEqual([
+			"unsubscribe",
+		]);
+		expect(words("https://a.example/remove#/delete")).toEqual(["remove"]);
+		expect(words("https://a.example/#delete")).toEqual([]);
+		expect(words("https://a.example/#/docs/how-to-delete-a-file")).toEqual([]);
 	});
 });

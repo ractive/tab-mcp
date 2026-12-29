@@ -12,9 +12,11 @@ import {
 	linkAddress,
 	parseAddress,
 } from "./address.ts";
+import { blockedFrame } from "./blocked.ts";
 import { dateFormat, isTextField, secretKind } from "./fields.ts";
 import {
 	closestFlat,
+	documentsUp,
 	flatParent,
 	flatParentElement,
 	formFields,
@@ -29,6 +31,7 @@ import {
 import { isRange } from "./slider.ts";
 import {
 	addressMatches,
+	routeMatches,
 	type WordMatch,
 	wordCount,
 	wordMatches,
@@ -48,9 +51,34 @@ export interface PageContext {
 	inCheckout?: true;
 }
 
-/** The page, or one it is a frame in, is a checkout or an account's settings. */
-const checkout = (context: PageContext) =>
-	context.inCheckout === true || checkoutPage(context.href);
+/**
+ * The addresses of the document `element` is in and of the pages around it
+ * that the extension reads as one page (a same-origin frame's), the http(s)
+ * ones: `about:blank` and `srcdoc` have none, so the page around counts.
+ */
+const addressesOf = (element: Element): string[] =>
+	documentsUp(element.ownerDocument)
+		.map((document) => document.location?.href ?? "")
+		.filter((href) => /^https?:/i.test(href));
+
+/** The page, one it is a frame in, or the frame of the page `element` is in, is a checkout or an account's settings. */
+const checkout = (context: PageContext, element: Element) =>
+	context.inCheckout === true ||
+	checkoutPage(context.href) ||
+	addressesOf(element).some(checkoutPage);
+
+/**
+ * Why nothing is read or done at `element`, whatever the user says: it is
+ * in a frame of the page that shows an address browser control never works
+ * on (`blockedFrame`). The page's own address is the worker's to check.
+ */
+export function frameRefusal(element: Element): string | undefined {
+	for (const href of addressesOf(element)) {
+		const why = blockedFrame(href);
+		if (why !== undefined) return `It is in a frame of the page. ${why}`;
+	}
+	return undefined;
+}
 
 const BUTTON_OR_LINK =
 	"button, a[href], area[href], input[type=submit], input[type=button], input[type=image], input[type=reset], [role=button], [role=link]";
@@ -100,14 +128,34 @@ function speaking(element: Element): Element {
 
 /**
  * Where an `a[href]` or `area[href]` goes, whatever its role: an http(s)
- * address that is not this document with another fragment.
+ * address that is not its own document with another fragment. In a
+ * same-origin frame that document is the frame's (`#` stays in the frame);
+ * one without an address of its own counts as the one around it.
  */
 export function linkTarget(element: Element, page: string): URL | undefined {
+	const href = linkHref(element);
+	if (href === undefined) return undefined;
+	const own = addressesOf(element)[0] ?? page;
+	return linkAddress(href, element.baseURI || page, own);
+}
+
+/** The `href` of an `a` or `area`. */
+function linkHref(element: Element): string | undefined {
 	if (element.localName !== "a" && element.localName !== "area")
 		return undefined;
-	const href = element.getAttribute("href");
-	if (href === null) return undefined;
-	return linkAddress(href, element.baseURI || page, page);
+	return element.getAttribute("href") ?? undefined;
+}
+
+/**
+ * The acting words in a link's address (PR 2: a slug's words are titles);
+ * of one that stays in its document only the route in its fragment, where
+ * a single-page app goes (DEC-254).
+ */
+function linkMatches(element: Element, page: string): WordMatch[] {
+	const address = linkTarget(element, page);
+	if (address) return addressMatches(address);
+	const url = parseAddress(linkHref(element) ?? "", element.baseURI || page);
+	return url ? routeMatches(url) : [];
 }
 
 /**
@@ -375,10 +423,7 @@ function targetWords(
 ): WordMatch[] {
 	const texts: string[] = [];
 	const seen = new Map<string, WordMatch>();
-	// An address counts by its acting words only (PR 2: a slug's words are titles).
-	const address = linkTarget(target, page);
-	if (address)
-		for (const match of addressMatches(address)) seen.set(match.kind, match);
+	for (const match of linkMatches(target, page)) seen.set(match.kind, match);
 	if (navigatingLink(target, page)) {
 		texts.push(...names.filter((name) => wordCount(name) <= 3));
 	} else {
@@ -459,7 +504,7 @@ export function clickRisk(
 		address === undefined &&
 		(target.getAttribute("href") ?? "").trim().length > 1 &&
 		(target.getAttribute("href") ?? "").trim().startsWith("#");
-	if (checkout(context) && !(link && link.origin === origin) && !inPage)
+	if (checkout(context, target) && !(link && link.origin === origin) && !inPage)
 		reasons.push("the page is a checkout or an account's settings");
 	if (
 		(target.localName === "a" || target.localName === "area") &&
@@ -523,7 +568,7 @@ export function dragRisk(
 			pressed,
 		))
 			reasons.push(`the dragged control's ${reason.slice("its ".length)}`);
-	if (checkout(context))
+	if (checkout(context, target))
 		reasons.push("the page is a checkout or an account's settings");
 	return { reasons };
 }
@@ -832,6 +877,9 @@ export function keyRisk(
 	context: PageContext,
 	name = "",
 ): Risk {
+	// Each key of a step goes where the focus is by then, which may be such a frame.
+	const refuse = focused ? frameRefusal(focused) : undefined;
+	if (refuse !== undefined) return { refuse, reasons: [] };
 	// A key in a list chooses in it: the checks of choosing there.
 	const list = focused ? listRisk(key, focused, context) : undefined;
 	if (list && focused?.localName === "select") return list;

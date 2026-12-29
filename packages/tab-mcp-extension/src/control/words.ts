@@ -11,6 +11,8 @@
  * (`looksLikeMoney`, `worker/control-host.ts`).
  */
 
+import { hashRoute } from "./address.ts";
+
 /** What a word says an action does. */
 export type WordKind = "pay" | "delete" | "send" | "account" | "consent";
 
@@ -189,17 +191,33 @@ const ADDRESS_WORDS: ReadonlyMap<string, WordMatch> = new Map(
  * The acting words in a link's address: a whole path segment or query key
  * or value that is one of them (`/unsubscribe`, `/account/delete`,
  * `?action=remove`), not a word inside a longer one, as an article's slug
- * is ("…-military-commander").
+ * is ("…-military-commander"). A segment of the route in its fragment
+ * (`#/account/delete`, `hashRoute`) counts as one of the path.
  */
 export function addressMatches(url: URL): WordMatch[] {
-	const pieces = url.pathname.split("/").map((segment) => {
+	const pieces = segments(url.pathname);
+	for (const [key, value] of url.searchParams) pieces.push(key, value);
+	return actingWords([...pieces, ...segments(hashRoute(url.hash))]);
+}
+
+/** `addressMatches` of the route alone: what a link to another route of the same page says. */
+export function routeMatches(url: URL): WordMatch[] {
+	return actingWords(segments(hashRoute(url.hash)));
+}
+
+/** A path's segments, decoded. */
+function segments(path: string): string[] {
+	return path.split("/").map((segment) => {
 		try {
 			return decodeURIComponent(segment);
 		} catch {
 			return segment;
 		}
 	});
-	for (const [key, value] of url.searchParams) pieces.push(key, value);
+}
+
+/** The first acting word of each kind among `pieces`. */
+function actingWords(pieces: readonly string[]): WordMatch[] {
 	const found = new Map<WordKind, WordMatch>();
 	for (const piece of pieces) {
 		const match = ADDRESS_WORDS.get(normalize(piece.replace(/[-_+.]+/g, " ")));

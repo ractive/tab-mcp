@@ -21,6 +21,7 @@ import {
 import type { TargetTab } from "../tabs.ts";
 import { stepName } from "./act.ts";
 import type { ActOutcome } from "./control.ts";
+import { NEVER_ASK_NOW } from "./never-ask.ts";
 import { type TabName, tabArgument } from "./targets.ts";
 
 /**
@@ -139,6 +140,7 @@ export const HEADER_ROOM =
 	MAX_MEMBER_ID +
 	1 +
 	MAX_OWN_TOOLS_LINE +
+	NEVER_ASK_NOW.length +
 	Math.max(picturesLine(true).length, picturesLine(false).length) +
 	MAX_STALE_LINE +
 	// `inFrameText`, its path and origin the longest.
@@ -146,7 +148,8 @@ export const HEADER_ROOM =
 	40 +
 	253 +
 	6 +
-	5;
+	// The line ends.
+	6;
 
 /** The page's viewport in CSS pixels. */
 export interface Viewport {
@@ -194,7 +197,13 @@ export function snapshotText(
 	snapshot: Snapshot,
 	own: OwnTools | undefined,
 	limit = MAX_RESULT_CHARS,
-	more: { pictures?: string; stale?: string; tabName?: TabName } = {},
+	more: {
+		pictures?: string;
+		stale?: string;
+		tabName?: TabName;
+		/** `NEVER_ASK_NOW`, while it is on. */
+		neverAsk?: string;
+	} = {},
 ): string {
 	const header = (short: boolean) => {
 		const tools = ownToolsLine(own, short);
@@ -209,6 +218,7 @@ export function snapshotText(
 				inFrameText(tab),
 				more.tabName,
 			),
+			...(more.neverAsk === undefined ? [] : [more.neverAsk]),
 			...(tools === undefined ? [] : [tools]),
 			...(more.pictures === undefined ? [] : [more.pictures]),
 			...(more.stale === undefined ? [] : [cut(more.stale, MAX_STALE_LINE)]),
@@ -312,6 +322,8 @@ export function actText(
 	own: OwnTools | undefined,
 	limit: number,
 	name: TabName = tabArgument,
+	/** `NEVER_ASK_NOW`, for an AI app that has not had it yet. */
+	neverAsk?: string,
 ): string {
 	const ran = outcome.steps.length;
 	const total = steps.length;
@@ -334,6 +346,7 @@ export function actText(
 	const lines = [
 		contentLine(start),
 		where,
+		...(neverAsk === undefined ? [] : [neverAsk]),
 		lost === undefined
 			? `Done: ${ran} of ${total} ${total === 1 ? "step" : "steps"}.`
 			: `Done: ${ran} of ${total} ${total === 1 ? "step" : "steps"} for sure; then the page unloaded while ${stepsRange(lost.from + 1, lost.to + 1)} ran, so which of them ran is not known (it may have gone to another page, reloaded or sent a form). Look at the page before doing them again.`,

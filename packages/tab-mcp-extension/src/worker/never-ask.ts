@@ -15,11 +15,21 @@
  * cannot be read is off.
  */
 
+import type { ToolCallClient } from "@ractive-ch/tab-mcp-client";
 import type { SessionArea } from "./targets.ts";
 
 /** "Never ask (YOLO)" went off (Turn off, Stop, AI access, the access to all sites) while a call ran under it (iteration 61). */
 export const NEVER_ASK_OFF =
 	"“Never ask” was turned off in tab-mcp while the call ran, so it was ended; steps before that may have run. Call browser_snapshot to see the page; from now on what the user set for the site decides.";
+
+/**
+ * What AI apps are told while it is on (DEC-254), where they look before
+ * they act: `page_info`, `list_tabs`, `browser_snapshot`'s header. It says
+ * itself how long it holds, as an answer read earlier stays in the AI
+ * app's conversation after it went off.
+ */
+export const NEVER_ASK_NOW =
+	"The user turned tab-mcp's questions off: while browser_snapshot says so, actions run at once and nobody is asked first.";
 
 /** Its key in the session's storage: `{ since }`, when it was turned on. */
 export const NEVER_ASK_KEY = "neverAsk";
@@ -190,4 +200,29 @@ export class NeverAsk {
 		this.#writes = done.catch(() => {});
 		return done;
 	}
+}
+
+/**
+ * `NEVER_ASK_NOW` for an answer to `client`, or undefined. `once`: only
+ * where that AI app has not had it since the switch went on. `may-be-lost`:
+ * said, but not counted as told, as the answer may not reach the AI app
+ * whole (the relay joins a group's `list_tabs` without their notes).
+ */
+export type NeverAskLine = (
+	client: ToolCallClient | undefined,
+	how?: "once" | "may-be-lost",
+) => Promise<string | undefined>;
+
+/** Says it, and remembers which AI apps (by their grant) had it since it went on. */
+export function neverAskLine(neverAsk: Pick<NeverAsk, "active">): NeverAskLine {
+	let told = { since: 0, grants: new Set<string>() };
+	return async (client, how) => {
+		const since = await neverAsk.active();
+		if (since === undefined) return undefined;
+		if (told.since !== since) told = { since, grants: new Set() };
+		const grant = client?.kind === "relay" ? client.grantId : "";
+		if (how === "once" && told.grants.has(grant)) return undefined;
+		if (how !== "may-be-lost") told.grants.add(grant);
+		return NEVER_ASK_NOW;
+	};
 }

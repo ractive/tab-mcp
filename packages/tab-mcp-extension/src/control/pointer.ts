@@ -19,7 +19,7 @@
  */
 
 import { type Capture, POINTER_ID, watchCapture } from "./capture.ts";
-import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
+import { closestFlat, documentsUp, flatParentElement, inFlat } from "./flat.ts";
 import type { PageFocus } from "./focus.ts";
 import { frameSite } from "./frame-path.ts";
 import { hoverRow } from "./hover.ts";
@@ -236,16 +236,6 @@ export function focusOfPress(element: Element): HTMLElement | undefined {
 		if (canFocus(node)) return node as HTMLElement;
 	}
 	return undefined;
-}
-
-/** `document` and the pages its frame is in, up to the tab's own (all of one origin). */
-export function documentsUp(document: Document): Document[] {
-	const all = [document];
-	for (;;) {
-		const frame = all.at(-1)?.defaultView?.frameElement;
-		if (!frame) return all;
-		all.push(frame.ownerDocument);
-	}
 }
 
 /** What has the focus once nothing in the tab has it: the top page's body. */
