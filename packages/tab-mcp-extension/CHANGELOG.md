@@ -12,7 +12,10 @@ Edge Add-ons and addons.mozilla.org. Each release attaches its store package,
 from 0.3.3 also the Firefox package `tab-mcp-browser-extension-firefox-<version>-store.zip`
 and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
-## Unreleased
+## [0.8.1][extension-0.8.1] - 2026-12-29
+
+The first version with the changes of 0.8.0 in the stores: 0.8.0 was tagged and tried, but
+never published there. Who comes from 0.7.0 or older also gets what its section lists.
 
 ### Changed
 
@@ -1284,6 +1287,7 @@ First release.
   `http://*/*` and `https://*/*` only as optional permissions. No `storage` permission: the settings are
   in the service worker's IndexedDB. Privacy policy: `packages/tab-mcp-extension/PRIVACY.md`.
 
+[extension-0.8.1]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.8.1
 [extension-0.8.0]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.8.0
 [extension-0.7.0]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.7.0
 [extension-0.6.0]: https://github.com/ractive/tab-mcp/releases/tag/extension-v0.6.0
