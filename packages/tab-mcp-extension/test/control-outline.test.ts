@@ -1021,6 +1021,20 @@ describe("check boxes a page draws over a hidden native one", () => {
 		}
 	});
 
+	test("a link in a box's label shows wherever the walk would show it (`display: contents`); one beside a named hidden box leaves the row a row", () => {
+		const document = page(
+			`<div style="display:contents"><label><input type="checkbox" style="display:none"> Follow <span style="display:contents"><a href="/r">rules</a></span></label></div>
+			<div tabindex="0"><input type="checkbox" aria-label="Select report.pdf" style="display:none"><a href="#f">report.pdf</a></div>`,
+		);
+		expect(lines(document).replace(/ \[e\d+\]/g, "")).toBe(
+			[
+				'- checkbox "Follow rules"',
+				'- link "rules"',
+				'- link "report.pdf"',
+			].join("\n"),
+		);
+	});
+
 	test("not only a box's parts: a label with a link in it, a card with more than its box's name, two boxes in one wrapper; a clickable's blocks spaced", () => {
 		const document = page(
 			`<label><input type="checkbox"> I accept the <a href="/terms">terms</a></label>

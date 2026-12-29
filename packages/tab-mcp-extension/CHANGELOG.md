@@ -36,8 +36,12 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Browser control: a check box with a link in its words is a check box.** "I accept the
   terms", drawn by the page over a hidden box, was a "clickable" without its state. It now
   says `[checked]` or not, and the link has its own line.
+- **Browser control: a page inside a `display: contents` element reads as any other.**
+  SvelteKit's template has one around the whole app: every labelled field was marked
+  `(label)`, as if its label did not show.
 - **Browser control: `find` takes a role.** `find: "textbox"` found nothing unless the word
-  was in the page's text; where no text has it, it now gives the elements with that role.
+  was in the page's text; where no text has the word, it now gives the elements with that
+  role.
 
 ## [0.8.0][extension-0.8.0] - 2026-12-29
 

@@ -18,7 +18,7 @@
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { blockedFrame } from "./blocked.ts";
 import { dateFormat, isTextField, secretKind, secretOf } from "./fields.ts";
-import { flatParentElement, inFlat } from "./flat.ts";
+import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
 import { frameLine, framePath, frameSite } from "./frame-path.ts";
 import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
 import { isOwn } from "./own.ts";
@@ -845,9 +845,11 @@ function drawnParts(
 	if (!onlyParts(host) || !box) return undefined;
 	const name = boxName(box);
 	if ((name === "" || links.length > 0) && !concealed(box)) return undefined;
-	// A card or a row with links and a box the page gave no name is more than
-	// the box: a click on it is the card's.
-	if (name === "" && links.length > 0) return undefined;
+	// A card or a row with a link beside its box is more than the box: a click
+	// on it is the card's. In a label of the box, the link is in its words.
+	const inLabel = (link: Element) =>
+		(closestFlat(link, "label") as HTMLLabelElement | null)?.control === box;
+	if (!links.every(inLabel)) return undefined;
 	const text = name === "" ? "" : spacedText(host, "parts");
 	return text === "" ||
 		normalize(name).includes(normalize(text)) ||
@@ -1329,14 +1331,20 @@ export function codeName(element: Element): string | undefined {
 	return words.length > 0 ? words.join(", ") : undefined;
 }
 
-/** Whether `element` and every element it is in are shown (not left out, not hidden). */
+/**
+ * Whether `element` is shown, and nothing it is in is left out with what is
+ * in it. One without a box of its own (`display: contents`, which SvelteKit's
+ * template has around the whole app; no size) hides nothing.
+ */
 function shows(element: Element, options: OutlineOptions): boolean {
 	for (
 		let node: Element | null = element;
 		node;
 		node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
 	) {
-		if (seen(node, options) !== "show") return false;
+		const visibility = seen(node, options);
+		if (visibility === "skip") return false;
+		if (node === element && visibility !== "show") return false;
 		if (node === node.ownerDocument.body) break;
 	}
 	return true;
@@ -1745,11 +1753,27 @@ class Walker {
 		const { box } = parts;
 		return [
 			...this.#boxLine(host, role, box),
-			// One in a part that does not show stays out, as in the walk.
-			...parts.links.flatMap((link) =>
-				shows(link, this.#options) ? this.element(link) : [],
-			),
+			...this.#linksIn(host, parts.links),
 		];
+	}
+
+	/**
+	 * The lines of the `links` in `host`'s words, as the walk has them: one in a
+	 * part left out is out with it, or what that part shows on hover.
+	 */
+	#linksIn(host: Element, links: Element[]): OutlineNode[] {
+		const parts = new Set<Element>();
+		for (const link of links) {
+			let part = link;
+			for (
+				let node = flatParentElement(link);
+				node && node !== host;
+				node = flatParentElement(node)
+			)
+				if (seen(node, this.#options) === "skip") part = node;
+			parts.add(part);
+		}
+		return [...parts].flatMap((part) => this.element(part));
 	}
 
 	#boxLine(host: Element, role: string, box: Element): OutlineNode[] {
