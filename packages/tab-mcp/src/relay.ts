@@ -1159,6 +1159,9 @@ function startRelay(
 			publicUrl: () => publicUrl,
 			pool,
 			identityOf: (addressId) => readySession(addressId)?.identity,
+			showsBrowser: (addressId) =>
+				groupOf(addressId) !== undefined ||
+				readySession(addressId)?.grantNames === true,
 			grantAdded: (addressId: string, grant: GrantInfo) => {
 				const group = groupOf(addressId);
 				if (group !== undefined) {

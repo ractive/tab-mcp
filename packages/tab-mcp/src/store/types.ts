@@ -233,17 +233,18 @@ export interface TokenStore {
 	 * nothing, unless `listGrants` lists the grant for that address at `now`.
 	 * The name belongs to the grant, not to a token: it must survive new
 	 * tokens and `mergeLegacyGroup`, also with a refresh running at the same
-	 * time, and end with the grant's revocation. `deleteExpired` should drop
-	 * the names of grants without any token once `keepUntil` has passed; until
-	 * then a grant that comes back under the same id (auto-connect) has its
-	 * name again. Without it the relay offers no renaming.
+	 * time, and end with the grant's revocation. `deleteExpired` drops the
+	 * name of a grant that has had no token for `keepMs`, counted from the
+	 * call that found its last one: a grant that comes back under the same id
+	 * before that (auto-connect) has its name again, however long ago it was
+	 * given. Without it the relay offers no renaming.
 	 */
 	renameGrant?(
 		addressId: string,
 		grantId: string,
 		label: string | undefined,
 		now: number,
-		keepUntil: number,
+		keepMs: number,
 	): Promise<boolean>;
 	/**
 	 * Delete every record with `expiresAt <= now` and tombstones past

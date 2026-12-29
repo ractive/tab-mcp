@@ -141,7 +141,9 @@ a grant, in `session`, `grant.added` and `group`, have two more optional fields:
 - `browser`: the browser and system that finished the app's sign-in, such as "Firefox on
   macOS", or "Firefox" where the system is not known. The relay takes it from that request's
   `User-Agent`, against fixed lists; it is a hint and not verified. Absent for a browser it
-  does not know, for grants made before, and for auto-connect.
+  does not know, for grants made before, and for auto-connect. The relay notes it only for a
+  group's grants, and for those of a page whose session named `grant.names` when the app was
+  paired.
 
 `session.grantNames: true` says that names can be given: absent, the relay's token store
 cannot keep them ([`renameGrant`](token-store.md)), and the two messages are unknown types,
@@ -156,7 +158,7 @@ A grant that is not this page's, or not the group's, or that has ended, gets `er
 `unknown_id` with `for` and `grantId`; a store failure gets `store_unavailable` the same
 way. The name stays through refreshes and restarts and ends with the grant. An auto-connect
 grant comes back under the same id: its name is kept for as long as a grant can last (90
-days by default) after it was given.
+days by default) after its last token ran out.
 
 `client.name` is what the AI app declares in its Client ID Metadata Document, cleaned (no
 control, format or bidi characters, at most 64 characters). `client.host`, the host of the

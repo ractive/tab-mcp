@@ -280,6 +280,7 @@ export class SqliteTokenStore implements TokenStore {
 			this.#db.run(`CREATE TABLE IF NOT EXISTS grant_names (
 				grant_id TEXT PRIMARY KEY,
 				label TEXT NOT NULL,
+				keep_ms INTEGER NOT NULL,
 				keep_until INTEGER NOT NULL
 			) STRICT`);
 			// Version 9: groups are verified e-mail addresses (DEC-239). The
@@ -540,7 +541,7 @@ export class SqliteTokenStore implements TokenStore {
 		grantId: string,
 		label: string | undefined,
 		now: number,
-		keepUntil: number,
+		keepMs: number,
 	): Promise<boolean> {
 		return this.#db.transaction(() => {
 			const live = this.#db
@@ -558,10 +559,15 @@ export class SqliteTokenStore implements TokenStore {
 			} else {
 				this.#db
 					.query(
-						`INSERT OR REPLACE INTO grant_names (grant_id, label, keep_until)
-						VALUES ($grant_id, $label, $keep_until)`,
+						`INSERT OR REPLACE INTO grant_names (grant_id, label, keep_ms, keep_until)
+						VALUES ($grant_id, $label, $keep_ms, $keep_until)`,
 					)
-					.run({ grant_id: grantId, label, keep_until: keepUntil });
+					.run({
+						grant_id: grantId,
+						label,
+						keep_ms: keepMs,
+						keep_until: now + keepMs,
+					});
 			}
 			return true;
 		})();
@@ -579,6 +585,13 @@ export class SqliteTokenStore implements TokenStore {
 			.query(
 				`DELETE FROM trusts WHERE NOT EXISTS (SELECT 1 FROM bindings
 				WHERE bindings.group_key = trusts.group_key AND bindings.expires_at > $now)`,
+			)
+			.run({ now });
+		// Before the expired tokens go: they too say the grant was in use.
+		this.#db
+			.query(
+				`UPDATE grant_names SET keep_until = $now + keep_ms WHERE EXISTS
+				(SELECT 1 FROM tokens WHERE tokens.grant_id = grant_names.grant_id)`,
 			)
 			.run({ now });
 		const deleted = this.#db

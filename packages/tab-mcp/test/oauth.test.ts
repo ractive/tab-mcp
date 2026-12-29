@@ -1149,6 +1149,8 @@ describe("an AI app's name and browser (grant.names)", () => {
 			"createdAt",
 			"grantId",
 		]);
+		// Nothing would show its browser, so none is stored.
+		expect(await listed(ctx)).not.toHaveProperty("browser");
 		ctx.tab.send({
 			type: "grant.rename",
 			id: "r1",

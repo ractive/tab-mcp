@@ -41,6 +41,7 @@ import {
 	alwaysAllowSite,
 	appDetails,
 	appNames,
+	bothNames,
 	cardView,
 	confirms,
 	disconnectAllLabel,
@@ -363,7 +364,7 @@ function disconnectButton(
 				group && auto === undefined
 					? "Disconnect from all your browsers"
 					: usual
-			}: ${grant.name || grant.host}? Click again`,
+			}: ${bothNames(grant)}? Click again`,
 		);
 	}
 	// Armed, it is another button to the eye too (DEC-160).

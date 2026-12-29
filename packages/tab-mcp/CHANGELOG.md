@@ -21,7 +21,8 @@ The relay. Each relay release is also a Docker image, `ractive/tab-mcp` and
   the grants as before.
 - The relay notes the browser and system that finished an AI app's sign-in, such as "Firefox
   on macOS": no version, no whole `User-Agent`, no IP address, and nothing when it does not
-  know the browser. It is what the browser says of itself, not checked. AI apps connected
+  know the browser. It is what the browser says of itself, not checked, and noted only where it
+  can be shown: for a group, or a page whose tab named `grant.names`. AI apps connected
   before this version, and those of auto-connect, have none.
 - `TokenStore`: the optional method `renameGrant` and the optional field `browser` of a
   token record, both in the conformance suite. A store without `renameGrant` works as

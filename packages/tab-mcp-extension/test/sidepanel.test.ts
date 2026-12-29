@@ -3545,6 +3545,65 @@ describe("renaming an AI app", () => {
 		expect(name("g1", "Claude").sent).toEqual([renamed("g1", "")]);
 	});
 
+	test("an armed Disconnect names the user's name first, then the app's own", async () => {
+		const { panel } = await open(
+			state({
+				grants: [
+					{ grantId: "g1", name: "Claude", host: "claude.ai", label: "Laptop" },
+				],
+			}),
+		);
+		const disconnect = (id: string) =>
+			panel.$<HTMLButtonElement>(`#grants button[data-grant="${id}"]`);
+		disconnect("g1")?.click();
+		expect(disconnect("g1")?.getAttribute("aria-label")).toBe(
+			"Disconnect: Laptop, Claude? Click again",
+		);
+		disconnect("group:g2")?.click();
+		expect(disconnect("group:g2")?.getAttribute("aria-label")).toBe(
+			"Disconnect from all your browsers: Claude? Click again",
+		);
+	});
+
+	test("a state that comes while a row is renamed never takes that row out of the document: Save keeps the focus, an input method its text", async () => {
+		const { panel, rename } = await open(state());
+		rename("g2")?.click();
+		const field = panel.$<HTMLInputElement>("#grants input");
+		const row = field?.closest("li");
+		const save = panel.$<HTMLButtonElement>('#grants button[type="submit"]');
+		if (!field || !row || !save) throw new Error("no field");
+		const removed: Node[] = [];
+		const list = panel.$("#grants");
+		if (list === null) throw new Error("no list");
+		const win = panel.doc.defaultView as unknown as typeof globalThis;
+		const observer = new win.MutationObserver((records) => {
+			for (const r of records) removed.push(...r.removedNodes);
+		});
+		observer.observe(list, { childList: true });
+		save.focus();
+		const third = { grantId: "g3", name: "ChatGPT", host: "chatgpt.com" };
+		panel.show(
+			state({
+				signIn: {
+					providers: [],
+					connected: true,
+					members: [],
+					grants: [GROUP, third],
+				},
+			}),
+		);
+		for (const r of observer.takeRecords()) removed.push(...r.removedNodes);
+		observer.disconnect();
+		expect(removed.length).toBeGreaterThan(0);
+		expect(removed).not.toContain(row);
+		expect(document.activeElement).toBe(save);
+		expect(
+			[...list.children].map(
+				(li) => li.querySelector(".app-name")?.textContent ?? "field",
+			),
+		).toEqual(["Claude", "field", "ChatGPT"]);
+	});
+
 	test("the field stays while states come; not offered while off or by a relay that keeps no names", async () => {
 		const { panel, rename } = await open(state());
 		rename("g2")?.click();

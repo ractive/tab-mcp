@@ -140,6 +140,12 @@ export interface AuthorizationHost {
 	 * when the page is not connected or nobody is signed in.
 	 */
 	identityOf(addressId: string): string | undefined;
+	/**
+	 * Whether the grants of the address are shown with their browser: a
+	 * group's, or those of a connected page that named `grant.names`. For
+	 * any other it is not noted.
+	 */
+	showsBrowser(addressId: string): boolean;
 	/** Tell the address's tab, if connected. */
 	grantAdded(addressId: string, grant: GrantInfo): void;
 	grantRemoved(addressId: string, grantId: string, reason: string): void;
@@ -1101,7 +1107,9 @@ export class AuthorizationServer {
 			...request
 		} = pending;
 		const now = Date.now();
-		const browser = browserOf(req.headers.get("user-agent"));
+		const browser = this.#host.showsBrowser(result.addressId)
+			? browserOf(req.headers.get("user-agent"))
+			: undefined;
 		this.#codes.set(hashToken(code), {
 			...request,
 			addressId: result.addressId,

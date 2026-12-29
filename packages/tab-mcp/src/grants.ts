@@ -65,7 +65,7 @@ export async function renameGrant(
 		now,
 		// An auto-connect grant has no refresh token: it ends with its access
 		// token and comes back under the same id with the AI app's next one.
-		grant.issuer === undefined ? now : now + lifetimeMs,
+		grant.issuer === undefined ? 0 : lifetimeMs,
 	);
 	if (renamed !== true) return undefined;
 	const { label: _, ...rest } = grant;

@@ -540,7 +540,7 @@ test("a schema 10 file goes to 11: the tokens' browser and the grants' names; it
 	const kept = await store.get("h1");
 	expect(kept?.grantId).toBe("g1");
 	expect(kept?.browser).toBeUndefined();
-	expect(await store.renameGrant("a1", "g1", "Work", 2, 2)).toBe(true);
+	expect(await store.renameGrant("a1", "g1", "Work", 2, 0)).toBe(true);
 	await store.put({
 		...(kept as NonNullable<typeof kept>),
 		hash: "h2",

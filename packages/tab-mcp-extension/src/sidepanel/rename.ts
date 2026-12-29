@@ -88,28 +88,30 @@ export class RowRename {
 	}
 
 	/**
-	 * Draw the list's rows anew. The one being renamed stays as it is, with
-	 * what was typed, its selection and its focus: a state that comes
-	 * meanwhile (a member online, a notice) must not take the draft away.
+	 * Draw the list's rows anew. The one being renamed is not touched, only
+	 * the rows around it: a state that comes meanwhile (a member online, a
+	 * notice) must not take away the draft, the focus (in the field, on Save
+	 * or Cancel) or what an input method is composing, as moving it in the
+	 * document would.
 	 */
 	show(rows: RenameRow[]): void {
-		if (!rows.some((r) => r.id === this.#id)) this.#id = this.#row = undefined;
-		const field = this.#row?.querySelector("input");
-		const draft =
-			field && document.activeElement === field
-				? ([field.selectionStart, field.selectionEnd] as const)
-				: undefined;
-		this.#list.replaceChildren(
-			...rows.map((r) => {
-				if (r.id !== this.#id) return r.row();
-				this.#row ??= this.#form(r);
-				return this.#row;
-			}),
-		);
-		if (field && draft) {
-			field.focus();
-			field.setSelectionRange(...draft);
+		const at = rows.findIndex((r) => r.id === this.#id);
+		const kept = at === -1 ? undefined : this.#row;
+		if (kept?.parentNode !== this.#list) {
+			if (at === -1) this.#id = undefined;
+			this.#row = undefined;
+			this.#list.replaceChildren(
+				...rows.map((r, i) => {
+					if (i !== at) return r.row();
+					this.#row = this.#form(r);
+					return this.#row;
+				}),
+			);
+			return;
 		}
+		for (const li of [...this.#list.children]) if (li !== kept) li.remove();
+		kept.before(...rows.slice(0, at).map((r) => r.row()));
+		kept.after(...rows.slice(at + 1).map((r) => r.row()));
 	}
 }
 

@@ -2054,8 +2054,8 @@ describe("backwards compatibility", () => {
 });
 
 describe("pairing an AI app with a group by signing in", () => {
-	async function openPage(ctx: Ctx) {
-		const browser = new TestBrowser(ctx.relay.url);
+	async function openPage(ctx: Ctx, headers: Record<string, string> = {}) {
+		const browser = new TestBrowser(ctx.relay.url, headers);
 		const { verifier, challenge } = pkce();
 		const page = await browser.open(
 			authorizeUrl(ctx.relay.url, {
@@ -2098,7 +2098,10 @@ describe("pairing an AI app with a group by signing in", () => {
 		const ctx = start();
 		const a = await member(ctx, "work Chrome");
 		const b = await member(ctx, "Firefox");
-		const { browser, page, verifier } = await openPage(ctx);
+		const { browser, page, verifier } = await openPage(ctx, {
+			"user-agent":
+				"Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0",
+		});
 		expect(page.html).toContain('name="code"');
 		expect(page.html).toContain(
 			'value="account.google" formnovalidate>Sign in with Google</button>',
@@ -2131,6 +2134,8 @@ describe("pairing an AI app with a group by signing in", () => {
 		const group = await groupOf(ctx, a);
 		const grants = await ctx.store.listGrants(groupAddress(group), Date.now());
 		expect(grants).toHaveLength(1);
+		// Any browser of the group may show it, so it is noted.
+		expect(grants[0]?.browser).toBe("Firefox on Linux");
 		for (const m of [a, b]) await m.group((g) => g.grants.length === 1);
 		// No page of the group got a page grant.
 		expect(await ctx.store.listGrants(a.tab.addressId, Date.now())).toEqual([]);

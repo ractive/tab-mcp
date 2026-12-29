@@ -51,6 +51,12 @@ export interface CardView {
 export const ownName = (grant: Pick<GrantView, "name" | "host">): string =>
 	grant.name || grant.host;
 
+/** The user's name for the AI app, if any, then its own: "Work laptop, Claude Code". */
+export const bothNames = (grant: GrantView): string =>
+	grant.label === undefined
+		? ownName(grant)
+		: `${grant.label}, ${ownName(grant)}`;
+
 /**
  * The connected AI apps by name, each name once: "Claude Code (3), ChatGPT".
  * One the user renamed is listed under that name.

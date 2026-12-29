@@ -107,8 +107,11 @@ export class MemoryTokenStore implements TokenStore {
 	readonly #revokedGrants = new Map<string, number>();
 	/** Revoked addresses: address id → { at, keep until }. */
 	readonly #revokedAddresses = new Map<string, { at: number; until: number }>();
-	/** The names users gave grants: grant id → { label, keep until }. */
-	readonly #grantNames = new Map<string, { label: string; until: number }>();
+	/** The names users gave grants, by grant id; `until` moves on while it has a token. */
+	readonly #grantNames = new Map<
+		string,
+		{ label: string; keepMs: number; until: number }
+	>();
 	/** Browsers' sign-ins by address id (DEC-231). */
 	readonly #bindings = new Map<string, BindingRecord>();
 	/** The check value of the relay's hash key (DEC-239). */
@@ -184,7 +187,7 @@ export class MemoryTokenStore implements TokenStore {
 		grantId: string,
 		label: string | undefined,
 		now: number,
-		keepUntil: number,
+		keepMs: number,
 	): Promise<boolean> {
 		const live = [...this.#records.values()].some(
 			(r) =>
@@ -192,7 +195,7 @@ export class MemoryTokenStore implements TokenStore {
 		);
 		if (!live) return false;
 		if (label === undefined) this.#grantNames.delete(grantId);
-		else this.#grantNames.set(grantId, { label, until: keepUntil });
+		else this.#grantNames.set(grantId, { label, keepMs, until: now + keepMs });
 		return true;
 	}
 
@@ -218,6 +221,11 @@ export class MemoryTokenStore implements TokenStore {
 		const live = new Set([...this.#bindings.values()].map((b) => b.group));
 		for (const [key, t] of this.#trusts) {
 			if (!live.has(t.group)) this.#trusts.delete(key);
+		}
+		// Before the expired tokens go: they too say the grant was in use.
+		for (const r of this.#records.values()) {
+			const name = this.#grantNames.get(r.grantId);
+			if (name !== undefined) name.until = now + name.keepMs;
 		}
 		let n = 0;
 		for (const [hash, r] of this.#records) {
