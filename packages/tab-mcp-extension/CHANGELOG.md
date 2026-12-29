@@ -25,6 +25,12 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   that a click meant for what was there before does nothing. A mouse that comes into the
   panel half a second or more after the move no longer waits for it (DEC-256).
 
+### Fixed
+
+- **A button that waits no longer stays dead on a busy computer.** The panel looked for the
+  wait's end for 0.2 seconds only; a browser that ran it later left the button grey until
+  the panel had the focus again.
+
 ## [0.8.0][extension-0.8.0] - 2026-12-29
 
 ### Added

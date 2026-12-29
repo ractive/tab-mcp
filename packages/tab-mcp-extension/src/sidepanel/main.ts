@@ -837,6 +837,9 @@ function questionsMoved(): void {
 	for (const entry of cards.values()) entry.waitsUntil = until;
 }
 
+/** When `arm` last looked: a wait that ended after that is still to be seen. */
+let armedAt = 0;
+
 /**
  * Allow counts once its question has been on screen for allowDelayMs and the user
  * is at the panel: the pointer over it (`cameIn` says from when on), or the
@@ -845,6 +848,7 @@ function questionsMoved(): void {
  */
 function arm(): void {
 	const now = Date.now();
+	armedAt = now;
 	const visible = document.visibilityState === "visible";
 	if (visible && document.hasFocus()) focusedSince ??= now;
 	else focusedSince = undefined;
@@ -879,12 +883,13 @@ function arm(): void {
 	);
 }
 
+// Until a look after the last wait's end, however late the browser runs this
+// (a busy machine, a panel out of sight): else its button stays dead.
 setInterval(() => {
-	const now = Date.now();
 	if (
 		cards.size > 0 ||
 		neverAsk.open ||
-		now <
+		armedAt <
 			Math.max(
 				movedUntil,
 				quietUntil,
@@ -894,8 +899,7 @@ setInterval(() => {
 				insteadUntil,
 				account.until(),
 				autoConnect.until(),
-			) +
-				200
+			)
 	)
 		arm();
 }, 100);

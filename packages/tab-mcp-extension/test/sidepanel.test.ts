@@ -1429,6 +1429,19 @@ describe("a switch to another tab", () => {
 });
 
 describe("waits after something moved (DEC-256)", () => {
+	test("a wait ends however late the browser runs the panel's timer", async () => {
+		const panel = await openPanel();
+		panel.show(stateWith([tool("place_order", true)]));
+		panel.later(WAIT_MS);
+		panel.show(stateWith([tool("add", true), tool("place_order", true)]));
+		const offer = () => disabled(panel.$(switchOf("place_order")));
+		expect(offer()).toBe("true");
+		// Long over at the timer's next run; no focus, no pointer.
+		setSystemTime(Date.now() + 10_000);
+		await new Promise((resolve) => setTimeout(resolve, 250));
+		expect(offer()).toBeNull();
+	});
+
 	test("a mouse that comes in over the panel's edge waits for nothing that moved before; one first seen on a control, or in the middle, does, and so does what moves with the mouse there", async () => {
 		const panel = await openPanel();
 		/** The controls that wait in sight, and whether some wait unseen. */
