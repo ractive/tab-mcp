@@ -7543,16 +7543,18 @@ Bootstrap, jQuery UI) found ten defects. The fixes are general ones, none names 
 - **`new-password` alone no longer refuses a field with suggestions or a `textarea`.** Neither
   hides what is typed, and pages set it to turn autofill off. **This loosens a safety rule**,
   only there, and not where the page has dots drawn (`-webkit-text-security`): `type="password"`, `current-password`, the field's words, name and id still refuse.
-  **Of a `textarea`'s label, placeholder and help text only the first eight words count** (added
-  the same day): the Chrome Web Store's "Additional instructions" was refused for the "username
-  and password" at the end of its help text. Not where dots are drawn; the name and id count
-  whole, and in a field of one line every word still does.
+  **Of a `textarea`'s labels, `aria-label` and `title` only the first twelve words may say
+  password** (added the same day): the Chrome Web Store's "Additional instructions" was refused
+  for the "username and password" at the end of its help text. This loosens it too: a label that
+  gets to the password later no longer refuses. Name, id and placeholder count whole, so do words
+  about cards and codes, a field with dots drawn and a field of one line.
 - **An answer ("Yes", "OK", "Continue") counts as what its dialog asks**, if that is to delete,
   pay or send. Not with a single button (a message), nor in a dialog of over 600 characters (a
   form). "Confirm" and "post" in the question do not count: they are titles and nouns.
-  The reason names the words of the sentence with the question mark if that has any, else those
-  of the whole dialog ("Delete this?" about the note "Buy milk" does not say "buy"). Whether
-  it asks stays the same.
+  The reason tells the words of the sentence with the question mark from those of the rest
+  ("Delete this?" about the note "Buy milk": "delete", in a dialog that also says "buy"). None
+  is left out: a fee beside a deletion is worth knowing, and a step the user allowed asks again
+  when a word was added.
 - **Transparent controls show** if they themselves are transparent, over something the page
   draws; not with `aria-hidden` or `tabindex="-1"` (a form's copy, a trap for robots), nor in a
   faded-out panel. A user sees nothing of what they hold, and that is where an injected

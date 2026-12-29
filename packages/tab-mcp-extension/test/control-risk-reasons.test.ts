@@ -46,9 +46,17 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(answer("Eintrag wird gelöscht.", "Ja, weiter")).toEqual([
 			"it answers a question that says “gelöscht”",
 		]);
-		// The sentence that asks says what happens; the thing's name does not.
+		// The sentence that asks says what happens; the rest may only name the thing, and is told apart.
 		expect(answer("Delete this?</p><p>Buy milk", "Yes")).toEqual([
-			"it answers a question that says “delete”",
+			"it answers a question that says “delete”, in a dialog that also says “buy”",
+		]);
+		expect(
+			answer(
+				"This will permanently delete your account.</p><p>Send us feedback too?",
+				"Yes",
+			),
+		).toEqual([
+			"it answers a question that says “send”, in a dialog that also says “delete”",
 		]);
 		expect(answer("Are you sure?</p><p>You will pay 50.–", "Yes")).toEqual([
 			"it answers a question that says “pay”",
@@ -153,7 +161,7 @@ describe("the risk check (fixtures with their reasons)", () => {
 		).toBe(true);
 	});
 
-	test("in a field of several lines a help text that gets to a password does not make it one; its name does", () => {
+	test("in a field of several lines a help text that gets to a password does not make it one; its name, its placeholder and any word about cards do", () => {
 		const refused = (html: string) =>
 			typeRisk($(page(html), "input, textarea"), { href: PAGE }).refuse !==
 			undefined;
@@ -162,16 +170,19 @@ describe("the risk check (fixtures with their reasons)", () => {
 		for (const html of [
 			`<label>Additional instructions <textarea></textarea> 0/500 ${help}</label>`,
 			`<span id="l">Additional instructions</span><p id="h">${help}</p><textarea aria-labelledby="l h"></textarea>`,
-			`<textarea aria-label="Additional instructions" placeholder="${help}"></textarea>`,
-			`<textarea aria-label="Remarks" title="Tell us what went wrong with the order, but never your credit card number"></textarea>`,
+			`<label for="t">Additional instructions ${help}</label><textarea id="t"></textarea>`,
+			`<textarea aria-label="Additional instructions" title="${help}"></textarea>`,
 		])
 			expect(refused(html)).toBe(false);
 		for (const html of [
 			`<label>Password <textarea></textarea> ${help}</label>`,
-			`<label>Please enter your new password here <textarea></textarea></label>`,
+			`<label>Um das Konto zu verbinden, geben Sie hier bitte Ihr Passwort ein <textarea></textarea></label>`,
+			// What the field holds is no part of its label.
+			`<label><textarea>one two three four five six seven eight nine ten eleven twelve thirteen</textarea><span>Passphrase</span></label>`,
 			`<textarea name="password" aria-label="${help}"></textarea>`,
-			`<textarea aria-label="Credit card number"></textarea>`,
-			// One line: a field of its own for it, every word counts.
+			`<textarea aria-label="Accounts" placeholder="One account in each line, first the name, then a colon and then its password"></textarea>`,
+			`<label>Please enter all the payment details for this booking of yours here: name, address, credit card number <textarea></textarea></label>`,
+			// One line: every word counts.
 			`<label>Additional instructions <input> ${help}</label>`,
 		])
 			expect(refused(html)).toBe(true);

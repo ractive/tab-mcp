@@ -143,19 +143,21 @@ const asWords = (parts: (string | null | undefined)[]) =>
 			.replace(/[_-]+/g, " "),
 	);
 
-/** Of a text around a field of several lines, the words that name the field; what follows explains it. */
-const NAMING_WORDS = 8;
+/** Of a label of a field of several lines, the words that say what the field is; what follows explains it. */
+const NAMING_WORDS = 12;
 
 /**
- * `text`, a label or a help text of `field`, as far as it names the field.
- * A field of several lines shows what is typed, so no page asks for a
- * password in one by the way: there a sentence that gets to "the provided
- * username and password" further on explains the field (a store's
- * "Additional instructions"). Not where the page has it drawn as dots.
+ * The first words of `label`, one of `field`'s, without what the field
+ * itself holds (a `textarea` in its label is part of the label's text).
  */
-function naming(field: Element, text: string | null): string | null {
-	if (text === null || field.localName !== "textarea" || drawsDots(field))
-		return text;
+function naming(field: Element, label: Element | string | null): string {
+	const textOf = (node: Node): string =>
+		node === field
+			? " "
+			: node.nodeType === 3
+				? (node.nodeValue ?? "")
+				: Array.from(node.childNodes, textOf).join("");
+	const text = typeof label === "string" ? label : label ? textOf(label) : "";
 	return text.trim().split(/\s+/).slice(0, NAMING_WORDS).join(" ");
 }
 
@@ -165,26 +167,35 @@ function naming(field: Element, text: string | null): string | null {
  * `aria-labelledby` in the document); `all`: with what the page shows
  * around it in the flat tree too (finding 12 of iteration 59): a label by
  * `for` or `aria-labelledby` in its own shadow root, the page's `label`
- * around its component. Of the texts only what names it (`naming`).
+ * around its component. `password`: the ones that may say password. In a
+ * field of several lines, which shows what is typed, that is its name, id
+ * and placeholder and of each label, `aria-label` and `title` the start
+ * (`naming`): a help text in the label that gets to "the provided username
+ * and password" says nothing about the field (a store's "Additional
+ * instructions"). Not where the page has it drawn as dots.
  */
-function fieldWords(field: Element): { own: string; all: string } {
-	const text = (one: string | null | undefined) => naming(field, one ?? null);
+function fieldWords(field: Element): {
+	own: string;
+	all: string;
+	password: string;
+} {
+	const around = closestFlat(field, "label");
 	const parts = [
 		field.getAttribute("name"),
 		field.getAttribute("id"),
-		text(field.getAttribute("placeholder")),
-		text(field.getAttribute("aria-label")),
-		text(field.getAttribute("title")),
+		field.getAttribute("placeholder"),
+		field.getAttribute("aria-label"),
+		field.getAttribute("title"),
 	];
 	const labels = new Set<Element>(
 		Array.from((field as HTMLInputElement).labels ?? []),
 	);
-	for (const label of labels) parts.push(text(label.textContent));
+	for (const label of labels) parts.push(label.textContent);
 	const ids = (field.getAttribute("aria-labelledby") ?? "")
 		.split(/\s+/)
 		.filter(Boolean);
 	for (const id of ids)
-		parts.push(text(field.ownerDocument.getElementById(id)?.textContent));
+		parts.push(field.ownerDocument.getElementById(id)?.textContent ?? null);
 	const own = asWords(parts);
 	const more: (string | null)[] = [];
 	const root = field.getRootNode() as Document | ShadowRoot;
@@ -193,12 +204,30 @@ function fieldWords(field: Element): { own: string; all: string } {
 		if (id)
 			for (const label of root.querySelectorAll("label[for]"))
 				if (label.getAttribute("for") === id && !labels.has(label))
-					more.push(text(label.textContent));
-		for (const one of ids) more.push(text(byId(field, one)?.textContent));
+					more.push(label.textContent);
+		for (const one of ids) more.push(byId(field, one)?.textContent ?? null);
 	}
-	const around = closestFlat(field, "label");
-	if (around && !labels.has(around)) more.push(text(around.textContent));
-	return { own, all: more.length === 0 ? own : asWords([...parts, ...more]) };
+	if (around && !labels.has(around)) more.push(around.textContent);
+	const all = more.length === 0 ? own : asWords([...parts, ...more]);
+	if (field.localName !== "textarea" || drawsDots(field))
+		return { own, all, password: all };
+	const named = new Set<Element | null>(labels);
+	if (id && root.nodeType === 11)
+		for (const label of root.querySelectorAll("label[for]"))
+			if (label.getAttribute("for") === id) named.add(label);
+	for (const one of ids)
+		named
+			.add(field.ownerDocument.getElementById(one))
+			.add(byId(field, one) ?? null);
+	named.add(around);
+	const password = asWords([
+		...["name", "id", "placeholder"].map((name) => field.getAttribute(name)),
+		...["aria-label", "title"].map((name) =>
+			naming(field, field.getAttribute(name)),
+		),
+		...Array.from(named, (label) => naming(field, label)),
+	]);
+	return { own, all, password };
 }
 
 const has = (words: string, list: readonly string[]) =>
@@ -349,12 +378,12 @@ export function secretOf(field: Element): SecretKind | undefined {
 	if (passwordByAutocomplete(field, autocomplete)) return "password";
 	// Words from around the field in the flat tree may make it a card or
 	// password field, never only a code field (which asks, not refuses).
-	const { own, all: words } = fieldWords(field);
+	const { own, all: words, password } = fieldWords(field);
 	if (has(words, CARD_WORDS)) return "card";
-	if (has(own, CODE_WORDS) && !(own !== words && saysPassword(words)))
+	if (has(own, CODE_WORDS) && !(own !== words && saysPassword(password)))
 		return "code";
 	if (
-		saysPassword(words) ||
+		saysPassword(password) ||
 		passName(field.getAttribute("name")) ||
 		passName(field.getAttribute("id"))
 	)
@@ -373,7 +402,9 @@ export function refusedField(field: Element): string {
 	const refused = "The user must type into this field themselves";
 	const type = (field.getAttribute("type") ?? "").toLowerCase();
 	if (type === "password") return `${refused}.`;
-	const says = (words: string) => has(words, CARD_WORDS) || saysPassword(words);
+	const says = (words: string, password = words) =>
+		has(words, CARD_WORDS) || saysPassword(password);
+	const { all, password } = fieldWords(field);
 	const kind = secretOf(field) === "card" ? "payment card" : "password";
 	const names = [field.getAttribute("name"), field.getAttribute("id")];
 	const autocomplete = autocompleteOf(field);
@@ -383,7 +414,7 @@ export function refusedField(field: Element): string {
 			? "its autocomplete attribute"
 			: names.some(passName) || says(asWords(names))
 				? "its name or id in the page's code"
-				: says(fieldWords(field).all)
+				: says(all, password)
 					? "its label"
 					: undefined;
 	// Shown with "show password" on: it was `type="password"` before.
