@@ -20,7 +20,7 @@
 
 import type { PanelCommand, PanelState, SignInView } from "../protocol.ts";
 import type { AutoConnectView } from "../worker/signin.ts";
-import { confirms } from "./card.ts";
+import { confirms, waitForMouse } from "./card.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
 import { SURE, steadyLabel } from "./steady.ts";
 
@@ -508,9 +508,9 @@ export function autoConnectPanel(
 					!b.hasAttribute("data-pending") && now >= Math.max(movedUntil, until),
 				);
 		},
-		/** The mouse came into the panel: no wait from before holds (DEC-256). */
-		entered(): void {
-			until = 0;
+		/** The mouse came into the panel (`waitForMouse`). */
+		entered(now: number): void {
+			until = waitForMouse(until, now);
 		},
 		/** Until when they wait (the panel's timer looks again till then). */
 		until: () => until,

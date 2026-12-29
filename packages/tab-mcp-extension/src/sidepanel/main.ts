@@ -60,6 +60,7 @@ import {
 	toolsNote,
 	toolsTitle,
 	toolsValue,
+	waitForMouse,
 	webmcpNote,
 } from "./card.ts";
 import { controlPanel, DOCK_NOTE, DOCK_NOTE_NEVER_ASK } from "./control.ts";
@@ -68,7 +69,6 @@ import { Glow } from "./glow.ts";
 import { Liveness } from "./liveness.ts";
 import { neverAskPanel } from "./never-ask.ts";
 import {
-	ALLOWS,
 	expiredText,
 	isUnavailable,
 	questionAnnouncement,
@@ -905,9 +905,12 @@ for (const type of ["focus", "blur", "visibilitychange"])
 /** How far inside the panel a pointer that came over its edge shows up first. */
 const EDGE_PX = 64;
 
+/** What takes a click: a mouse first seen on one is not on its way in. */
+const CONTROLS = "button, input, label, summary, select, a";
+
 /**
- * Whether the pointer came into the panel over its edge, on its way to
- * something: its first move is near the edge, and not on an Allow. Else it
+ * Whether the mouse came into the panel over its edge, on its way to
+ * something: its first move is near the edge, and on no control. Else it
  * may have been there before, under something that covered the panel (a page's
  * window that closed), and its next click may be meant for that. So also while
  * another window is in front: a page can move its window off the panel without
@@ -915,7 +918,8 @@ const EDGE_PX = 64;
  */
 function cameIn(e: PointerEvent): boolean {
 	if (!ownFront) return false;
-	if (e.target instanceof Element && e.target.closest(ALLOWS)) return false;
+	if (e.pointerType !== "mouse") return false;
+	if (e.target instanceof Element && e.target.closest(CONTROLS)) return false;
 	return (
 		Math.min(
 			e.clientX,
@@ -926,22 +930,26 @@ function cameIn(e: PointerEvent): boolean {
 	);
 }
 
-/** What takes a click: a mouse first seen on one is not on its way in. */
-const CONTROLS = "button, input, label, summary, select, a";
-
 /**
- * The mouse came in: every wait that began before is over (DEC-256). They are
- * for a click meant for what was in a place before something moved there, and
- * this mouse was not in the panel then. What moves from now on waits again. A
- * question's own wait stays: it has to have shown for a moment (DEC-253).
+ * The mouse came in: the waits after a move are over, but for one that began
+ * just now (`waitForMouse`, DEC-256). They are for a click meant for what was
+ * there before, and this mouse was not in the panel then. What moves from now
+ * on waits again, and the questions keep their own waits (DEC-253).
  */
-function waitsOver(): void {
-	movedUntil = quietUntil = rowsQuietUntil = toolsQuietUntil = 0;
-	pinUntil = insteadUntil = 0;
-	account.entered();
-	neverAsk.entered();
-	autoConnect.entered();
+function mouseEntered(now: number): void {
+	movedUntil = waitForMouse(movedUntil, now);
+	quietUntil = waitForMouse(quietUntil, now);
+	rowsQuietUntil = waitForMouse(rowsQuietUntil, now);
+	toolsQuietUntil = waitForMouse(toolsQuietUntil, now);
+	pinUntil = waitForMouse(pinUntil, now);
+	insteadUntil = waitForMouse(insteadUntil, now);
+	account.entered(now);
+	neverAsk.entered(now);
+	autoConnect.entered(now);
 }
+
+/** The pointer has moved in the panel and not left it: another window's coming to the front is no leaving. */
+let inside = false;
 
 /**
  * The pointer came over the panel, or left it. Only a real move counts as
@@ -958,8 +966,8 @@ window.addEventListener(
 			frontAt + allowDelayMs,
 			now + (came ? 0 : allowDelayMs),
 		);
-		const on = e.target instanceof Element && e.target.closest(CONTROLS);
-		if (came && !on && pointedFrom <= now) waitsOver();
+		if (came && !inside && pointedFrom <= now) mouseEntered(now);
+		inside = true;
 		arm();
 	},
 	{ capture: true, passive: true },
@@ -975,7 +983,7 @@ window.addEventListener("pointerdown", () => (pressed = true), true);
 for (const type of ["pointerup", "pointercancel"])
 	window.addEventListener(type, () => (pressed = false), true);
 document.documentElement.addEventListener("pointerleave", () => {
-	pressed = false;
+	pressed = inside = false;
 	pointerGone();
 });
 // A page can open a window over the panel, under a pointer at rest, and close

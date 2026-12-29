@@ -7537,11 +7537,17 @@ could also remove when the mouse hovers into the extension as we did it with oth
   to what was there before must not land on them. A mouse that was not in the panel then has
   no such click under way. It counts as coming in by DEC-253's rule (first move within
   64 px of the edge, the panel's own window in front, no change of the front window in the
-  last 500 ms) and, stricter here, only when that first move is on no control at all.
+  last 500 ms), which is stricter now, for Allow too: the first move on no control at all, by
+  a mouse (a finger scrolls near the edge), and here only after it left (review).
+- **A move less than 500 ms old still waits** (review): the user aims before the mouse is in
+  the panel, and a page that sees it leave can change its tools just then. 500 ms is what a
+  question has to have shown before its Allow.
 - **What moves while the mouse is in the panel waits as before**, the question's own 500 ms
   on screen too, and the second click of Remove, Sign out and Disconnect (a double click).
 - **The user's own scrolling is no move** for "Turn on": it is compared by its place in the
-  panel, not on the screen, as the other controls are.
+  panel, as the other controls are. When the panel's height changed too, its place on the
+  screen counts as well: a page that takes its tools away makes the panel shorter, and the
+  browser scrolls it back under a mouse at rest (review).
 
 ## DEC-255: AI apps can be renamed, and say which browser they were connected with (owner)
 

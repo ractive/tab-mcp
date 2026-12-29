@@ -551,7 +551,7 @@ build steps and `control.js`'s source):
 short):
 
 > "Never ask (YOLO)" (off by default, in the panel under the site's levels) turns every question off for this browser
-> session. To test: click the switch, read the warning, click "Turn on" after 3 seconds (the
+> session. To test: click the switch, read the warning, click "Turn on" (the
 > browser asks for access to all sites). A red strip in the panel and the badge "YOLO" show
 > it; steps then run without a question, but typing into a password field stays refused.
 > "Turn off" in the strip, Stop, AI access off or quitting the browser ends it.

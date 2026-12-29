@@ -300,6 +300,16 @@ export const MOVED_DELAY_MS = 750;
 /** The wait of this build. */
 export const movedDelayMs = TEST_BUILD ? TEST_ALLOW_DELAY_MS : MOVED_DELAY_MS;
 
+/**
+ * What is left of a wait after a move, for a mouse that comes into the panel
+ * `now` (DEC-256): nothing, once what moved has been in its new place for as
+ * long as a question before its Allow. Sooner the wait stays: the user may
+ * have aimed at what was there before.
+ */
+export function waitForMouse(until: number, now: number): number {
+	return now >= until - movedDelayMs + allowDelayMs ? 0 : until;
+}
+
 /** Whether a second click, `now`, confirms a first one at `armedAt`. */
 export function confirms(armedAt: number, now: number): boolean {
 	return now - armedAt >= confirmDelayMs;

@@ -945,7 +945,8 @@ like any other, `chrome-extension://<id>` (A11).
     provider's), Firefox also the relay's, and the relay is the user's to choose.
   - Signing in grants: from then on the group's AI apps reach this browser. So the
     buttons take no click for 750 ms after they came or moved, as "Always allow" and
-    "Pin" (ES 5, DEC-228), and the provider's own sign-in follows in a tab of its own,
+    "Pin" (ES 5, DEC-228; not for a mouse that comes into the panel over its edge 500 ms
+    or more after the move, DEC-256), and the provider's own sign-in follows in a tab of its own,
     with the address bar showing where the user signs in.
   - A browser that joins the group is announced in every panel and with a notification,
     also one that joined while this browser was off (the extension keeps the member ids it

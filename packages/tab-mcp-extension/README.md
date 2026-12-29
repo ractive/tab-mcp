@@ -277,7 +277,9 @@ only where it is the way out: a tab tab-mcp may not read, or a page whose tools 
 come or came too late; its one place otherwise is Settings. Like the switches that allow
 something, "Pin the current tab instead" and the tool switches take no click for 750 ms after
 they came, the tab they would pin changed or they moved; not after your own click turned
-the toggle on the same tab. The tool switches wait
+the toggle on the same tab. No such wait after a move, here or below, holds for a mouse that
+comes into the panel over its edge half a second or more after the move: it was not there for
+a click meant for something else (DEC-256). The tool switches wait
 as before (DEC-228), keyed on the tab the part shows: unseen after it changed (a pin, an
 unpin, a tab switch with nothing pinned), in the unavailable look after its own list
 changed; a tab switch while a tab is pinned changes nothing in them. The pin is kept in `storage.session`,
@@ -338,7 +340,7 @@ The page's tools are the page's word:
   `page_<name>` tool, `webmcp_tools` lists it as not offered ("the user left it out in
   the tab-mcp panel") and `webmcp_call` refuses it, until you turn it on again. When the
   page changes which tools the switches are for, they wait 750 ms before they take a
-  click, unless the mouse comes into the panel only after that. The switches only for pages of an http(s) site: on pages with an opaque origin
+  click. The switches only for pages of an http(s) site: on pages with an opaque origin
   (`null`, such as sandboxed pages) there are none, and a consequential tool still always
   asks.
 - Every row of the panel's tool list ends with a button with an "i" alone, "Details"

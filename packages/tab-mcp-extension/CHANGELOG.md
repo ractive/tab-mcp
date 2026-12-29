@@ -19,11 +19,11 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **"Turn on" of "Never ask (YOLO)" works at once, not after 3 seconds.** It waits as
   "Allow" in a question does: half a second after the warning came. The line that counted
   on the 3 seconds is gone (DEC-256).
-- **No button waits for a mouse that comes into the side panel.** The pin, "Pin the current
+- **Fewer waits for a mouse that comes into the side panel.** The pin, "Pin the current
   tab instead", the tools' switches, "Always allow all tools on" a site, the sign-in's
   buttons and auto-connect's take no click for 0.75 seconds after something moved them, so
-  that a click meant for what was there before does nothing. A mouse that was not in the
-  panel then no longer waits for it, as for "Allow" (DEC-256).
+  that a click meant for what was there before does nothing. A mouse that comes into the
+  panel half a second or more after the move no longer waits for it (DEC-256).
 
 ## [0.8.0][extension-0.8.0] - 2026-12-29
 

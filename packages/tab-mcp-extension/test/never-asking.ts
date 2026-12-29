@@ -1,8 +1,8 @@
 /**
  * "Never ask (YOLO)" end to end (iteration 61, PR 3, DEC-248), the same
  * checks in Chrome (extension.browser.test.ts) and Firefox
- * (firefox-reading-smoke.browser.test.ts): turned on through the warning in
- * Settings (its 3 s, and Firefox's own question for the access to all
+ * (firefox-reading-smoke.browser.test.ts): turned on through the warning
+ * (and Firefox's own question for the access to all
  * sites), a site at the first level acted on without a question, a password
  * field refused all the same, still on after the worker started again in
  * the same session, off after Stop in the page's frame, off after AI access

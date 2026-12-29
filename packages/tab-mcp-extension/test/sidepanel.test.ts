@@ -237,15 +237,27 @@ async function openPanel(
 		 */
 		pointer: (
 			type: "pointermove" | "pointerleave" | "pointerdown" | "pointerup",
-			{ x = win.innerWidth / 2, y = win.innerHeight / 2, on = "html" } = {},
+			{
+				x = win.innerWidth / 2,
+				y = win.innerHeight / 2,
+				on = "html",
+				by = "mouse",
+			} = {},
 		) =>
 			void win.document.querySelector(on)?.dispatchEvent(
 				new win.PointerEvent(type, {
 					bubbles: type !== "pointerleave",
 					clientX: x,
 					clientY: y,
+					pointerType: by,
 				}),
 			),
+		/** 0.5 s on, the mouse comes into the panel over its left edge (DEC-256). */
+		comesIn: () => {
+			panel.later(ALLOW_DELAY_MS);
+			panel.pointer("pointerleave");
+			panel.pointer("pointermove", { x: 3 });
+		},
 		/** The ports opened so far, and those the panel gave up on. */
 		ports: () => ({ opened, disconnected }),
 		/** The panel comes on screen again (or goes, `hidden`). */
@@ -1434,22 +1446,39 @@ describe("waits after something moved (DEC-256)", () => {
 		// Another tab's list: it waits unseen.
 		list(1, "place_order");
 		expect(waiting()).toEqual([null, null, true]);
-		panel.pointer("pointermove", { x: 3 });
+		panel.comesIn();
 		expect(waiting()).toEqual(none);
 		// The page's own change, with the mouse in the panel: it waits.
 		list(1, "add", "place_order");
 		const greyed = ["true", "true", false];
 		expect(waiting()).toEqual(greyed);
-		// Gone and back over the edge: no wait.
+		// Gone and back over the edge: no wait, once the change has been in
+		// sight for as long as a question; sooner the user may have aimed at
+		// what was there before.
+		panel.later(ALLOW_DELAY_MS - 1);
+		panel.pointer("pointerleave");
+		panel.pointer("pointermove", { x: 3 });
+		expect(waiting()).toEqual(greyed);
+		panel.later(1);
+		// It never left: another window's coming to the front is no leaving.
+		panel.pointer("pointermove", { x: 3 });
+		expect(waiting()).toEqual(greyed);
 		panel.pointer("pointerleave");
 		panel.pointer("pointermove", { x: 3 });
 		expect(waiting()).toEqual(none);
+		panel.later(10_000);
+		panel.frontChanged("own");
+		panel.later(1000);
 		list(1, "place_order");
+		panel.later(ALLOW_DELAY_MS);
+		panel.pointer("pointermove", { x: 3 });
+		expect(waiting()).toEqual(greyed);
 		for (const at of [
 			{},
 			{ x: 3, on: "#allow-site" },
 			{ x: 3, on: "#pin" },
 			{ x: 3, on: switchOf("place_order") },
+			{ x: 3, by: "touch" },
 		]) {
 			panel.pointer("pointerleave");
 			panel.pointer("pointermove", at);
@@ -1696,6 +1725,12 @@ describe("questions in the panel", () => {
 		expect(panel.take()).toEqual([
 			{ type: "set-offered", origin: SITE, name: "place_order", on: true },
 		]);
+		// Nor is it waited out by a mouse that comes in after the close.
+		panel.show(stateWith([tool("place_order")], [question("q3")]));
+		panel.show(stateWith([tool("place_order")]));
+		expect(panel.doc.body.hasAttribute("data-quiet")).toBe(true);
+		panel.comesIn();
+		expect(panel.doc.body.hasAttribute("data-quiet")).toBe(false);
 	});
 });
 
@@ -2254,6 +2289,11 @@ describe("where AI apps work (DEC-230)", () => {
 		panel.later(WAIT_MS);
 		pin()?.click();
 		expect(panel.take()).toEqual([{ type: "pin", tabId: 6 }]);
+		// Not for a mouse that comes in after it.
+		panel.show(at({}, 7));
+		expect(disabled(pin())).toBe("true");
+		panel.comesIn();
+		expect(disabled(pin())).toBeNull();
 	});
 
 	test("nothing pinned and a tab it may not read: Pin is unavailable, and why stays said", async () => {
@@ -2292,6 +2332,9 @@ describe("where AI apps work (DEC-230)", () => {
 		// Another tab in front: it waits again.
 		panel.show(pinnedDocs({ tabId: 6, name: "other.example", canPin: true }));
 		expect(disabled(instead())).toBe("true");
+		// Not for a mouse that comes in after it.
+		panel.comesIn();
+		expect(disabled(instead())).toBeNull();
 		// The pinned tab closed: there too, one click pins the tab in front.
 		panel.show(
 			pinnedDocs(
@@ -2772,6 +2815,9 @@ describe("your browsers: sign-in and the group (DEC-233)", () => {
 		// With "Connect your AI app" open: by the buttons, not in Your browsers.
 		panel.show({ ...failed, status: "waiting", grants: [], pairing: true });
 		expect(disabled(microsoft())).toBe("true");
+		// Not for a mouse that comes in after it.
+		panel.comesIn();
+		expect(disabled(microsoft())).toBeNull();
 		expect(panel.$("#pairing")?.hidden).toBe(false);
 		expect(panel.$("#account")?.hidden).toBe(true);
 		expect(panel.$("#sign-in-problem")?.textContent).toBe(admin);
@@ -4026,6 +4072,14 @@ describe("Settings > Auto-connect (iteration 55)", () => {
 		panel.later(WAIT_MS);
 		allow?.click();
 		expect(panel.take()).toEqual([{ type: "trust-add", issuer: OPERATOR }]);
+		// It went and came back: not for a mouse that comes in after it.
+		const again = () =>
+			disabled(panel.$(`#operator-issuers button[data-offer="${OPERATOR}"]`));
+		panel.show(state(auto({ operator: [] })));
+		panel.show(state(auto()));
+		expect(again()).toBe("true");
+		panel.comesIn();
+		expect(again()).toBeNull();
 	});
 
 	test("full: no field and no offers, and why", async () => {
@@ -4243,8 +4297,15 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		p.pointer("pointerleave");
 		turnOn.getBoundingClientRect = () => ({ x: 0, y: 80 }) as DOMRect;
 		p.later(0);
-		p.pointer("pointermove", { x: 3 });
+		p.comesIn();
 		expect(disabled(turnOn)).toBeNull();
+		// First seen on it, however near the edge: it was there before, under
+		// something that covered the panel (review).
+		p.pointer("pointerleave");
+		p.pointer("pointermove", { x: 3, on: "#never-ask-turn-on" });
+		expect(disabled(turnOn)).toBe("true");
+		turnOn.click();
+		expect(p.asked).toEqual([]);
 	});
 
 	test("no click for a moment after “Turn on” moved in the panel, or a question covered it; the user's scrolling is no move", async () => {
@@ -4269,6 +4330,16 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		turnOn.getBoundingClientRect = () => ({ x: 0, y: 30 }) as DOMRect;
 		p.later(0);
 		expect(disabled(turnOn)).toBeNull();
+		// The panel got shorter at its end and the browser scrolled it back:
+		// at the same place in the panel, but not under the mouse (review).
+		const root = p.doc.documentElement;
+		Object.defineProperty(root, "scrollHeight", { value: 900 });
+		Object.defineProperty(view, "scrollY", { value: 20, configurable: true });
+		turnOn.getBoundingClientRect = () => ({ x: 0, y: 60 }) as DOMRect;
+		p.later(0);
+		expect(disabled(turnOn)).toBe("true");
+		p.later(WAIT_MS);
+		expect(disabled(turnOn)).toBeNull();
 		// A question over it, however the mouse came in.
 		(p.id("questions") as HTMLDialogElement).open = true;
 		p.later(1);
@@ -4276,7 +4347,8 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		p.pointer("pointermove", { x: 3 });
 		expect(disabled(turnOn)).toBe("true");
 		(p.id("questions") as HTMLDialogElement).open = false;
-		p.later(ALLOW_DELAY_MS - 1);
+		// As long as the panel ignores clicks after it: never ready and dead.
+		p.later(WAIT_MS - 1);
 		expect(disabled(turnOn)).toBe("true");
 		p.later(1);
 		expect(disabled(turnOn)).toBeNull();
