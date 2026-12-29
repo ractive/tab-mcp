@@ -143,31 +143,48 @@ const asWords = (parts: (string | null | undefined)[]) =>
 			.replace(/[_-]+/g, " "),
 	);
 
+/** Of a text around a field of several lines, the words that name the field; what follows explains it. */
+const NAMING_WORDS = 8;
+
+/**
+ * `text`, a label or a help text of `field`, as far as it names the field.
+ * A field of several lines shows what is typed, so no page asks for a
+ * password in one by the way: there a sentence that gets to "the provided
+ * username and password" further on explains the field (a store's
+ * "Additional instructions"). Not where the page has it drawn as dots.
+ */
+function naming(field: Element, text: string | null): string | null {
+	if (text === null || field.localName !== "textarea" || drawsDots(field))
+		return text;
+	return text.trim().split(/\s+/).slice(0, NAMING_WORDS).join(" ");
+}
+
 /**
  * The words a field is known by: its name, id, placeholder, labels,
  * aria-label. `own`: as the field's document reads them (its `labels`,
  * `aria-labelledby` in the document); `all`: with what the page shows
  * around it in the flat tree too (finding 12 of iteration 59): a label by
  * `for` or `aria-labelledby` in its own shadow root, the page's `label`
- * around its component.
+ * around its component. Of the texts only what names it (`naming`).
  */
 function fieldWords(field: Element): { own: string; all: string } {
+	const text = (one: string | null | undefined) => naming(field, one ?? null);
 	const parts = [
 		field.getAttribute("name"),
 		field.getAttribute("id"),
-		field.getAttribute("placeholder"),
-		field.getAttribute("aria-label"),
-		field.getAttribute("title"),
+		text(field.getAttribute("placeholder")),
+		text(field.getAttribute("aria-label")),
+		text(field.getAttribute("title")),
 	];
 	const labels = new Set<Element>(
 		Array.from((field as HTMLInputElement).labels ?? []),
 	);
-	for (const label of labels) parts.push(label.textContent);
+	for (const label of labels) parts.push(text(label.textContent));
 	const ids = (field.getAttribute("aria-labelledby") ?? "")
 		.split(/\s+/)
 		.filter(Boolean);
 	for (const id of ids)
-		parts.push(field.ownerDocument.getElementById(id)?.textContent ?? null);
+		parts.push(text(field.ownerDocument.getElementById(id)?.textContent));
 	const own = asWords(parts);
 	const more: (string | null)[] = [];
 	const root = field.getRootNode() as Document | ShadowRoot;
@@ -176,11 +193,11 @@ function fieldWords(field: Element): { own: string; all: string } {
 		if (id)
 			for (const label of root.querySelectorAll("label[for]"))
 				if (label.getAttribute("for") === id && !labels.has(label))
-					more.push(label.textContent);
-		for (const one of ids) more.push(byId(field, one)?.textContent ?? null);
+					more.push(text(label.textContent));
+		for (const one of ids) more.push(text(byId(field, one)?.textContent));
 	}
 	const around = closestFlat(field, "label");
-	if (around && !labels.has(around)) more.push(around.textContent);
+	if (around && !labels.has(around)) more.push(text(around.textContent));
 	return { own, all: more.length === 0 ? own : asWords([...parts, ...more]) };
 }
 

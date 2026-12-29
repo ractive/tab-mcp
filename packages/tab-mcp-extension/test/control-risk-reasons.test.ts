@@ -46,6 +46,16 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(answer("Eintrag wird gelöscht.", "Ja, weiter")).toEqual([
 			"it answers a question that says “gelöscht”",
 		]);
+		// The sentence that asks says what happens; the thing's name does not.
+		expect(answer("Delete this?</p><p>Buy milk", "Yes")).toEqual([
+			"it answers a question that says “delete”",
+		]);
+		expect(answer("Are you sure?</p><p>You will pay 50.–", "Yes")).toEqual([
+			"it answers a question that says “pay”",
+		]);
+		expect(answer("Delete the draft and send the rest?", "Yes")).toEqual([
+			"it answers a question that says “delete” and “send”",
+		]);
 		// Ant Design asks in a tooltip.
 		expect(answer("Remove the row?", "OK", "tooltip")).toEqual([
 			"it answers a question that says “remove”",
@@ -141,6 +151,30 @@ describe("the risk check (fixtures with their reasons)", () => {
 				`<input type="password" role="combobox" autocomplete="new-password" aria-label="City">`,
 			),
 		).toBe(true);
+	});
+
+	test("in a field of several lines a help text that gets to a password does not make it one; its name does", () => {
+		const refused = (html: string) =>
+			typeRisk($(page(html), "input, textarea"), { href: PAGE }).refuse !==
+			undefined;
+		const help =
+			"Provide any instructions required to access the extension beyond entering the provided username and password";
+		for (const html of [
+			`<label>Additional instructions <textarea></textarea> 0/500 ${help}</label>`,
+			`<span id="l">Additional instructions</span><p id="h">${help}</p><textarea aria-labelledby="l h"></textarea>`,
+			`<textarea aria-label="Additional instructions" placeholder="${help}"></textarea>`,
+			`<textarea aria-label="Remarks" title="Tell us what went wrong with the order, but never your credit card number"></textarea>`,
+		])
+			expect(refused(html)).toBe(false);
+		for (const html of [
+			`<label>Password <textarea></textarea> ${help}</label>`,
+			`<label>Please enter your new password here <textarea></textarea></label>`,
+			`<textarea name="password" aria-label="${help}"></textarea>`,
+			`<textarea aria-label="Credit card number"></textarea>`,
+			// One line: a field of its own for it, every word counts.
+			`<label>Additional instructions <input> ${help}</label>`,
+		])
+			expect(refused(html)).toBe(true);
 	});
 
 	test("forms: a search asks nothing; any other submission asks, with what weighs", () => {

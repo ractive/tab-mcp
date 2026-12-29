@@ -53,7 +53,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   refused.** It was checked only before.
 - **Browser control: an answer to "Delete this permanently?" asks.** "Yes", "OK" or
   "Continue" in a dialog that asks about deleting, paying or sending counts as that. So
-  does a button that is only Bootstrap's or Tabler's bin.
+  does a button that is only Bootstrap's or Tabler's bin. The reason comes from the
+  sentence that asks: "Delete this?" about "Buy milk" says "delete", not "buy".
 - **Browser control: fields a page makes transparent over what it draws show.** A
   react-select after a choice, Fluent UI's slider, an empty date field of MUI and an empty
   text field of Material Web were missing from the outline. What such a field holds is left
@@ -63,6 +64,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Browser control: a list box that turns autofill off with `new-password` is typed into**
   (Ant Design's search). A field with suggestions, or of several lines, is one for a
   password only if its words, its name or `current-password` say so.
+- **Browser control: a help text that mentions a password does not make a field of several
+  lines a password field** (the Chrome Web Store's "Additional instructions"). Only the
+  first words of its label and help text count; its name, and dots instead of text, still
+  do.
 - **Browser control: Bootstrap's toggle buttons are pressed on their labels**, not refused
   as covered.
 - **Browser control: a dialog opened and closed in one call closes.** The next click waits,

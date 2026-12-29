@@ -425,9 +425,10 @@ function answerReasons(target: Element, names: readonly string[]): string[] {
 	if (!dialog || queryFlat(dialog, CHOICES).length < 2) return [];
 	const text = wordsIn(dialog, QUESTION_MAX + 1);
 	if (text.length > QUESTION_MAX) return [];
-	return questionMatches(text).map(
-		({ word }) => `it answers a question that says “${word}”`,
-	);
+	const words = questionMatches(text).map(({ word }) => `“${word}”`);
+	return words.length === 0
+		? []
+		: [`it answers a question that says ${words.join(" and ")}`];
 }
 
 /** The names of `element` whose words count; `known`: the one the step was given with, if known. */
