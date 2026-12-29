@@ -26,6 +26,95 @@ describe("the risk check (fixtures with their reasons)", () => {
 		return clickRisk($(document, selector), { href: url }).reasons;
 	};
 
+	test("an answer (Yes, OK) is weighed by its dialog's question: a deletion, a payment, something sent", () => {
+		const answer = (
+			question: string,
+			name: string,
+			role = "alertdialog",
+			other = "<button>No</button>",
+		) =>
+			reasons(
+				`<div role="${role}" aria-label="Please confirm"><p>${question}</p><button id="yes">${name}</button>${other}</div>`,
+				"#yes",
+			);
+		expect(answer("Delete this task permanently?", "Yes")).toEqual([
+			"it answers a question that says “delete”",
+		]);
+		expect(answer("This task will be deleted.", "OK", "dialog")).toEqual([
+			"it answers a question that says “deleted”",
+		]);
+		expect(answer("Eintrag wird gelöscht.", "Ja, weiter")).toEqual([
+			"it answers a question that says “gelöscht”",
+		]);
+		// Ant Design asks in a tooltip.
+		expect(answer("Remove the row?", "OK", "tooltip")).toEqual([
+			"it answers a question that says “remove”",
+		]);
+		expect(answer("Send it to everybody?", "Continue")).toEqual([
+			"it answers a question that says “send”",
+		]);
+		// Any other question, a message with nothing to choose, a button that says what it does.
+		expect(answer("Save your changes?", "Yes")).toEqual([]);
+		expect(answer("The task was deleted.", "OK", "dialog", "")).toEqual([]);
+		expect(answer("Delete this task?", "No, keep it")).toEqual([]);
+		expect(answer("Delete this task?", "Cancel")).toEqual([]);
+		// Not in a dialog; a dialog that is a whole form or article.
+		expect(answer("Delete this task?", "Yes", "region")).toEqual([]);
+		expect(answer(`Delete ${"or not ".repeat(100)}`, "Yes")).toEqual([]);
+	});
+
+	test("the bin of every icon set is a delete", () => {
+		for (const icon of [
+			`<i class="bi bi-trash3"></i>`,
+			`<i class="bi bi-trash3-fill"></i>`,
+			`<svg class="tabler-icon tabler-icon-trash"></svg>`,
+			`<span class="anticon anticon-delete"></span>`,
+			`<svg class="lucide lucide-trash-2"></svg>`,
+		])
+			expect(reasons(`<button>${icon}</button>`, "button")).toEqual([
+				"its words say “delete”",
+			]);
+	});
+
+	test("new-password on a field with suggestions or of several lines only turns autofill off; its words still count", () => {
+		const refused = (html: string) =>
+			typeRisk($(page(html), "input, textarea"), { href: PAGE }).refuse !==
+			undefined;
+		expect(
+			refused(
+				`<input role="combobox" autocomplete="new-password" aria-label="City">`,
+			),
+		).toBe(false);
+		expect(
+			refused(
+				`<input aria-autocomplete="list" autocomplete="new-password" aria-label="City">`,
+			),
+		).toBe(false);
+		expect(
+			refused(
+				`<textarea autocomplete="new-password" aria-label="Notes"></textarea>`,
+			),
+		).toBe(false);
+		expect(
+			refused(`<input autocomplete="new-password" aria-label="City">`),
+		).toBe(true);
+		expect(
+			refused(
+				`<input role="combobox" autocomplete="current-password" aria-label="City">`,
+			),
+		).toBe(true);
+		expect(
+			refused(
+				`<input role="combobox" autocomplete="new-password" aria-label="Password">`,
+			),
+		).toBe(true);
+		expect(
+			refused(
+				`<input type="password" role="combobox" autocomplete="new-password" aria-label="City">`,
+			),
+		).toBe(true);
+	});
+
 	test("forms: a search asks nothing; any other submission asks, with what weighs", () => {
 		expect(
 			reasons(
@@ -312,7 +401,7 @@ describe("the risk check (fixtures with their reasons)", () => {
 
 	test("a refused field says what made it one, never the page's words", () => {
 		const document = page(`
-			<textarea id="a1" autocomplete="off new-password" aria-label="Additional instructions"></textarea>
+			<input id="a1" autocomplete="off new-password" aria-label="Additional instructions">
 			<input id="a2" name="user_password_hint" aria-label="Hint">
 			<input id="a3" aria-label="Your IBAN">
 			<input id="a4" type="password" aria-label="Password">`);

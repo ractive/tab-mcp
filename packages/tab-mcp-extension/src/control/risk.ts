@@ -20,6 +20,7 @@ import {
 	flatParent,
 	flatParentElement,
 	formFields,
+	queryFlat,
 } from "./flat.ts";
 import {
 	codeForRisk,
@@ -27,10 +28,13 @@ import {
 	namesForRisk,
 	roleOf,
 	showsContent,
+	wordsIn,
 } from "./outline.ts";
 import { isRange } from "./slider.ts";
 import {
 	addressMatches,
+	isAnswer,
+	questionMatches,
 	routeMatches,
 	type WordMatch,
 	wordCount,
@@ -401,6 +405,29 @@ function wordReasons(matches: WordMatch[], element: Element): string[] {
 	);
 }
 
+/** What asks a question: a dialog, or the bubble a component library asks in (Ant Design's is a tooltip). */
+const ASKS = "[role=alertdialog], [role=dialog], dialog, [role=tooltip]";
+/** A question has at most this many characters; more is a form or an article in a dialog. */
+const QUESTION_MAX = 600;
+
+/**
+ * For a button that is only an answer ("Yes", "OK"): what the question in
+ * its dialog says it does ("Delete this task permanently?"). Only where
+ * there is another button too: with one, it is a message ("The task was
+ * deleted").
+ */
+function answerReasons(target: Element, names: readonly string[]): string[] {
+	if (!names.some(isAnswer)) return [];
+	const dialog = closestFlat(target, ASKS);
+	if (!dialog || queryFlat(dialog, "button, [role=button]").length < 2)
+		return [];
+	const text = wordsIn(dialog, QUESTION_MAX + 1);
+	if (text.length > QUESTION_MAX) return [];
+	return questionMatches(text).map(
+		({ word }) => `it answers a question that says “${word}”`,
+	);
+}
+
 /** The names of `element` whose words count; `known`: the one the step was given with, if known. */
 function wordNames(element: Element, known = ""): string[] {
 	const view = element.ownerDocument.defaultView;
@@ -499,6 +526,8 @@ export function clickRisk(
 		for (const match of targetWords(own, namesOf(own), page))
 			if (!words.some((known) => known.kind === match.kind)) words.push(match);
 	reasons.push(...wordReasons(words, target));
+	if (words.length === 0)
+		reasons.push(...answerReasons(target, namesOf(target)));
 	// A plain link to this site, or within this page, is not a checkout action.
 	const inPage =
 		address === undefined &&

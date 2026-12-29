@@ -12,6 +12,9 @@
 
 import { isOwn } from "./own.ts";
 
+const editable = (element: Element | null): boolean =>
+	(element as HTMLElement | null)?.isContentEditable === true;
+
 /** The focused element, through open shadow roots and same-origin frames. */
 export function deepActive(document: Document): Element | null {
 	let element = document.activeElement;
@@ -26,7 +29,8 @@ export function deepActive(document: Document): Element | null {
 		try {
 			const framed = (element as HTMLIFrameElement).contentDocument;
 			inner = framed?.activeElement ?? null;
-			if (inner === framed?.body) inner = null;
+			// The body stands for "nothing", unless it is an editor itself (TinyMCE's).
+			if (inner === framed?.body && !editable(inner)) inner = null;
 		} catch {
 			inner = null;
 		}
@@ -37,7 +41,7 @@ export function deepActive(document: Document): Element | null {
 
 /** Whether `active` is an element with the focus, not a document or a frame that stands for "nothing". */
 export const holdsFocus = (active: Element): boolean =>
-	active !== active.ownerDocument.body &&
+	(active !== active.ownerDocument.body || editable(active)) &&
 	active !== active.ownerDocument.documentElement &&
 	active.localName !== "iframe" &&
 	active.localName !== "frame";

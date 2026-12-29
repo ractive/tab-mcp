@@ -11,6 +11,7 @@
 import { expect, test } from "bun:test";
 import type { Step } from "../src/control/protocol.ts";
 import { checkBoxes } from "./checkboxes.ts";
+import { components } from "./components.ts";
 import { dogfood } from "./dogfood.ts";
 import { editors } from "./editors.ts";
 import { type EnginePage, refOf } from "./engine-page.ts";
@@ -42,6 +43,7 @@ const state = (h: EnginePage) => h.page<ControlState>("window.controlState");
 /** The suite; `h` gives the page once the browser runs. */
 export function engineCases(h: () => EnginePage): void {
 	editors(h);
+	components(h);
 	timesheet(h);
 
 	test("the snapshot: visible elements with references; hidden text, the password and the closed root left out; frames", async () => {

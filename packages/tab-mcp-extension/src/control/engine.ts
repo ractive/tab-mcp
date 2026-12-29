@@ -11,6 +11,7 @@
 import { withoutHash } from "./address.ts";
 import { type Asked, asksFirst, coverOf, decide, levelOf } from "./consent.ts";
 import { type Changes, changes } from "./diff.ts";
+import { type EditType, edit, editorOf } from "./edit.ts";
 import { dateFormat, isTextField, secretKind } from "./fields.ts";
 import {
 	closestFlat,
@@ -389,16 +390,9 @@ async function guardSubmit<T>(
 	return result;
 }
 
-/** `document.execCommand`, false where there is none (happy-dom). */
-function exec(
-	document: Document,
-	command: string,
-	ui = false,
-	value?: string,
-): boolean {
-	if (typeof document.execCommand !== "function") return false;
-	return document.execCommand(command, ui, value);
-}
+/** An editor whose text is as before is looked at again so often, this far apart: some draw it a moment later. */
+const EDIT_LOOKS = 5;
+const EDIT_LOOK_MS = 30;
 
 /** A step as an Allow is compared with it: a point as the AI app gave it, also where its frame moved in the page meanwhile (what is there is compared too). */
 const stepJson = (step: Step): string =>
@@ -641,6 +635,33 @@ function animating(document: Document, since: number, within: number): boolean {
 		// An animation's effect gone meanwhile.
 	}
 	return false;
+}
+
+/** At most this long a step waits for what its element is in to finish opening (in a tab in the background it never does). */
+const OPENING_MS = 600;
+/** What a dialog or a panel opens with; not a colour, which changes under the pointer. */
+const OPENS_BY =
+	/^(?:opacity|transform|translate|scale|visibility|display|top|right|bottom|left|inset|width|height|max-height|grid-template-rows|clip-path)/;
+
+/**
+ * Whether something `element` is in still fades or slides: a dialog that
+ * opens ignores its own Close until it is there (Bootstrap's). Endless
+ * animations do not count, nor does the element's own.
+ */
+function opening(element: Element): boolean {
+	const document = element.ownerDocument;
+	if (typeof document.getAnimations !== "function") return false;
+	return document.getAnimations().some((animation) => {
+		if (animation.playState !== "running") return false;
+		const effect = animation.effect as KeyframeEffect | null;
+		const target = effect?.target;
+		if (!effect || !target || target === element || !inFlat(element, target))
+			return false;
+		const property = (animation as CSSTransition).transitionProperty;
+		if (property !== undefined && !OPENS_BY.test(property)) return false;
+		const end = effect.getComputedTiming().endTime;
+		return typeof end === "number" && Number.isFinite(end) && end <= 2_000;
+	});
 }
 
 /** Whether the element can be acted on now: there, enabled, and (with layout) visible. */
@@ -1612,6 +1633,8 @@ export class Engine {
 		const start = Date.now();
 		/** When the page may be walked again for a role and name. */
 		let next = 0;
+		/** At the last look, what the element is in was still opening. */
+		let opened = false;
 		const layout = this.#options.layout !== false;
 		const there = kindOf(step).ready === "there";
 		// The style sheets read once per wait, not on every poll.
@@ -1623,6 +1646,7 @@ export class Engine {
 		for (;;) {
 			let element: Element | undefined;
 			let ready = false;
+			let opens = false;
 			if (isPoint(target)) ready = true;
 			else if (isNamed(target)) {
 				if (Date.now() >= next) {
@@ -1644,8 +1668,12 @@ export class Engine {
 			if (
 				element !== undefined &&
 				(there ? element.isConnected : actionable(element, layout, rules))
-			)
-				ready = true;
+			) {
+				opens = Date.now() - start < OPENING_MS && opening(element);
+				// Just open: the page hears of it with the next drawing.
+				ready = !opens && !opened;
+			}
+			opened = opens;
 			if (
 				ready &&
 				(second === undefined ||
@@ -2947,9 +2975,9 @@ export class Engine {
 			const inserted =
 				text === ""
 					? clear && before !== ""
-						? exec(document, "delete")
+						? await this.#edit(control, "deleteContentBackward")
 						: true
-					: placed && exec(document, "insertText", false, text);
+					: placed && (await this.#edit(control, "insertText", text));
 			// Inserted, the value is the page's: its handler may have formatted it
 			// (a card number's spaces) or the field cut it (`maxlength`).
 			if (!inserted) {
@@ -2996,11 +3024,8 @@ export class Engine {
 							`The editor keeps its own selection, so the text would have gone elsewhere in it; nothing was typed (it may take it while its tab is in front): ${describe(resolved.role, resolved.name)}.`,
 						);
 				}
-				const inserted =
-					text === ""
-						? exec(document, "delete")
-						: exec(document, "insertText", false, text);
-				if (!inserted) notes.push("The editor did not take the text.");
+				if (!(await this.#write(field, text)))
+					notes.push("The editor did not take the text.");
 			}
 		}
 		const said = notes.length;
@@ -3021,6 +3046,46 @@ export class Engine {
 			} else notes.push("The field is in no form, so nothing was submitted.");
 		}
 		return { notes, ...(notes.length > said ? { explained: true } : {}) };
+	}
+
+	/** An edit as typing makes it (`edit.ts`), and the turn an editor that makes it itself may need to draw it; false: nobody made it. */
+	async #edit(field: Element, type: EditType, text?: string): Promise<boolean> {
+		const made = edit(field, type, text);
+		if (made === "page") await this.#tick(0);
+		return made !== "none";
+	}
+
+	/**
+	 * Type `text` where the selection of the editor `field` is, a line break
+	 * as the paragraph Enter makes there (without the key, which sends a
+	 * chat's message); an empty one deletes what is selected. False where
+	 * the editor shows the same text afterwards: it took nothing.
+	 */
+	async #write(field: Element, text: string): Promise<boolean> {
+		const before = field.textContent;
+		const selected = field.ownerDocument.getSelection()?.isCollapsed === false;
+		if (text === "") {
+			const made = await this.#edit(field, "deleteContentBackward");
+			return made || before === "";
+		}
+		let made = true;
+		for (const [index, line] of text.split(/\r\n?|\n/).entries()) {
+			if (index > 0) {
+				// The page may have moved the focus: the rest would go there.
+				if (!hasFocus(field)) return false;
+				made = (await this.#edit(field, "insertParagraph")) && made;
+			}
+			if (line !== "")
+				made = (await this.#edit(field, "insertText", line)) && made;
+		}
+		if (!made) return false;
+		if (text.trim() === "" || (selected && before?.trim() === text.trim()))
+			return true;
+		for (let waited = 0; field.textContent === before; waited++) {
+			if (waited === EDIT_LOOKS) return false;
+			await this.#tick(EDIT_LOOK_MS);
+		}
+		return true;
 	}
 
 	/** Do `select`, and wait until the page's editor has read the selection (its `selectionchange`), at most `SELECTION_WAIT_MS`. */
@@ -3640,10 +3705,12 @@ export class Engine {
 			)
 				return (
 					editable &&
-					exec(
-						document,
-						tag === "textarea" ? "insertLineBreak" : "insertParagraph",
-					)
+					(await this.#edit(
+						target,
+						tag === "textarea" || key.shift
+							? "insertLineBreak"
+							: "insertParagraph",
+					))
 				);
 			if (field) {
 				const form = field.form;
@@ -3682,13 +3749,33 @@ export class Engine {
 			this.#focus.tell();
 			return true;
 		}
+		if (
+			editable &&
+			key.key.toLowerCase() === "a" &&
+			key.control !== key.meta &&
+			!key.alt &&
+			!key.shift
+		) {
+			// Select all: an editor with keys of its own has taken it by now.
+			if ((target as HTMLElement).isContentEditable !== true) field?.select();
+			else
+				await this.#selects(document, () =>
+					document.getSelection()?.selectAllChildren(editorOf(target)),
+				);
+			return true;
+		}
 		if (field && !modified && (key.key === "Backspace" || key.key === "Delete"))
 			return (
 				editable &&
-				exec(document, key.key === "Backspace" ? "delete" : "forwardDelete")
+				(await this.#edit(
+					target,
+					key.key === "Backspace"
+						? "deleteContentBackward"
+						: "deleteContentForward",
+				))
 			);
 		if (field && !modified && [...key.key].length === 1)
-			return editable && exec(document, "insertText", false, key.key);
+			return editable && (await this.#edit(target, "insertText", key.key));
 		if (tag === "select" && !modified) {
 			const select = target as HTMLSelectElement;
 			// The same steps the risk check judged (`keyRisk`).

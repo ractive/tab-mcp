@@ -154,17 +154,107 @@ export interface WordMatch {
 }
 
 /** The listed words in `text`, at most one per kind (the longest). */
-export function wordMatches(text: string): WordMatch[] {
+export const wordMatches = (text: string): WordMatch[] =>
+	matchesIn(text, NORMALIZED);
+
+function matchesIn(text: string, words: typeof NORMALIZED): WordMatch[] {
 	if (text.trim() === "") return [];
 	const haystack = normalize(text);
 	const best = new Map<WordKind, string>();
-	for (const [kind, word, needle] of NORMALIZED)
+	for (const [kind, word, needle] of words)
 		if (
 			haystack.includes(needle) &&
 			(best.get(kind)?.length ?? 0) < word.length
 		)
 			best.set(kind, word);
 	return [...best].map(([kind, word]) => ({ kind, word }));
+}
+
+/** Answers that say nothing of what they do: the question they answer does. */
+const ANSWERS = new Set(
+	[
+		"yes",
+		"ok",
+		"okay",
+		"sure",
+		"continue",
+		"proceed",
+		"do it",
+		"i'm sure",
+		"ja",
+		"weiter",
+		"fortfahren",
+		"oui",
+		"continuer",
+		"d'accord",
+		"sì",
+		"continua",
+		"va bene",
+	].map(normalize),
+);
+/** "Yes, …", "Ja, …": an answer whatever comes after it. */
+const YES = /^ (?:yes|ja|oui|si) /;
+
+/** Whether `name`, a button's, is only an answer to a question ("Yes", "OK", "Continue"). */
+export const isAnswer = (name: string): boolean => {
+	const words = normalize(name);
+	return ANSWERS.has(words) || YES.test(words);
+};
+
+/** What a question also says of a deletion, which no button is called ("This deletes…", "will be deleted"). */
+const DELETES = new Map(
+	[
+		"deletes",
+		"deleted",
+		"deleting",
+		"deletion",
+		"removes",
+		"removed",
+		"removing",
+		"erased",
+		"discarded",
+		"gelöscht",
+		"löscht",
+		"löschung",
+		"entfernt",
+		"supprimé",
+		"supprimée",
+		"suppression",
+		"eliminato",
+		"eliminata",
+		"eliminazione",
+	].map((word) => [normalize(word).trim(), word]),
+);
+
+/** Of the send words those that say it in a question too: "Confirm" is any dialog's title, a "post" what it is about. */
+const SENDS = new Set([
+	"send",
+	"publish",
+	"submit",
+	"senden",
+	"absenden",
+	"veröffentlichen",
+	"envoyer",
+	"publier",
+	"inviare",
+	"pubblicare",
+]);
+
+const ASKED = NORMALIZED.filter(
+	([kind, word]) =>
+		kind === "delete" || kind === "pay" || (kind === "send" && SENDS.has(word)),
+);
+
+/** What a Yes to the question `text` does, if it deletes, pays or sends: its word. */
+export function questionMatches(text: string): WordMatch[] {
+	const found = matchesIn(text, ASKED);
+	if (found.some(({ kind }) => kind === "delete")) return found;
+	const word = normalize(text)
+		.trim()
+		.split(" ")
+		.map((one) => DELETES.get(one))
+		.find((one) => one !== undefined);
+	return word === undefined ? found : [...found, { kind: "delete", word }];
 }
 
 /**

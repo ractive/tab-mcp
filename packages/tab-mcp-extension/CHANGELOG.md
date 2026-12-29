@@ -42,6 +42,32 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Browser control: a field it does not type into says why.** "The user must type into this
   field themselves" now names what makes it a password or card field: its label, its name
   in the page's code or its `autocomplete`. So a field taken for one by mistake can be told.
+- **Browser control: typed text reaches editors with a document of their own.** In
+  CKEditor 5 and Slate a step reported that it typed, but the text was only in the page,
+  not in what the editor saves; Lexical lost line breaks. The page now hears of each edit
+  first (`beforeinput`), as it does from a keyboard. An editor whose text is the same
+  afterwards gives the note "The editor did not take the text."
+- **Browser control: an answer to "Delete this permanently?" asks.** "Yes", "OK" or
+  "Continue" in a dialog that asks about deleting, paying or sending counts as that. So
+  does a button that is only Bootstrap's or Tabler's bin.
+- **Browser control: fields a page makes transparent over what it draws show.** A
+  react-select after a choice, Fluent UI's slider, an empty date field of MUI and an empty
+  text field of Material Web were missing from the outline.
+- **Browser control: TinyMCE's editor is a text field**, as is any frame whose body is
+  edited; it had no reference, and typing at a point in it failed.
+- **Browser control: a list box that turns autofill off with `new-password` is typed into**
+  (Ant Design's search). A field with suggestions, or of several lines, is one for a
+  password only if its words, its name or `current-password` say so.
+- **Browser control: Bootstrap's toggle buttons are pressed on their labels**, not refused
+  as covered.
+- **Browser control: a dialog opened and closed in one call closes.** The next click waits,
+  at most 0.6 seconds, until what it is in has finished opening.
+- **Browser control: a button behind an open menu or dialog keeps its name**, so its
+  reference still works when that closes (Radix).
+- **Browser control: Control+a or Meta+a selects all** in a field or an editor, where it
+  did nothing.
+- **Browser control: more names.** A search field whose label is empty is named by its
+  placeholder; a check box or switch in a component by the label around it.
 - **Browser control: `find` takes a role.** `find: "textbox"` found nothing unless the word
   was in the page's text; where no text has the word, it now gives the elements with that
   role.

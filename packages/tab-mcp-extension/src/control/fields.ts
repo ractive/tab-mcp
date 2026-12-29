@@ -287,6 +287,29 @@ export function secretKind(field: Element): SecretKind | undefined {
 	return secretOf(field);
 }
 
+const autocompleteOf = (field: Element): string[] =>
+	(field.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/);
+
+/**
+ * Whether `autocomplete` makes `field` one for a password. "new-password"
+ * is also how a page keeps the browser from filling in anything (Ant
+ * Design's list boxes): in a field with suggestions, or of several lines,
+ * neither of which hides what is typed, it says nothing, and the field's
+ * words and names decide.
+ */
+function passwordByAutocomplete(
+	field: Element,
+	autocomplete: readonly string[],
+): boolean {
+	if (autocomplete.includes("current-password")) return true;
+	return (
+		autocomplete.includes("new-password") &&
+		field.localName !== "textarea" &&
+		field.getAttribute("role") !== "combobox" &&
+		!/^(?:list|both)$/.test(field.getAttribute("aria-autocomplete") ?? "")
+	);
+}
+
 /** `secretKind` for an element that is no field but shows a value (a custom list box's button): by the same words. */
 export function secretOf(field: Element): SecretKind | undefined {
 	const tag = field.localName;
@@ -296,16 +319,10 @@ export function secretOf(field: Element): SecretKind | undefined {
 		return "password";
 	}
 	if (WAS_PASSWORD.has(field)) return "password";
-	const autocomplete = (field.getAttribute("autocomplete") ?? "")
-		.toLowerCase()
-		.split(/\s+/);
+	const autocomplete = autocompleteOf(field);
 	if (autocomplete.some((token) => CARD_AUTOCOMPLETE.has(token))) return "card";
 	if (autocomplete.includes("one-time-code")) return "code";
-	if (
-		autocomplete.includes("current-password") ||
-		autocomplete.includes("new-password")
-	)
-		return "password";
+	if (passwordByAutocomplete(field, autocomplete)) return "password";
 	// Words from around the field in the flat tree may make it a card or
 	// password field, never only a code field (which asks, not refuses).
 	const { own, all: words } = fieldWords(field);
@@ -335,17 +352,17 @@ export function refusedField(field: Element): string {
 	const says = (words: string) => has(words, CARD_WORDS) || saysPassword(words);
 	const kind = secretOf(field) === "card" ? "payment card" : "password";
 	const names = [field.getAttribute("name"), field.getAttribute("id")];
-	const by = AUTOCOMPLETE_SECRET.test(field.getAttribute("autocomplete") ?? "")
-		? "its autocomplete attribute"
-		: names.some(passName) || says(asWords(names))
-			? "its name or id in the page's code"
-			: says(fieldWords(field).all)
-				? "its label"
-				: undefined;
+	const autocomplete = autocompleteOf(field);
+	const by =
+		autocomplete.some((token) => CARD_AUTOCOMPLETE.has(token)) ||
+		passwordByAutocomplete(field, autocomplete)
+			? "its autocomplete attribute"
+			: names.some(passName) || says(asWords(names))
+				? "its name or id in the page's code"
+				: says(fieldWords(field).all)
+					? "its label"
+					: undefined;
 	// Shown with "show password" on: it was `type="password"` before.
 	if (by === undefined) return `${refused}.`;
 	return `${refused}: ${by} says it is a ${kind} field.`;
 }
-
-const AUTOCOMPLETE_SECRET =
-	/(^|\s)(cc-(number|csc|exp|exp-month|exp-year)|current-password|new-password)(\s|$)/i;

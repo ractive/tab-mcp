@@ -195,7 +195,7 @@ export function reach(
 			const row = hoverRow(element);
 			if (!row) return { hidden: true };
 			over = row;
-		}
+		} else over = labelOver(element) ?? element;
 	}
 	if (scroll !== "none")
 		over.scrollIntoView(
@@ -218,6 +218,32 @@ export function reach(
 	}
 	back();
 	return found;
+}
+
+/**
+ * The label a user presses for a check box or radio button that takes no
+ * press where it is: clipped away, or with `pointer-events: none`
+ * (Bootstrap's toggle buttons, whose boxes are all under the first one).
+ */
+function labelOver(element: Element): Element | undefined {
+	const { type, labels } = element as HTMLInputElement;
+	if (
+		element.localName !== "input" ||
+		(type !== "checkbox" && type !== "radio")
+	)
+		return undefined;
+	const style = element.ownerDocument.defaultView?.getComputedStyle(element);
+	if (!style || !labels) return undefined;
+	if (
+		style.pointerEvents !== "none" &&
+		!/^rect/.test(style.clip) &&
+		!/^inset/.test(style.clipPath)
+	)
+		return undefined;
+	return [...labels].find((label) => {
+		const { width, height } = label.getBoundingClientRect();
+		return width > 1 && height > 1;
+	});
 }
 
 /** Puts everything `element` is in, in its page and the pages around its frame, back to where it is scrolled now. */
