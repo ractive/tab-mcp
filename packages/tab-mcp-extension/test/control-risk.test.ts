@@ -597,7 +597,8 @@ describe("finding 12: a form split over shadow roots (iteration 59, PR 3)", () =
 		return found;
 	};
 
-	const TYPING_REFUSED = "The user must type into this field themselves.";
+	const TYPING_REFUSED =
+		/^The user must type into this field themselves: its (label|name or id in the page's code) says it is a (password|payment card) field\.$/;
 
 	test.each([
 		["a field labelled by `for` in its own root", "pw"],
@@ -605,7 +606,7 @@ describe("finding 12: a form split over shadow roots (iteration 59, PR 3)", () =
 		["a field inside the page's label", "wrapped"],
 	])("typing into %s is refused as a secret field's", (_, id) => {
 		const document = splitForm();
-		expect(typeRisk(inner(document, id, "input"), context).refuse).toBe(
+		expect(typeRisk(inner(document, id, "input"), context).refuse).toMatch(
 			TYPING_REFUSED,
 		);
 	});
@@ -664,7 +665,7 @@ describe("finding 12: a form split over shadow roots (iteration 59, PR 3)", () =
 		root.innerHTML = `<input name="password">`;
 		expect(
 			typeRisk(root.querySelector("input") as Element, context).refuse,
-		).toBe(TYPING_REFUSED);
+		).toMatch(TYPING_REFUSED);
 	});
 
 	test("a plain field in a component is no secret field", () => {

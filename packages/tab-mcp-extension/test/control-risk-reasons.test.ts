@@ -26,6 +26,123 @@ describe("the risk check (fixtures with their reasons)", () => {
 		return clickRisk($(document, selector), { href: url }).reasons;
 	};
 
+	test("an answer (Yes, OK) is weighed by its dialog's question: a deletion, a payment, something sent", () => {
+		const answer = (
+			question: string,
+			name: string,
+			role = "alertdialog",
+			other = "<button>No</button>",
+		) =>
+			reasons(
+				`<div role="${role}" aria-label="Please confirm"><p>${question}</p><button id="yes">${name}</button>${other}</div>`,
+				"#yes",
+			);
+		expect(answer("Delete this task permanently?", "Yes")).toEqual([
+			"it answers a question that says “delete”",
+		]);
+		expect(answer("This task will be deleted.", "OK", "dialog")).toEqual([
+			"it answers a question that says “deleted”",
+		]);
+		expect(answer("Eintrag wird gelöscht.", "Ja, weiter")).toEqual([
+			"it answers a question that says “gelöscht”",
+		]);
+		// Ant Design asks in a tooltip.
+		expect(answer("Remove the row?", "OK", "tooltip")).toEqual([
+			"it answers a question that says “remove”",
+		]);
+		expect(answer("Send it to everybody?", "Continue")).toEqual([
+			"it answers a question that says “send”",
+		]);
+		// Links and inputs to choose from; the question in a live region.
+		for (const [yes, no] of [
+			[`<button id="yes">Yes</button>`, `<a href="#">Cancel</a>`],
+			[`<a id="yes" href="#">Yes</a>`, `<a href="#">No</a>`],
+			[
+				`<input id="yes" type="button" value="Yes">`,
+				`<input type="button" value="No">`,
+			],
+		])
+			expect(
+				reasons(
+					`<div role="dialog"><div role="alert">This will permanently delete the project.</div>${yes}${no}</div>`,
+					"#yes",
+				),
+			).toEqual(["it answers a question that says “delete”"]);
+		// Any other question, a message with nothing to choose, a button that says what it does.
+		expect(answer("Save your changes?", "Yes")).toEqual([]);
+		expect(answer("The task was deleted.", "OK", "dialog", "")).toEqual([]);
+		expect(
+			answer(
+				`Save the note?<div contenteditable="true">delete the old one</div>`,
+				"OK",
+			),
+		).toEqual([]);
+		expect(answer("Delete this task?", "No, keep it")).toEqual([]);
+		expect(answer("Delete this task?", "Cancel")).toEqual([]);
+		// Not in a dialog; a dialog that is a whole form or article.
+		expect(answer("Delete this task?", "Yes", "region")).toEqual([]);
+		expect(answer(`Delete ${"or not ".repeat(100)}`, "Yes")).toEqual([]);
+	});
+
+	test("a character without a width parts words", () => {
+		for (const space of ["\u200b", "\u2060", "\ufeff"])
+			expect(
+				reasons(`<button>Delete${space}account</button>`, "button"),
+			).toEqual(["its words say “delete”"]);
+	});
+
+	test("the bin of every icon set is a delete", () => {
+		for (const icon of [
+			`<i class="bi bi-trash3"></i>`,
+			`<i class="bi bi-trash3-fill"></i>`,
+			`<svg class="tabler-icon tabler-icon-trash"></svg>`,
+			`<span class="anticon anticon-delete"></span>`,
+			`<svg class="lucide lucide-trash-2"></svg>`,
+		])
+			expect(reasons(`<button>${icon}</button>`, "button")).toEqual([
+				"its words say “delete”",
+			]);
+	});
+
+	test("new-password on a field with suggestions or of several lines only turns autofill off; its words still count", () => {
+		const refused = (html: string) =>
+			typeRisk($(page(html), "input, textarea"), { href: PAGE }).refuse !==
+			undefined;
+		expect(
+			refused(
+				`<input role="combobox" autocomplete="new-password" aria-label="City">`,
+			),
+		).toBe(false);
+		expect(
+			refused(
+				`<input aria-autocomplete="list" autocomplete="new-password" aria-label="City">`,
+			),
+		).toBe(false);
+		expect(
+			refused(
+				`<textarea autocomplete="new-password" aria-label="Notes"></textarea>`,
+			),
+		).toBe(false);
+		expect(
+			refused(`<input autocomplete="new-password" aria-label="City">`),
+		).toBe(true);
+		expect(
+			refused(
+				`<input role="combobox" autocomplete="current-password" aria-label="City">`,
+			),
+		).toBe(true);
+		expect(
+			refused(
+				`<input role="combobox" autocomplete="new-password" aria-label="Password">`,
+			),
+		).toBe(true);
+		expect(
+			refused(
+				`<input type="password" role="combobox" autocomplete="new-password" aria-label="City">`,
+			),
+		).toBe(true);
+	});
+
 	test("forms: a search asks nothing; any other submission asks, with what weighs", () => {
 		expect(
 			reasons(
@@ -310,6 +427,29 @@ describe("the risk check (fixtures with their reasons)", () => {
 		);
 	});
 
+	test("a refused field says what made it one, never the page's words", () => {
+		const document = page(`
+			<input id="a1" autocomplete="off new-password" aria-label="Additional instructions">
+			<input id="a2" name="user_password_hint" aria-label="Hint">
+			<input id="a3" aria-label="Your IBAN">
+			<input id="a4" type="password" aria-label="Password">`);
+		const said = ["a1", "a2", "a3", "a4"].map(
+			(id) => typeRisk($(document, `#${id}`), { href: PAGE }).refuse,
+		);
+		expect(said).toEqual([
+			"The user must type into this field themselves: its autocomplete attribute says it is a password field.",
+			"The user must type into this field themselves: its name or id in the page's code says it is a password field.",
+			"The user must type into this field themselves: its label says it is a payment card field.",
+			"The user must type into this field themselves.",
+		]);
+		// Shown in the clear by a toggle: it was one before.
+		$(document, "#a4").setAttribute("type", "text");
+		$(document, "#a4").setAttribute("aria-label", "Secret");
+		expect(typeRisk($(document, "#a4"), { href: PAGE }).refuse).toBe(
+			"The user must type into this field themselves.",
+		);
+	});
+
 	test("typing: password and card fields refused; a one-time code asks; with submit, the form's rule", () => {
 		const document = page(`
 			<input id="p" type="password"><input id="c" autocomplete="cc-csc">
@@ -325,14 +465,14 @@ describe("the risk check (fixtures with their reasons)", () => {
 		);
 		// A password shown as text, by its name or label, in English or German.
 		for (const id of ["shown", "de"])
-			expect(risk(id).refuse).toBe(
-				"The user must type into this field themselves.",
+			expect(risk(id).refuse).toStartWith(
+				"The user must type into this field themselves: ",
 			);
 		expect(risk("otp").reasons).toEqual([
 			"it types into a one-time code field",
 		]);
 		expect(risk("c").refuse).toBe(
-			"The user must type into this field themselves.",
+			"The user must type into this field themselves: its autocomplete attribute says it is a payment card field.",
 		);
 		expect(risk("o").reasons).toEqual(["it types into a one-time code field"]);
 		expect(risk("t").reasons).toEqual([]);

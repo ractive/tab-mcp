@@ -7521,6 +7521,42 @@ connected again by hand. **Amends iteration 57's "accepted"** for group grants.
 - **Relay only.** Members see ordinary listen requests and `http.cancel`; every extension
   since groups exist works with it. One page's address is unchanged: its stream ends with it.
 
+## DEC-258: Browser control types as a keyboard does, and weighs a Yes by its question
+
+2026-12-29. A sweep of common component libraries (CKEditor 5, Slate, Lexical, Quill, Tiptap,
+TinyMCE, MUI, Ant Design, Radix, cmdk, react-select, Fluent UI, Shoelace, Material Web,
+Bootstrap, jQuery UI) found ten defects. The fixes are general ones, none names a library;
+`test/pages/components.html` has each case in a few lines.
+
+- **`beforeinput` first, then the browser's command.** `execCommand` fires no `beforeinput`,
+  from which editors with a model of their own take their text. The page may cancel the event:
+  then the edit is its own. Firefox fires the event itself for an extension's command; that
+  second one is stopped. A line break is an `insertParagraph`, not an Enter key, which would
+  send a chat's message.
+- **The page's handler of that event runs before the edit**, and may move the focus, to a
+  password field too (review of PR 399). So each edit checks before and after the event that the
+  field still has the focus; if not, the step fails and says how far it came. Whether it is a password or
+  card field is checked again there too: some become one with the focus.
+- **A cancelled event does not say whether the page took the text or refused it**, so it is never
+  typed again (a try in one piece, then by character, typed it twice in pages that keep it to
+  themselves). The note names a key step for a field that checks each key.
+- **`new-password` alone no longer refuses a field with suggestions or a `textarea`.** Neither
+  hides what is typed, and pages set it to turn autofill off. **This loosens a safety rule**,
+  only there, and not where the page has dots drawn (`-webkit-text-security`): `type="password"`, `current-password`, the field's words, name and id still refuse.
+- **An answer ("Yes", "OK", "Continue") counts as what its dialog asks**, if that is to delete,
+  pay or send. Not with a single button (a message), nor in a dialog of over 600 characters (a
+  form). "Confirm" and "post" in the question do not count: they are titles and nouns.
+- **Transparent controls show** if they themselves are transparent, over something the page
+  draws; not with `aria-hidden` or `tabindex="-1"` (a form's copy, a trap for robots), nor in a
+  faded-out panel. A user sees nothing of what they hold, and that is where an injected
+  instruction would be: a value, a placeholder or a list's options are left out unless the
+  value is a number or is drawn beside it, and the name, also one from a placeholder, is marked `(label)`.
+- **A page or a frame that is one editor** has a line as a text field and, unlike other
+  editors, all its text, links and buttons in it.
+- **Left as they are:** closed shadow roots and pages that ignore simulated events (they need
+  Chrome's debugger access), typing a whole date into MUI's date field (its parts take it; the
+  step now says that the text was not taken).
+
 ## DEC-257: The stores' data types say what tab-mcp collects, not what a page may show (owner)
 
 2026-12-29. The forms of the Chrome Web Store and Edge Add-ons ask "What user data do you plan

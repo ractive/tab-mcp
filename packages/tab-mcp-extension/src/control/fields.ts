@@ -287,6 +287,36 @@ export function secretKind(field: Element): SecretKind | undefined {
 	return secretOf(field);
 }
 
+/** Whether the page has the browser draw dots for the text of `field`, as for a password. */
+function drawsDots(field: Element): boolean {
+	const style = field.ownerDocument.defaultView?.getComputedStyle(field);
+	const dots = style?.getPropertyValue("-webkit-text-security") ?? "";
+	return dots !== "" && dots !== "none";
+}
+
+const autocompleteOf = (field: Element): string[] =>
+	(field.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/);
+
+/**
+ * Whether `autocomplete` makes `field` one for a password. "new-password"
+ * is also how a page keeps the browser from filling in anything (Ant
+ * Design's list boxes): in a field with suggestions, or of several lines,
+ * which show what is typed, it says nothing, and the field's words and names
+ * decide; not where the page has it drawn as dots all the same.
+ */
+function passwordByAutocomplete(
+	field: Element,
+	autocomplete: readonly string[],
+): boolean {
+	if (autocomplete.includes("current-password")) return true;
+	if (!autocomplete.includes("new-password")) return false;
+	const plain =
+		field.localName === "textarea" ||
+		field.getAttribute("role") === "combobox" ||
+		/^(?:list|both)$/.test(field.getAttribute("aria-autocomplete") ?? "");
+	return !plain || drawsDots(field);
+}
+
 /** `secretKind` for an element that is no field but shows a value (a custom list box's button): by the same words. */
 export function secretOf(field: Element): SecretKind | undefined {
 	const tag = field.localName;
@@ -296,16 +326,10 @@ export function secretOf(field: Element): SecretKind | undefined {
 		return "password";
 	}
 	if (WAS_PASSWORD.has(field)) return "password";
-	const autocomplete = (field.getAttribute("autocomplete") ?? "")
-		.toLowerCase()
-		.split(/\s+/);
+	const autocomplete = autocompleteOf(field);
 	if (autocomplete.some((token) => CARD_AUTOCOMPLETE.has(token))) return "card";
 	if (autocomplete.includes("one-time-code")) return "code";
-	if (
-		autocomplete.includes("current-password") ||
-		autocomplete.includes("new-password")
-	)
-		return "password";
+	if (passwordByAutocomplete(field, autocomplete)) return "password";
 	// Words from around the field in the flat tree may make it a card or
 	// password field, never only a code field (which asks, not refuses).
 	const { own, all: words } = fieldWords(field);
@@ -319,4 +343,33 @@ export function secretOf(field: Element): SecretKind | undefined {
 	)
 		return "password";
 	return undefined;
+}
+
+/**
+ * Why typing into `field`, a password or card field, is refused, as the
+ * step's error says it: which of the field's own marks made it one, so a
+ * wrong one can be told (dogfooding: a store's "Additional instructions").
+ * Never the page's words: a refusal may come before the user let the AI app
+ * read the site.
+ */
+export function refusedField(field: Element): string {
+	const refused = "The user must type into this field themselves";
+	const type = (field.getAttribute("type") ?? "").toLowerCase();
+	if (type === "password") return `${refused}.`;
+	const says = (words: string) => has(words, CARD_WORDS) || saysPassword(words);
+	const kind = secretOf(field) === "card" ? "payment card" : "password";
+	const names = [field.getAttribute("name"), field.getAttribute("id")];
+	const autocomplete = autocompleteOf(field);
+	const by =
+		autocomplete.some((token) => CARD_AUTOCOMPLETE.has(token)) ||
+		passwordByAutocomplete(field, autocomplete)
+			? "its autocomplete attribute"
+			: names.some(passName) || says(asWords(names))
+				? "its name or id in the page's code"
+				: says(fieldWords(field).all)
+					? "its label"
+					: undefined;
+	// Shown with "show password" on: it was `type="password"` before.
+	if (by === undefined) return `${refused}.`;
+	return `${refused}: ${by} says it is a ${kind} field.`;
 }
