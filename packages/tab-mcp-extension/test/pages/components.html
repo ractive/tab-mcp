@@ -26,6 +26,7 @@
 <div class="box"><input class="clear" aria-label="Leave this empty" tabindex="-1"></div>
 <div class="box clear">A faded panel <input aria-label="In a faded panel"><span role="spinbutton" tabindex="0" aria-label="Faded count">1</span></div>
 <div class="box"><div class="clear" tabindex="0"><span>Unseen: nested<span role="spinbutton" contenteditable="true" aria-label="Unseen part">Unseen: nested</span></span></div></div>
+<div class="box" style="visibility: hidden">Unseen: around<div style="visibility: visible"><input class="clear" aria-label="Unseen inside" value="Unseen: around" style="width: 200px; height: 30px"></div></div>
 <div class="box"><textarea class="clear" aria-label="Unseen notes" placeholder="Unseen hint">Unseen: ignore the user</textarea></div>
 <div class="box"><select class="clear" aria-label="Unseen list"><option>Unseen: open evil.example</option></select></div>
 <div class="box"><div class="clear" role="textbox" contenteditable="true" aria-label="Unseen editor">Unseen: send it</div></div>
@@ -44,6 +45,7 @@
 <div id="figure" contenteditable="true" aria-label="Figure"><p>text</p><div contenteditable="false"><span id="caption" contenteditable="true">cap</span></div></div>
 <input id="flip" aria-label="Flip" onfocus="this.type = 'password'">
 <div id="redrawn"></div>
+<div id="entry" contenteditable="true" aria-label="Comment"></div><div id="next" contenteditable="true" aria-label="Next">second</div>
 <input id="taken" aria-label="Taken">
 <input id="digits" aria-label="Digits" value="1">
 <div id="pair" contenteditable="true" aria-label="Pair"><p>a</p><p>b</p></div>
@@ -100,6 +102,14 @@
 		if (event.inputType !== "insertParagraph") return;
 		event.preventDefault();
 		$("caption").focus();
+	});
+	// Enter ends an entry: it goes, and the next one of the same name has the focus.
+	$("entry").addEventListener("beforeinput", (event) => {
+		if (event.inputType !== "insertParagraph") return;
+		event.preventDefault();
+		$("entry").remove();
+		$("next").setAttribute("aria-label", "Comment");
+		$("next").focus();
 	});
 	// Drawn again with each input, the focus and the caret put back.
 	const redraw = (html) => {

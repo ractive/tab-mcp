@@ -1553,8 +1553,9 @@ function drawnToo(
 	if (/^-?\d{1,15}(?:[.,]\d{1,6})?$/.test(text)) return true;
 	let box = flatParentElement(element);
 	for (let up = 0; box && up < 2; up++) {
-		// One that is transparent too shows nothing of its own.
+		// One that does not show itself (transparent too, or hidden around a part that is not) shows nothing of its own.
 		if (
+			seen(box, options) === "show" &&
 			!veiled(box, options) &&
 			normalize(shownWords(box, options)).includes(normalize(text))
 		)

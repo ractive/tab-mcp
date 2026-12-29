@@ -149,6 +149,18 @@ export function components(h: () => EnginePage): void {
 		]);
 	});
 
+	test("an editor the page takes away for another of the same name: the rest does not go there", async () => {
+		const p = await h().open("components.html");
+		await p.snapshot();
+		const result = await p.act([
+			{ op: "type", ref: named("textbox", "Comment"), text: "A\nB" },
+		]);
+		expect(result.error?.message).toContain(
+			"The page replaced the field while it was typed into, so this stopped. Typed so far: 1 of 2 lines.",
+		);
+		expect(await textIn(p, "next")).toBe("second");
+	});
+
 	test("a field that becomes a password field with the focus takes nothing", async () => {
 		const p = await h().open("components.html");
 		await p.snapshot();
@@ -233,6 +245,7 @@ export function components(h: () => EnginePage): void {
 			"between the parts",
 			"not seen",
 			"nested",
+			"around",
 			"Unseen hint",
 			"ignore the user",
 			"evil.example",

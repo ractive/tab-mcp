@@ -3140,7 +3140,8 @@ export class Engine {
 			if (index > 0) edits.push(["insertParagraph"]);
 			if (line !== "") edits.push(["insertText", line]);
 			for (const [type, words] of edits) {
-				// Drawn again by the page, with the focus: the new one goes on.
+				// Drawn again by the page, with its text and the focus: the new one
+				// goes on. One with another text is another editor of that name.
 				if (!field.isConnected) {
 					const active = deepActive(field.ownerDocument);
 					const now = active ? this.#describe(active) : undefined;
@@ -3148,7 +3149,9 @@ export class Engine {
 						active &&
 						isTextField(active) &&
 						now?.role === role &&
-						now.name === name
+						now.name === name &&
+						letters(read()) !== "" &&
+						letters(active.textContent ?? "") === letters(read())
 					)
 						field = active;
 				}
