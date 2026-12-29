@@ -11,8 +11,8 @@
 import { withoutHash } from "./address.ts";
 import { type Asked, asksFirst, coverOf, decide, levelOf } from "./consent.ts";
 import { type Changes, changes } from "./diff.ts";
-import { type Edited, type EditType, edit, editorOf } from "./edit.ts";
-import { dateFormat, isTextField, secretKind } from "./fields.ts";
+import { barred, type Edited, type EditType, edit, editorOf } from "./edit.ts";
+import { dateFormat, isTextField, refusedField, secretKind } from "./fields.ts";
 import {
 	closestFlat,
 	fieldsIn,
@@ -376,16 +376,20 @@ async function guardSubmit<T>(
 /** An editor whose text is as before is looked at again so often, this far apart: some draw it a moment later. */
 const EDIT_LOOKS = 5;
 const EDIT_LOOK_MS = 30;
-/** A field that refuses this many characters from the first on refuses them all. */
-const REFUSED_MOST = 5;
 
 /** `text` without its spaces and line breaks, which an editor draws its own way. */
 const letters = (text: string) => text.replace(/[\s\u200b\u2060\ufeff]+/g, "");
 
-/** The page put the focus elsewhere in answer to an edit: the rest would go there. */
-const focusLost = (typed: string) =>
+/** The error where an edit was not made (`Edited`), and what was typed before. */
+const stoppedTyping = (why: "lost" | "secret", field: Element, typed: string) =>
 	new StepError(
-		`The page moved the focus out of the field while it was typed into, so this stopped. ${typed}.`,
+		`${
+			why === "secret"
+				? "The page made it a field the user must type into themselves"
+				: field.isConnected
+					? "The page moved the focus out of the field while it was typed into, so this stopped"
+					: "The page replaced the field while it was typed into, so this stopped"
+		}. ${typed}.`,
 	);
 
 /** A step as an Allow is compared with it: a point as the AI app gave it, also where its frame moved in the page meanwhile (what is there is compared too). */
@@ -2936,6 +2940,8 @@ export class Engine {
 				`It does not take the focus (something else in the page holds it, such as a dialog), so nothing was typed: ${describe(resolved.role, resolved.name)}.`,
 			);
 		}
+		if (barred(field))
+			throw new StepError(`${refusedField(field)} Nothing was typed.`);
 		const notes: string[] = [];
 		const input = field.localName === "input" || field.localName === "textarea";
 		const format = dateFormat(field);
@@ -2983,10 +2989,9 @@ export class Engine {
 					: placed
 						? await this.#edit(control, "insertText", text)
 						: "none";
-			if (made === "lost") throw focusLost("Nothing was typed");
+			if (made === "lost" || made === "secret")
+				throw stoppedTyping(made, control, "Nothing was typed");
 			const inserted = made !== "none";
-			if (made === "page" && text !== "" && control.value === before)
-				notes.push(...(await this.#byCharacter(control, text, clear, run)));
 			// Inserted, the value is the page's: its handler may have formatted it
 			// (a card number's spaces) or the field cut it (`maxlength`).
 			if (!inserted) {
@@ -3004,11 +3009,15 @@ export class Engine {
 			}
 			if (
 				text !== "" &&
-				notes.length === 0 &&
 				control.value === before &&
 				!(clear && before === text)
 			)
-				notes.push("The field's value is as before: it did not take the text.");
+				notes.push(
+					// Not tried again here: the page may have taken it for its own.
+					made === "page"
+						? "The field's value is as before: the page took the text itself, or refused it. One that checks each key may take it as a key step, its characters with spaces between them."
+						: "The field's value is as before: it did not take the text.",
+				);
 			const view = document.defaultView;
 			if (view)
 				control.dispatchEvent(new view.Event("change", { bubbles: true }));
@@ -3034,7 +3043,7 @@ export class Engine {
 							`The editor keeps its own selection, so the text would have gone elsewhere in it; nothing was typed (it may take it while its tab is in front): ${describe(resolved.role, resolved.name)}.`,
 						);
 				}
-				if (!(await this.#write(field, text, run)))
+				if (!(await this.#write(field, resolved, text, run)))
 					notes.push("The editor did not take the text.");
 			}
 		}
@@ -3072,8 +3081,10 @@ export class Engine {
 		text?: string,
 	): Promise<boolean | string> {
 		const made = await this.#edit(field, type, text);
-		if (made === "lost")
-			return "The page moved the focus out of the field, so the key did nothing more.";
+		if (made === "lost" || made === "secret")
+			return made === "lost"
+				? "The page moved the focus out of the field, so the key did nothing more."
+				: "The page made it a field the user must type into themselves, so the key did nothing more.";
 		return made !== "none";
 	}
 
@@ -3095,56 +3106,25 @@ export class Engine {
 	}
 
 	/**
-	 * Type `text` into `control` one character after the other, where its
-	 * page refused it in one piece: a field that checks each key ("only
-	 * digits") never hears more than one from a keyboard. The notes: what it
-	 * refused.
-	 */
-	async #byCharacter(
-		control: HTMLInputElement,
-		text: string,
-		clear: boolean,
-		run: StepRun,
-	): Promise<string[]> {
-		const read = () => control.value;
-		const chars = [...text];
-		// The page may have taken the text and show it a moment later.
-		if (chars.length > MAX_KEYED_TEXT || (await this.#changes(read, read())))
-			return [];
-		let refused = 0;
-		for (const [index, char] of chars.entries()) {
-			const typed = `Typed so far: ${index} of ${chars.length} characters`;
-			const stops = this.#stops(run);
-			if (stops) throw new StepError(`${stops} ${typed}.`);
-			if (clear && index === refused && hasFocus(control)) control.select();
-			const before = read();
-			const made = await this.#edit(control, "insertText", char);
-			if (made === "lost") throw focusLost(typed);
-			if (read() === before) refused++;
-			// A page that refuses the first ones refuses all: a read-only field.
-			if (refused === REFUSED_MOST && index + 1 === refused) return [];
-		}
-		return refused === 0 || refused === chars.length
-			? []
-			: [
-					`The field refused ${refused} of the ${chars.length} characters, one by one as from a keyboard.`,
-				];
-	}
-
-	/**
 	 * Type `text` where the selection of the editor `field` is, a line break
 	 * as the paragraph Enter makes there (without the key, which sends a
 	 * chat's message); an empty one deletes what is selected. False where
 	 * the editor shows the same text afterwards: it took nothing. Throws
 	 * where the focus left it midway, with what was typed.
 	 */
-	async #write(field: Element, text: string, run: StepRun): Promise<boolean> {
+	async #write(
+		field: Element,
+		{ role, name }: Resolved,
+		text: string,
+		run: StepRun,
+	): Promise<boolean> {
 		const read = () => field.textContent ?? "";
 		const before = read();
 		const selected = field.ownerDocument.getSelection()?.isCollapsed === false;
 		if (text === "") {
 			const made = await this.#edit(field, "deleteContentBackward");
-			if (made === "lost") throw focusLost("Nothing was deleted");
+			if (made === "lost" || made === "secret")
+				throw stoppedTyping(made, field, "Nothing was deleted");
 			return letters(before) === "" || (await this.#changes(read, before));
 		}
 		const lines = text.split(/\r\n?|\n/);
@@ -3160,8 +3140,21 @@ export class Engine {
 			if (index > 0) edits.push(["insertParagraph"]);
 			if (line !== "") edits.push(["insertText", line]);
 			for (const [type, words] of edits) {
+				// Drawn again by the page, with the focus: the new one goes on.
+				if (!field.isConnected) {
+					const active = deepActive(field.ownerDocument);
+					const now = active ? this.#describe(active) : undefined;
+					if (
+						active &&
+						isTextField(active) &&
+						now?.role === role &&
+						now.name === name
+					)
+						field = active;
+				}
 				const by = await this.#edit(field, type, words);
-				if (by === "lost") throw focusLost(typed);
+				if (by === "lost" || by === "secret")
+					throw stoppedTyping(by, field, typed);
 				if (by === "none") made = false;
 			}
 		}

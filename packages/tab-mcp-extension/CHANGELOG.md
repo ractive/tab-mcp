@@ -47,8 +47,10 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   not in what the editor saves; Lexical lost line breaks. The page now hears of each edit
   first (`beforeinput`), as it does from a keyboard. An editor whose text is the same
   afterwards gives the note "The editor did not take the text." If the page moves the focus
-  meanwhile, typing stops and the step says how far it came. A field that refuses the text as
-  a whole ("only digits") gets it character by character.
+  meanwhile, typing stops and the step says how far it came. A field that does not show the text
+  gets a note that names a key step, for one that checks each key ("only digits").
+- **Browser control: a field that becomes a password field when it gets the focus is
+  refused.** It was checked only before.
 - **Browser control: an answer to "Delete this permanently?" asks.** "Yes", "OK" or
   "Continue" in a dialog that asks about deleting, paying or sending counts as that. So
   does a button that is only Bootstrap's or Tabler's bin.

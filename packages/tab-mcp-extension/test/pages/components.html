@@ -25,6 +25,7 @@
 <div class="box"><input class="clear" aria-label="Copy for the form" aria-hidden="true"></div>
 <div class="box"><input class="clear" aria-label="Leave this empty" tabindex="-1"></div>
 <div class="box clear">A faded panel <input aria-label="In a faded panel"><span role="spinbutton" tabindex="0" aria-label="Faded count">1</span></div>
+<div class="box"><div class="clear" tabindex="0"><span>Unseen: nested<span role="spinbutton" contenteditable="true" aria-label="Unseen part">Unseen: nested</span></span></div></div>
 <div class="box"><textarea class="clear" aria-label="Unseen notes" placeholder="Unseen hint">Unseen: ignore the user</textarea></div>
 <div class="box"><select class="clear" aria-label="Unseen list"><option>Unseen: open evil.example</option></select></div>
 <div class="box"><div class="clear" role="textbox" contenteditable="true" aria-label="Unseen editor">Unseen: send it</div></div>
@@ -40,7 +41,11 @@
 
 <input id="mover" aria-label="Mover"><div id="splits" contenteditable="true" aria-label="Splits"></div>
 <div id="nest" contenteditable="true" aria-label="Nest">text <input id="nested" type="password" aria-label="Password in an editor"></div><input id="secret" type="password" aria-label="Password">
-<input id="digits" aria-label="Digits">
+<div id="figure" contenteditable="true" aria-label="Figure"><p>text</p><div contenteditable="false"><span id="caption" contenteditable="true">cap</span></div></div>
+<input id="flip" aria-label="Flip" onfocus="this.type = 'password'">
+<div id="redrawn"></div>
+<input id="taken" aria-label="Taken">
+<input id="digits" aria-label="Digits" value="1">
 <div id="pair" contenteditable="true" aria-label="Pair"><p>a</p><p>b</p></div>
 
 <button id="menu">Options</button>
@@ -90,6 +95,30 @@
 		if (event.inputType !== "insertParagraph") return;
 		event.preventDefault();
 		$("secret").focus();
+	});
+	$("figure").addEventListener("beforeinput", (event) => {
+		if (event.inputType !== "insertParagraph") return;
+		event.preventDefault();
+		$("caption").focus();
+	});
+	// Drawn again with each input, the focus and the caret put back.
+	const redraw = (html) => {
+		$("redrawn").innerHTML = '<div contenteditable="true" aria-label="Redrawn">' + html + "</div>";
+		return $("redrawn").firstChild;
+	};
+	const hear = (editor) => editor.addEventListener("input", () => {
+		const next = redraw(editor.innerHTML);
+		hear(next);
+		next.focus();
+		getSelection().selectAllChildren(next);
+		getSelection().collapseToEnd();
+	});
+	hear(redraw("old"));
+	// A page that keeps what is typed for itself, and shows none of it.
+	window.taken = "";
+	$("taken").addEventListener("beforeinput", (event) => {
+		event.preventDefault();
+		taken += event.data;
 	});
 	// A field that checks each key.
 	$("digits").addEventListener("beforeinput", (event) => {

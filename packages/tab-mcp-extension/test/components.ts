@@ -8,6 +8,9 @@
 import { expect, test } from "bun:test";
 import { type EnginePage, refOf } from "./engine-page.ts";
 
+const textIn = (p: EnginePage, id: string) =>
+	p.page<string>(`document.getElementById("${id}").innerText`);
+
 const named = (role: string, name: string) => ({ role, name });
 
 export function components(h: () => EnginePage): void {
@@ -71,14 +74,17 @@ export function components(h: () => EnginePage): void {
 			["Mover", "hello", "Nothing was typed."],
 			["Splits", "A\nB", "Typed so far: 1 of 2 lines."],
 			["Nest", "hello", "Nothing was typed."],
+			["Figure", "A\nB", "Typed so far: 1 of 2 lines."],
 		] as const) {
 			await p.snapshot();
 			const result = await p.act([
-				{ op: "type", ref: named("textbox", name), text },
+				// Added, not replaced: the caption in the figure stays.
+				{ op: "type", ref: named("textbox", name), text, clear: false },
 			]);
 			expect(result.error?.message).toContain(moved);
 			expect(result.error?.message).toContain(typed);
 			expect(await secrets()).toEqual(["", ""]);
+			expect(await textIn(p, "caption")).toBe("cap");
 		}
 		const key = await p.act([
 			{ op: "key", ref: named("textbox", "Mover"), key: "h" },
@@ -103,30 +109,59 @@ export function components(h: () => EnginePage): void {
 		]);
 	});
 
-	test("a field that checks each key gets the text key by key", async () => {
+	test("text the page keeps from its field is typed once, and the step says how a field that checks each key takes it", async () => {
 		const p = await h().open("components.html");
 		await p.snapshot();
-		const type = async (text: string) => {
-			const result = await p.act([
-				{ op: "type", ref: named("textbox", "Digits"), text },
-			]);
-			expect(result.error).toBeUndefined();
-			return [
-				await p.page("document.getElementById('digits').value"),
-				result.steps[0]?.notes,
-			];
-		};
-		expect(await type("1234")).toEqual(["1234", []]);
-		expect(await type("5a6")).toEqual([
-			"56",
-			[
-				"The field refused 1 of the 3 characters, one by one as from a keyboard.",
-			],
+		const note = expect.stringContaining(
+			"the page took the text itself, or refused it",
+		);
+		const result = await p.act([
+			{ op: "type", ref: named("textbox", "Taken"), text: "hello" },
+			{ op: "type", ref: named("textbox", "Digits"), text: "12" },
 		]);
-		expect(await type("abc")).toEqual([
-			"56",
-			["The field's value is as before: it did not take the text."],
+		expect(result.error).toBeUndefined();
+		expect(result.steps.map((step) => step.notes)).toEqual([[note], [note]]);
+		expect(await p.page("window.taken")).toBe("hello");
+		const digits = "document.getElementById('digits').value";
+		expect(await p.page(digits)).toBe("1");
+		// As the note says.
+		await p.act([
+			{ op: "key", ref: named("textbox", "Digits"), key: "Control+a 1 0 0" },
 		]);
+		expect(await p.page(digits)).toBe("100");
+	});
+
+	test("an editor the page draws again with each input gets all its lines", async () => {
+		const p = await h().open("components.html");
+		await p.snapshot();
+		const result = await p.act([
+			{
+				op: "type",
+				ref: named("textbox", "Redrawn"),
+				text: "one\ntwo\nthree",
+			},
+		]);
+		expect(result.error).toBeUndefined();
+		expect((await textIn(p, "redrawn")).split(/\n+/).filter(Boolean)).toEqual([
+			"one",
+			"two",
+			"three",
+		]);
+	});
+
+	test("a field that becomes a password field with the focus takes nothing", async () => {
+		const p = await h().open("components.html");
+		await p.snapshot();
+		const value = () => p.page("document.getElementById('flip').value");
+		const typed = await p.act([
+			{ op: "type", ref: named("textbox", "Flip"), text: "hello" },
+		]);
+		expect(typed.error?.message).toContain("must type into this field");
+		expect(await value()).toBe("");
+		const again = await p.open("components.html");
+		await again.snapshot();
+		await again.act([{ op: "key", ref: named("textbox", "Flip"), key: "s" }]);
+		expect(await value()).toBe("");
 	});
 
 	test("Control+a selects all of a field or an editor: the next key replaces it", async () => {
@@ -197,6 +232,7 @@ export function components(h: () => EnginePage): void {
 			"Faded",
 			"between the parts",
 			"not seen",
+			"nested",
 			"Unseen hint",
 			"ignore the user",
 			"evil.example",

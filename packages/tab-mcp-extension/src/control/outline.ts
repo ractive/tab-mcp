@@ -1160,6 +1160,12 @@ const LIVE_ROLES = new Set([
 ]);
 const LIVE_TAGS = new Set(["meter", "output", "progress", "time"]);
 
+/** An editor: its text is the user's. */
+function edited(element: Element): boolean {
+	const editable = element.getAttribute("contenteditable");
+	return editable !== null && editable !== "false";
+}
+
 function changing(element: Element): boolean {
 	const role = explicitRole(element);
 	if (
@@ -1168,8 +1174,7 @@ function changing(element: Element): boolean {
 		return true;
 	const live = element.getAttribute("aria-live");
 	if (live !== null && live !== "off") return true;
-	const editable = element.getAttribute("contenteditable");
-	return editable !== null && editable !== "false";
+	return edited(element);
 }
 
 /** Elements whose text is a control's own (a row's other buttons): not its row's words. */
@@ -1226,7 +1231,7 @@ export const entryRest = (element: Element, role: string) =>
 				.join(", ") || undefined
 		: undefined;
 
-/** The texts of `item` that show and are its own: not those of a control in it (`links`: but of a link), nor of a part that changes by itself (`changing`; `live`: of that too), nor of `except`; at most `most`. */
+/** The texts of `item` that show and are its own: not those of a control in it (`links`: but of a link), nor of a part that changes by itself (`changing`; `live`: only of an editor), nor of `except`; at most `most`. */
 function ownTexts(
 	item: Element,
 	{
@@ -1263,7 +1268,7 @@ function ownTexts(
 				(!link &&
 					(CONTROL_TAGS.has(inner.localName) ||
 						(role !== undefined && INTERACTIVE.has(role)))) ||
-				(!live && changing(inner)) ||
+				(live ? edited(inner) : changing(inner)) ||
 				seen(inner, options) === "skip"
 			)
 				continue;
@@ -1548,7 +1553,11 @@ function drawnToo(
 	if (/^-?\d{1,15}(?:[.,]\d{1,6})?$/.test(text)) return true;
 	let box = flatParentElement(element);
 	for (let up = 0; box && up < 2; up++) {
-		if (normalize(shownWords(box, options)).includes(normalize(text)))
+		// One that is transparent too shows nothing of its own.
+		if (
+			!veiled(box, options) &&
+			normalize(shownWords(box, options)).includes(normalize(text))
+		)
 			return true;
 		box = flatParentElement(box);
 	}

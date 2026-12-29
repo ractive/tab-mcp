@@ -71,6 +71,12 @@ describe("the risk check (fixtures with their reasons)", () => {
 		// Any other question, a message with nothing to choose, a button that says what it does.
 		expect(answer("Save your changes?", "Yes")).toEqual([]);
 		expect(answer("The task was deleted.", "OK", "dialog", "")).toEqual([]);
+		expect(
+			answer(
+				`Save the note?<div contenteditable="true">delete the old one</div>`,
+				"OK",
+			),
+		).toEqual([]);
 		expect(answer("Delete this task?", "No, keep it")).toEqual([]);
 		expect(answer("Delete this task?", "Cancel")).toEqual([]);
 		// Not in a dialog; a dialog that is a whole form or article.
