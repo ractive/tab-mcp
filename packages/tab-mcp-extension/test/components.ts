@@ -288,8 +288,10 @@ export function components(h: () => EnginePage): void {
 		// One the page has drawn as dots stays a password's.
 		expect(text).toMatch(/textbox \(label\) "Vault" \[e\d+\]: \(hidden\)/);
 		// A help text's password does not make it one, unless there are dots.
-		expect(text).toMatch(/textbox "Additional instructions.*: "seen"/);
-		expect(text).toMatch(/textbox "Dotted words.*: \(hidden\)/);
+		expect(text).toMatch(
+			/textbox \(label\) "Additional instructions.*: "seen"/,
+		);
+		expect(text).toMatch(/textbox \(label\) "Dotted words.*: \(hidden\)/);
 		const result = await p.act([
 			{ op: "type", ref: named("combobox", "City"), text: "Bern" },
 		]);
