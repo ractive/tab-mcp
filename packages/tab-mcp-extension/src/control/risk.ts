@@ -425,9 +425,13 @@ function answerReasons(target: Element, names: readonly string[]): string[] {
 	if (!dialog || queryFlat(dialog, CHOICES).length < 2) return [];
 	const text = wordsIn(dialog, QUESTION_MAX + 1);
 	if (text.length > QUESTION_MAX) return [];
-	return questionMatches(text).map(
-		({ word }) => `it answers a question that says “${word}”`,
-	);
+	const { asks, also } = questionMatches(text);
+	if (asks.length === 0) return [];
+	const said = (matches: WordMatch[]) =>
+		matches.map(({ word }) => `“${word}”`).join(" and ");
+	const more =
+		also.length === 0 ? "" : `, in a dialog that also says ${said(also)}`;
+	return [`it answers a question that says ${said(asks)}${more}`];
 }
 
 /** The names of `element` whose words count; `known`: the one the step was given with, if known. */

@@ -46,6 +46,33 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(answer("Eintrag wird gelöscht.", "Ja, weiter")).toEqual([
 			"it answers a question that says “gelöscht”",
 		]);
+		// The sentence that asks says what happens; the rest may only name the thing, and is told apart.
+		expect(answer("Delete this?</p><p>Buy milk", "Yes")).toEqual([
+			"it answers a question that says “delete”, in a dialog that also says “buy”",
+		]);
+		expect(
+			answer(
+				"This will permanently delete your account.</p><p>Send us feedback too?",
+				"Yes",
+			),
+		).toEqual([
+			"it answers a question that says “send”, in a dialog that also says “delete”",
+		]);
+		// Another word of the same kind too: an Allow for the first does not cover it.
+		expect(
+			answer(
+				"Remove this device?</p><p>This will also cancel subscription and close account.",
+				"Yes",
+			),
+		).toEqual([
+			"it answers a question that says “remove”, in a dialog that also says “cancel subscription”",
+		]);
+		expect(answer("Are you sure?</p><p>You will pay 50.–", "Yes")).toEqual([
+			"it answers a question that says “pay”",
+		]);
+		expect(answer("Delete the draft and send the rest?", "Yes")).toEqual([
+			"it answers a question that says “delete” and “send”",
+		]);
 		// Ant Design asks in a tooltip.
 		expect(answer("Remove the row?", "OK", "tooltip")).toEqual([
 			"it answers a question that says “remove”",
@@ -141,6 +168,35 @@ describe("the risk check (fixtures with their reasons)", () => {
 				`<input type="password" role="combobox" autocomplete="new-password" aria-label="City">`,
 			),
 		).toBe(true);
+	});
+
+	test("in a field of several lines a help text that gets to a password does not make it one; its name, its placeholder and any word about cards do", () => {
+		const refused = (html: string) =>
+			typeRisk($(page(html), "input, textarea"), { href: PAGE }).refuse !==
+			undefined;
+		const help =
+			"Provide any instructions required to access the extension beyond entering the provided username and password";
+		for (const html of [
+			`<label>Additional instructions <textarea></textarea> 0/500 ${help}</label>`,
+			`<span id="l">Additional instructions</span><p id="h">${help}</p><textarea aria-labelledby="l h"></textarea>`,
+			`<label for="t">Additional instructions ${help}</label><textarea id="t"></textarea>`,
+			`<textarea aria-label="Additional instructions" title="${help}"></textarea>`,
+		])
+			expect(refused(html)).toBe(false);
+		for (const html of [
+			`<label>Password <textarea></textarea> ${help}</label>`,
+			`<label>Um das Konto zu verbinden, geben Sie hier bitte Ihr Passwort ein <textarea></textarea></label>`,
+			`<label>Pour associer votre compte à notre service, saisissez ici votre mot de passe <textarea></textarea></label>`,
+			// What a field holds is no part of the label.
+			`<label for="b"><select><option>one two three four five six seven<option>eight nine ten eleven twelve thirteen</select> Password</label><textarea id="b"></textarea>`,
+			`<label><textarea>one two three four five six seven eight nine ten eleven twelve thirteen</textarea><span>Passphrase</span></label>`,
+			`<textarea name="password" aria-label="${help}"></textarea>`,
+			`<textarea aria-label="Accounts" placeholder="One account in each line, first the name, then a colon and then its password"></textarea>`,
+			`<label>Please enter all the payment details for this booking of yours here: name, address, credit card number <textarea></textarea></label>`,
+			// One line: every word counts.
+			`<label>Additional instructions <input> ${help}</label>`,
+		])
+			expect(refused(html)).toBe(true);
 	});
 
 	test("forms: a search asks nothing; any other submission asks, with what weighs", () => {

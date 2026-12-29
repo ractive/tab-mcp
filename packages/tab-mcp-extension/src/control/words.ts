@@ -245,8 +245,27 @@ const ASKED = NORMALIZED.filter(
 		kind === "delete" || kind === "pay" || (kind === "send" && SENDS.has(word)),
 );
 
-/** What a Yes to the question `text` does, if it deletes, pays or sends: its word. */
-export function questionMatches(text: string): WordMatch[] {
+/**
+ * What a Yes to `text`, a dialog's, does, if it deletes, pays or sends: the
+ * words of the sentence that asks (`asks`), and those that only the rest has
+ * (`also`), which may just name the thing: "Delete this? Buy milk". With
+ * none in a sentence that asks, all are `asks`.
+ */
+export function questionMatches(text: string): {
+	asks: WordMatch[];
+	also: WordMatch[];
+} {
+	const all = acting(text);
+	const asks = acting((text.match(/[^.!?？]*[?？]/g) ?? []).join(" "));
+	if (asks.length === 0) return { asks: all, also: [] };
+	return {
+		asks,
+		also: all.filter(({ word }) => !asks.some((one) => one.word === word)),
+	};
+}
+
+/** The words of `text` that delete, pay or send, one of each kind. */
+function acting(text: string): WordMatch[] {
 	const found = matchesIn(text, ASKED);
 	if (found.some(({ kind }) => kind === "delete")) return found;
 	const word = normalize(text)
