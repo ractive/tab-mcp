@@ -7521,6 +7521,25 @@ connected again by hand. **Amends iteration 57's "accepted"** for group grants.
 - **Relay only.** Members see ordinary listen requests and `http.cancel`; every extension
   since groups exist works with it. One page's address is unchanged: its stream ends with it.
 
+## DEC-257: The stores' data types say what tab-mcp collects, not what a page may show (owner)
+
+2026-12-29. The forms of the Chrome Web Store and Edge Add-ons ask "What user data do you plan
+to collect from users now or in the future?". **The owner decided:** tab-mcp collects no
+health, financial or communication data, it passes on what a page shows, so those are not
+ticked. Ticked in both: personally identifiable information (the sign-in's e-mail address),
+web history, website content. Replaces decision 2 of iteration 57 (health, financial and
+communications ticked, to be on the safe side) and DEC-233's tick for authentication
+information.
+
+- Neither store defines "collect". Microsoft's policy 1.5.6 names "collect, store, or
+  transmit" side by side and restricts all three for health and financial data to what the
+  extension's function needs.
+- **The risk that stays:** Google's user data FAQ counts transmitting as handling user data,
+  so a Chrome reviewer may ask. The answer: such data is only ever part of a page the user lets
+  their AI app read, "Website content" declares that, and the relay does not store it. The
+  privacy policy says that what is read is whatever the page shows, personal or not.
+- Firefox's manifest is unchanged: its data types are a permission the browser asks for.
+
 ## DEC-256: "Turn on" of "Never ask" waits as Allow does, and no wait holds for a mouse that comes into the panel (owner)
 
 2026-12-29. Owner: "The yolo mode (and maybe others buttons?) also have the delay. This you

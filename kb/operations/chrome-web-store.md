@@ -324,7 +324,7 @@ justifications, Edge's description and privacy page. What the dashboards do not 
   wrong while loading this page. Please refresh to try again." to one text, the former
   `notifications` justification, and saved a reworded one; which words it was is not known.
   Changed one field at a time, the field at fault shows.
-- Edge's data types are ticked by hand like Chrome's (below).
+- Edge's data types are ticked by hand, the same as Chrome's (below).
 
 - **Name:** tab-mcp browser extension (from the manifest)
 - **Summary:** the manifest's `description`, set in `createManifest`
@@ -478,24 +478,20 @@ there is no tool that runs JavaScript.
     sites the user switched browser control on for, an outline of the page's visible
     elements and a screenshot of the tab, and after an action what changed in the page, as
     page content the AI app asks for; not stored.
-  - **Personal communications**, **Financial and payment information**, **Health
-    information**: ticked for the same reason, with the same limit as above: only on sites
-    the user switched browser control on for, as page content the AI app asks for; not
-    stored (the owner's decision 2, iteration 57). Password and card field values are
-    left out of the outline; a screenshot shows what the page shows.
-  - **Personally identifiable information** and **authentication information**, only
-    after the user signs in at the relay (DEC-233, DEC-239): the account's verified e-mail
-    address, which the relay passes from the provider once and the extension keeps
-    locally to show "Signed in as <address> with <provider>"; the relay keeps only a
-    keyed hash of the address. For a GitHub account with several verified addresses, the
-    sign-in page lists them and the address the user chooses goes to the relay. The
-    sign-in's one-time code goes from the extension's sign-in page back to the
-    relay. (Declared conservatively, the owner's choice in DEC-233: the address is not
-    stored by the developer, the code is single-use.)
-- Not collected: location, user activity (clicks, keystrokes; the extension does not
-  record the user's input: on a site with browser control on it performs the AI app's
-  clicks and typing, and the user's own input there only ends a running call). Before
-  browser control: also health, financial and personal communications.
+  - **Personally identifiable information**, only after the user signs in at the relay
+    (DEC-233, DEC-239): the account's verified e-mail address, which the relay passes from
+    the provider once and the extension keeps locally to show "Signed in as <address> with
+    <provider>"; the relay keeps only a keyed hash of the address. For a GitHub account with
+    several verified addresses, the sign-in page lists them and the address the user chooses
+    goes to the relay.
+- Not collected (the same in Chrome and Edge, DEC-257): health, financial and payment
+  information and personal communications (a page the user lets an AI app read may show
+  them; that is "Website content", passed on and not stored); authentication information
+  (the user signs in at Google, Microsoft or GitHub, so no password reaches tab-mcp; the
+  sign-in's one-time code is the relay's own); location; user activity (clicks,
+  keystrokes; the extension does not record the user's input: on a site with browser
+  control on it performs the AI app's clicks and typing, and the user's own input there
+  only ends a running call).
 - Stored locally only (IndexedDB): the relay address, whether AI access is on, a random
   secret per relay that identifies this installation to it, the connected AI apps as the
   relay last listed them (grant id, name, verified host, the user's name for it, the
