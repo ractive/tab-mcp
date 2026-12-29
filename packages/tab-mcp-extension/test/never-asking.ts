@@ -1,8 +1,8 @@
 /**
  * "Never ask (YOLO)" end to end (iteration 61, PR 3, DEC-248), the same
  * checks in Chrome (extension.browser.test.ts) and Firefox
- * (firefox-reading-smoke.browser.test.ts): turned on through the warning in
- * Settings (its 3 s, and Firefox's own question for the access to all
+ * (firefox-reading-smoke.browser.test.ts): turned on through the warning
+ * (and Firefox's own question for the access to all
  * sites), a site at the first level acted on without a question, a password
  * field refused all the same, still on after the worker started again in
  * the same session, off after Stop in the page's frame, off after AI access
@@ -86,7 +86,7 @@ async function clickAtRest(
 
 /**
  * On, through the warning: the switch alone turns nothing on, "Turn on"
- * takes no click for its first 3 s, then a real click there asks the
+ * waits as a question's Allow does, then a real click there asks the
  * browser for the access to all sites (`permissions.request` needs the
  * user's gesture), and it is on.
  */
@@ -94,7 +94,6 @@ export async function turnsOn(
 	h: Pick<NeverAsking, "panel" | "click" | "focusPanel" | "allowPrompt">,
 ): Promise<void> {
 	await clickAtRest(h, "#never-ask-switch");
-	const opened = Date.now();
 	await until(
 		"the warning",
 		() =>
@@ -105,13 +104,6 @@ export async function turnsOn(
 		h.panel<boolean>(
 			`document.getElementById("never-ask-turn-on").getAttribute("aria-disabled") === "true"`,
 		);
-	expect(await waits()).toBe(true);
-	await h.click("#never-ask-turn-on");
-	expect(
-		await h.panel<boolean>(
-			`!document.getElementById("never-ask-warning").hidden`,
-		),
-	).toBe(true);
 	await shows(h, false);
 	await until(
 		"“Turn on” taking clicks",
@@ -121,10 +113,7 @@ export async function turnsOn(
 		},
 		(waiting) => !waiting,
 	);
-	// By the panel's own clock from the click on; a little less here.
-	expect(Date.now() - opened).toBeGreaterThan(2_500);
 	await shows(h, false);
-	// Scrolled to its place it waits a moment more: a click it takes, at rest.
 	await until(
 		"“Turn on” at rest and taking clicks",
 		async () => {

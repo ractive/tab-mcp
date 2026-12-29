@@ -60,6 +60,7 @@ import {
 	toolsNote,
 	toolsTitle,
 	toolsValue,
+	waitForMouse,
 	webmcpNote,
 } from "./card.ts";
 import { controlPanel, DOCK_NOTE, DOCK_NOTE_NEVER_ASK } from "./control.ts";
@@ -68,7 +69,6 @@ import { Glow } from "./glow.ts";
 import { Liveness } from "./liveness.ts";
 import { neverAskPanel } from "./never-ask.ts";
 import {
-	ALLOWS,
 	expiredText,
 	isUnavailable,
 	questionAnnouncement,
@@ -837,6 +837,9 @@ function questionsMoved(): void {
 	for (const entry of cards.values()) entry.waitsUntil = until;
 }
 
+/** When `arm` last looked: a wait that ended after that is still to be seen. */
+let armedAt = 0;
+
 /**
  * Allow counts once its question has been on screen for allowDelayMs and the user
  * is at the panel: the pointer over it (`cameIn` says from when on), or the
@@ -845,6 +848,7 @@ function questionsMoved(): void {
  */
 function arm(): void {
 	const now = Date.now();
+	armedAt = now;
 	const visible = document.visibilityState === "visible";
 	if (visible && document.hasFocus()) focusedSince ??= now;
 	else focusedSince = undefined;
@@ -869,7 +873,7 @@ function arm(): void {
 	setAvailable($("pin"), pinPossible && now >= Math.max(movedUntil, pinUntil));
 	setAvailable($("pin-instead"), now >= Math.max(movedUntil, insteadUntil));
 	account.arm(now, movedUntil);
-	neverAsk.arm(now, focusedSince, ($("questions") as HTMLDialogElement).open);
+	neverAsk.arm(now, from, ($("questions") as HTMLDialogElement).open);
 	autoConnect.arm(now, movedUntil);
 	// The quiet after the dialog, or the tools' after a switch or a click on
 	// "Details", for the end-to-end tests: no look.
@@ -879,12 +883,13 @@ function arm(): void {
 	);
 }
 
+// Until a look after the last wait's end, however late the browser runs this
+// (a busy machine, a panel out of sight): else its button stays dead.
 setInterval(() => {
-	const now = Date.now();
 	if (
 		cards.size > 0 ||
 		neverAsk.open ||
-		now <
+		armedAt <
 			Math.max(
 				movedUntil,
 				quietUntil,
@@ -894,8 +899,7 @@ setInterval(() => {
 				insteadUntil,
 				account.until(),
 				autoConnect.until(),
-			) +
-				200
+			)
 	)
 		arm();
 }, 100);
@@ -905,9 +909,12 @@ for (const type of ["focus", "blur", "visibilitychange"])
 /** How far inside the panel a pointer that came over its edge shows up first. */
 const EDGE_PX = 64;
 
+/** What takes a click: a mouse first seen on one is not on its way in. */
+const CONTROLS = "button, input, label, summary, select, a";
+
 /**
- * Whether the pointer came into the panel over its edge, on its way to
- * something: its first move is near the edge, and not on an Allow. Else it
+ * Whether the mouse came into the panel over its edge, on its way to
+ * something: its first move is near the edge, and on no control. Else it
  * may have been there before, under something that covered the panel (a page's
  * window that closed), and its next click may be meant for that. So also while
  * another window is in front: a page can move its window off the panel without
@@ -915,7 +922,8 @@ const EDGE_PX = 64;
  */
 function cameIn(e: PointerEvent): boolean {
 	if (!ownFront) return false;
-	if (e.target instanceof Element && e.target.closest(ALLOWS)) return false;
+	if (e.pointerType !== "mouse") return false;
+	if (e.target instanceof Element && e.target.closest(CONTROLS)) return false;
 	return (
 		Math.min(
 			e.clientX,
@@ -927,6 +935,27 @@ function cameIn(e: PointerEvent): boolean {
 }
 
 /**
+ * The mouse came in: the waits after a move are over, but for one that began
+ * just now (`waitForMouse`, DEC-256). They are for a click meant for what was
+ * there before, and this mouse was not in the panel then. What moves from now
+ * on waits again, and the questions keep their own waits (DEC-253).
+ */
+function mouseEntered(now: number): void {
+	movedUntil = waitForMouse(movedUntil, now);
+	quietUntil = waitForMouse(quietUntil, now);
+	rowsQuietUntil = waitForMouse(rowsQuietUntil, now);
+	toolsQuietUntil = waitForMouse(toolsQuietUntil, now);
+	pinUntil = waitForMouse(pinUntil, now);
+	insteadUntil = waitForMouse(insteadUntil, now);
+	account.entered(now);
+	neverAsk.entered(now);
+	autoConnect.entered(now);
+}
+
+/** The pointer has moved in the panel and not left it: another window's coming to the front is no leaving. */
+let inside = false;
+
+/**
  * The pointer came over the panel, or left it. Only a real move counts as
  * coming: a browser also sends `pointerover` for a pointer at rest when the
  * layout under it changes.
@@ -935,10 +964,14 @@ window.addEventListener(
 	"pointermove",
 	(e) => {
 		if (pointedFrom !== undefined) return;
+		const now = Date.now();
+		const came = cameIn(e);
 		pointedFrom = Math.max(
 			frontAt + allowDelayMs,
-			Date.now() + (cameIn(e) ? 0 : allowDelayMs),
+			now + (came ? 0 : allowDelayMs),
 		);
+		if (came && !inside && pointedFrom <= now) mouseEntered(now);
+		inside = true;
 		arm();
 	},
 	{ capture: true, passive: true },
@@ -954,7 +987,7 @@ window.addEventListener("pointerdown", () => (pressed = true), true);
 for (const type of ["pointerup", "pointercancel"])
 	window.addEventListener(type, () => (pressed = false), true);
 document.documentElement.addEventListener("pointerleave", () => {
-	pressed = false;
+	pressed = inside = false;
 	pointerGone();
 });
 // A page can open a window over the panel, under a pointer at rest, and close
@@ -1522,7 +1555,6 @@ const neverAsk = neverAskPanel(
 		warning: $("never-ask-warning"),
 		access: $("never-ask-access"),
 		turnOn: $("never-ask-turn-on"),
-		wait: $("never-ask-wait"),
 		cancel: $("never-ask-cancel"),
 		declined: $("never-ask-declined"),
 	},

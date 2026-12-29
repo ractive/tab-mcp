@@ -435,7 +435,8 @@ did, by connecting the extension.
   open it with a code of its own: from another tab, or with no sign-in under way, it
   changes nothing.
   Signing in grants (the group's AI apps reach this browser from then on), so its
-  buttons wait 750 ms after they came or moved (ES 5). A browser that joins the group is
+  buttons wait 750 ms after they came or moved (ES 5; like every such wait in the panel, not
+  for a mouse that comes in over its edge 500 ms or more after the move, DEC-256). A browser that joins the group is
   announced in every panel and with a notification, also one that joined while this
   browser was off (the member ids it saw are kept): the user's way to notice an account
   taken over at the provider or a code handed to a stranger, and to remove that browser;
@@ -721,9 +722,10 @@ things stay shut:
   tab, except in Firefox, where the panel can stand in a window of its own); content scripts, web pages, the relay, MCP calls and tools
   have no way to say it. A page cannot frame the panel (not web-accessible). `browser_act`
   cannot reach the panel: the extension acts on http(s) pages only. In the panel the switch
-  only opens the warning; "Turn on" is dead until the warning was visible, focused and
-  uncovered for 3 s without a break, and at rest for the last 750 ms, so a click meant for
-  something else does not hit it.
+  only opens the warning; "Turn on" waits as a question's "Allow" does (DEC-253, DEC-256):
+  500 ms after the warning came, with the user at the panel, and 750 ms after something
+  moved or covered it, so a click meant for something else does not hit it. No time to read is
+  enforced (3 s until 0.8.0; owner).
   The worker does not take the panel's word for the access: it asks the browser itself.
 - **What it needs is checked again for each call**: AI access on, no policy, `<all_urls>`
   held. Whatever ends one of them turns it off: AI access off or taken over, the policy,

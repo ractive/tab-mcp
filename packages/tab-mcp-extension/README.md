@@ -184,8 +184,8 @@ whose address has a parameter named as one (`?password=…`). It cannot see a se
 anywhere else in an address: what the AI app read on a page can leave in `?q=…`.
 
 **Turning it on** works only in the extension's own panel. A click on the switch opens a
-warning; "Turn on" there takes no click until the warning has been in front of you for 3
-seconds. From that click the browser asks you for access to all sites, if the extension has
+warning; "Turn on" there works as "Allow" in a question does, half a second after the
+warning came. From that click the browser asks you for access to all sites, if the extension has
 not got it; without it the switch stays off and says so. That access stays after the
 switch goes off, until you remove it in Settings. It cannot be turned on while AI access is
 off, or where an organization turned browser control off by policy.
@@ -277,7 +277,9 @@ only where it is the way out: a tab tab-mcp may not read, or a page whose tools 
 come or came too late; its one place otherwise is Settings. Like the switches that allow
 something, "Pin the current tab instead" and the tool switches take no click for 750 ms after
 they came, the tab they would pin changed or they moved; not after your own click turned
-the toggle on the same tab. The tool switches wait
+the toggle on the same tab. No such wait after a move, here or below, holds for a mouse that
+comes into the panel over its edge half a second or more after the move: it was not there for
+a click meant for something else (DEC-256). The tool switches wait
 as before (DEC-228), keyed on the tab the part shows: unseen after it changed (a pin, an
 unpin, a tab switch with nothing pinned), in the unavailable look after its own list
 changed; a tab switch while a tab is pinned changes nothing in them. The pin is kept in `storage.session`,

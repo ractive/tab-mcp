@@ -24,7 +24,7 @@
  */
 
 import type { PanelCommand, PanelState, SignInView } from "../protocol.ts";
-import { confirms } from "./card.ts";
+import { confirms, waitForMouse } from "./card.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
 import { focusKeeper, RowRename } from "./rename.ts";
 import { SURE, steadyLabel } from "./steady.ts";
@@ -481,6 +481,10 @@ export function accountPanel(
 				el.signInAgain,
 			])
 				setAvailable(b, now >= Math.max(movedUntil, until));
+		},
+		/** The mouse came into the panel (`waitForMouse`). */
+		entered(now: number): void {
+			until = waitForMouse(until, now);
 		},
 		/** Until when the buttons wait (the panel's timer looks again till then). */
 		until: () => until,

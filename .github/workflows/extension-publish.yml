@@ -85,7 +85,7 @@ jobs:
         (browser_screenshot) and click "Allow screenshots" in the question (the browser asks
         for access to all sites). Settings lists the site, with Remove.
         "Never ask (YOLO)" (off by default, under these choices) turns the questions off for
-        this browser session: click it, read the warning, click "Turn on" after 3 seconds. A
+        this browser session: click it, read the warning, click "Turn on". A
         red strip and the badge "YOLO" show it; password fields stay refused. "Turn off", Stop
         or quitting the browser ends it.
         Source: https://github.com/ractive/tab-mcp (packages/tab-mcp-extension); the package
