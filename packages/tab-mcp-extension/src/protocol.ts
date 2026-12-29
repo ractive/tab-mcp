@@ -114,6 +114,8 @@ export type PanelCommand =
 	| { type: "rename-member"; member: string; label: string }
 	/** Another member removed from the group (asked in the panel first). */
 	| { type: "remove-member"; member: string }
+	/** An AI app renamed, this browser's or the group's; "" takes its name away. */
+	| { type: "rename-app"; grantId: string; label: string }
 	/** An AI app connected to the whole group: Disconnect. */
 	| { type: "revoke-group-grant"; grantId: string }
 	/** OK under the sign-in's notice. */
@@ -202,6 +204,13 @@ export interface GrantView {
 	name: string;
 	/** The host of its client id: the verified part. */
 	host: string;
+	/** The name a user gave it here or in another browser of the group. */
+	label?: string;
+	/**
+	 * The browser and system it was connected with ("Firefox on macOS"), as
+	 * that browser said: a hint, not verified.
+	 */
+	browser?: string;
 	/**
 	 * Connected to the group through auto-connect (iteration 55): the
 	 * organisation's issuer the group trusts, and its name. Its id can
@@ -433,6 +442,8 @@ export interface PanelState {
 	status: "off" | "connecting" | "retrying" | "waiting" | "on";
 	address?: string;
 	grants: GrantView[];
+	/** Connected to a relay that keeps names for AI apps: they can be renamed. */
+	renameApps?: true;
 	pairing: boolean;
 	code?: string;
 	/**
@@ -817,6 +828,12 @@ export function parseCommand(message: unknown): PanelCommand | undefined {
 				isString(m["label"]) &&
 				m["label"].length <= 256
 				? { type: "rename-member", member: m["member"], label: m["label"] }
+				: undefined;
+		case "rename-app":
+			return isString(m["grantId"]) &&
+				isString(m["label"]) &&
+				m["label"].length <= 256
+				? { type: "rename-app", grantId: m["grantId"], label: m["label"] }
 				: undefined;
 		case "remove-member":
 			return isString(m["member"])

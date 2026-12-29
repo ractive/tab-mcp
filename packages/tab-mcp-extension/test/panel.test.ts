@@ -16,6 +16,7 @@ import {
 	allowDelayMs,
 	allowSiteView,
 	alwaysAllowSite,
+	appDetails,
 	CONFIRM_DELAY_MS,
 	cardView,
 	confirmDelayMs,
@@ -215,6 +216,12 @@ describe("the AI access card", () => {
 		expect(cardView({ ...base, status: "on", grants }, false).stateText).toBe(
 			"Connected · Claude Code (3), Claude",
 		);
+		// One the user renamed is listed under that name.
+		const [first, ...rest] = grants;
+		const named = [{ ...code("g1"), ...first, label: "Work laptop" }, ...rest];
+		expect(
+			cardView({ ...base, status: "on", grants: named }, false).stateText,
+		).toBe("Connected · Work laptop, Claude, Claude Code (2)");
 	});
 
 	test("apps paired: their names, + Connect another AI app, the address hidden until asked", () => {
@@ -921,4 +928,21 @@ describe("How do I add it? (the pairing box)", () => {
 		expect(items.some((li) => li.querySelector("pre, button"))).toBe(false);
 		expect(items[2]?.textContent).toContain("claude mcp add --transport http");
 	});
+});
+
+test("an AI app's small line: its own name only under a user's name, its verified host always, the browser last", () => {
+	const app = { grantId: "g", name: "Claude Code", host: "claude.ai" };
+	const browser = "Firefox on macOS";
+	expect(appDetails(app, false)).toBe("claude.ai");
+	expect(appDetails({ ...app, browser }, false)).toBe(
+		"claude.ai · connected using Firefox on macOS",
+	);
+	expect(appDetails({ ...app, label: "Work", browser }, true)).toBe(
+		"Claude Code · claude.ai · all your browsers · connected using Firefox on macOS",
+	);
+	// No name of its own: the host is the row's name, unless it has a user's.
+	expect(appDetails({ ...app, name: "" }, false)).toBe("");
+	expect(appDetails({ ...app, name: "", label: "Work" }, false)).toBe(
+		"claude.ai",
+	);
 });

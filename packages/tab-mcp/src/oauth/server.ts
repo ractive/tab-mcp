@@ -89,6 +89,7 @@ import {
 	type PairingPool,
 	type PairingResult,
 } from "./pairing.ts";
+import { browserOf } from "./user-agent.ts";
 
 /** The only scope: calling the page's tools. */
 export const SCOPE = "tools";
@@ -139,6 +140,12 @@ export interface AuthorizationHost {
 	 * when the page is not connected or nobody is signed in.
 	 */
 	identityOf(addressId: string): string | undefined;
+	/**
+	 * Whether the grants of the address are shown with their browser: a
+	 * group's, or those of a connected page that named `grant.names`. For
+	 * any other it is not noted.
+	 */
+	showsBrowser(addressId: string): boolean;
 	/** Tell the address's tab, if connected. */
 	grantAdded(addressId: string, grant: GrantInfo): void;
 	grantRemoved(addressId: string, grantId: string, reason: string): void;
@@ -225,6 +232,8 @@ interface IssuedCode extends AuthorizationRequest {
 	subject?: string;
 	/** The group the grant is made for (DEC-232); `addressId` is its own then. */
 	group?: string;
+	/** The browser the page was used in, as its User-Agent said (`browserOf`): a hint. */
+	browser?: string;
 }
 
 /** The client of a token or revocation request (DEC-106). */
@@ -1075,11 +1084,12 @@ export class AuthorizationServer {
 			);
 		}
 
-		return this.#paired(pending, methodKind, result);
+		return this.#paired(req, pending, methodKind, result);
 	}
 
 	/** Pairing succeeded: issue the authorization code and send the browser back. */
 	#paired(
+		req: Request,
 		pending: Pending,
 		kind: PairingKind | "account",
 		result: Extract<PairingResult, { ok: true }>,
@@ -1097,6 +1107,9 @@ export class AuthorizationServer {
 			...request
 		} = pending;
 		const now = Date.now();
+		const browser = this.#host.showsBrowser(result.addressId)
+			? browserOf(req.headers.get("user-agent"))
+			: undefined;
 		this.#codes.set(hashToken(code), {
 			...request,
 			addressId: result.addressId,
@@ -1105,6 +1118,7 @@ export class AuthorizationServer {
 			used: false,
 			...(result.subject === undefined ? {} : { subject: result.subject }),
 			...(result.group === undefined ? {} : { group: result.group }),
+			...(browser === undefined ? {} : { browser }),
 		});
 		this.#host.logger.info("oauth.paired", {
 			address: shortAddress(result.addressId),
@@ -1180,6 +1194,7 @@ export class AuthorizationServer {
 				this.#guessesPerIp.refund(pending.charged);
 			}
 			return this.#paired(
+				req,
 				pending,
 				account !== undefined ? "account" : "oidc",
 				result,
@@ -1782,6 +1797,7 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 					grantCreatedAt: createdAt,
 					...(issued.subject === undefined ? {} : { subject: issued.subject }),
 					...(issued.group === undefined ? {} : { group: issued.group }),
+					...(issued.browser === undefined ? {} : { browser: issued.browser }),
 					// Made with the client's key: its refreshes need it too (DEC-106).
 					...(client.assertion
 						? { clientAuth: "private_key_jwt" as const }
@@ -1816,6 +1832,7 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 				host: issued.client.host,
 			},
 			createdAt: new Date(createdAt).toISOString(),
+			...(issued.browser === undefined ? {} : { browser: issued.browser }),
 		});
 		return this.#tokenBody(tokens, issued.scopes);
 	}
@@ -2214,6 +2231,7 @@ ${accounts?.render(client.name, pending.accounts) ?? ""}
 				grantCreatedAt: record.grantCreatedAt,
 				...(record.subject === undefined ? {} : { subject: record.subject }),
 				...(record.group === undefined ? {} : { group: record.group }),
+				...(record.browser === undefined ? {} : { browser: record.browser }),
 				// Once bound, always bound; a public grant refreshed with the
 				// client's key becomes bound (DEC-106).
 				...(record.clientAuth === "private_key_jwt" || client.assertion

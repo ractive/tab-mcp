@@ -48,8 +48,8 @@ T→R is tab to relay, R→T is relay to tab.
 
 | Type | Dir | Fields | Meaning |
 |---|---|---|---|
-| `hello` | T→R | `library: {name, version}`, `app: {id, name?}`, `secret`, `revokeAll?`, `capabilities?` | First message after the open. `app.id` names the app whose address the page serves, `https://<relay>/s/<app.id>/mcp` (see [the app id](#session)): 1 to 32 characters of `a-z`, `0-9` and `-`, not starting or ending with `-`. A `hello` without it (libraries before 0.17 send none) gets `bad_message` and close 1008. If the relay's configuration does not let the page's origin serve that app ([`sites[].apps`](configuration.md#sites)), the relay answers `error` `app_not_allowed` and closes with 1008; no session opens, and no open session is replaced. The relay ignores a `page` field, which libraries before 0.17 sent. `app.name` (for example `saturnus`) must be 1-64 characters without control characters, else `bad_message` and close 1008. It is the page's own claim, a name for people; the relay uses it in its ["the page is not open"](#when-the-page-is-not-open) answers unless the relay configures a name for the site. The relay removes bidi, zero-width and other invisible characters from it, and ignores a name that is empty then or names a domain other than the page origin's host (`session` then has no `appName`). Any dotted word that ends in two or more letters counts as a domain, as in AI apps' names (DEC-092): "Node.js tools" on `https://example.com` is ignored; a page that wants such a name configures it as the site's `name`. `revokeAll: true` takes the page's address id back after a takeover (DEC-095): the relay claims the address id for this session and revokes every grant of it before it lists the grants for `session`, whatever session claims it next, and `session` then lists none, which confirms it. A store error ends the session with 1008 instead. Anything but a boolean is `bad_message`. Only a holder of the secret can send it, and it could send `grants.revokeAll` anyway. Relays 0.4 and older ignore the field and list the grants: the library then closes the connection and `disconnectAll()` rejects (DEC-136). `capabilities` lists what the tab understands beyond the messages of this document's other sections: at most 16 names of 1 to 32 characters of `a-z`, `0-9`, `.` and `-`, starting with a letter or digit; anything else is `bad_message` and close 1008. The relay ignores names it does not know. The names so far are `signin.v1` and `signin.v2` ([Browser sign-in](#browser-sign-in)): either one brings sign-in, and `signin.v2` adds its own messages and fields. A tab that sends no list, or a list without a name, gets none of the messages that name brings, and the relay answers it as a relay without them would. A name stands for one form of its messages; a change gets a new name (as `signin.v2` did), and a tab may offer both during a transition. |
-| `session` | R→T | `sessionId`, `address`, `origin`, `appName?`, `pairing`, `expiresAt`, `limits`, `grants`, `signIn?` | The session exists. `address` is the MCP URL the user gives to the AI app: the app's, `https://<relay>/s/<app.id>/mcp`, the same for every page of the app. `pairing` is `code` or `oidc` (identity binding). `signIn` only for a tab that named `signin.v1` or `signin.v2` and whose app may sign in ([Browser sign-in](#browser-sign-in)). |
+| `hello` | T→R | `library: {name, version}`, `app: {id, name?}`, `secret`, `revokeAll?`, `capabilities?` | First message after the open. `app.id` names the app whose address the page serves, `https://<relay>/s/<app.id>/mcp` (see [the app id](#session)): 1 to 32 characters of `a-z`, `0-9` and `-`, not starting or ending with `-`. A `hello` without it (libraries before 0.17 send none) gets `bad_message` and close 1008. If the relay's configuration does not let the page's origin serve that app ([`sites[].apps`](configuration.md#sites)), the relay answers `error` `app_not_allowed` and closes with 1008; no session opens, and no open session is replaced. The relay ignores a `page` field, which libraries before 0.17 sent. `app.name` (for example `saturnus`) must be 1-64 characters without control characters, else `bad_message` and close 1008. It is the page's own claim, a name for people; the relay uses it in its ["the page is not open"](#when-the-page-is-not-open) answers unless the relay configures a name for the site. The relay removes bidi, zero-width and other invisible characters from it, and ignores a name that is empty then or names a domain other than the page origin's host (`session` then has no `appName`). Any dotted word that ends in two or more letters counts as a domain, as in AI apps' names (DEC-092): "Node.js tools" on `https://example.com` is ignored; a page that wants such a name configures it as the site's `name`. `revokeAll: true` takes the page's address id back after a takeover (DEC-095): the relay claims the address id for this session and revokes every grant of it before it lists the grants for `session`, whatever session claims it next, and `session` then lists none, which confirms it. A store error ends the session with 1008 instead. Anything but a boolean is `bad_message`. Only a holder of the secret can send it, and it could send `grants.revokeAll` anyway. Relays 0.4 and older ignore the field and list the grants: the library then closes the connection and `disconnectAll()` rejects (DEC-136). `capabilities` lists what the tab understands beyond the messages of this document's other sections: at most 16 names of 1 to 32 characters of `a-z`, `0-9`, `.` and `-`, starting with a letter or digit; anything else is `bad_message` and close 1008. The relay ignores names it does not know. The names so far are `signin.v1` and `signin.v2` ([Browser sign-in](#browser-sign-in)): either one brings sign-in, and `signin.v2` adds its own messages and fields; and `grant.names` ([Names of AI apps](#names-of-ai-apps)). A tab that sends no list, or a list without a name, gets none of the messages that name brings, and the relay answers it as a relay without them would. A name stands for one form of its messages; a change gets a new name (as `signin.v2` did), and a tab may offer both during a transition. |
+| `session` | R→T | `sessionId`, `address`, `origin`, `appName?`, `pairing`, `expiresAt`, `limits`, `grants`, `signIn?`, `grantNames?` | The session exists. `address` is the MCP URL the user gives to the AI app: the app's, `https://<relay>/s/<app.id>/mcp`, the same for every page of the app. `pairing` is `code` or `oidc` (identity binding). `signIn` only for a tab that named `signin.v1` or `signin.v2` and whose app may sign in ([Browser sign-in](#browser-sign-in)). `grantNames: true` only for a tab that named `grant.names`: AI apps can be renamed here ([Names of AI apps](#names-of-ai-apps)). |
 | `ping` | R→T | `t` | Heartbeat, every `limits.heartbeatMs`. |
 | `pong` | T→R | `t` | Answer to `ping` with the same `t`. |
 | `bye` | both | `reason` | Orderly end; the sender closes the socket after it. Reasons from the relay: `replaced`, `expired`, `idle`, `shutdown`. |
@@ -129,6 +129,36 @@ A grant as the tab sees it:
 {"grantId":"g_…","client":{"id":"https://claude.ai/oauth/claude-code-client-metadata",
  "name":"Claude Code","host":"claude.ai"},"createdAt":"2026-10-19T20:00:00.000Z"}
 ```
+
+### Names of AI apps
+
+One AI app is often connected several times, and its own name does not tell them apart
+(DEC-255). Only for a session whose `hello` named `grant.names` does
+a grant, in `session`, `grant.added` and `group`, have two more optional fields:
+
+- `label`: the name a user gave it, 1-64 characters, cleaned of invisible characters. Show
+  the app's own name and its host too: any browser of a group can name the group's apps.
+- `browser`: the browser and system that finished the app's sign-in, such as "Firefox on
+  macOS", or "Firefox" where the system is not known. The relay takes it from that request's
+  `User-Agent`, against fixed lists; it is a hint and not verified. Absent for a browser it
+  does not know, for grants made before, and for auto-connect. The relay notes it only for a
+  group's grants, and for those of a page whose session named `grant.names` when the app was
+  paired.
+
+`session.grantNames: true` says that names can be given: absent, the relay's token store
+cannot keep them ([`renameGrant`](token-store.md)), and the two messages are unknown types,
+as they are for every session that did not name `grant.names`.
+
+| Type | Dir | Fields | Meaning |
+|---|---|---|---|
+| `grant.rename` | T→R | `grantId`, `label` | Name a grant of this page's address id. `label` is at most 64 characters; `""` takes the name away; one with characters but none visible is `bad_message`. Answered with `grant.added` for the same `grantId`, with the grant as it is now: the tab replaces the one it lists. |
+| `group.grant.rename` | T→R | `grantId`, `label` | The same for a grant of this browser's group ([Group grants](#group-grants)), by any member. Every member gets `group`; those that did not name `grant.names` see no name in it. Only for a session that may sign in. |
+
+A grant that is not this page's, or not the group's, or that has ended, gets `error`
+`unknown_id` with `for` and `grantId`; a store failure gets `store_unavailable` the same
+way. The name stays through refreshes and restarts and ends with the grant. An auto-connect
+grant comes back under the same id: its name is kept for as long as a grant can last (90
+days by default) after its last token ran out.
 
 `client.name` is what the AI app declares in its Client ID Metadata Document, cleaned (no
 control, format or bidi characters, at most 64 characters). `client.host`, the host of the
@@ -760,10 +790,11 @@ read.
 An `unknown_id` or `store_unavailable` that answers a `grant.revoke`, `grants.revokeAll`
 or `identity.logout` names that message in `for` (relays from the third 0.10 release on), and the
 grant of a `grant.revoke` in `grantId`. One that answers a `signin.out`, `member.rename`
-or `member.remove` ([Browser sign-in](#browser-sign-in)), or a `group.pin`, `group.unpin`
-or `group.grant.revoke` ([Group grants](#group-grants)), names it in `for` too, the
+or `member.remove` ([Browser sign-in](#browser-sign-in)), a `group.pin`, `group.unpin`
+or `group.grant.revoke` ([Group grants](#group-grants)), or a `grant.rename` or
+`group.grant.rename` ([Names of AI apps](#names-of-ai-apps)), names it in `for` too, the
 member of `member.rename` and `member.remove` in `member`, and the grant of
-`group.grant.revoke` in `grantId`:
+`group.grant.revoke`, `grant.rename` and `group.grant.rename` in `grantId`:
 
 ```json
 {"type":"error","code":"store_unavailable","message":"the relay cannot change grants right now; try again shortly","for":"grant.revoke","grantId":"g_…"}
@@ -784,7 +815,7 @@ first 0.16 release and older, which ignore them).
 | `too_large` | relay | A message exceeded `maxMessageBytes`; the relay answers the AI app with 502. The relay refuses it by its length, without parsing it; the error's `id` is taken from the start of the message (send `type` and `id` first). A frame over four times the largest `maxMessageBytes` of any site closes the socket with 1009 instead. |
 | `rate_limited` | relay | The tab sent more control messages than its budget: every message except `pong` and `http.response*` counts, 30 at once, then 2 a second per session. Followed by close 4008. A page sends a handful of these when its dialog opens or its user signs in. |
 | `identity_refused` | relay | An `identity` assertion was refused (bad signature, type, issuer, audience, expiry, a reused `jti`), or `identity`/`identity.logout` came on a site without identity binding. |
-| `store_unavailable` | relay | A `grant.revoke`, `grants.revokeAll`, `identity.logout`, `signin.out`, `member.rename`, `member.remove` or `group.grant.revoke` failed because the relay's token store failed (for `identity.logout` the binding and the requests in flight end anyway). Nothing was wrong with the message; the session stays, and the tab may send it again later. Relays up to 0.9 answered `bad_message`. |
+| `store_unavailable` | relay | A `grant.revoke`, `grants.revokeAll`, `identity.logout`, `signin.out`, `member.rename`, `member.remove`, `group.grant.revoke`, `grant.rename` or `group.grant.rename` failed because the relay's token store failed (for `identity.logout` the binding and the requests in flight end anyway). Nothing was wrong with the message; the session stays, and the tab may send it again later. Relays up to 0.9 answered `bad_message`. |
 | `app_not_allowed` | relay | The relay's configuration does not let the page's origin serve the app named in `hello.app.id`: the app is reserved for other origins, or the origin's site lists other apps ([`sites[].apps`](configuration.md#sites)). Followed by close 1008, before a session exists. The library reports it as `policy` and does not reconnect by itself. |
 
 Failures of an MCP request inside the tab are not protocol errors: the tab answers with

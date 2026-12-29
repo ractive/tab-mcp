@@ -15,6 +15,12 @@ import {
 	RelayErrorCode,
 	type RpcId,
 } from "./exchange.ts";
+import {
+	cleanGrantLabel,
+	grantInfo,
+	renameGrant,
+	withoutNames,
+} from "./grants.ts";
 import { errorFields, type Logger } from "./log.ts";
 import { displayName, foreignDomain } from "./oauth/cimd.ts";
 import {
@@ -27,8 +33,10 @@ import {
 	CloseCode,
 	type ErrorAnswers,
 	type ErrorCode,
+	GRANT_NAMES_CAPABILITY,
 	type GrantInfo,
 	type GrantRef,
+	type GrantRenameMessage,
 	type Limits,
 	parseTabMessage,
 	type RelayMessage,
@@ -129,15 +137,6 @@ export function limitsOf(limits: SiteLimits | RelayConfig): Limits {
 	};
 }
 
-/** The host of an AI app's client id (a URL), or `""`. */
-export function clientHost(clientId: string): string {
-	try {
-		return new URL(clientId).host;
-	} catch {
-		return "";
-	}
-}
-
 /**
  * The app name a page claims, as the pairing page and the relay's texts for
  * the model show it (RS 7, DEC-130): cleaned like an AI app's name (bidi,
@@ -213,6 +212,12 @@ export class TabSession {
 	 * be asked to choose an address, and gets what only that form has.
 	 */
 	signInV2 = false;
+	/** The session named `grant.names`: its grants come with their names. */
+	grantNames = false;
+	/** It may also change them: the token store keeps names. */
+	get renamesGrants(): boolean {
+		return this.grantNames && this.#host.store.renameGrant !== undefined;
+	}
 	/**
 	 * The relay could not read this browser's sign-in at its `hello` (a store
 	 * failure): `session.signIn.unknown`, so that the extension keeps it.
@@ -366,6 +371,7 @@ export class TabSession {
 		const parsed = parseTabMessage(data, {
 			signIn: this.signInOffered,
 			signInV2: this.signInV2,
+			grantNames: this.renamesGrants,
 		});
 		// Every frame but the answers to pings and requests counts against the
 		// control budget; past it the session ends with 4008 (RS 3).
@@ -572,6 +578,11 @@ export class TabSession {
 					this.#storeFailed("revokeGrant", error, msg);
 				}
 				return;
+			case "grant.rename":
+			case "group.grant.rename":
+				// Parsed as such only while `renamesGrants` (and `signInOffered`).
+				await this.#renameGrant(msg);
+				return;
 			case "grants.revokeAll":
 				try {
 					await this.#host.revokeAll(this);
@@ -600,6 +611,39 @@ export class TabSession {
 				}
 				return;
 			}
+		}
+	}
+
+	/** An AI app's new name: its own address's here, a group's in `signIn`. */
+	async #renameGrant(msg: GrantRenameMessage): Promise<void> {
+		const label = cleanGrantLabel(msg.label);
+		if (label === undefined) {
+			this.#sendError(
+				"bad_message",
+				`${msg.type}.label has no visible characters`,
+			);
+			return;
+		}
+		if (msg.type === "group.grant.rename") {
+			await this.#serialSignIn(
+				async () => await this.#host.signIn?.renameGroupGrant(this, msg, label),
+			);
+			return;
+		}
+		try {
+			const grant = await renameGrant(
+				this.#host.store,
+				this.addressId ?? "",
+				msg.grantId,
+				label,
+				this.#host.config.grantLifetimeMs,
+			);
+			if (grant === undefined) this.refused("unknown_id", "unknown grant", msg);
+			// Not one that ended while its name was written.
+			else if (this.#grantIds.has(msg.grantId))
+				this.grantAdded(grantInfo(grant));
+		} catch (error) {
+			this.#storeFailed("renameGrant", error, msg);
 		}
 	}
 
@@ -664,21 +708,14 @@ export class TabSession {
 			}
 		}
 
+		this.grantNames = capabilities.includes(GRANT_NAMES_CAPABILITY);
 		let grants: GrantInfo[] = [];
 		try {
 			const list = await this.#host.store.listGrants(
 				this.addressId,
 				Date.now(),
 			);
-			grants = list.map((g) => ({
-				grantId: g.grantId,
-				client: {
-					id: g.clientId,
-					name: g.clientName,
-					host: clientHost(g.clientId),
-				},
-				createdAt: new Date(g.createdAt).toISOString(),
-			}));
+			grants = list.map((g) => this.#told(grantInfo(g)));
 		} catch (error) {
 			this.#host.logger.error("store.error", {
 				op: "listGrants",
@@ -715,6 +752,7 @@ export class TabSession {
 			expiresAt: new Date(expiresAt).toISOString(),
 			limits: limitsOf(limits),
 			grants,
+			...(this.renamesGrants ? { grantNames: true as const } : {}),
 			...(signIn !== undefined && this.signInOffered
 				? {
 						signIn: {
@@ -829,11 +867,16 @@ export class TabSession {
 		this.send({ type: "ping", t: Date.now() });
 	}
 
-	/** A grant was made for this address: tell the tab. */
+	/** A grant was made for this address, or renamed: tell the tab. */
 	grantAdded(grant: GrantInfo): void {
 		this.#used = true;
 		this.#grantIds.add(grant.grantId);
-		this.send({ type: "grant.added", grant });
+		this.send({ type: "grant.added", grant: this.#told(grant) });
+	}
+
+	/** A grant as this session may see it: its names only if it named `grant.names`. */
+	#told(grant: GrantInfo): GrantInfo {
+		return this.grantNames ? grant : withoutNames(grant);
 	}
 
 	/** A grant of this address ended: tell the tab. */
@@ -992,7 +1035,10 @@ export class TabSession {
 			code,
 			message,
 			for: about.type,
-			...(about.type === "grant.revoke" || about.type === "group.grant.revoke"
+			...(about.type === "grant.revoke" ||
+			about.type === "group.grant.revoke" ||
+			about.type === "grant.rename" ||
+			about.type === "group.grant.rename"
 				? { grantId: about.grantId }
 				: {}),
 			...(about.type === "member.rename" || about.type === "member.remove"

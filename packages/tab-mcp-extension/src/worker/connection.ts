@@ -161,8 +161,11 @@ import {
 import { Sidebars } from "./sidebar.ts";
 import {
 	browserName,
+	GRANT_NAMES_CAPABILITY,
+	grantNames,
 	JOINED_PREFIX,
 	osName,
+	refusedText,
 	SIGN_IN_CAPABILITY,
 	SignIn,
 	type SignInHost,
@@ -187,6 +190,10 @@ import { noteShown } from "./view.ts";
 /** What a Disconnect while not connected says (it did nothing). */
 export const DISCONNECT_WHILE_DOWN =
 	"The AI app was not disconnected. Turn on AI access, wait until it is connected, then try again.";
+
+/** What a new name for an AI app says while not connected (it was not kept). */
+export const RENAME_WHILE_DOWN =
+	"The AI app was not renamed. Turn on AI access, wait until it is connected, then try again.";
 
 /** What the icon says while "Never ask" is on. */
 export const NEVER_ASK_ON =
@@ -494,6 +501,8 @@ export class Connection {
 	#relaySend:
 		| ((message: { type: string } & Record<string, unknown>) => boolean)
 		| undefined;
+	/** The relay of the session now takes names for AI apps (an older one does not). */
+	#renameApps = false;
 	/** WebMCP given late, where a page read has none (DEC-223). */
 	readonly #late = new LateWebMCP(
 		giveWebMCP,
@@ -730,10 +739,14 @@ export class Connection {
 			// Sign-in at the relay and the group (DEC-233); a relay without
 			// it answers as before.
 			relayMessages: {
-				capabilities: [SIGN_IN_CAPABILITY],
+				capabilities: [SIGN_IN_CAPABILITY, GRANT_NAMES_CAPABILITY],
 				receive: (message, send) => {
 					if (this.#mcp !== mcp) return;
 					this.#relaySend = send;
+					if (message["type"] === "session") {
+						this.#renameApps = message["grantNames"] === true;
+						this.#changed();
+					}
 					this.#signIn.receive(message);
 				},
 			},
@@ -998,6 +1011,7 @@ export class Connection {
 					grantId: g.grantId,
 					name: g.client.name,
 					host: g.client.host,
+					...grantNames(g),
 				}));
 				// An AI app that just connected withdraws its pairing question.
 				this.#filler.grantsChanged(grants);
@@ -1054,6 +1068,12 @@ export class Connection {
 				const { error } = (event as CustomEvent<{ error: unknown }>).detail;
 				// A refusal of a sign-in or group message: the sign-in's own line.
 				const about = (error ?? {}) as { for?: unknown; code?: unknown };
+				if (about.for === "grant.rename") {
+					this.#problem =
+						refusedText(String(about.code), about.for) ?? message(error);
+					this.#changed();
+					return;
+				}
 				if (
 					typeof about.for === "string" &&
 					this.#signIn.refused(
@@ -1725,6 +1745,9 @@ export class Connection {
 			case "rename-member":
 				this.#signIn.rename(command.member, command.label);
 				return;
+			case "rename-app":
+				this.#renameApp(command.grantId, command.label);
+				return;
 			case "remove-member":
 				this.#signIn.remove(command.member);
 				return;
@@ -2048,6 +2071,20 @@ export class Connection {
 			},
 			now: () => Date.now(),
 		};
+	}
+
+	/** A new name for an AI app of this browser's or of the group's. */
+	#renameApp(grantId: string, label: string): void {
+		if (!this.#renameApps) return;
+		const clean = label.trim().slice(0, 64);
+		if (!this.#grants.some((g) => g.grantId === grantId)) {
+			this.#signIn.renameGrant(grantId, clean);
+			return;
+		}
+		this.#problem = undefined;
+		if (!this.#relaySend?.({ type: "grant.rename", grantId, label: clean }))
+			this.#problem = RENAME_WHILE_DOWN;
+		this.#changed();
 	}
 
 	/** The AI apps connected to the whole group (DEC-233), while signed in. */
@@ -2394,6 +2431,9 @@ export class Connection {
 			status,
 			...(address !== undefined ? { address } : {}),
 			grants: this.#grants,
+			...(this.#renameApps && mcp.state === "connected"
+				? { renameApps: true as const }
+				: {}),
 			pairing: [...this.#panels].some((p) => p.pairing),
 			calling: this.#calls.any,
 			recentCalls: this.#recent.count,

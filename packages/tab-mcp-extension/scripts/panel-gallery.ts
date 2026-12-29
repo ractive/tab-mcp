@@ -284,6 +284,35 @@ const signedIn = (more: Partial<SignInView> = {}): SignInView => ({
 	...more,
 });
 
+/** The same AI app several times: told apart by the user's names and by the browser. */
+const CODE = { name: "Claude Code", host: "claude.ai" };
+const SEVERAL_APPS = base({
+	renameApps: true,
+	grants: [
+		{
+			...CODE,
+			grantId: "g_code1",
+			label: "Work laptop",
+			browser: "Firefox on macOS",
+		},
+	],
+	signIn: signedIn({
+		grants: [
+			{ ...CODE, grantId: "g_code2", browser: "Chrome on Windows" },
+			{ ...CODE, grantId: "g_code3" },
+			CHATGPT,
+			{
+				grantId: "g_auto",
+				name: "Claude",
+				host: "claude.ai",
+				autoConnect: { issuer: "https://identity.example/acme", name: "Acme" },
+			},
+		],
+	}),
+});
+
+const OPEN_APPS = `document.getElementById("apps-fold").open = true; document.getElementById("apps-fold").scrollIntoView()`;
+
 /** Settings > Auto-connect (iteration 55), as the hosted relay would offer it. */
 const ORG = "https://identity.anthropic.com/issuers/9f3c1e2a-acme";
 const autoConnect = (
@@ -488,6 +517,18 @@ const SHOTS: Shot[] = [
 		click: `document.getElementById("code-instead-button").click()`,
 	},
 	{ name: "signed-in-busy", state: BUSY },
+	{
+		name: "app-names",
+		state: SEVERAL_APPS,
+		click: OPEN_APPS,
+		widths: [WIDTH, FIREFOX_MIN],
+	},
+	{
+		name: "app-names-renaming",
+		state: SEVERAL_APPS,
+		click: `${OPEN_APPS}; document.querySelector('[data-rename-app="g_code2"]').click()`,
+		widths: [WIDTH, FIREFOX_MIN],
+	},
 	{
 		name: "renaming-member",
 		state: BUSY,

@@ -379,8 +379,10 @@ class FakeSocket extends EventTarget {
 	static readonly CLOSING = 2;
 	static readonly CLOSED = 3;
 	static made: string[] = [];
-	/** Answer as a relay; `signIn` goes into the session. */
-	static relay: { signIn?: unknown } | undefined;
+	/** Answer as a relay; these go into the session. */
+	static relay:
+		| { signIn?: unknown; grants?: unknown[]; grantNames?: true }
+		| undefined;
 	static last: FakeSocket | undefined;
 	readyState = FakeSocket.CONNECTING;
 	protocol = "";
@@ -418,7 +420,8 @@ class FakeSocket extends EventTarget {
 					keepAliveMs: 20_000,
 					maxConcurrentRequests: 8,
 				},
-				grants: [],
+				grants: relay.grants ?? [],
+				...(relay.grantNames ? { grantNames: true } : {}),
 				...(relay.signIn === undefined ? {} : { signIn: relay.signIn }),
 			});
 	}
@@ -1219,8 +1222,9 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 	async function signedIn(
 		signIn: unknown,
 		options: Parameters<typeof connection>[0] = {},
+		session: Omit<NonNullable<typeof FakeSocket.relay>, "signIn"> = {},
 	) {
-		FakeSocket.relay = { signIn };
+		FakeSocket.relay = { signIn, ...session };
 		const made = await connection(options);
 		const panel = fakePanel();
 		const receive = made.c.addPanel(panel.port);
@@ -1239,7 +1243,7 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		return { ...made, panel, receive, socket, stop };
 	}
 
-	test("hello names signin.v2 alone; a relay that offers no sign-in shows nothing new, and the pin stays the browser's own", async () => {
+	test("hello names signin.v2, not signin.v1; a relay that offers no sign-in shows nothing new, and the pin stays the browser's own", async () => {
 		const { c, panel, receive, socket, fake, stop } = await signedIn(
 			undefined,
 			{
@@ -1247,7 +1251,10 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 			},
 		);
 		// Not signin.v1: a relay that knows only it keys groups by account (DEC-239).
-		expect(socket.of("hello")[0]?.["capabilities"]).toEqual(["signin.v2"]);
+		expect(socket.of("hello")[0]?.["capabilities"]).toEqual([
+			"signin.v2",
+			"grant.names",
+		]);
 		expect(panel.state()?.signIn).toBeUndefined();
 		await until(() => panel.state()?.tab?.tabId === 1, "the tab shown");
 		receive({ type: "pin", tabId: 1 });
@@ -1805,6 +1812,88 @@ describe("signed in at the relay, and the group (DEC-233)", () => {
 		expect(socket.of("member.remove")).toEqual([
 			{ type: "member.remove", member: "m_new0000000000000" },
 		]);
+		await stop();
+	});
+
+	const OWN = {
+		grantId: "g_own",
+		client: { id: "https://claude.ai/c", name: "Claude", host: "claude.ai" },
+		createdAt: "2026-12-26T10:00:00.000Z",
+		browser: "Firefox on macOS",
+	};
+
+	test("renaming an AI app: this browser's with grant.rename, the group's with group.grant.rename; the name shows once the relay says it, and is kept while off", async () => {
+		const { c, panel, receive, socket, kv, stop } = await signedIn(
+			{ providers: PROVIDERS, member: SELF },
+			{ stored: { signInAccount: ACCOUNT } },
+			{ grants: [OWN], grantNames: true },
+		);
+		const shown = { grantId: "g_own", name: "Claude", host: "claude.ai" };
+		socket.deliver(
+			group({ grants: [{ ...OWN, grantId: "g_group", label: "Desk" }] }),
+		);
+		await until(
+			() => panel.state()?.signIn?.grants?.[0]?.label === "Desk",
+			"the group's name",
+		);
+		expect(panel.state()?.renameApps).toBe(true);
+		expect(panel.state()?.grants).toEqual([
+			{ ...shown, browser: "Firefox on macOS" },
+		]);
+		receive({ type: "rename-app", grantId: "g_own", label: " Laptop " });
+		receive({ type: "rename-app", grantId: "g_group", label: "" });
+		receive({ type: "rename-app", grantId: "g_unknown", label: "x" });
+		await until(() => socket.of("group.grant.rename").length === 1, "both");
+		await Bun.sleep(10);
+		expect(socket.of("grant.rename")).toEqual([
+			{ type: "grant.rename", grantId: "g_own", label: "Laptop" },
+		]);
+		expect(socket.of("group.grant.rename")).toEqual([
+			{ type: "group.grant.rename", grantId: "g_group", label: "" },
+		]);
+		const named = { ...shown, label: "Laptop", browser: "Firefox on macOS" };
+		socket.deliver({
+			type: "grant.added",
+			grant: { ...OWN, label: "Lap\u200btop" },
+		});
+		await until(
+			() => panel.state()?.grants[0]?.label !== undefined,
+			"the new name",
+		);
+		expect(panel.state()?.grants).toEqual([named]);
+		await until(
+			() => JSON.stringify(kv.data.get("grants")) === JSON.stringify([named]),
+			"kept",
+		);
+		// The pages are never told the user's name for it.
+		expect(JSON.stringify(c.handshakeState())).not.toContain("Laptop");
+		socket.deliver({
+			type: "error",
+			code: "store_unavailable",
+			message: "no",
+			for: "grant.rename",
+			grantId: "g_own",
+		});
+		await until(() => panel.state()?.problem !== undefined, "the refusal");
+		expect(panel.state()?.problem).toBe(
+			"The change could not be saved. Try again in a moment.",
+		);
+		await stop();
+		expect(panel.state()?.renameApps).toBeUndefined();
+		expect(panel.state()?.grants).toEqual([named]);
+	});
+
+	test("a relay that keeps no names (an older one): no Rename, and nothing is sent", async () => {
+		const { browser: _, ...plain } = OWN;
+		const { panel, receive, socket, stop } = await signedIn(
+			undefined,
+			{},
+			{ grants: [plain] },
+		);
+		expect(panel.state()?.renameApps).toBeUndefined();
+		receive({ type: "rename-app", grantId: "g_own", label: "x" });
+		await Bun.sleep(10);
+		expect(socket.of("grant.rename")).toEqual([]);
 		await stop();
 	});
 

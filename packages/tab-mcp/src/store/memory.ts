@@ -40,6 +40,7 @@ export function isLive(record: TokenRecord, now: number): boolean {
 export function summarizeGrants(
 	records: Iterable<TokenRecord>,
 	now: number,
+	labelOf: (grantId: string) => string | undefined,
 ): GrantSummary[] {
 	const grants = new Map<string, GrantSummary>();
 	for (const r of records) {
@@ -53,6 +54,9 @@ export function summarizeGrants(
 		};
 		if (r.subject !== undefined) summary.subject = r.subject;
 		if (r.issuer !== undefined) summary.issuer = r.issuer;
+		if (r.browser !== undefined) summary.browser = r.browser;
+		const label = labelOf(r.grantId);
+		if (label !== undefined) summary.label = label;
 		grants.set(r.grantId, summary);
 	}
 	return [...grants.values()].sort(
@@ -103,6 +107,11 @@ export class MemoryTokenStore implements TokenStore {
 	readonly #revokedGrants = new Map<string, number>();
 	/** Revoked addresses: address id → { at, keep until }. */
 	readonly #revokedAddresses = new Map<string, { at: number; until: number }>();
+	/** The names users gave grants, by grant id; `until` moves on while it has a token. */
+	readonly #grantNames = new Map<
+		string,
+		{ label: string; keepMs: number; until: number }
+	>();
 	/** Browsers' sign-ins by address id (DEC-231). */
 	readonly #bindings = new Map<string, BindingRecord>();
 	/** The check value of the relay's hash key (DEC-239). */
@@ -143,6 +152,7 @@ export class MemoryTokenStore implements TokenStore {
 	): Promise<number> {
 		if ("grantId" in selector) {
 			this.#revokedGrants.set(selector.grantId, options.keepUntil);
+			this.#grantNames.delete(selector.grantId);
 		} else {
 			const old = this.#revokedAddresses.get(selector.addressId);
 			this.#revokedAddresses.set(selector.addressId, {
@@ -153,6 +163,7 @@ export class MemoryTokenStore implements TokenStore {
 		let n = 0;
 		for (const [hash, r] of this.#records) {
 			if (matches(r, selector)) {
+				this.#grantNames.delete(r.grantId);
 				this.#records.delete(hash);
 				n++;
 			}
@@ -164,7 +175,36 @@ export class MemoryTokenStore implements TokenStore {
 		const own = [...this.#records.values()].filter(
 			(r) => r.addressId === addressId,
 		);
-		return summarizeGrants(own, now);
+		return summarizeGrants(
+			own,
+			now,
+			(grantId) => this.#grantNames.get(grantId)?.label,
+		);
+	}
+
+	async renameGrant(
+		addressId: string,
+		grantId: string,
+		label: string | undefined,
+		now: number,
+		keepMs: number,
+	): Promise<boolean> {
+		const live = [...this.#records.values()].some(
+			(r) =>
+				r.addressId === addressId && r.grantId === grantId && isLive(r, now),
+		);
+		if (!live) return false;
+		if (label === undefined) this.#grantNames.delete(grantId);
+		else this.#grantNames.set(grantId, { label, keepMs, until: now + keepMs });
+		return true;
+	}
+
+	/** Drop the names of grants without a token, except those kept past `now`. */
+	#dropNames(now: number): void {
+		const grants = new Set([...this.#records.values()].map((r) => r.grantId));
+		for (const [id, name] of this.#grantNames) {
+			if (name.until <= now && !grants.has(id)) this.#grantNames.delete(id);
+		}
 	}
 
 	async deleteExpired(now: number): Promise<number> {
@@ -182,6 +222,11 @@ export class MemoryTokenStore implements TokenStore {
 		for (const [key, t] of this.#trusts) {
 			if (!live.has(t.group)) this.#trusts.delete(key);
 		}
+		// Before the expired tokens go: they too say the grant was in use.
+		for (const r of this.#records.values()) {
+			const name = this.#grantNames.get(r.grantId);
+			if (name !== undefined) name.until = now + name.keepMs;
+		}
 		let n = 0;
 		for (const [hash, r] of this.#records) {
 			if (r.expiresAt <= now) {
@@ -189,6 +234,7 @@ export class MemoryTokenStore implements TokenStore {
 				n++;
 			}
 		}
+		this.#dropNames(now);
 		return n;
 	}
 
@@ -280,6 +326,7 @@ export class MemoryTokenStore implements TokenStore {
 		for (const [hash, r] of this.#records) {
 			if (r.group !== undefined) this.#records.delete(hash);
 		}
+		this.#dropNames(Number.POSITIVE_INFINITY);
 		this.#trusts.clear();
 		return "changed";
 	}
@@ -351,6 +398,7 @@ export class MemoryTokenStore implements TokenStore {
 
 	async close(): Promise<void> {
 		this.#trusts.clear();
+		this.#grantNames.clear();
 		this.#bindings.clear();
 		this.#nonces.clear();
 		this.#records.clear();

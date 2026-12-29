@@ -7,7 +7,7 @@
  */
 
 import { BROWSER, BROWSER_WITHIN, FIREFOX, STORE_TEXT } from "../browser.ts";
-import type { PanelState, TabView } from "../protocol.ts";
+import type { GrantView, PanelState, TabView } from "../protocol.ts";
 import type { NoAccessReason } from "../tabs.ts";
 import { TEST_BUILD } from "../test-build.ts";
 
@@ -47,13 +47,26 @@ export interface CardView {
 	grantsNote: string;
 }
 
-/** The connected AI apps by name, each name once: "Claude Code (3), ChatGPT". */
+/** The AI app's own name, else its host. */
+export const ownName = (grant: Pick<GrantView, "name" | "host">): string =>
+	grant.name || grant.host;
+
+/** The user's name for the AI app, if any, then its own: "Work laptop, Claude Code". */
+export const bothNames = (grant: GrantView): string =>
+	grant.label === undefined
+		? ownName(grant)
+		: `${grant.label}, ${ownName(grant)}`;
+
+/**
+ * The connected AI apps by name, each name once: "Claude Code (3), ChatGPT".
+ * One the user renamed is listed under that name.
+ */
 export function appNames(
-	grants: readonly { name: string; host: string }[],
+	grants: readonly Pick<GrantView, "name" | "host" | "label">[],
 ): string {
 	const counts = new Map<string, number>();
 	for (const g of grants) {
-		const name = g.name || g.host;
+		const name = g.label ?? ownName(g);
 		counts.set(name, (counts.get(name) ?? 0) + 1);
 	}
 	return [...counts]
@@ -91,6 +104,26 @@ export function cardView(state: PanelState, adding: boolean): CardView {
 					? "Turn on AI access to disconnect an AI app."
 					: "You can disconnect an AI app once the connection is back.",
 	};
+}
+
+/**
+ * The small line under an AI app's name: its own name where the user gave it
+ * another, its host, how it is connected, and the browser it was connected
+ * with. That one is a hint (the browser said it), so it comes last and only
+ * says how the app was connected.
+ */
+export function appDetails(grant: GrantView, group: boolean): string {
+	return [
+		grant.label === undefined ? "" : grant.name,
+		grant.label !== undefined || grant.name !== "" ? grant.host : "",
+		group && grant.autoConnect !== undefined
+			? `auto-connect from ${grant.autoConnect.name}`
+			: "",
+		group ? "all your browsers" : "",
+		grant.browser === undefined ? "" : `connected using ${grant.browser}`,
+	]
+		.filter((t) => t !== "")
+		.join(" · ");
 }
 
 const isSignedIn = (state: PanelState): boolean =>

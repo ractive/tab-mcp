@@ -2116,15 +2116,33 @@ describe.skipIf(chrome === undefined)(
 			);
 			expect(
 				await stack.panel.eval(
-					`[document.getElementById("state-text").textContent, document.getElementById("state").classList.contains("visually-hidden"), document.getElementById("pairing").hidden, document.getElementById("add-app").hidden, document.querySelector("#grants button")?.textContent]`,
+					`[document.getElementById("state-text").textContent, document.getElementById("state").classList.contains("visually-hidden"), document.getElementById("pairing").hidden, document.getElementById("add-app").hidden, document.querySelector("#grants button[data-grant]")?.textContent]`,
 				),
 			).toEqual(["Connected · Test client", false, true, false, "Disconnect"]);
+			// Renamed through the relay, and back to its own name (DEC-255).
+			const rename = async (label: string, shown: string) => {
+				await stack.panel.click("#grants button[data-rename-app]");
+				await stack.panel.eval(`(() => {
+					document.querySelector("#grants input").value = ${JSON.stringify(label)};
+					document.querySelector("#grants form").requestSubmit();
+				})()`);
+				await stack.panel.waitFor(
+					`document.querySelector("#grants .app-name")?.textContent === ${JSON.stringify(shown)}`,
+				);
+			};
+			await rename("Work laptop", "Work laptop");
+			expect(
+				await stack.panel.eval(
+					`[document.getElementById("state-text").textContent, document.querySelector("#grants .host").textContent.startsWith("Test client · ")]`,
+				),
+			).toEqual(["Connected · Work laptop", true]);
+			await rename("", "Test client");
 			// The row shows the state (a green dot), Disconnect is a button
 			// with an outline, not grey text that reads as a state.
 			expect(
 				await stack.panel.eval(`(() => {
 					const dot = document.querySelector("#grants .app .dot");
-					const button = document.querySelector("#grants button");
+					const button = document.querySelector("#grants button[data-grant]");
 					return [
 						dot !== null && getComputedStyle(dot).backgroundColor !== "rgba(0, 0, 0, 0)",
 						button.classList.contains("quiet"),
@@ -2228,19 +2246,19 @@ describe.skipIf(chrome === undefined)(
 			await stack.panel.waitFor("innerHeight !== 360");
 			// Disconnect asks first: one click only arms it, and the second
 			// click of a double click does not confirm it.
-			await stack.panel.click("#grants button");
-			await stack.panel.click("#grants button");
+			await stack.panel.click("#grants button[data-grant]");
+			await stack.panel.click("#grants button[data-grant]");
 			// The list is drawn anew, and the focus stays on the app's button:
 			// a keyboard user's second Enter finds it.
 			expect(
 				await stack.panel.eval(
-					`[document.querySelector("#grants button")?.textContent, document.querySelectorAll("#grants li").length, document.activeElement === document.querySelector("#grants button")]`,
+					`[document.querySelector("#grants button[data-grant]")?.textContent, document.querySelectorAll("#grants li").length, document.activeElement === document.querySelector("#grants button[data-grant]")]`,
 				),
 			).toEqual(["Sure?", 1, true]);
 			// Armed, it is another button to the eye too: filled in red.
 			expect(
 				await stack.panel.eval(`(() => {
-					const button = document.querySelector("#grants button");
+					const button = document.querySelector("#grants button[data-grant]");
 					const probe = document.createElement("i");
 					probe.style.color = "var(--danger)";
 					document.body.append(probe);
@@ -3453,9 +3471,9 @@ describe.skipIf(chrome === undefined)(
 				async () => {
 					// Disconnect asks first: a click arms it, a second one after a
 					// moment disconnects.
-					await stack.panel.click("#grants button");
+					await stack.panel.click("#grants button[data-grant]");
 					await Bun.sleep(PAST_ARMING_MS);
-					await stack.panel.click("#grants button");
+					await stack.panel.click("#grants button[data-grant]");
 					await tab.waitFor(
 						"window.tabMcpPage.mcp.extension?.apps.length === 0",
 						15_000,

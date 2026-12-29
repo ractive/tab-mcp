@@ -19,6 +19,12 @@ the Git tag `client-v<version>`. The format follows
   `navigator.modelContext` (its prototype's getter only). A `toolManager` the page or a
   polyfill defines itself is not used (DEC-115, DEC-243). Pages need nothing.
 
+### Changed
+
+- `grant.added` for an AI app that is listed already (a relay sends it when the app was
+  renamed) replaces it in its place; it moved to the end of `grants` before. The library
+  itself offers no renaming.
+
 ## [0.26.0][client-0.26.0] - 2026-12-20
 
 ### Added

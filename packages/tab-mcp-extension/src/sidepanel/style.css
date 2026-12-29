@@ -2031,23 +2031,27 @@ button.pin[data-pinned="true"]:hover:not(:disabled, [aria-disabled="true"]) {
 	white-space: nowrap;
 }
 
-/* A member's Rename and Remove, side by side at the row's end. */
+/* A row's Rename and Remove or Disconnect, side by side at its end where they fit. */
 .member-buttons {
 	display: inline-flex;
 	flex: none;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	max-width: 100%;
 	gap: var(--s1);
 	margin-left: auto;
 }
 
-/* Renaming a member: the field takes the row. */
+/* Renaming a browser or an AI app: the field takes the row, or a line of its own. */
 .member-rename {
 	display: flex;
 	flex: 1;
+	flex-wrap: wrap;
 	gap: var(--s1);
 }
 
 .member-rename input {
-	flex: 1;
+	flex: 1 1 8em;
 	min-width: 0;
 }
 

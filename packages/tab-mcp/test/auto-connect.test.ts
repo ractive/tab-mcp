@@ -598,6 +598,28 @@ describe("the grant", () => {
 		expect(all).not.toContain("/issuers/org1");
 	});
 
+	test("the name a user gave it waits for its next token (grant.names)", async () => {
+		const ctx = start();
+		const m = await member(ctx, ["signin.v2", "grant.names"]);
+		await trust(m, org1);
+		expect((await exchange(ctx, await idJag(ctx))).status).toBe(200);
+		const { grants } = await m.group((g) => g.grants.length === 1);
+		m.tab.send({
+			type: "group.grant.rename",
+			grantId: grants[0]?.grantId,
+			label: "Work",
+		});
+		await m.group((g) => g.grants[0]?.label === "Work");
+		// Its only token ran out two hours later, and the sweep dropped it.
+		await ctx.store.deleteExpired(Date.now() + 7_200_000);
+		const address = groupAddress(testGroupKey(ALICE));
+		expect(await ctx.store.listGrants(address, Date.now())).toEqual([]);
+		expect((await exchange(ctx, await idJag(ctx))).status).toBe(200);
+		expect(await ctx.store.listGrants(address, Date.now())).toMatchObject([
+			{ grantId: grants[0]?.grantId, label: "Work" },
+		]);
+	});
+
 	test("a signin.v1 member sees the grant without autoConnect, and gets no trust messages", async () => {
 		const ctx = start();
 		const v2 = await member(ctx);

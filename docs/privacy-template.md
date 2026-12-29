@@ -52,7 +52,11 @@ For each AI app you pair, the relay keeps:
 - a random connection id, an id of the page (derived from a random secret the page
   keeps in your browser) and the id of the page's app;
 - the AI app's client id (a web address such as `https://claude.ai/…`) and the name it
-  declares;
+  declares, and the name you give it, if you do (in a browser extension that offers it);
+- only for an AI app connected to such a browser extension, or to all browsers signed in with
+  your e-mail address: the browser and system you connected it with, such as "Firefox on
+  macOS", as your browser names itself: no version, and not the browser's full description of
+  itself;
 - the permissions granted and the times of pairing, issue and expiry;
 - hashes of its access and refresh tokens, never the tokens themselves.
 

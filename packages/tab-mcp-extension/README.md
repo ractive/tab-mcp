@@ -503,6 +503,13 @@ Then `chrome://extensions`, Developer mode on, "Load unpacked", choose `dist/`.
   Disconnect button (which asks first, and takes no double click). Only the relay can
   disconnect an AI app, so while off or connecting the list has no Disconnect and says why;
   the list is kept from the relay's last one, also across a restart of the extension.
+  Beside Disconnect is Rename (DEC-255), for an AI app connected more than once: your name
+  comes first, the app's own name and verified host stay in the small line under it, and an
+  empty name brings its own back. The small line also says "connected using Firefox on
+  macOS": the browser that finished the app's sign-in, as it named itself, not checked;
+  nothing for one the relay does not know. Only with a relay that offers it
+  (`session.grantNames`, to an extension that names `grant.names`), and only while
+  connected. Questions and "Recent activity" name the app by its own name, not by yours.
   "+ Connect another AI app" shows the address and a code again. The address shows only
   while pairing. Off with apps paired, the panel says "AI access is off · your AI apps
   are kept for next time". The relay address is under "Settings". Where you name the connector
@@ -655,7 +662,7 @@ browser's secret, so the browser leaves the group too.
 Signed in, the fold "Your browsers", near the end of the panel (its line: "<n> · <e-mail address>"), lists the browsers of the
 e-mail address. Without such a relay (an older or a self-hosted one without sign-in)
 neither is there and nothing else changes: the
-extension names `signin.v2` in its `hello` (the client library's `relayMessages`), and a
+extension names `signin.v2` (and `grant.names`, for the AI apps' names) in its `hello` (the client library's `relayMessages`), and a
 relay that does not know it answers as before. Only `signin.v2`: a relay that knows
 only `signin.v1` (relay 0.14) keys its groups by the provider's account, not by the
 address, and offers this extension no sign-in. Codes keep working, signed in or not.
@@ -752,7 +759,8 @@ itself once, for "Signed in as <address> with <provider>".
 - **AI apps connected to all your browsers**: an AI app that signs in on the relay's
   sign-in page with the same e-mail address (with any of the providers) gets one grant
   for the group, listed under "AI
-  access" after this browser's AI apps, marked "all your browsers", each with Disconnect
+  access" after this browser's AI apps, marked "all your browsers", each with Rename
+  (`group.grant.rename`: every browser of the group shows the new name) and Disconnect
   (`group.grant.revoke`, for the whole group). "Connect your AI app" says,
   while this browser is signed in, which address to sign in with on the AI app's
   sign-in page. They count as connected AI apps (the state line, the

@@ -9,6 +9,7 @@ import type { GrantView } from "../protocol.ts";
 import { DEFAULT_RELAY, relayProblem } from "../relay.ts";
 import type { Kv } from "./kv.ts";
 import { type ManagedRelay, storedManaged } from "./managed.ts";
+import { grantNames } from "./signin.ts";
 
 const RELAY = "relay";
 const MANAGED_SEEN = "managedRelay";
@@ -110,7 +111,12 @@ export async function loadGrants(kv: Kv): Promise<GrantView[]> {
 				typeof g.name === "string" &&
 				typeof g.host === "string",
 		)
-		.map(({ grantId, name, host }) => ({ grantId, name, host }));
+		.map((g) => ({
+			grantId: g.grantId,
+			name: g.name,
+			host: g.host,
+			...grantNames(g),
+		}));
 }
 
 export async function saveGrants(kv: Kv, grants: GrantView[]): Promise<void> {

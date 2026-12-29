@@ -80,6 +80,12 @@ export interface TokenRecord {
 	 * its lifetime instead of at once.
 	 */
 	issuer?: string;
+	/**
+	 * The browser and system the user connected the app with ("Firefox on
+	 * macOS"), as its User-Agent said: a hint for display, never checked. A
+	 * store that drops it loses only that.
+	 */
+	browser?: string;
 }
 
 /** One connected AI app of an address. */
@@ -93,6 +99,10 @@ export interface GrantSummary {
 	subject?: string;
 	/** The grant's `issuer`, if it is an auto-connect grant (iteration 55). */
 	issuer?: string;
+	/** The grant's `browser`, if it has one. */
+	browser?: string;
+	/** The name a user gave it (`renameGrant`), if any. */
+	label?: string;
 }
 
 export type RevokeSelector = { grantId: string } | { addressId: string };
@@ -217,6 +227,25 @@ export interface TokenStore {
 	 * first.
 	 */
 	listGrants(addressId: string, now: number): Promise<GrantSummary[]>;
+	/**
+	 * Optional: name a grant of an address, `undefined` taking its name away;
+	 * `listGrants` then gives it as `label`. Returns `false`, changing
+	 * nothing, unless `listGrants` lists the grant for that address at `now`.
+	 * The name belongs to the grant, not to a token: it must survive new
+	 * tokens and `mergeLegacyGroup`, also with a refresh running at the same
+	 * time, and end with the grant's revocation. `deleteExpired` drops the
+	 * name of a grant that has had no token for `keepMs`, counted from the
+	 * call that found its last one: a grant that comes back under the same id
+	 * before that (auto-connect) has its name again, however long ago it was
+	 * given. Without it the relay offers no renaming.
+	 */
+	renameGrant?(
+		addressId: string,
+		grantId: string,
+		label: string | undefined,
+		now: number,
+		keepMs: number,
+	): Promise<boolean>;
 	/**
 	 * Delete every record with `expiresAt <= now` and tombstones past
 	 * `keepUntil` (and expired bindings, where the store has them). Returns

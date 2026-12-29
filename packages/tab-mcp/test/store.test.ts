@@ -75,9 +75,9 @@ test("review of PR 65: the file records the oldest relay schema that may open it
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
 	).toEqual({ value: 6 });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
-	// A later release marks the file as needing schema 11.
-	db.run("UPDATE meta SET value = 11 WHERE key = 'min_reader_version'");
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+	// A later release marks the file as needing schema 12.
+	db.run("UPDATE meta SET value = 12 WHERE key = 'min_reader_version'");
 	db.close();
 	expect(() => new SqliteTokenStore(path)).toThrow(/needs a newer relay/);
 	// Opening never lowers it.
@@ -86,7 +86,7 @@ test("review of PR 65: the file records the oldest relay schema that may open it
 		again
 			.query("SELECT value FROM meta WHERE key = 'min_reader_version'")
 			.get(),
-	).toEqual({ value: 11 });
+	).toEqual({ value: 12 });
 	again.close();
 });
 
@@ -156,7 +156,7 @@ test("a schema 5 file opens and gains the app column; its tokens go, as they wer
 			(c) => c.name,
 		),
 	).toContain("app");
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 11 });
 	// A relay of schema 5 would drop the column on write: it must refuse the file.
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
@@ -288,7 +288,7 @@ test("DEC-231: a schema 6 file opens with a bindings table; its tokens stay as t
 	expect(await store.putBinding(binding, 16, 10)).toBe("ok");
 	await store.close();
 	const db = new Database(path, { strict: true });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 11 });
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
 	).toEqual({ value: 6 });
@@ -339,7 +339,7 @@ test("DEC-232: a schema 7 file gains the tokens' group; its tokens stay page gra
 	expect(await store.get("hg")).toEqual(grant);
 	await store.close();
 	const db = new Database(path, { strict: true });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 11 });
 	// Readable by relays from schema 6 on (coordinator for the owner,
 	// 2026-11-26): an older relay fails closed on a group grant.
 	expect(
@@ -402,7 +402,7 @@ test("DEC-239: a schema 8 file goes to 9: its bindings keep working, marked lega
 	expect((await store.getBinding("addr-1", 2))?.group).toBe("account-key");
 	await store.close();
 	const db = new Database(path, { strict: true });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 11 });
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
 	).toEqual({ value: 6 });
@@ -510,7 +510,7 @@ test("iteration 55: a schema 9 file goes to 10: a trusts table and the tokens' i
 	});
 	await store.close();
 	const db = new Database(path, { strict: true });
-	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 11 });
 	expect(
 		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
 	).toEqual({ value: 6 });
@@ -519,4 +519,84 @@ test("iteration 55: a schema 9 file goes to 10: a trusts table and the tokens' i
 	expect((await again.get("hi"))?.issuer).toBe(trust.issuer);
 	expect(await again.listTrusts("email-key")).toEqual([trust]);
 	await again.close();
+});
+
+test("a schema 10 file goes to 11: the tokens' browser and the grants' names; its grants stay; names and browsers survive a restart; older relays may still open it", async () => {
+	const path = join(dir, "v10.db");
+	await new SqliteTokenStore(path).close();
+	// A file as a relay of schema 10 left it.
+	const v10 = new Database(path, { strict: true });
+	v10.run("DROP TABLE grant_names");
+	v10.run("ALTER TABLE tokens DROP COLUMN browser");
+	v10.run("PRAGMA user_version = 10");
+	v10.run(
+		`INSERT INTO tokens (hash, kind, grant_id, address_id, client_id, client_name, scopes,
+		grant_created_at, issued_at, expires_at, app)
+		VALUES ('h1', 'access', 'g1', 'a1', 'c', 'C', '["tools"]', 1, 1, 9999999999999, 'tab-mcp-extension')`,
+	);
+	v10.close();
+
+	const store = new SqliteTokenStore(path);
+	const kept = await store.get("h1");
+	expect(kept?.grantId).toBe("g1");
+	expect(kept?.browser).toBeUndefined();
+	expect(await store.renameGrant("a1", "g1", "Work", 2, 0)).toBe(true);
+	await store.put({
+		...(kept as NonNullable<typeof kept>),
+		hash: "h2",
+		grantId: "g2",
+		grantCreatedAt: 2,
+		browser: "Firefox on macOS",
+	});
+	await store.close();
+	const db = new Database(path, { strict: true });
+	expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+	expect(
+		db.query("SELECT value FROM meta WHERE key = 'min_reader_version'").get(),
+	).toEqual({ value: 6 });
+	db.close();
+	const again = new SqliteTokenStore(path);
+	const [first, second] = await again.listGrants("a1", 3);
+	expect([first?.label, first?.browser]).toEqual(["Work", undefined]);
+	expect([second?.label, second?.browser]).toEqual([
+		undefined,
+		"Firefox on macOS",
+	]);
+	await again.close();
+});
+
+test("another hash key ends the names of group grants with them, not those of page grants", async () => {
+	for (const store of [
+		new MemoryTokenStore(),
+		new SqliteTokenStore(":memory:"),
+	]) {
+		const token = {
+			kind: "access" as const,
+			app: "tab-mcp-extension",
+			clientId: "c",
+			clientName: "C",
+			scopes: ["tools"],
+			grantCreatedAt: 1,
+			issuedAt: 1,
+			expiresAt: 100,
+		};
+		const page = { ...token, hash: "p", grantId: "gp", addressId: "a" };
+		const group = {
+			...token,
+			hash: "g",
+			grantId: "gg",
+			addressId: "group:k",
+			group: "k",
+		};
+		await store.checkHashKey("one");
+		await store.put(page);
+		await store.put(group);
+		await store.renameGrant("a", "gp", "page", 2, 100);
+		await store.renameGrant("group:k", "gg", "group", 2, 100);
+		await store.checkHashKey("two");
+		await store.put(group);
+		expect((await store.listGrants("a", 3))[0]?.label).toBe("page");
+		expect((await store.listGrants("group:k", 3))[0]?.label).toBeUndefined();
+		await store.close();
+	}
 });
