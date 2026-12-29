@@ -379,7 +379,7 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 						type: "string",
 						maxLength: 200,
 						description:
-							"A word or phrase: only the lines that have it, with their parents (at most 50).",
+							"A word or phrase: only the lines that have it, with their parents (at most 50). A role (textbox) where no text has it.",
 					},
 					only: {
 						type: "string",

@@ -18,7 +18,7 @@
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { blockedFrame } from "./blocked.ts";
 import { dateFormat, isTextField, secretKind, secretOf } from "./fields.ts";
-import { flatParentElement, inFlat } from "./flat.ts";
+import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
 import { frameLine, framePath, frameSite } from "./frame-path.ts";
 import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
 import { isOwn } from "./own.ts";
@@ -660,6 +660,14 @@ function isControl(element: Element): boolean {
 	return role !== undefined ? INTERACTIVE.has(role) : isNative(element);
 }
 
+/** A link: the one other control a drawn box's words may hold (`drawnParts`). */
+const isLink = (element: Element): boolean => {
+	const role = explicitRole(element);
+	return role === undefined
+		? element.localName === "a" && isNative(element)
+		: role === "link";
+};
+
 /** A control by its element, whatever its role: a link, a button, a field. */
 function isNative(element: Element): boolean {
 	switch (element.localName) {
@@ -790,9 +798,13 @@ function spacedText(
  * label of the box, or an element that takes clicks with the box in it,
  * holding no other control, and no text beyond the box's name. A box
  * without a name counts only where it is hidden itself (the host's text is
- * its name then): a shown one in a clickable card is the card's.
+ * its name then): a shown one in a clickable card is the card's. A hidden
+ * box's name may have links in them ("I accept the terms", Partner
+ * Center's certifications): `links`, which stay controls of their own.
  */
-function boxOf(host: Element): Element | undefined {
+function drawnParts(
+	host: Element,
+): { box: Element; links: Element[] } | undefined {
 	if (toggleRole(host) !== undefined) return undefined;
 	let box: Element | undefined;
 	if (host.localName === "label") {
@@ -803,12 +815,17 @@ function boxOf(host: Element): Element | undefined {
 		}
 	}
 	let count = 0;
+	const links: Element[] = [];
 	const onlyParts = (node: Element): boolean => {
 		for (const child of childrenOf(node)) {
 			if (child.nodeType !== 1) continue;
 			const inner = child as Element;
 			if (SKIP.has(inner.localName)) continue;
 			if (++count > BOX_MAX) return false;
+			if (isLink(inner)) {
+				links.push(inner);
+				continue;
+			}
 			let target: Element | null = null;
 			if (toggleRole(inner) !== undefined) target = inner;
 			else if (inner.localName === "label") {
@@ -827,14 +844,22 @@ function boxOf(host: Element): Element | undefined {
 	};
 	if (!onlyParts(host) || !box) return undefined;
 	const name = boxName(box);
-	if (name === "") return concealed(box) ? box : undefined;
-	const text = spacedText(host, "parts");
+	if ((name === "" || links.length > 0) && !concealed(box)) return undefined;
+	// A card or a row with a link beside its box is more than the box: a click
+	// on it is the card's. In a label of the box, the link is in its words.
+	const inLabel = (link: Element) =>
+		(closestFlat(link, "label") as HTMLLabelElement | null)?.control === box;
+	if (!links.every(inLabel)) return undefined;
+	const text = name === "" ? "" : spacedText(host, "parts");
 	return text === "" ||
 		normalize(name).includes(normalize(text)) ||
 		squash(name) === squash(text)
-		? box
+		? { box, links }
 		: undefined;
 }
+
+/** The box `host` is only the drawn parts of (`drawnParts`). */
+const boxOf = (host: Element): Element | undefined => drawnParts(host)?.box;
 
 /**
  * The elements a drawn box's state may be on: the box and the host up to
@@ -1022,6 +1047,14 @@ export function namesForRisk(element: Element, role: string): string[] {
 			? cut(fullName(element, role, true), MAX_NAME)
 			: shown;
 	if (all !== shown) names.push(all);
+	// A drawn box: its host's words too, which its name may leave out.
+	const box = drawnBox(element, role);
+	if (box) {
+		let words = spacedText(element);
+		for (const value of secretValues(box))
+			words = words.replaceAll(value, "(hidden)");
+		if (words !== "") names.push(cut(words, MAX_NAME));
+	}
 	return names;
 }
 
@@ -1298,14 +1331,20 @@ export function codeName(element: Element): string | undefined {
 	return words.length > 0 ? words.join(", ") : undefined;
 }
 
-/** Whether `element` and every element it is in are shown (not left out, not hidden). */
+/**
+ * Whether `element` is shown, and nothing it is in is left out with what is
+ * in it. One without a box of its own (`display: contents`, which SvelteKit's
+ * template has around the whole app; no size) hides nothing.
+ */
 function shows(element: Element, options: OutlineOptions): boolean {
 	for (
 		let node: Element | null = element;
 		node;
 		node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host ?? null
 	) {
-		if (seen(node, options) !== "show") return false;
+		const visibility = seen(node, options);
+		if (visibility === "skip") return false;
+		if (node === element && visibility !== "show") return false;
 		if (node === node.ownerDocument.body) break;
 	}
 	return true;
@@ -1705,11 +1744,39 @@ class Walker {
 	 * (here if it is inside, else where it is); else one line for the box,
 	 * on a label of it inside the host where one shows (a click there
 	 * toggles it), else on the host. Once per box: its other labels add
-	 * nothing.
+	 * nothing. The links in the host's words come after it, as they do for a
+	 * box that shows.
 	 */
 	#drawn(host: Element, role: string): OutlineNode[] | undefined {
-		const box = boxOf(host);
-		if (!box) return undefined;
+		const parts = drawnParts(host);
+		if (!parts) return undefined;
+		const { box } = parts;
+		return [
+			...this.#boxLine(host, role, box),
+			...this.#linksIn(host, parts.links),
+		];
+	}
+
+	/**
+	 * The lines of the `links` in `host`'s words, as the walk has them: one in a
+	 * part left out is out with it, or what that part shows on hover.
+	 */
+	#linksIn(host: Element, links: Element[]): OutlineNode[] {
+		const parts = new Set<Element>();
+		for (const link of links) {
+			let part = link;
+			for (
+				let node = flatParentElement(link);
+				node && node !== host;
+				node = flatParentElement(node)
+			)
+				if (seen(node, this.#options) === "skip") part = node;
+			parts.add(part);
+		}
+		return [...parts].flatMap((part) => this.element(part));
+	}
+
+	#boxLine(host: Element, role: string, box: Element): OutlineNode[] {
 		if (this.#boxes.has(box)) return [];
 		// A box without a name has its host's words as its name: the host's line.
 		if (
@@ -2294,23 +2361,28 @@ function controlsOnly(nodes: OutlineNode[]): OutlineNode[] {
  * The lines whose page words have `query` (whole words, case and accents
  * ignored; the outline's own words, roles and references, do not count),
  * each with the lines it is in; `inWords`: also inside a word ("ancel"
- * in "Cancel"), when no line has it as one.
+ * in "Cancel"), when no line has it as one; `role`: the lines of the
+ * elements with that role ("textbox").
  */
 function findLines(
 	{ lines, words, roles }: Lines,
 	query: string,
 	max: number,
-	inWords = false,
+	by: "words" | "inWords" | "role" = "words",
 ): { lines: string[]; matches: number } {
-	const wanted = inWords ? normalize(query).trim() : normalize(query);
+	const wanted = by === "inWords" ? normalize(query).trim() : normalize(query);
+	const role = query.trim().toLowerCase();
+	const has = (index: number) =>
+		by === "role"
+			? role !== "text" && roles[index] === role
+			: wanted.trim() !== "" && normalize(words[index] ?? "").includes(wanted);
 	const depth = (line: string) => line.length - line.trimStart().length;
 	const keep = new Set<number>();
 	/** The items the matches are in, as [first, last] lines: added as room allows. */
 	const items: [number, number][] = [];
 	let matches = 0;
 	for (const [index, line] of lines.entries()) {
-		if (wanted.trim() === "" || !normalize(words[index] ?? "").includes(wanted))
-			continue;
+		if (!has(index)) continue;
 		matches++;
 		if (matches > MAX_MATCHES) continue;
 		keep.add(index);
@@ -2430,16 +2502,16 @@ export function outline(
 	}
 	let lines = written.lines;
 	let matches: number | undefined;
-	/** No line has `find` as a word: the lines with it inside one. */
-	let inWords = false;
+	/** No line has `find` as a word: the elements of that role, else the lines with it inside a word. */
+	let foundBy: "words" | "inWords" | "role" = "words";
 	if (find !== "") {
 		let found = findLines(written, find, all.maxChars);
-		if (found.matches === 0) {
-			const partial = findLines(written, find, all.maxChars, true);
-			if (partial.matches > 0) {
-				found = partial;
-				inWords = true;
-			}
+		for (const by of ["role", "inWords"] as const) {
+			if (found.matches > 0) break;
+			const other = findLines(written, find, all.maxChars, by);
+			if (other.matches === 0) continue;
+			found = other;
+			foundBy = by;
 		}
 		lines = found.lines;
 		matches = found.matches;
@@ -2447,11 +2519,17 @@ export function outline(
 	const notesFor = (left: number) => {
 		const notes: string[] = [];
 		if (matches === 0) notes.push(`No line has “${find}”.`);
-		if (inWords)
+		if (foundBy === "inWords")
 			notes.push(`(no line has “${find}” as a word: these have it inside one)`);
+		if (foundBy === "role")
+			notes.push(
+				`(no line's text has the word “${find}”: these are the elements with that role)`,
+			);
 		if (matches !== undefined && matches > MAX_MATCHES)
 			notes.push(
-				`(${matches - MAX_MATCHES} more lines have “${find}”; use a longer phrase, or ref for a part)`,
+				foundBy === "role"
+					? `(${matches - MAX_MATCHES} more elements have the role “${find}”; use ref for a part)`
+					: `(${matches - MAX_MATCHES} more lines have “${find}”; use a longer phrase, or ref for a part)`,
 			);
 		if (left > 0)
 			notes.push(

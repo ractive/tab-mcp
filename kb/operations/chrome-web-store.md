@@ -310,11 +310,21 @@ On failure the log shows AMO's answer.
 
 ## Listing
 
-**To apply with 0.8.0**, the first version with browser control in the Chrome and Edge
-stores (0.4.0 before it): the description, the host permission text, the justifications
+**To apply with 0.8.1** (0.8.0 was tagged but never went to the stores), the first version
+with browser control in the Chrome and Edge stores (0.4.0 before it): the description, the host permission text, the justifications
 that name screenshots or "Never ask (YOLO)", the review notes and the four screenshots
 below. The Edge and AMO review notes are in the release workflows and go out with the
-release by themselves.
+release by themselves. Saved as drafts on 2026-12-29: Chrome's description and
+justifications, Edge's description and privacy page. What the dashboards do not say:
+
+- Chrome shows no field for the host permissions while they are only optional: that text is
+  in the `activeTab` justification there. In Edge it is in the `scripting` one.
+- Chrome's "Test instructions" take 500 characters at most.
+- Edge's "Save & Continue" on the privacy page saves the draft. It answered "Something went
+  wrong while loading this page. Please refresh to try again." to one text, the former
+  `notifications` justification, and saved a reworded one; which words it was is not known.
+  Changed one field at a time, the field at fault shows.
+- Edge's data types are ticked by hand like Chrome's (below).
 
 - **Name:** tab-mcp browser extension (from the manifest)
 - **Summary:** the manifest's `description`, set in `createManifest`
@@ -423,9 +433,9 @@ passing on the WebMCP tools the page registered, and opening pages in that tab."
 | `activeTab` | Read the tab the user clicked the icon on: its address, title, language and the WebMCP tools the page registered, also after the AI app opened another page of the same origin in it. No access to other tabs; another origin in that tab needs another click (or the optional host access). Opening pages in the tab (an address, back, forward, reload) needs no permission; to another origin it asks the user first. Also a screenshot of that tab (`browser_screenshot`) on a site the user turned browser control on for, after the user's click on the icon there, when the user did not allow screenshots (below). |
 | `scripting` | Put the content script, which lists and calls the page's WebMCP tools, into that tab; and, while AI access is on, the extension's own WebMCP into a page there that has none, so that a page with the tab-mcp client library offers its tools (DEC-223); and, on sites where the user lets AI apps read or act, the script that reads the page's elements and clicks and types in it. |
 | `sidePanel` | The side panel shows the connection's state, the pairing address and code, the tab's tools and the questions before a tool runs or the tab goes to another site. |
-| `notifications` | Ask the user before a tool the page marks to confirm (`consequentialHint`) runs, the tab goes to another site, browser control reads or acts on a site the user has not allowed it yet, or a step looks risky, while the side panel is not in front ("Allow once"; closing it declines). |
+| `notifications` | Show the extension's questions while the side panel is not in front: before a page's tool that asks for confirmation runs, before the tab goes to another site, before browser control reads or uses a site the user has not allowed yet, and before a risky step. The button is "Allow once"; closing the notification declines. |
 | `alarms` | Wake the service worker once a minute while AI access is on, so a connection lost while the computer slept comes back. |
-| `storage` | `storage.session` only: the id of the tab the user (or the AI app, with the user's setting) pinned as the one AI apps work in, and whether the user turned on "Never ask (YOLO)", for the current browser session. Nothing is stored in `storage.local` or `storage.sync`; every other setting is in the extension's IndexedDB. |
+| `storage` | `storage.session`: the id of the tab the user (or the AI app, with the user's setting) pinned as the one AI apps work in, and whether the user turned on "Never ask (YOLO)", for the current browser session. `storage.managed` is read for what an organisation sets by policy, such as the relay's address. Nothing is stored in `storage.local` or `storage.sync`; every other setting is in the extension's IndexedDB. |
 | `<all_urls>` (optional) | Asked for only when the user clicks "Give access to all sites", "Allow screenshots" in a screenshot's question in the panel, or "Turn on" in the warning of "Never ask (YOLO)" (off by default, this browser session only: the user's AI apps may use every site without a question): read every http(s) tab's WebMCP tools without a click on the icon, and take a screenshot of the tab in front (`browser_screenshot`) on sites where the user allows reading, when the AI app asks. Chrome's `tabs.captureVisibleTab` takes no narrower host permission (a site's own access, or `http://*/*` with `https://*/*`, is refused), so screenshots need this or a click on the icon on each tab. The extension acts on http(s) pages only, not on `file:` pages. |
 | `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for up to 0.7.0; "Remove access to all sites" takes it away with `<all_urls>`. Or only the relay's site, when the user turns on the "Fill in the code for me" switch (off by default): on the relay's pairing page, read the AI app's name and host and the request's id from the form and, after the user allows it (or, for an AI app's host the user chose "Always allow" for, with a notification instead of a question), fill in the extension's pairing code and submit the form. Or one site's origin, when the user turns on browser control for that site (off by default): read the page's elements and click and type in it for the AI app. |
 
@@ -513,7 +523,19 @@ there is no tool that runs JavaScript.
   the single purpose; not used to determine creditworthiness or for lending.
 - **Privacy policy URL:** the ractive.ch page with PRIVACY.md (setup step 2).
 
-**Review notes** (the "Test instructions" field):
+**Chrome's "Test instructions"** (493 characters of 500; typed by the owner, as browser
+control does not type into that field):
+
+> No account needed. Open https://ractive.ch/tab-mcp/examples/diagram/, click the icon,
+> turn "AI access" on: it shows an address and a code. In Claude Code: claude mcp add
+> --transport http tab-mcp-browser-extension ADDRESS, then /mcp, authenticate, type the
+> code. Ask it to draw a flowchart.
+>
+> Browser control: on https://ractive.ch/tab-mcp/examples/todo/ choose "Also click and
+> type on their own", have it add a to-do with browser_act: the panel asks before
+> submitting. "Never ask (YOLO)" is off.
+
+**Review notes** in full (Edge's and AMO's in the workflows are made from them):
 
 > The extension only passes on tools that a web page registered itself with WebMCP
 > (`document.modelContext.registerTool`). To test: in Chrome 149 or later, turn on

@@ -149,6 +149,13 @@ export function hitAt(document: Document, point: Point): Hit {
 	return { none: true };
 }
 
+/** Into the middle of the view, at once whatever the page's `scroll-behavior`. */
+const CENTRED: ScrollIntoViewOptions = {
+	block: "center",
+	inline: "center",
+	behavior: "instant",
+};
+
 /**
  * Where a press on `element` lands, checked: `over`, the element the
  * pointer is over (`element`, or its row for one the page shows only on
@@ -161,6 +168,14 @@ export function hitAt(document: Document, point: Point): Hit {
  * `scroll`: into the middle of the view (a click's), only as far as it
  * takes to show (`nearest`), or not at all (`none`: a drag's second look,
  * where both ends must show at once).
+ *
+ * A part that sticks (`position: sticky`) under a fixed header or footer
+ * is covered where it sticks, and centring it moves the page by half a
+ * screen at most, as it sticks along: then the page is scrolled to where it
+ * is without sticking, the start or the end of what it is in, and it is
+ * looked at again (Partner Center's "Save & Continue"). Still covered (an
+ * overlay, which no scrolling uncovers): everything goes back to where the
+ * first look had it, before the page has drawn or heard of any of it.
  */
 export type Reach =
 	| { over: Element; point: Point }
@@ -183,18 +198,69 @@ export function reach(
 		}
 	}
 	if (scroll !== "none")
-		over.scrollIntoView({
-			block: scroll === "center" ? "center" : "nearest",
-			inline: scroll === "center" ? "center" : "nearest",
-			behavior: "instant",
-		});
+		over.scrollIntoView(
+			scroll === "center"
+				? CENTRED
+				: { block: "nearest", inline: "nearest", behavior: "instant" },
+		);
 	if (!layout) return { over, point: centre(over) };
+	const found = look(over, scroll === "center");
+	if (!("covered" in found) || scroll !== "center") return found;
+	const stuck = stickyPart(over);
+	const around = stuck && flatParentElement(stuck);
+	if (!around) return found;
+	const back = scrollsAround(over);
+	for (const block of ["start", "end"] as const) {
+		around.scrollIntoView({ block, behavior: "instant" });
+		over.scrollIntoView(CENTRED);
+		const again = look(over, true);
+		if (!("covered" in again)) return again;
+	}
+	back();
+	return found;
+}
+
+/** Puts everything `element` is in, in its page and the pages around its frame, back to where it is scrolled now. */
+function scrollsAround(element: Element): () => void {
+	const parts: Element[] = [];
+	for (const document of documentsUp(element.ownerDocument)) {
+		const inner =
+			document === element.ownerDocument
+				? element
+				: parts.at(-1)?.ownerDocument.defaultView?.frameElement;
+		if (inner) parts.push(...chain(inner));
+		if (document.scrollingElement) parts.push(document.scrollingElement);
+	}
+	const was = parts.map((part) => ({
+		part,
+		left: part.scrollLeft,
+		top: part.scrollTop,
+	}));
+	return () => {
+		for (const { part, left, top } of was)
+			if (part.scrollLeft !== left || part.scrollTop !== top)
+				part.scrollTo({ left, top, behavior: "instant" });
+	};
+}
+
+/** `element` or the nearest part of its page it is in that sticks while the page scrolls. */
+function stickyPart(element: Element): Element | undefined {
+	const view = element.ownerDocument.defaultView;
+	return chain(element).find(
+		(node) =>
+			node.ownerDocument === element.ownerDocument &&
+			view?.getComputedStyle(node).position === "sticky",
+	);
+}
+
+/** Whether a press on `over`, where it is now, lands on it; `anywhere`: out of the viewport too. */
+function look(over: Element, anywhere: boolean): Reach {
 	const rect = over.getBoundingClientRect();
 	if (rect.width === 0 && rect.height === 0) return { hidden: true };
 	const point = centre(over);
-	if (scroll !== "center" && !inViewport(element.ownerDocument, point))
+	if (!anywhere && !inViewport(over.ownerDocument, point))
 		return { outside: over };
-	const hit = elementAt(element.ownerDocument, point);
+	const hit = elementAt(over.ownerDocument, point);
 	if (
 		hit &&
 		!inFlat(hit, over) &&
@@ -205,7 +271,7 @@ export function reach(
 		return { covered: hit, over };
 	// In a frame: nothing of the pages around it may be over it there either.
 	let at = point;
-	for (const inner of documentsUp(element.ownerDocument)) {
+	for (const inner of documentsUp(over.ownerDocument)) {
 		const frame = inner.defaultView?.frameElement;
 		// Where a turned frame's points are in its page is not known here.
 		if (!frame || turned(frame)) break;
