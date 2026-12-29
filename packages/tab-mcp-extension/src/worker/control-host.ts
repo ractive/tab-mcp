@@ -12,6 +12,7 @@
  */
 
 import { checkoutPage, originOf } from "../control/address.ts";
+import { type BlockedContext, blockedKind } from "../control/blocked.ts";
 import { askOf, type Level, levelOf } from "../control/consent.ts";
 import type {
 	AccessView,
@@ -22,7 +23,6 @@ import type {
 } from "../protocol.ts";
 import { EVERYWHERE, getTab, type TargetTab } from "../tabs.ts";
 import { allowable } from "./allowed.ts";
-import { type BlockedContext, blockedKind } from "./blocked.ts";
 import type { PageToolBridge } from "./bridge.ts";
 import {
 	type AskedSteps,

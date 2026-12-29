@@ -78,6 +78,7 @@ import {
 import {
 	activated,
 	ENTER_IN_FIELD,
+	frameRefusal,
 	implicitSubmission,
 	type Key,
 	keyRisk,
@@ -820,10 +821,10 @@ export class Engine {
 			);
 	}
 
-	/** The roots a walk went into: kept for the waits, frames' windows heard. */
-	#walked(roots: (Document | ShadowRoot)[]): void {
+	/** The roots a walk went into: kept for the waits, frames' windows heard, those of frames not read too. */
+	#walked({ roots, unread }: Pick<Outline, "roots" | "unread">): void {
 		this.#roots = roots;
-		for (const root of roots)
+		for (const root of [...roots, ...unread])
 			if (root.nodeType === 9) {
 				try {
 					this.#hear((root as Document).defaultView);
@@ -938,6 +939,9 @@ export class Engine {
 		options: SnapshotOptions,
 	): Snapshot & Pick<Outline, "interactive" | "elements"> {
 		const document = this.#document;
+		// Its frame went to such an address since (the same document, `pushState`).
+		const refused = element && frameRefusal(element);
+		if (refused) throw new StepError(refused);
 		const root: Element = element ?? document.body ?? document.documentElement;
 		// A max that is not a positive number is no max: the default.
 		const asked = options.max;
@@ -952,7 +956,7 @@ export class Engine {
 			...(options.only === undefined ? {} : { only: options.only }),
 		});
 		// A snapshot of one element went into its part only.
-		if (element === undefined) this.#walked(result.roots);
+		if (element === undefined) this.#walked(result);
 		return {
 			key: this.key,
 			url: document.location.href,
@@ -1699,7 +1703,11 @@ export class Engine {
 		if (steps[last]?.op !== "key") return;
 		const active = deepActive(this.#document);
 		let where: string;
-		if (active?.localName === "iframe" || active?.localName === "frame")
+		if (
+			active?.localName === "iframe" ||
+			active?.localName === "frame" ||
+			(active && frameRefusal(active) !== undefined)
+		)
 			where = "The focus is now in a frame of the page.";
 		else if (!active || !holdsFocus(active) || isOwn(active))
 			where = "Nothing in the page has the focus now.";
@@ -1714,12 +1722,12 @@ export class Engine {
 	/** The whole page's lines, for the changes after an action. */
 	#tree(): Lines {
 		const document = this.#document;
-		const { tree, stopped, roots } = outlineTree(
+		const { tree, stopped, ...parts } = outlineTree(
 			document.body ?? document.documentElement,
 			this.refs,
 			this.#options,
 		);
-		this.#walked(roots);
+		this.#walked(parts);
 		return { tree, stopped };
 	}
 
@@ -1755,12 +1763,12 @@ export class Engine {
 	/** The page's lines in walk order, for `#lookup`; kept in `#walkMemo` while one is open. */
 	#namedWalk(): { lines: Rendered[]; stopped: boolean } {
 		const document = this.#document;
-		const { tree, stopped, roots } = outlineTree(
+		const { tree, stopped, ...parts } = outlineTree(
 			document.body ?? document.documentElement,
 			this.refs,
 			this.#options,
 		);
-		this.#walked(roots);
+		this.#walked(parts);
 		const lines: Rendered[] = [];
 		const walk = (nodes: Rendered[]) => {
 			for (const line of nodes) {
@@ -2161,6 +2169,11 @@ export class Engine {
 
 	/** The risk check's finding for `step`, whatever the site's level (`consent.ts` decides what asks). */
 	#risk(step: Step, focus?: Element): Risk {
+		// A hard rule for every kind of step, a hover and a scroll too.
+		for (const element of [this.#target(step, focus), this.#second(step)]) {
+			const refuse = element && frameRefusal(element);
+			if (refuse) return { refuse, reasons: [] };
+		}
 		const context = this.#context();
 		return kindOf(step).risk(step, this.#page, context, focus);
 	}

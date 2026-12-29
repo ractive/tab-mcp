@@ -398,6 +398,60 @@ export function engineCases(h: () => EnginePage): void {
 		expect(await clicks("turned")).toBe(1);
 	});
 
+	test("a same-site frame by its own address, a single-page app's checkout by its route (DEC-254)", async () => {
+		const p = await h().open("control.html");
+		const goes = (window: string, to: string) =>
+			p.page(`${window}.history.replaceState(null, "", ${JSON.stringify(to)})`);
+		const same = 'document.getElementById("same").contentWindow';
+		const before = (await p.snapshot()).outline;
+		const inFrame: Step[] = [
+			{ op: "click", ref: refOf(before, "Button in a frame") },
+		];
+		const why = ["the page is a checkout or an account's settings"];
+		// An anchor is no route; a frame at a checkout asks, the page around it does not.
+		await goes("window", "#payment-methods");
+		await goes(same, "/shop#/checkout");
+		const add: Step[] = [{ op: "click", ref: refOf(before, "Add one") }];
+		expect((await p.act(add)).error).toBeUndefined();
+		expect((await state(p)).count).toBe(1);
+		expect((await p.act(inFrame)).ask?.reasons).toEqual(why);
+		// At a sign-in's address it is neither read nor clicked, whatever was seen before.
+		await goes(same, "/oauth?client_id=a&redirect_uri=b");
+		const text = (await p.snapshot()).outline;
+		expect(text).toContain(
+			'frame "Same frame": not read. Browser control never works on',
+		);
+		expect(text).not.toContain("Button in a frame");
+		const refused = await p.act(inFrame);
+		expect(refused.steps).toEqual([]);
+		expect(refused.error?.message).toStartWith("It is in a frame of the page.");
+		expect(await p.page(`${same}.clicks`)).toBeFalsy();
+		// The page's own route.
+		await goes("window", "#/checkout");
+		expect((await p.act(add)).ask?.reasons).toEqual(why);
+		expect((await state(p)).count).toBe(1);
+	});
+
+	test("the user's own click in a frame that is not read (DEC-254) ends a run too", async () => {
+		const p = await h().open("control.html");
+		// Before the first look, so that the frame was never read.
+		await p.page(
+			'document.getElementById("same").contentWindow.history.replaceState(null, "", "/oauth?client_id=a&redirect_uri=b")',
+		);
+		const text = (await p.snapshot()).outline;
+		expect(text).toContain('frame "Same frame": not read.');
+		const acting = p.act([
+			{ op: "click", ref: refOf(text, "Unlock") },
+			{ op: "click", ref: refOf(text, "Locked") },
+		]);
+		await Bun.sleep(400);
+		await p.click("#same");
+		expect((await acting).ended?.message).toBe(
+			"The user is using the page; nothing more was done.",
+		);
+		expect((await state(p)).locked).toBe(0);
+	});
+
 	test("the page cannot find out which AI app it is: the frame's name is no text for window.find (L6)", async () => {
 		const p = await h().open("control.html");
 		await p.act([{ op: "scroll", direction: "down" }], {

@@ -9,13 +9,14 @@ import { checkoutPage } from "../src/control/address.ts";
 import { outline, Refs } from "../src/control/outline.ts";
 import {
 	clickRisk,
+	dragRisk,
 	keyRisk,
 	parseKey,
 	scrollRisk,
 	selectRisk,
 	typeRisk,
 } from "../src/control/risk.ts";
-import { $, PAGE, testPages } from "./control-dom.ts";
+import { $, PAGE, putInFrame, testPages } from "./control-dom.ts";
 
 const { page } = testPages();
 
@@ -181,6 +182,119 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(reasons(`<a href="#main">Skip to content</a>`, "a", cart)).toEqual(
 			[],
 		);
+	});
+
+	test("a single-page app's checkout: the route in the address's fragment counts as a path does; an anchor does not", () => {
+		for (const [hash, is] of [
+			["#/checkout", true],
+			["#!/cart/payment", true],
+			["#!cart", true],
+			["#/de/Warenkorb?step=2", true],
+			["#/account/delete", true],
+			["#/orders/12#top", true],
+			["#/products/1", false],
+			["#/", false],
+			// The route's path only, as for an address.
+			["#/search?q=payment", false],
+			["#/articles/1#payment", false],
+			// Anchors, texts to scroll to, a page's own state.
+			["#payment-methods", false],
+			["#checkout", false],
+			["#tag/Orders", false],
+			["#:~:text=pay/order", false],
+			["#tab=billing", false],
+			["#", false],
+		] as const)
+			expect([hash, checkoutPage(`https://shop.example/app${hash}`)]).toEqual([
+				hash,
+				is,
+			]);
+		const why = "the page is a checkout or an account's settings";
+		const route = "https://shop.example/#/checkout";
+		expect(reasons(`<button>Apply</button>`, "button", route)).toEqual([why]);
+		expect(reasons(`<a href="#/help">Help</a>`, "a", route)).toEqual([]);
+		expect(
+			reasons(
+				`<button>Apply</button>`,
+				"button",
+				"https://news.example/how-to#payment-methods",
+			),
+		).toEqual([]);
+	});
+
+	test("a same-origin frame is weighed by its own address too, and by every page around it", () => {
+		const why = "the page is a checkout or an account's settings";
+		const weigh = (top: string, middle: string, inner: string) => {
+			const outer = page(`<iframe id="f"></iframe>`, top);
+			const between = page(`<iframe id="f"></iframe>`, middle);
+			const frame = page(`<button>Apply</button><i id="to">Slot</i>`, inner);
+			putInFrame(outer, "#f", between);
+			putInFrame(between, "#f", frame);
+			const context = { href: top };
+			return [
+				clickRisk($(frame, "button"), context).reasons,
+				dragRisk($(frame, "#to"), $(frame, "#to"), context).reasons,
+				// The page around it stays what it is.
+				clickRisk($(outer, "#f"), context).reasons,
+			];
+		};
+		const shop = "https://shop.example";
+		for (const frame of [`${shop}/checkout`, `${shop}/app#/checkout`])
+			expect(weigh(PAGE, `${shop}/app`, frame)).toEqual([[why], [why], []]);
+		// `srcdoc` has no address of its own: the frame around it counts.
+		expect(weigh(PAGE, `${shop}/checkout`, "about:srcdoc")).toEqual([
+			[why],
+			[why],
+			[],
+		]);
+		expect(weigh(PAGE, `${shop}/app`, "about:blank")).toEqual([[], [], []]);
+	});
+
+	test("a link in a same-origin frame is compared with the frame's own address: `#` in a checkout asks, and says all its words, as in the page itself (DEC-254)", () => {
+		const why = "the page is a checkout or an account's settings";
+		const shop = "https://shop.example";
+		const top = `${shop}/app`;
+		const inFrame = (html: string, url: string) => {
+			const outer = page(`<iframe id="f"></iframe>`, top);
+			const frame = page(html, url);
+			putInFrame(outer, "#f", frame);
+			return clickRisk($(frame, "a"), { href: top }).reasons;
+		};
+		const pay = `<a href="#" onclick="go()">Continue</a>`;
+		expect(reasons(pay, "a", `${shop}/checkout`)).toEqual([why]);
+		expect(inFrame(pay, `${shop}/checkout`)).toEqual([why]);
+		const long = `<a href="#">Delete my whole account now</a>`;
+		const said = reasons(long, "a", `${shop}/part`);
+		expect(said).toEqual(["its words say “delete”"]);
+		expect(inFrame(long, `${shop}/part`)).toEqual(said);
+		// An anchor in the frame's page, and a plain link to the site, are no checkout action.
+		expect(
+			inFrame(`<a href="#main">Skip to content</a>`, `${shop}/checkout`),
+		).toEqual([]);
+		expect(inFrame(`<a href="/help">Help</a>`, `${shop}/checkout`)).toEqual([]);
+		// To the page around it: from the frame that is another page.
+		expect(
+			inFrame(`<a href="/app#x">How to delete a file</a>`, `${shop}/part`),
+		).toEqual([]);
+	});
+
+	test("a link to another route of the same page says its address's words, as a path does; an anchor does not (DEC-254)", () => {
+		const said = ["its words say “delete”"];
+		for (const href of [
+			"/account/delete",
+			"#/account/delete",
+			"#!/account/delete",
+			"/other#/account/delete",
+		])
+			expect([href, reasons(`<a href="${href}">Continue</a>`, "a")]).toEqual([
+				href,
+				said,
+			]);
+		for (const href of ["#delete", "#/docs/deleted-files", "#", "#/"])
+			expect([href, reasons(`<a href="${href}">Continue</a>`, "a")]).toEqual([
+				href,
+				[],
+			]);
 	});
 
 	test("downloads ask; choosing a file is refused", () => {

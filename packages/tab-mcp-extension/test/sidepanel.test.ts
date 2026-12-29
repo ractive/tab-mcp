@@ -2516,6 +2516,32 @@ describe("Disconnect all AI apps (DEC-233)", () => {
 		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
 		expect(panel.take()).toEqual([{ type: "disconnect-all" }]);
 	});
+
+	test("says before the second click that Never ask goes off too, while it is on, also once it goes on or off meanwhile (DEC-254)", async () => {
+		const panel = await openPanel();
+		const state = (more: Partial<PanelState> = {}): PanelState => ({
+			...stateWith([]),
+			status: "on",
+			grants: [{ grantId: "g", name: "Claude", host: "claude.ai" }],
+			...more,
+		});
+		const said = "It also turns off Never ask (YOLO).";
+		const note = () => {
+			const element = panel.$("#disconnect-all-note");
+			return element?.hidden === false ? element.textContent : undefined;
+		};
+		panel.show(state({ neverAsk: true }));
+		panel.take();
+		expect(note()).toBeUndefined();
+		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
+		expect(note()).toContain(said);
+		panel.show(state());
+		expect(note()).not.toContain(said);
+		panel.show(state({ neverAsk: true }));
+		expect(note()).toContain(said);
+		panel.$<HTMLButtonElement>("#disconnect-all")?.click();
+		expect(panel.take()).toEqual([{ type: "disconnect-all" }]);
+	});
 });
 
 describe("Copy in the pairing box", () => {

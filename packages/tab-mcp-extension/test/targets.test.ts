@@ -17,6 +17,11 @@ import type { PageInfo, PageTool } from "../src/messages.ts";
 import { noAccess, type TargetTab } from "../src/tabs.ts";
 import { PageToolBridge } from "../src/worker/bridge.ts";
 import { navigationTools, type Step } from "../src/worker/navigation.ts";
+import {
+	NEVER_ASK_NOW,
+	type NeverAskLine,
+	neverAskLine,
+} from "../src/worker/never-ask.ts";
 import { type TabList, tabTools } from "../src/worker/tab-tools.ts";
 import {
 	LIST_TABS_HINT,
@@ -75,6 +80,7 @@ function world(
 		afterGo?: (tabId: number) => void;
 		/** How an answer names a tab, for the AI app. */
 		tabName?: (client: ToolCallClient | undefined) => Promise<TabName>;
+		neverAsk?: NeverAskLine;
 		/** The docs tab's address. */
 		docsUrl?: string;
 	} = {},
@@ -198,6 +204,7 @@ function world(
 			},
 			() => bridge.refresh(),
 			more.tabName,
+			more.neverAsk,
 		),
 		...navigationTools(
 			{
@@ -305,6 +312,17 @@ describe("how an answer names a tab", () => {
 		expect(await w.call("list_tabs")).toMatchObject({
 			tabs: [{ tab: "1" }, { tab: "2" }],
 		});
+	});
+
+	test("list_tabs says that Never ask is on, but does not count as told: a group's joined list has no note, so browser_act says it still (DEC-254)", async () => {
+		const line = neverAskLine({ active: async () => 1 });
+		const w = world(undefined, { neverAsk: line });
+		expect(((await w.call("list_tabs")) as { note: string }).note).toContain(
+			NEVER_ASK_NOW,
+		);
+		const client = { kind: "relay", grantId: "g" } as ToolCallClient;
+		expect(await line(client, "once")).toBe(NEVER_ASK_NOW);
+		expect(await line(client, "once")).toBeUndefined();
 	});
 });
 

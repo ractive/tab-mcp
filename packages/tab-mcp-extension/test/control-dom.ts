@@ -35,3 +35,17 @@ export function testPages() {
 	};
 	return { page, windows };
 }
+
+/** `inner` as the document of the same-origin frame `selector` names in `outer`, both ways (happy-dom loads none here). */
+export function putInFrame(
+	outer: Document,
+	selector: string,
+	inner: Document,
+): void {
+	const frame = $(outer, selector);
+	Object.defineProperty(frame, "contentDocument", { get: () => inner });
+	Object.defineProperty(inner.defaultView, "frameElement", {
+		configurable: true,
+		get: () => frame,
+	});
+}
