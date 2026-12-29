@@ -16,7 +16,7 @@
 		"directory": "packages/tab-mcp-extension"
 	},
 	"dependencies": {
-		"@cfworker/json-schema": "4.1.9",
+		"@cfworker/json-schema": "4.2.0",
 		"@ractive-ch/tab-mcp-client": "workspace:*",
 		"dom-accessibility-api": "0.7.1"
 	},
