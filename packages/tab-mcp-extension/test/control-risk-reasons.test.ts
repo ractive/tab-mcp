@@ -310,6 +310,29 @@ describe("the risk check (fixtures with their reasons)", () => {
 		);
 	});
 
+	test("a refused field says what made it one, never the page's words", () => {
+		const document = page(`
+			<textarea id="a1" autocomplete="off new-password" aria-label="Additional instructions"></textarea>
+			<input id="a2" name="user_password_hint" aria-label="Hint">
+			<input id="a3" aria-label="Your IBAN">
+			<input id="a4" type="password" aria-label="Password">`);
+		const said = ["a1", "a2", "a3", "a4"].map(
+			(id) => typeRisk($(document, `#${id}`), { href: PAGE }).refuse,
+		);
+		expect(said).toEqual([
+			"The user must type into this field themselves: its autocomplete attribute says it is a password field.",
+			"The user must type into this field themselves: its name or id in the page's code says it is a password field.",
+			"The user must type into this field themselves: its label says it is a payment card field.",
+			"The user must type into this field themselves.",
+		]);
+		// Shown in the clear by a toggle: it was one before.
+		$(document, "#a4").setAttribute("type", "text");
+		$(document, "#a4").setAttribute("aria-label", "Secret");
+		expect(typeRisk($(document, "#a4"), { href: PAGE }).refuse).toBe(
+			"The user must type into this field themselves.",
+		);
+	});
+
 	test("typing: password and card fields refused; a one-time code asks; with submit, the form's rule", () => {
 		const document = page(`
 			<input id="p" type="password"><input id="c" autocomplete="cc-csc">
@@ -325,14 +348,14 @@ describe("the risk check (fixtures with their reasons)", () => {
 		);
 		// A password shown as text, by its name or label, in English or German.
 		for (const id of ["shown", "de"])
-			expect(risk(id).refuse).toBe(
-				"The user must type into this field themselves.",
+			expect(risk(id).refuse).toStartWith(
+				"The user must type into this field themselves: ",
 			);
 		expect(risk("otp").reasons).toEqual([
 			"it types into a one-time code field",
 		]);
 		expect(risk("c").refuse).toBe(
-			"The user must type into this field themselves.",
+			"The user must type into this field themselves: its autocomplete attribute says it is a payment card field.",
 		);
 		expect(risk("o").reasons).toEqual(["it types into a one-time code field"]);
 		expect(risk("t").reasons).toEqual([]);

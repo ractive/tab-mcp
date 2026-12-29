@@ -39,6 +39,9 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 - **Browser control: a page inside a `display: contents` element reads as any other.**
   SvelteKit's template has one around the whole app: every labelled field was marked
   `(label)`, as if its label did not show.
+- **Browser control: a field it does not type into says why.** "The user must type into this
+  field themselves" now names what makes it a password or card field: its label, its name
+  in the page's code or its `autocomplete`. So a field taken for one by mistake can be told.
 - **Browser control: `find` takes a role.** `find: "textbox"` found nothing unless the word
   was in the page's text; where no text has the word, it now gives the elements with that
   role.

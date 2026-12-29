@@ -320,3 +320,32 @@ export function secretOf(field: Element): SecretKind | undefined {
 		return "password";
 	return undefined;
 }
+
+/**
+ * Why typing into `field`, a password or card field, is refused, as the
+ * step's error says it: which of the field's own marks made it one, so a
+ * wrong one can be told (dogfooding: a store's "Additional instructions").
+ * Never the page's words: a refusal may come before the user let the AI app
+ * read the site.
+ */
+export function refusedField(field: Element): string {
+	const refused = "The user must type into this field themselves";
+	const type = (field.getAttribute("type") ?? "").toLowerCase();
+	if (type === "password") return `${refused}.`;
+	const says = (words: string) => has(words, CARD_WORDS) || saysPassword(words);
+	const kind = secretOf(field) === "card" ? "payment card" : "password";
+	const names = [field.getAttribute("name"), field.getAttribute("id")];
+	const by = AUTOCOMPLETE_SECRET.test(field.getAttribute("autocomplete") ?? "")
+		? "its autocomplete attribute"
+		: names.some(passName) || says(asWords(names))
+			? "its name or id in the page's code"
+			: says(fieldWords(field).all)
+				? "its label"
+				: undefined;
+	// Shown with "show password" on: it was `type="password"` before.
+	if (by === undefined) return `${refused}.`;
+	return `${refused}: ${by} says it is a ${kind} field.`;
+}
+
+const AUTOCOMPLETE_SECRET =
+	/(^|\s)(cc-(number|csc|exp|exp-month|exp-year)|current-password|new-password)(\s|$)/i;

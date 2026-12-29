@@ -317,7 +317,7 @@ describe("controls shown on hover: the click", () => {
 			request(engine, [{ op: "type", ref: ref("Show password"), text: "x" }]),
 		);
 		expect(typed.error?.message).toBe(
-			"The user must type into this field themselves.",
+			"The user must type into this field themselves: its label says it is a password field.",
 		);
 		const chosen = await engine.run(
 			request(engine, [

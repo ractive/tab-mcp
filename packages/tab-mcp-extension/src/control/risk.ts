@@ -13,7 +13,7 @@ import {
 	parseAddress,
 } from "./address.ts";
 import { blockedFrame } from "./blocked.ts";
-import { dateFormat, isTextField, secretKind } from "./fields.ts";
+import { dateFormat, isTextField, refusedField, secretKind } from "./fields.ts";
 import {
 	closestFlat,
 	documentsUp,
@@ -582,7 +582,7 @@ export function typeRisk(
 	const secret = secretKind(field);
 	if (secret === "password" || secret === "card")
 		return {
-			refuse: "The user must type into this field themselves.",
+			refuse: refusedField(field),
 			reasons: [],
 		};
 	const changed = changeRisk(field, context);
@@ -906,7 +906,7 @@ function fieldKeyRisk(
 		!(key.key === "Tab" || key.key === "Escape")
 	)
 		return {
-			refuse: "The user must type into this field themselves.",
+			refuse: refusedField(field as Element),
 			reasons: [],
 		};
 	if (MOVES.has(key.key) && !modified)

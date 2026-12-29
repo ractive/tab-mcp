@@ -348,7 +348,7 @@ export function engineCases(h: () => EnginePage): void {
 			},
 		]);
 		expect(typed.error?.message).toBe(
-			"The user must type into this field themselves.",
+			"The user must type into this field themselves: its label says it is a payment card field.",
 		);
 		await p.page(
 			'(() => { document.querySelector("label:has(#grouped)").firstChild.data = "Member "; })()',
