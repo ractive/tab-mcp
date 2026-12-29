@@ -508,6 +508,10 @@ export function autoConnectPanel(
 					!b.hasAttribute("data-pending") && now >= Math.max(movedUntil, until),
 				);
 		},
+		/** The mouse came into the panel: no wait from before holds (DEC-256). */
+		entered(): void {
+			until = 0;
+		},
 		/** Until when they wait (the panel's timer looks again till then). */
 		until: () => until,
 	};

@@ -869,7 +869,7 @@ function arm(): void {
 	setAvailable($("pin"), pinPossible && now >= Math.max(movedUntil, pinUntil));
 	setAvailable($("pin-instead"), now >= Math.max(movedUntil, insteadUntil));
 	account.arm(now, movedUntil);
-	neverAsk.arm(now, focusedSince, ($("questions") as HTMLDialogElement).open);
+	neverAsk.arm(now, from, ($("questions") as HTMLDialogElement).open);
 	autoConnect.arm(now, movedUntil);
 	// The quiet after the dialog, or the tools' after a switch or a click on
 	// "Details", for the end-to-end tests: no look.
@@ -926,6 +926,23 @@ function cameIn(e: PointerEvent): boolean {
 	);
 }
 
+/** What takes a click: a mouse first seen on one is not on its way in. */
+const CONTROLS = "button, input, label, summary, select, a";
+
+/**
+ * The mouse came in: every wait that began before is over (DEC-256). They are
+ * for a click meant for what was in a place before something moved there, and
+ * this mouse was not in the panel then. What moves from now on waits again. A
+ * question's own wait stays: it has to have shown for a moment (DEC-253).
+ */
+function waitsOver(): void {
+	movedUntil = quietUntil = rowsQuietUntil = toolsQuietUntil = 0;
+	pinUntil = insteadUntil = 0;
+	account.entered();
+	neverAsk.entered();
+	autoConnect.entered();
+}
+
 /**
  * The pointer came over the panel, or left it. Only a real move counts as
  * coming: a browser also sends `pointerover` for a pointer at rest when the
@@ -935,10 +952,14 @@ window.addEventListener(
 	"pointermove",
 	(e) => {
 		if (pointedFrom !== undefined) return;
+		const now = Date.now();
+		const came = cameIn(e);
 		pointedFrom = Math.max(
 			frontAt + allowDelayMs,
-			Date.now() + (cameIn(e) ? 0 : allowDelayMs),
+			now + (came ? 0 : allowDelayMs),
 		);
+		const on = e.target instanceof Element && e.target.closest(CONTROLS);
+		if (came && !on && pointedFrom <= now) waitsOver();
 		arm();
 	},
 	{ capture: true, passive: true },
@@ -1522,7 +1543,6 @@ const neverAsk = neverAskPanel(
 		warning: $("never-ask-warning"),
 		access: $("never-ask-access"),
 		turnOn: $("never-ask-turn-on"),
-		wait: $("never-ask-wait"),
 		cancel: $("never-ask-cancel"),
 		declined: $("never-ask-declined"),
 	},

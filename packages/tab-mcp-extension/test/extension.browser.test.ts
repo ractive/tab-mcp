@@ -4066,7 +4066,7 @@ describe.skipIf(chrome === undefined)(
 			},
 		});
 
-		test("Never ask: on through the warning (3 s), then a site at the first level is read and acted on with no question, a password field refused", async () => {
+		test("Never ask: on through the warning, then a site at the first level is read and acted on with no question, a password field refused", async () => {
 			await turnsOn(yolo());
 			await actsWithoutAsking(yolo());
 		});

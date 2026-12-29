@@ -43,10 +43,7 @@ import { ANSWER_MS, Liveness, SYNC_MS } from "../src/sidepanel/liveness.ts";
 import {
 	NEEDS_AI_ACCESS,
 	NEVER_ASK_LINE,
-	NEVER_ASK_WAIT_MS,
 	NOT_BY_POLICY,
-	READY_LINE,
-	WAIT_LINE,
 } from "../src/sidepanel/never-ask.ts";
 
 const SITE = "https://shop.example";
@@ -1416,6 +1413,56 @@ describe("a switch to another tab", () => {
 		panel.show(onTab(1, stateWith([tool("place_order", true)])));
 		expect(disabled(panel.$(switchOf("place_order")))).toBeNull();
 		expect(quietNow(panel)).toBe(true);
+	});
+});
+
+describe("waits after something moved (DEC-256)", () => {
+	test("a mouse that comes in over the panel's edge waits for nothing that moved before; one first seen on a control, or in the middle, does, and so does what moves with the mouse there", async () => {
+		const panel = await openPanel();
+		/** The controls that wait in sight, and whether some wait unseen. */
+		const waiting = () => [
+			disabled(panel.$(switchOf("place_order"))),
+			disabled(panel.$("#allow-site")),
+			panel.doc.body.hasAttribute("data-quiet"),
+		];
+		const list = (tabId: number, ...names: string[]) => {
+			const state = stateWith(names.map((name) => tool(name, true)));
+			const tab = { ...state.tab, tabId } as NonNullable<PanelState["tab"]>;
+			panel.show({ ...state, tab });
+		};
+		const none = [null, null, false];
+		// Another tab's list: it waits unseen.
+		list(1, "place_order");
+		expect(waiting()).toEqual([null, null, true]);
+		panel.pointer("pointermove", { x: 3 });
+		expect(waiting()).toEqual(none);
+		// The page's own change, with the mouse in the panel: it waits.
+		list(1, "add", "place_order");
+		const greyed = ["true", "true", false];
+		expect(waiting()).toEqual(greyed);
+		// Gone and back over the edge: no wait.
+		panel.pointer("pointerleave");
+		panel.pointer("pointermove", { x: 3 });
+		expect(waiting()).toEqual(none);
+		list(1, "place_order");
+		for (const at of [
+			{},
+			{ x: 3, on: "#allow-site" },
+			{ x: 3, on: "#pin" },
+			{ x: 3, on: switchOf("place_order") },
+		]) {
+			panel.pointer("pointerleave");
+			panel.pointer("pointermove", at);
+			expect([at, waiting()]).toEqual([at, greyed]);
+		}
+		// Another window was in front just now: the edge says nothing.
+		panel.pointer("pointerleave");
+		panel.frontChanged("other");
+		panel.frontChanged("own");
+		panel.pointer("pointermove", { x: 3 });
+		expect(waiting()).toEqual(greyed);
+		panel.later(WAIT_MS);
+		expect(waiting()).toEqual(none);
 	});
 });
 
@@ -4148,7 +4195,7 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 			expect(text).toContain(words);
 	});
 
-	test("a click on the switch opens the warning and turns nothing on; Turn on takes no click for 3 s, then asks the browser for all sites and sends it on", async () => {
+	test("a click on the switch opens the warning and turns nothing on; Turn on takes no click for 0.5 s, then asks the browser for all sites and sends it on", async () => {
 		const p = await open();
 		expect(p.id("never-ask-warning").hidden).toBe(true);
 		p.toggle.click();
@@ -4158,7 +4205,7 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		const turnOn = p.id("never-ask-turn-on");
 		expect(disabled(turnOn)).toBe("true");
 		turnOn.click();
-		p.later(NEVER_ASK_WAIT_MS - 1);
+		p.later(ALLOW_DELAY_MS - 1);
 		turnOn.click();
 		expect([p.asked, p.never()]).toEqual([[], []]);
 		p.later(1);
@@ -4175,45 +4222,61 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		expect(p.toggle.checked).toBe(true);
 	});
 
-	test("the 3 s start again when the panel loses the focus", async () => {
+	test("Turn on needs the user at the panel, by the focus or the pointer, and does not wait for a mouse that comes in (DEC-256)", async () => {
 		const p = await open();
+		const turnOn = p.id("never-ask-turn-on");
 		p.toggle.click();
-		p.later(2_000);
-		const hasFocus = p.doc.hasFocus;
 		p.doc.hasFocus = () => false;
-		p.later(500);
-		p.doc.hasFocus = hasFocus;
-		p.later(0);
-		p.later(NEVER_ASK_WAIT_MS - 1);
-		expect(disabled(p.id("never-ask-turn-on"))).toBe("true");
+		p.later(10_000);
+		expect(disabled(turnOn)).toBe("true");
+		// In the middle: it may have been there before.
+		p.pointer("pointermove");
+		p.later(ALLOW_DELAY_MS - 1);
+		expect(disabled(turnOn)).toBe("true");
 		p.later(1);
-		expect(disabled(p.id("never-ask-turn-on"))).toBeNull();
+		expect(disabled(turnOn)).toBeNull();
+		p.pointer("pointerleave");
+		expect(disabled(turnOn)).toBe("true");
+		p.pointer("pointermove", { x: 3 });
+		expect(disabled(turnOn)).toBeNull();
+		// Moved while the mouse was away: at once too.
+		p.pointer("pointerleave");
+		turnOn.getBoundingClientRect = () => ({ x: 0, y: 80 }) as DOMRect;
+		p.later(0);
+		p.pointer("pointermove", { x: 3 });
+		expect(disabled(turnOn)).toBeNull();
 	});
 
-	test("no click for a moment after “Turn on” moved, and the 3 s start again while a question covers it; the line under it says when it works", async () => {
+	test("no click for a moment after “Turn on” moved in the panel, or a question covered it; the user's scrolling is no move", async () => {
 		const p = await open();
 		p.toggle.click();
 		const turnOn = p.id("never-ask-turn-on");
-		const wait = p.id("never-ask-wait");
-		expect(wait.getAttribute("role")).toBe("status");
-		expect(wait.textContent).toBe(WAIT_LINE);
-		p.later(NEVER_ASK_WAIT_MS);
-		expect([disabled(turnOn), wait.textContent]).toEqual([null, READY_LINE]);
+		p.later(ALLOW_DELAY_MS);
+		expect(disabled(turnOn)).toBeNull();
 		// Something above it grew.
 		turnOn.getBoundingClientRect = () => ({ x: 0, y: 80 }) as DOMRect;
 		p.later(0);
 		expect(disabled(turnOn)).toBe("true");
 		turnOn.click();
-		p.later(749);
+		p.later(WAIT_MS - 1);
 		expect(disabled(turnOn)).toBe("true");
 		p.later(1);
 		expect(disabled(turnOn)).toBeNull();
-		// A question over it: what was read before does not count.
+		// Scrolled by 50 px: at the same place in the panel.
+		const view = p.doc.defaultView;
+		if (view === null) throw new Error("no window");
+		Object.defineProperty(view, "scrollY", { value: 50, configurable: true });
+		turnOn.getBoundingClientRect = () => ({ x: 0, y: 30 }) as DOMRect;
+		p.later(0);
+		expect(disabled(turnOn)).toBeNull();
+		// A question over it, however the mouse came in.
 		(p.id("questions") as HTMLDialogElement).open = true;
 		p.later(1);
 		expect(disabled(turnOn)).toBe("true");
+		p.pointer("pointermove", { x: 3 });
+		expect(disabled(turnOn)).toBe("true");
 		(p.id("questions") as HTMLDialogElement).open = false;
-		p.later(NEVER_ASK_WAIT_MS - 1);
+		p.later(ALLOW_DELAY_MS - 1);
 		expect(disabled(turnOn)).toBe("true");
 		p.later(1);
 		expect(disabled(turnOn)).toBeNull();
@@ -4239,7 +4302,7 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 	test("the browser's no: it stays off and says so; the next opening takes the line away", async () => {
 		const p = await open(async () => false, { brands: ["Google Chrome"] });
 		p.toggle.click();
-		p.later(NEVER_ASK_WAIT_MS);
+		p.later(WAIT_MS);
 		p.id("never-ask-turn-on").click();
 		await p.settle();
 		expect(p.never()).toEqual([]);
@@ -4260,7 +4323,7 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 			const p = await open(() => answer.promise);
 			p.show({ ...stateWith([]), ...(held ? { pictures: true } : {}) });
 			p.toggle.click();
-			p.later(NEVER_ASK_WAIT_MS);
+			p.later(WAIT_MS);
 			p.id("never-ask-turn-on").click();
 			p.id("never-ask-cancel").click();
 			expect(p.id("never-ask-warning").hidden).toBe(true);
@@ -4281,7 +4344,7 @@ describe("Never ask (YOLO): the switch, the warning, the strip (DEC-248)", () =>
 		p.toggle.click();
 		expect(warning.hidden).toBe(true);
 		p.toggle.click();
-		// Opened again, it waits its 3 s again.
+		// Opened again, it waits again.
 		expect(disabled(p.id("never-ask-turn-on"))).toBe("true");
 	});
 

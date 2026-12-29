@@ -2,9 +2,9 @@
  * "Never ask (YOLO)" in the panel (iteration 61, DEC-248): the switch
  * under the levels, the warning it opens, and the strip under the bar while it is
  * on. The switch itself turns nothing on: a click opens the warning, whose
- * "Turn on" takes no click for its first 3 s and then asks the browser for
- * the access to all sites, from that click (the user's gesture the request
- * needs). The worker turns it on, and checks the access itself; the panel
+ * "Turn on" waits as a question's Allow does (DEC-256) and then asks the
+ * browser for the access to all sites, from that click (the user's gesture the
+ * request needs). The worker turns it on, and checks the access itself; the panel
  * shows what the worker's state says. Turning it off is one click, here
  * and in the strip.
  */
@@ -12,18 +12,8 @@
 import { BROWSER } from "../browser.ts";
 import type { PanelState } from "../protocol.ts";
 import { EVERYWHERE } from "../tabs.ts";
+import { allowDelayMs, movedDelayMs } from "./card.ts";
 import { isUnavailable, setAvailable } from "./question.ts";
-
-/** How long "Turn on" takes no click, with the warning in sight; the same in every build. */
-export const NEVER_ASK_WAIT_MS = 3_000;
-
-/** After "Turn on", or the page around it, moved: no click for this long. */
-const MOVED_WAIT_MS = 750;
-
-/** Under "Turn on": while it waits, and once it takes clicks (read out). */
-export const WAIT_LINE =
-	"“Turn on” works after 3 seconds, so that you can read this first.";
-export const READY_LINE = "“Turn on” works now.";
 
 export const NEVER_ASK_TITLE = "Never ask (YOLO) is on";
 export const NEVER_ASK_LINE =
@@ -66,8 +56,6 @@ export interface NeverAskElements {
 	warning: HTMLElement;
 	access: HTMLElement;
 	turnOn: HTMLElement;
-	/** Under it, a status: `WAIT_LINE`, then `READY_LINE`. */
-	wait: HTMLElement;
 	cancel: HTMLElement;
 	declined: HTMLElement;
 }
@@ -92,13 +80,14 @@ export function neverAskPanel(
 ) {
 	const permissions = options.permissions ?? chrome.permissions;
 	let state: PanelState | undefined;
-	/** Since when the warning has been open and nothing covered it. */
-	let openSince: number | undefined;
+	/** The warning is open. */
+	let opened = false;
+	/** Before then "Turn on" takes no click: the warning just came, or moved, or was covered. */
+	let waitsUntil = 0;
 	/** The browser's question is open for this opening of the warning. */
 	let asking = false;
-	/** Where "Turn on" was at the last look, and since when. */
+	/** Where "Turn on" was in the panel at the last look; the user's scrolling moves nothing in it. */
 	let place = "";
-	let restSince = 0;
 	/** "Turn off" was clicked, and no state has said yet that it is off. */
 	let offWanted = false;
 	/** Counts the warning's closings: an answer for one that was closed turns nothing on. */
@@ -112,22 +101,25 @@ export function neverAskPanel(
 		setAvailable(el.toggle, why === undefined);
 		setText(el.why, why ?? "");
 		el.why.hidden = why === undefined;
-		const open = openSince !== undefined;
-		el.warning.hidden = !open;
-		if (open) setText(el.access, accessNote(state?.pictures === true));
+		el.warning.hidden = !opened;
+		if (opened) setText(el.access, accessNote(state?.pictures === true));
 	};
 
-	const look = (now: number) => {
+	/** Whether "Turn on" is somewhere else than at the last look. */
+	const moved = (): boolean => {
 		const { x, y } = el.turnOn.getBoundingClientRect();
-		const at = `${Math.round(x)},${Math.round(y)}`;
-		if (at === place) return;
+		const view = el.turnOn.ownerDocument.defaultView;
+		const at = [x + (view?.scrollX ?? 0), y + (view?.scrollY ?? 0)]
+			.map(Math.round)
+			.join();
+		if (at === place) return false;
 		place = at;
-		restSince = now;
+		return true;
 	};
 
 	const close = (focus: boolean) => {
-		if (openSince === undefined) return;
-		openSince = undefined;
+		if (!opened) return;
+		opened = false;
 		asking = false;
 		closed++;
 		render();
@@ -155,17 +147,17 @@ export function neverAskPanel(
 		event.preventDefault();
 		if (isUnavailable(el.toggle) || options.quiet()) return;
 		decline("");
-		if (openSince !== undefined) {
+		if (opened) {
 			close(false);
 			return;
 		}
-		openSince = Date.now();
+		opened = true;
+		waitsUntil = Date.now() + allowDelayMs;
 		setAvailable(el.turnOn, false);
-		setText(el.wait, WAIT_LINE);
 		render();
 		el.warning.focus();
 		el.warning.scrollIntoView?.({ block: "nearest" });
-		look(openSince);
+		moved();
 	});
 
 	el.cancel.addEventListener("click", () => close(true));
@@ -177,7 +169,7 @@ export function neverAskPanel(
 
 	el.turnOn.addEventListener("click", () => {
 		if (
-			openSince === undefined ||
+			!opened ||
 			asking ||
 			isUnavailable(el.turnOn) ||
 			options.quiet() ||
@@ -232,26 +224,26 @@ export function neverAskPanel(
 			render();
 		},
 		/**
-		 * "Turn on" waits until the warning has been in sight, with the panel
-		 * visible and focused (`focusedSince`) and no question over it
-		 * (`covered`), for `NEVER_ASK_WAIT_MS`; leaving starts the wait again.
-		 * After it moved (a scroll, something above it that grew), a moment
+		 * "Turn on" waits as a question's Allow does (DEC-256): the warning has
+		 * been there for `allowDelayMs` with no question over it (`covered`),
+		 * and the user is at the panel (`from`: since when the pointer over it
+		 * or the focus in it counts). After something above it grew, a moment
 		 * more, as for every button that allows something: a click meant for
 		 * what was there before is none.
 		 */
-		arm(now: number, focusedSince: number | undefined, covered: boolean): void {
-			if (openSince === undefined) return;
-			if (covered) openSince = now;
-			look(now);
-			const read =
-				focusedSince !== undefined &&
-				now - Math.max(openSince, focusedSince) >= NEVER_ASK_WAIT_MS;
-			setAvailable(el.turnOn, read && now - restSince >= MOVED_WAIT_MS);
-			setText(el.wait, read ? READY_LINE : WAIT_LINE);
+		arm(now: number, from: number, covered: boolean): void {
+			if (!opened) return;
+			if (covered) waitsUntil = now + allowDelayMs;
+			if (moved()) waitsUntil = Math.max(waitsUntil, now + movedDelayMs);
+			setAvailable(el.turnOn, now >= Math.max(waitsUntil, from));
+		},
+		/** The mouse came into the panel: it is on its way, no wait from before holds. */
+		entered(): void {
+			waitsUntil = 0;
 		},
 		/** The warning is open: `arm` is to be called. */
 		get open(): boolean {
-			return openSince !== undefined;
+			return opened;
 		},
 	};
 }

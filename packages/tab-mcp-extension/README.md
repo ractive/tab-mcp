@@ -184,8 +184,8 @@ whose address has a parameter named as one (`?password=…`). It cannot see a se
 anywhere else in an address: what the AI app read on a page can leave in `?q=…`.
 
 **Turning it on** works only in the extension's own panel. A click on the switch opens a
-warning; "Turn on" there takes no click until the warning has been in front of you for 3
-seconds. From that click the browser asks you for access to all sites, if the extension has
+warning; "Turn on" there works as "Allow" in a question does, half a second after the
+warning came. From that click the browser asks you for access to all sites, if the extension has
 not got it; without it the switch stays off and says so. That access stays after the
 switch goes off, until you remove it in Settings. It cannot be turned on while AI access is
 off, or where an organization turned browser control off by policy.
@@ -338,7 +338,7 @@ The page's tools are the page's word:
   `page_<name>` tool, `webmcp_tools` lists it as not offered ("the user left it out in
   the tab-mcp panel") and `webmcp_call` refuses it, until you turn it on again. When the
   page changes which tools the switches are for, they wait 750 ms before they take a
-  click. The switches only for pages of an http(s) site: on pages with an opaque origin
+  click, unless the mouse comes into the panel only after that. The switches only for pages of an http(s) site: on pages with an opaque origin
   (`null`, such as sandboxed pages) there are none, and a consequential tool still always
   asks.
 - Every row of the panel's tool list ends with a button with an "i" alone, "Details"

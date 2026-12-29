@@ -482,6 +482,10 @@ export function accountPanel(
 			])
 				setAvailable(b, now >= Math.max(movedUntil, until));
 		},
+		/** The mouse came into the panel: no wait from before holds (DEC-256). */
+		entered(): void {
+			until = 0;
+		},
 		/** Until when the buttons wait (the panel's timer looks again till then). */
 		until: () => until,
 	};

@@ -191,7 +191,7 @@ describe.skipIf(!firefoxOk)("browser control, reading (Firefox)", () => {
 		},
 	});
 
-	test("Never ask: on through the warning (3 s) and Firefox's prompt, then a site at the first level is read and acted on with no question, a password field refused", async () => {
+	test("Never ask: on through the warning and Firefox's prompt, then a site at the first level is read and acted on with no question, a password field refused", async () => {
 		await turnsOn({
 			...yolo(),
 			allowPrompt: async () => {
