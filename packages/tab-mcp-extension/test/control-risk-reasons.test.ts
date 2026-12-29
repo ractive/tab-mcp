@@ -53,6 +53,21 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(answer("Send it to everybody?", "Continue")).toEqual([
 			"it answers a question that says “send”",
 		]);
+		// Links and inputs to choose from; the question in a live region.
+		for (const [yes, no] of [
+			[`<button id="yes">Yes</button>`, `<a href="#">Cancel</a>`],
+			[`<a id="yes" href="#">Yes</a>`, `<a href="#">No</a>`],
+			[
+				`<input id="yes" type="button" value="Yes">`,
+				`<input type="button" value="No">`,
+			],
+		])
+			expect(
+				reasons(
+					`<div role="dialog"><div role="alert">This will permanently delete the project.</div>${yes}${no}</div>`,
+					"#yes",
+				),
+			).toEqual(["it answers a question that says “delete”"]);
 		// Any other question, a message with nothing to choose, a button that says what it does.
 		expect(answer("Save your changes?", "Yes")).toEqual([]);
 		expect(answer("The task was deleted.", "OK", "dialog", "")).toEqual([]);
@@ -61,6 +76,13 @@ describe("the risk check (fixtures with their reasons)", () => {
 		// Not in a dialog; a dialog that is a whole form or article.
 		expect(answer("Delete this task?", "Yes", "region")).toEqual([]);
 		expect(answer(`Delete ${"or not ".repeat(100)}`, "Yes")).toEqual([]);
+	});
+
+	test("a character without a width parts words", () => {
+		for (const space of ["\u200b", "\u2060", "\ufeff"])
+			expect(
+				reasons(`<button>Delete${space}account</button>`, "button"),
+			).toEqual(["its words say “delete”"]);
 	});
 
 	test("the bin of every icon set is a delete", () => {

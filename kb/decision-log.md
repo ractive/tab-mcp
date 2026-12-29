@@ -7533,15 +7533,23 @@ Bootstrap, jQuery UI) found ten defects. The fixes are general ones, none names 
   then the edit is its own. Firefox fires the event itself for an extension's command; that
   second one is stopped. A line break is an `insertParagraph`, not an Enter key, which would
   send a chat's message.
+- **The page's handler of that event runs before the edit**, and may move the focus, to a
+  password field too (review of PR 399). So each edit checks before and after the event that the
+  field still has the focus; if not, the step fails and says how far it came. A field that
+  refuses the whole text gets it character by character: some check each key.
 - **`new-password` alone no longer refuses a field with suggestions or a `textarea`.** Neither
   hides what is typed, and pages set it to turn autofill off. **This loosens a safety rule**,
-  only there: `type="password"`, `current-password`, the field's words, name and id still refuse.
+  only there, and not where the page has dots drawn (`-webkit-text-security`): `type="password"`, `current-password`, the field's words, name and id still refuse.
 - **An answer ("Yes", "OK", "Continue") counts as what its dialog asks**, if that is to delete,
   pay or send. Not with a single button (a message), nor in a dialog of over 600 characters (a
   form). "Confirm" and "post" in the question do not count: they are titles and nouns.
 - **Transparent controls show** if they themselves are transparent, over something the page
   draws; not with `aria-hidden` or `tabindex="-1"` (a form's copy, a trap for robots), nor in a
-  faded-out panel. Their hidden text stays out: that is where an injected instruction would be.
+  faded-out panel. A user sees nothing of what they hold, and that is where an injected
+  instruction would be: a value, a placeholder or a list's options are left out unless the
+  value is a number or is drawn beside it, and the name is marked `(label)`.
+- **A page or a frame that is one editor** has a line as a text field and, unlike other
+  editors, all its text, links and buttons in it.
 - **Left as they are:** closed shadow roots and pages that ignore simulated events (they need
   Chrome's debugger access), typing a whole date into MUI's date field (its parts take it; the
   step now says that the text was not taken).

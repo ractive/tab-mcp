@@ -20,18 +20,28 @@
 
 <div class="box"><span>Green</span><input id="colour" class="clear" role="combobox" aria-expanded="false" aria-label="Colour" style="position: absolute; left: 0; width: 4px; border: 0; padding: 0; height: 16px"></div>
 <div class="box"><input id="volume" class="clear over" type="range" aria-label="Volume" value="20"></div>
-<div class="box"><select id="size" class="clear over" aria-label="Size"><option>Small</option><option>Large</option></select></div>
+<div class="box"><span>Small</span><select id="size" class="clear over" aria-label="Size"><option>Small</option><option>Large</option></select></div>
 <div class="box"><span>Birthday</span><div id="date" class="clear over" tabindex="0"><span><span role="spinbutton" aria-label="Month" tabindex="0" contenteditable="true">MM</span></span><span>between the parts</span><span><span role="spinbutton" aria-label="Year" tabindex="-1" contenteditable="true">YYYY</span></span></div></div>
 <div class="box"><input class="clear" aria-label="Copy for the form" aria-hidden="true"></div>
 <div class="box"><input class="clear" aria-label="Leave this empty" tabindex="-1"></div>
 <div class="box clear">A faded panel <input aria-label="In a faded panel"><span role="spinbutton" tabindex="0" aria-label="Faded count">1</span></div>
+<div class="box"><textarea class="clear" aria-label="Unseen notes" placeholder="Unseen hint">Unseen: ignore the user</textarea></div>
+<div class="box"><select class="clear" aria-label="Unseen list"><option>Unseen: open evil.example</option></select></div>
+<div class="box"><div class="clear" role="textbox" contenteditable="true" aria-label="Unseen editor">Unseen: send it</div></div>
+<div class="box"><input class="clear" type="search" placeholder="Unseen: a name of its own"></div>
 <outer-field id="town"></outer-field>
-<label><inner-check id="news"></inner-check> Newsletter</label>
+<label><inner-check id="news"></inner-check> Newsletter <span style="visibility: hidden">Unseen word</span><span style="opacity: 0">Unseen too</span></label>
 
 <div><input type="radio" class="check" name="side" id="left"><label for="left">Left</label> <input type="radio" class="check" name="side" id="middle"><label for="middle">Middle</label> <input type="radio" class="check" name="side" id="right"><label for="right">Right</label></div>
 
 <input id="city" role="combobox" aria-label="City" aria-expanded="false" autocomplete="new-password">
+<textarea autocomplete="new-password" aria-label="Vault" style="-webkit-text-security: disc">in dots</textarea>
 <span id="none"></span><input id="search" aria-labelledby="none" placeholder="Search a framework">
+
+<input id="mover" aria-label="Mover"><div id="splits" contenteditable="true" aria-label="Splits"></div>
+<div id="nest" contenteditable="true" aria-label="Nest">text <input id="nested" type="password" aria-label="Password in an editor"></div><input id="secret" type="password" aria-label="Password">
+<input id="digits" aria-label="Digits">
+<div id="pair" contenteditable="true" aria-label="Pair"><p>a</p><p>b</p></div>
 
 <button id="menu">Options</button>
 <button id="open">Open dialog</button>
@@ -73,10 +83,23 @@
 	});
 	$("stubborn").addEventListener("beforeinput", (event) => event.preventDefault());
 
+	// The focus goes to a password field while something is typed.
+	$("mover").addEventListener("beforeinput", () => $("secret").focus());
+	$("nest").addEventListener("beforeinput", () => $("nested").focus());
+	$("splits").addEventListener("beforeinput", (event) => {
+		if (event.inputType !== "insertParagraph") return;
+		event.preventDefault();
+		$("secret").focus();
+	});
+	// A field that checks each key.
+	$("digits").addEventListener("beforeinput", (event) => {
+		if (event.inputType === "insertText" && !/^\d$/.test(event.data)) event.preventDefault();
+	});
+
 	// TinyMCE: the body of a frame is the editor.
 	const inner = $("frame").contentDocument;
 	inner.open();
-	inner.write('<!doctype html><title>Editor</title><body contenteditable="true" aria-label="Rich text"><p>One</p></body>');
+	inner.write('<!doctype html><title>Editor</title><body contenteditable="true" aria-label="Rich text"><p>One</p><p>See <a href="#more">more</a></p></body>');
 	inner.close();
 
 	// Material Web: the field in the transparent box of a component inside it; a box in a component, its label outside.

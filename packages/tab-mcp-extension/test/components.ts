@@ -60,6 +60,75 @@ export function components(h: () => EnginePage): void {
 		]);
 	});
 
+	test("a page that moves the focus to a password field while something is typed: nothing goes there, and the step says how far it came", async () => {
+		const p = await h().open("components.html");
+		const secrets = () =>
+			p.page<string[]>(
+				"['secret', 'nested'].map((id) => document.getElementById(id).value)",
+			);
+		const moved = "The page moved the focus out of the field";
+		for (const [name, text, typed] of [
+			["Mover", "hello", "Nothing was typed."],
+			["Splits", "A\nB", "Typed so far: 1 of 2 lines."],
+			["Nest", "hello", "Nothing was typed."],
+		] as const) {
+			await p.snapshot();
+			const result = await p.act([
+				{ op: "type", ref: named("textbox", name), text },
+			]);
+			expect(result.error?.message).toContain(moved);
+			expect(result.error?.message).toContain(typed);
+			expect(await secrets()).toEqual(["", ""]);
+		}
+		const key = await p.act([
+			{ op: "key", ref: named("textbox", "Mover"), key: "h" },
+		]);
+		expect(JSON.stringify(key)).toContain(moved);
+		expect(await secrets()).toEqual(["", ""]);
+	});
+
+	test("what an editor shows afterwards decides what the step says: a refused clearing, the text it had", async () => {
+		const p = await h().open("components.html");
+		await p.snapshot();
+		const result = await p.act([
+			{ op: "type", ref: named("textbox", "Stubborn"), text: "" },
+			{ op: "type", ref: named("textbox", "Pair"), text: "a\nb" },
+			{ op: "type", ref: named("textbox", "Pair"), text: "" },
+		]);
+		expect(result.error).toBeUndefined();
+		expect(result.steps.map((step) => step.notes)).toEqual([
+			["The editor did not take the text."],
+			[],
+			[],
+		]);
+	});
+
+	test("a field that checks each key gets the text key by key", async () => {
+		const p = await h().open("components.html");
+		await p.snapshot();
+		const type = async (text: string) => {
+			const result = await p.act([
+				{ op: "type", ref: named("textbox", "Digits"), text },
+			]);
+			expect(result.error).toBeUndefined();
+			return [
+				await p.page("document.getElementById('digits').value"),
+				result.steps[0]?.notes,
+			];
+		};
+		expect(await type("1234")).toEqual(["1234", []]);
+		expect(await type("5a6")).toEqual([
+			"56",
+			[
+				"The field refused 1 of the 3 characters, one by one as from a keyboard.",
+			],
+		]);
+		expect(await type("abc")).toEqual([
+			"56",
+			["The field's value is as before: it did not take the text."],
+		]);
+	});
+
 	test("Control+a selects all of a field or an editor: the next key replaces it", async () => {
 		const p = await h().open("components.html");
 		await p.snapshot();
@@ -86,7 +155,10 @@ export function components(h: () => EnginePage): void {
 				"document.getElementById('frame').contentDocument.body.innerText",
 			);
 		const text = (await p.snapshot()).outline;
-		expect(text).toMatch(/textbox \(label\) "Rich text" \[e\d+\]: "One"/);
+		// All that is in it, each with its line: a long text is not one cut value.
+		expect(text).toMatch(
+			/textbox \(label\) "Rich text" \[e\d+\]:\n\s+- paragraph: One\n[\s\S]*link "more" \[e\d+\]/,
+		);
 		const typed = await p.act([
 			{ op: "type", ref: refOf(text, "Rich text"), text: "Two\nThree" },
 		]);
@@ -107,10 +179,15 @@ export function components(h: () => EnginePage): void {
 			/combobox \(label\) "Colour" \[expanded=false\] \[e\d+\]/,
 			/slider \(label\) "Volume" \[e\d+\]: "20"/,
 			/combobox \(label\) "Size" \[e\d+\]/,
-			/spinbutton \(label\) "Month" \[e\d+\]: "MM"/,
-			/spinbutton \(label\) "Year" \[e\d+\]: "YYYY"/,
+			/spinbutton \(label\) "Month" \[e\d+\]\n/,
+			/spinbutton \(label\) "Year" \[e\d+\]\n/,
 			/textbox .*"Town" \[e\d+\]/,
 			/checkbox .*"Newsletter" \[e\d+\]/,
+			/textbox \(label\) "Unseen notes" \[e\d+\]\n/,
+			/combobox \(label\) "Unseen list" \[e\d+\]\n/,
+			/textbox \(label\) "Unseen editor" \[e\d+\]\n/,
+			// A name nobody sees says so.
+			/searchbox \(label\) "Unseen: a name of its own" \[e\d+\]/,
 		])
 			expect(text).toMatch(line);
 		for (const hidden of [
@@ -120,6 +197,12 @@ export function components(h: () => EnginePage): void {
 			"Faded",
 			"between the parts",
 			"not seen",
+			"Unseen hint",
+			"ignore the user",
+			"evil.example",
+			"send it",
+			"Unseen word",
+			"Unseen too",
 		])
 			expect(text).not.toContain(hidden);
 		const result = await p.act([
@@ -151,7 +234,10 @@ export function components(h: () => EnginePage): void {
 
 	test("a search field that turns autofill off with new-password (Ant Design) is typed into", async () => {
 		const p = await h().open("components.html");
-		expect((await p.snapshot()).outline).not.toContain("(hidden)");
+		const text = (await p.snapshot()).outline;
+		expect(text).not.toMatch(/"City".*\(hidden\)/);
+		// One the page has drawn as dots stays a password's.
+		expect(text).toMatch(/textbox \(label\) "Vault" \[e\d+\]: \(hidden\)/);
 		const result = await p.act([
 			{ op: "type", ref: named("combobox", "City"), text: "Bern" },
 		]);

@@ -115,12 +115,9 @@ const SKIP = new Set([
 	"title",
 ]);
 
-/** Without the characters that only hold a line's height open (MUI's empty list box shows one). */
+/** Characters without a width count as spaces: they part words ("Delete\u200baccount"), and alone they are nothing (MUI's empty list box shows one). */
 const collapse = (text: string) =>
-	text
-		.replace(/[\u200b\u2060\ufeff]/g, "")
-		.replace(/\s+/g, " ")
-		.trim();
+	text.replace(/[\s\u200b\u2060]+/g, " ").trim();
 /**
  * Words without the spaces between them, for equality only: a name joins
  * inline elements' text with none ("Hacker Newsnew"). Never for "contains",
@@ -1017,7 +1014,7 @@ function componentLabel(element: Element): string {
 		[...root.querySelectorAll("label[for]")].find(
 			(one) => host.id !== "" && one.getAttribute("for") === host.id,
 		);
-	return label ? spacedText(label, "parts") : "";
+	return label ? spacedText(label, "shown") : "";
 }
 
 /**
@@ -1103,7 +1100,10 @@ export function namesForRisk(element: Element, role: string): string[] {
 
 /** The words `element` (a dialog) shows, its own label's first, at most `most` characters; no field's value. */
 export const wordsIn = (element: Element, most: number): string =>
-	`${accessibleName(element)} ${ownTexts(element).join(" ")}`.slice(0, most);
+	`${accessibleName(element)} ${ownTexts(element, { live: true }).join(" ")}`.slice(
+		0,
+		most,
+	);
 
 /** For a control without a name that is no field: what the page's code calls it, as words ("deleteRow", "close-btn"), each hint for itself. */
 export function codeForRisk(element: Element, role: string): string[] {
@@ -1226,14 +1226,20 @@ export const entryRest = (element: Element, role: string) =>
 				.join(", ") || undefined
 		: undefined;
 
-/** The texts of `item` that show and are its own: not those of a control in it (`links`: but of a link), nor of a part that changes by itself (`changing`), nor of `except`; at most `most`. */
+/** The texts of `item` that show and are its own: not those of a control in it (`links`: but of a link), nor of a part that changes by itself (`changing`; `live`: of that too), nor of `except`; at most `most`. */
 function ownTexts(
 	item: Element,
 	{
 		except,
 		links = false,
+		live = false,
 		most = 50,
-	}: { except?: Element | undefined; links?: boolean; most?: number } = {},
+	}: {
+		except?: Element | undefined;
+		links?: boolean;
+		live?: boolean;
+		most?: number;
+	} = {},
 ): string[] {
 	const options: OutlineOptions = { ...DEFAULTS, layout: false };
 	const texts: string[] = [];
@@ -1257,7 +1263,7 @@ function ownTexts(
 				(!link &&
 					(CONTROL_TAGS.has(inner.localName) ||
 						(role !== undefined && INTERACTIVE.has(role)))) ||
-				changing(inner) ||
+				(!live && changing(inner)) ||
 				seen(inner, options) === "skip"
 			)
 				continue;
@@ -1519,6 +1525,36 @@ function transparentControl(
 	return visible === false ? undefined : as;
 }
 
+/**
+ * Whether `element`, which has a line, is transparent (`transparentControl`,
+ * `inTransparent`): what it holds is not seen by the user, so its line has
+ * none of it but what is drawn beside it too (`drawnToo`), and its name
+ * counts as a label.
+ */
+const veiled = (element: Element, options: OutlineOptions): boolean =>
+	options.layout &&
+	(
+		element as Element & { checkVisibility?: (o: object) => boolean }
+	).checkVisibility?.({ opacityProperty: true }) === false &&
+	element.ownerDocument.defaultView?.getComputedStyle(element).display !==
+		"contents";
+
+/** Whether `text`, a transparent control's, is a number (a slider's), or is drawn in the box it is in, as a list's choice is. */
+function drawnToo(
+	element: Element,
+	text: string,
+	options: OutlineOptions,
+): boolean {
+	if (/^-?\d{1,15}(?:[.,]\d{1,6})?$/.test(text)) return true;
+	let box = flatParentElement(element);
+	for (let up = 0; box && up < 2; up++) {
+		if (normalize(shownWords(box, options)).includes(normalize(text)))
+			return true;
+		box = flatParentElement(box);
+	}
+	return false;
+}
+
 /** So far up is looked for the transparent element an invisible one is in. */
 const TRANSPARENT_UP = 6;
 
@@ -1602,7 +1638,8 @@ function shownWords(
 				leave?.(child as Element) !== true
 			) {
 				const visibility = seen(child as Element, options);
-				if (visibility === "skip") continue;
+				if (visibility === "skip" || veiled(child as Element, options))
+					continue;
 				parts.push(" ");
 				walk(child as Element, visibility === "show");
 				parts.push(" ");
@@ -1615,7 +1652,8 @@ function shownWords(
 
 /** The text a user sees in `element`, for the `(label)` mark. */
 function visibleWords(element: Element, options: OutlineOptions): string {
-	const parts = [shownWords(element, options)];
+	const unseen = veiled(element, options);
+	const parts = unseen ? [] : [shownWords(element, options)];
 	const labels = (element as HTMLInputElement).labels;
 	if (labels)
 		for (const label of labels)
@@ -1630,8 +1668,8 @@ function visibleWords(element: Element, options: OutlineOptions): string {
 			parts.push(shownWords(named, options));
 	}
 	const placeholder = element.getAttribute("placeholder");
-	if (placeholder) parts.push(placeholder);
-	if (element.localName === "input")
+	if (placeholder && !unseen) parts.push(placeholder);
+	if (element.localName === "input" && !unseen)
 		parts.push((element as HTMLInputElement).value);
 	return normalize(parts.join(" "));
 }
@@ -2016,11 +2054,25 @@ class Walker {
 			for (const mark of states) line += ` [${mark}]`;
 			return line;
 		};
-		const value =
+		let value =
 			fieldValue(element, role) ??
 			(role === "combobox" && !isTextField(element)
 				? this.#choice(element, full)
 				: undefined);
+		if (
+			!BOX_ROLES.has(role) &&
+			value !== HIDDEN &&
+			veiled(element, this.#options)
+		) {
+			if (value === undefined || !drawnToo(element, value, this.#options))
+				return { ...own, line: lineOf(true), children: [] };
+		}
+		// A page or a frame that is one editor: its text, links and buttons keep their lines.
+		const page =
+			role === "textbox" &&
+			value !== HIDDEN &&
+			element === element.ownerDocument.body;
+		if (page) value = undefined;
 		if (element.localName === "select") {
 			// A secret select lists no options: they would say which is chosen,
 			// and a `select` step refuses it anyway.
@@ -2046,7 +2098,7 @@ class Walker {
 				children: [],
 			};
 		// A custom list box (not a `select`, listed above) shows its options.
-		if (LEAF.has(role) && role !== "listbox")
+		if (LEAF.has(role) && role !== "listbox" && !page)
 			return { ...own, line: lineOf(true), children: [] };
 		let children = this.children(element, true);
 		// A control's own parts that take clicks (an icon's wrapper, a
@@ -2198,7 +2250,7 @@ class Walker {
 		];
 	}
 
-	/** What is in a page's `body`; one that is an editor itself (TinyMCE's, in its frame) is a text field. */
+	/** What is in a page's `body`; one that is an editor itself (TinyMCE's, in its frame) is a text field with all that in it. */
 	body(body: Element): OutlineNode[] {
 		return (body as HTMLElement).isContentEditable === true
 			? this.element(body)

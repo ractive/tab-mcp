@@ -46,13 +46,16 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   CKEditor 5 and Slate a step reported that it typed, but the text was only in the page,
   not in what the editor saves; Lexical lost line breaks. The page now hears of each edit
   first (`beforeinput`), as it does from a keyboard. An editor whose text is the same
-  afterwards gives the note "The editor did not take the text."
+  afterwards gives the note "The editor did not take the text." If the page moves the focus
+  meanwhile, typing stops and the step says how far it came. A field that refuses the text as
+  a whole ("only digits") gets it character by character.
 - **Browser control: an answer to "Delete this permanently?" asks.** "Yes", "OK" or
   "Continue" in a dialog that asks about deleting, paying or sending counts as that. So
   does a button that is only Bootstrap's or Tabler's bin.
 - **Browser control: fields a page makes transparent over what it draws show.** A
   react-select after a choice, Fluent UI's slider, an empty date field of MUI and an empty
-  text field of Material Web were missing from the outline.
+  text field of Material Web were missing from the outline. What such a field holds is left
+  out unless the page draws it too.
 - **Browser control: TinyMCE's editor is a text field**, as is any frame whose body is
   edited; it had no reference, and typing at a point in it failed.
 - **Browser control: a list box that turns autofill off with `new-password` is typed into**

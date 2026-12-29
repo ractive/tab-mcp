@@ -11,7 +11,7 @@
 import { withoutHash } from "./address.ts";
 import { type Asked, asksFirst, coverOf, decide, levelOf } from "./consent.ts";
 import { type Changes, changes } from "./diff.ts";
-import { type EditType, edit, editorOf } from "./edit.ts";
+import { type Edited, type EditType, edit, editorOf } from "./edit.ts";
 import { dateFormat, isTextField, secretKind } from "./fields.ts";
 import {
 	closestFlat,
@@ -20,7 +20,7 @@ import {
 	formFields,
 	inFlat,
 } from "./flat.ts";
-import { deepActive, holdsFocus, PageFocus } from "./focus.ts";
+import { deepActive, hasFocus, holdsFocus, PageFocus } from "./focus.ts";
 import { frameNameOf, framePath, setOwnPath } from "./frame-path.ts";
 import { HoverRules, hoverRow } from "./hover.ts";
 import { keyEvents } from "./keys.ts";
@@ -334,23 +334,6 @@ function onCanvas(step: Step, target: Element | undefined): boolean {
 }
 
 /**
- * Whether `element` has the focus: it is the focused element (through
- * shadow roots), the focus is inside it, or it is a part of the editing
- * host that has it. Text and editing commands go to the focused element,
- * not to the one a step names.
- */
-function hasFocus(element: Element): boolean {
-	const active = deepActive(element.ownerDocument);
-	if (!active) return false;
-	if (inFlat(active, element)) return true;
-	return (
-		(element as HTMLElement).isContentEditable === true &&
-		(active as HTMLElement).isContentEditable === true &&
-		inFlat(element, active)
-	);
-}
-
-/**
  * Run a step (`act`), which may submit a form in `near`'s document,
  * however the page reacts to its events (a click, a key, typing, a
  * choice), and stop any submission during it that the page lets the
@@ -393,6 +376,17 @@ async function guardSubmit<T>(
 /** An editor whose text is as before is looked at again so often, this far apart: some draw it a moment later. */
 const EDIT_LOOKS = 5;
 const EDIT_LOOK_MS = 30;
+/** A field that refuses this many characters from the first on refuses them all. */
+const REFUSED_MOST = 5;
+
+/** `text` without its spaces and line breaks, which an editor draws its own way. */
+const letters = (text: string) => text.replace(/[\s\u200b\u2060\ufeff]+/g, "");
+
+/** The page put the focus elsewhere in answer to an edit: the rest would go there. */
+const focusLost = (typed: string) =>
+	new StepError(
+		`The page moved the focus out of the field while it was typed into, so this stopped. ${typed}.`,
+	);
 
 /** A step as an Allow is compared with it: a point as the AI app gave it, also where its frame moved in the page meanwhile (what is there is compared too). */
 const stepJson = (step: Step): string =>
@@ -648,10 +642,10 @@ const OPENS_BY =
  * opens ignores its own Close until it is there (Bootstrap's). Endless
  * animations do not count, nor does the element's own.
  */
-function opening(element: Element): boolean {
+function opening(element: Element): Animation[] {
 	const document = element.ownerDocument;
-	if (typeof document.getAnimations !== "function") return false;
-	return document.getAnimations().some((animation) => {
+	if (typeof document.getAnimations !== "function") return [];
+	return document.getAnimations().filter((animation) => {
 		if (animation.playState !== "running") return false;
 		const effect = animation.effect as KeyframeEffect | null;
 		const target = effect?.target;
@@ -745,6 +739,8 @@ export class Engine {
 	#leaving = false;
 	readonly #waits: Waits;
 	readonly #tick: Tick;
+	/** Animations waited out once (`OPENING_MS`): in a tab in the background they stand still. */
+	readonly #stuck = new WeakSet<Animation>();
 	/** The pointer's presses, moves and releases (`pointer.ts`). */
 	readonly #pointer: Pointer = new Pointer(
 		(ms) => this.#tick(ms),
@@ -1635,6 +1631,7 @@ export class Engine {
 		let next = 0;
 		/** At the last look, what the element is in was still opening. */
 		let opened = false;
+		let moving: Animation[] | undefined;
 		const layout = this.#options.layout !== false;
 		const there = kindOf(step).ready === "there";
 		// The style sheets read once per wait, not on every poll.
@@ -1669,7 +1666,13 @@ export class Engine {
 				element !== undefined &&
 				(there ? element.isConnected : actionable(element, layout, rules))
 			) {
-				opens = Date.now() - start < OPENING_MS && opening(element);
+				// Those of the first look: a part that keeps moving starts new ones.
+				moving ??= opening(element).filter((one) => !this.#stuck.has(one));
+				opens = moving.some((one) => one.playState === "running");
+				if (opens && Date.now() - start >= OPENING_MS) {
+					for (const one of moving) this.#stuck.add(one);
+					opens = opened = false;
+				}
 				// Just open: the page hears of it with the next drawing.
 				ready = !opens && !opened;
 			}
@@ -2972,12 +2975,18 @@ export class Engine {
 					// An email or number field has no selection, and the caret of a
 					// filled one is at its start: its value is set.
 				}
-			const inserted =
+			const made: Edited =
 				text === ""
 					? clear && before !== ""
 						? await this.#edit(control, "deleteContentBackward")
-						: true
-					: placed && (await this.#edit(control, "insertText", text));
+						: "browser"
+					: placed
+						? await this.#edit(control, "insertText", text)
+						: "none";
+			if (made === "lost") throw focusLost("Nothing was typed");
+			const inserted = made !== "none";
+			if (made === "page" && text !== "" && control.value === before)
+				notes.push(...(await this.#byCharacter(control, text, clear, run)));
 			// Inserted, the value is the page's: its handler may have formatted it
 			// (a card number's spaces) or the field cut it (`maxlength`).
 			if (!inserted) {
@@ -2995,6 +3004,7 @@ export class Engine {
 			}
 			if (
 				text !== "" &&
+				notes.length === 0 &&
 				control.value === before &&
 				!(clear && before === text)
 			)
@@ -3024,7 +3034,7 @@ export class Engine {
 							`The editor keeps its own selection, so the text would have gone elsewhere in it; nothing was typed (it may take it while its tab is in front): ${describe(resolved.role, resolved.name)}.`,
 						);
 				}
-				if (!(await this.#write(field, text)))
+				if (!(await this.#write(field, text, run)))
 					notes.push("The editor did not take the text.");
 			}
 		}
@@ -3048,44 +3058,118 @@ export class Engine {
 		return { notes, ...(notes.length > said ? { explained: true } : {}) };
 	}
 
-	/** An edit as typing makes it (`edit.ts`), and the turn an editor that makes it itself may need to draw it; false: nobody made it. */
-	async #edit(field: Element, type: EditType, text?: string): Promise<boolean> {
+	/** An edit as typing makes it (`edit.ts`), and the turn an editor that makes it itself may need to draw it. */
+	async #edit(field: Element, type: EditType, text?: string): Promise<Edited> {
 		const made = edit(field, type, text);
 		if (made === "page") await this.#tick(0);
+		return made;
+	}
+
+	/** The edit a key makes (`#defaultAction`). */
+	async #keyed(
+		field: Element,
+		type: EditType,
+		text?: string,
+	): Promise<boolean | string> {
+		const made = await this.#edit(field, type, text);
+		if (made === "lost")
+			return "The page moved the focus out of the field, so the key did nothing more.";
 		return made !== "none";
+	}
+
+	/** Whether what `read` gives of a field or editor is no longer `before`, now or a moment later: some draw an edit late. */
+	async #changes(read: () => string, before: string): Promise<boolean> {
+		for (let waited = 0; read() === before; waited++) {
+			if (waited === EDIT_LOOKS) return false;
+			await this.#tick(EDIT_LOOK_MS);
+		}
+		return true;
+	}
+
+	/** Why typing stops midway: the user's own input, a cancelled call, its time. */
+	#stops(run: StepRun): string | undefined {
+		if (this.#over()) return CANCELLED;
+		if (this.#userInput >= run.started)
+			return this.#stoppedAt >= run.started ? STOPPED : USER_ACTED;
+		return Date.now() >= run.until ? TIME_UP : undefined;
+	}
+
+	/**
+	 * Type `text` into `control` one character after the other, where its
+	 * page refused it in one piece: a field that checks each key ("only
+	 * digits") never hears more than one from a keyboard. The notes: what it
+	 * refused.
+	 */
+	async #byCharacter(
+		control: HTMLInputElement,
+		text: string,
+		clear: boolean,
+		run: StepRun,
+	): Promise<string[]> {
+		const read = () => control.value;
+		const chars = [...text];
+		// The page may have taken the text and show it a moment later.
+		if (chars.length > MAX_KEYED_TEXT || (await this.#changes(read, read())))
+			return [];
+		let refused = 0;
+		for (const [index, char] of chars.entries()) {
+			const typed = `Typed so far: ${index} of ${chars.length} characters`;
+			const stops = this.#stops(run);
+			if (stops) throw new StepError(`${stops} ${typed}.`);
+			if (clear && index === refused && hasFocus(control)) control.select();
+			const before = read();
+			const made = await this.#edit(control, "insertText", char);
+			if (made === "lost") throw focusLost(typed);
+			if (read() === before) refused++;
+			// A page that refuses the first ones refuses all: a read-only field.
+			if (refused === REFUSED_MOST && index + 1 === refused) return [];
+		}
+		return refused === 0 || refused === chars.length
+			? []
+			: [
+					`The field refused ${refused} of the ${chars.length} characters, one by one as from a keyboard.`,
+				];
 	}
 
 	/**
 	 * Type `text` where the selection of the editor `field` is, a line break
 	 * as the paragraph Enter makes there (without the key, which sends a
 	 * chat's message); an empty one deletes what is selected. False where
-	 * the editor shows the same text afterwards: it took nothing.
+	 * the editor shows the same text afterwards: it took nothing. Throws
+	 * where the focus left it midway, with what was typed.
 	 */
-	async #write(field: Element, text: string): Promise<boolean> {
-		const before = field.textContent;
+	async #write(field: Element, text: string, run: StepRun): Promise<boolean> {
+		const read = () => field.textContent ?? "";
+		const before = read();
 		const selected = field.ownerDocument.getSelection()?.isCollapsed === false;
 		if (text === "") {
 			const made = await this.#edit(field, "deleteContentBackward");
-			return made || before === "";
+			if (made === "lost") throw focusLost("Nothing was deleted");
+			return letters(before) === "" || (await this.#changes(read, before));
 		}
+		const lines = text.split(/\r\n?|\n/);
 		let made = true;
-		for (const [index, line] of text.split(/\r\n?|\n/).entries()) {
-			if (index > 0) {
-				// The page may have moved the focus: the rest would go there.
-				if (!hasFocus(field)) return false;
-				made = (await this.#edit(field, "insertParagraph")) && made;
+		for (const [index, line] of lines.entries()) {
+			const typed =
+				index === 0
+					? "Nothing was typed"
+					: `Typed so far: ${index} of ${lines.length} lines`;
+			const stops = index > 0 ? this.#stops(run) : undefined;
+			if (stops) throw new StepError(`${stops} ${typed}.`);
+			const edits: [EditType, string?][] = [];
+			if (index > 0) edits.push(["insertParagraph"]);
+			if (line !== "") edits.push(["insertText", line]);
+			for (const [type, words] of edits) {
+				const by = await this.#edit(field, type, words);
+				if (by === "lost") throw focusLost(typed);
+				if (by === "none") made = false;
 			}
-			if (line !== "")
-				made = (await this.#edit(field, "insertText", line)) && made;
 		}
 		if (!made) return false;
-		if (text.trim() === "" || (selected && before?.trim() === text.trim()))
+		// Nothing to see: only spaces, or the text it had.
+		if (letters(text) === "" || (selected && letters(before) === letters(text)))
 			return true;
-		for (let waited = 0; field.textContent === before; waited++) {
-			if (waited === EDIT_LOOKS) return false;
-			await this.#tick(EDIT_LOOK_MS);
-		}
-		return true;
+		return this.#changes(read, before);
 	}
 
 	/** Do `select`, and wait until the page's editor has read the selection (its `selectionchange`), at most `SELECTION_WAIT_MS`. */
@@ -3705,12 +3789,12 @@ export class Engine {
 			)
 				return (
 					editable &&
-					(await this.#edit(
+					this.#keyed(
 						target,
 						tag === "textarea" || key.shift
 							? "insertLineBreak"
 							: "insertParagraph",
-					))
+					)
 				);
 			if (field) {
 				const form = field.form;
@@ -3767,15 +3851,15 @@ export class Engine {
 		if (field && !modified && (key.key === "Backspace" || key.key === "Delete"))
 			return (
 				editable &&
-				(await this.#edit(
+				this.#keyed(
 					target,
 					key.key === "Backspace"
 						? "deleteContentBackward"
 						: "deleteContentForward",
-				))
+				)
 			);
 		if (field && !modified && [...key.key].length === 1)
-			return editable && (await this.#edit(target, "insertText", key.key));
+			return editable && this.#keyed(target, "insertText", key.key);
 		if (tag === "select" && !modified) {
 			const select = target as HTMLSelectElement;
 			// The same steps the risk check judged (`keyRisk`).

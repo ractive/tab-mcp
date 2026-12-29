@@ -287,6 +287,13 @@ export function secretKind(field: Element): SecretKind | undefined {
 	return secretOf(field);
 }
 
+/** Whether the page has the browser draw dots for the text of `field`, as for a password. */
+function drawsDots(field: Element): boolean {
+	const style = field.ownerDocument.defaultView?.getComputedStyle(field);
+	const dots = style?.getPropertyValue("-webkit-text-security") ?? "";
+	return dots !== "" && dots !== "none";
+}
+
 const autocompleteOf = (field: Element): string[] =>
 	(field.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/);
 
@@ -294,20 +301,20 @@ const autocompleteOf = (field: Element): string[] =>
  * Whether `autocomplete` makes `field` one for a password. "new-password"
  * is also how a page keeps the browser from filling in anything (Ant
  * Design's list boxes): in a field with suggestions, or of several lines,
- * neither of which hides what is typed, it says nothing, and the field's
- * words and names decide.
+ * which show what is typed, it says nothing, and the field's words and names
+ * decide; not where the page has it drawn as dots all the same.
  */
 function passwordByAutocomplete(
 	field: Element,
 	autocomplete: readonly string[],
 ): boolean {
 	if (autocomplete.includes("current-password")) return true;
-	return (
-		autocomplete.includes("new-password") &&
-		field.localName !== "textarea" &&
-		field.getAttribute("role") !== "combobox" &&
-		!/^(?:list|both)$/.test(field.getAttribute("aria-autocomplete") ?? "")
-	);
+	if (!autocomplete.includes("new-password")) return false;
+	const plain =
+		field.localName === "textarea" ||
+		field.getAttribute("role") === "combobox" ||
+		/^(?:list|both)$/.test(field.getAttribute("aria-autocomplete") ?? "");
+	return !plain || drawsDots(field);
 }
 
 /** `secretKind` for an element that is no field but shows a value (a custom list box's button): by the same words. */

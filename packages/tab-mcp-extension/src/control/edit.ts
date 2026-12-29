@@ -7,7 +7,9 @@
  * the command runs only if the page did not cancel it, as for a real key.
  */
 
+import { secretKind } from "./fields.ts";
 import { inFlat } from "./flat.ts";
+import { deepActive, hasFocus } from "./focus.ts";
 
 /** What an edit does, by its `inputType`, and the command that does it. */
 const COMMANDS = {
@@ -20,8 +22,12 @@ const COMMANDS = {
 
 export type EditType = keyof typeof COMMANDS;
 
-/** Who made an edit: the page, which cancelled the event (or refused it so), the browser, or nobody. */
-export type Edited = "page" | "browser" | "none";
+/**
+ * Who made an edit: the page, which cancelled the event (or refused it so),
+ * the browser, or nobody; `lost`: nobody, as the field no longer has the
+ * focus or became one for a secret, and the command would edit there.
+ */
+export type Edited = "page" | "browser" | "none" | "lost";
 
 /** The editor `field` is in: the outermost editable element, which hears the event. */
 export function editorOf(field: Element): Element {
@@ -33,6 +39,16 @@ export function editorOf(field: Element): Element {
 	)
 		host = node;
 	return host;
+}
+
+/** Whether an editing command would edit `field`: it has the focus, not a field that is in it (a widget's in an editor, which counts as editable itself). */
+function edits(field: Element): boolean {
+	const active = deepActive(field.ownerDocument);
+	return (
+		field.isConnected &&
+		hasFocus(field) &&
+		(active === field || !active?.matches("input, textarea, select"))
+	);
 }
 
 /** The selection as the event has it: editors read what to replace from there. */
@@ -58,11 +74,17 @@ function targetRanges(host: Element, type: EditType): StaticRange[] {
 	];
 }
 
-/** Edit `field`, which has the focus, where its selection is; `text` with `insertText`. */
+/**
+ * Edit `field` where its selection is; `text` with `insertText`. The
+ * command edits whatever has the focus, and the page's handlers of the
+ * event run before it: they may have moved it, to a password field too.
+ */
 export function edit(field: Element, type: EditType, text?: string): Edited {
 	const document = field.ownerDocument;
 	const view = document.defaultView;
 	if (!view) return "none";
+	if (!edits(field)) return "lost";
+	const kind = secretKind(field);
 	const editable = (field as HTMLElement).isContentEditable === true;
 	const target = editable ? editorOf(field) : field;
 	const ranges = editable ? targetRanges(target, type) : [];
@@ -77,6 +99,7 @@ export function edit(field: Element, type: EditType, text?: string): Edited {
 		}),
 	);
 	if (!free) return "page";
+	if (!edits(field) || secretKind(field) !== kind) return "lost";
 	if (typeof document.execCommand !== "function") return "none";
 	// Firefox fires the event itself for an extension's command: once is enough.
 	const again = (event: Event) => {

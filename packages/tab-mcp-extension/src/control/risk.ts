@@ -407,6 +407,9 @@ function wordReasons(matches: WordMatch[], element: Element): string[] {
 
 /** What asks a question: a dialog, or the bubble a component library asks in (Ant Design's is a tooltip). */
 const ASKS = "[role=alertdialog], [role=dialog], dialog, [role=tooltip]";
+/** What a dialog may offer to choose from: a link as "Cancel", an old page's inputs. */
+const CHOICES =
+	"button, [role=button], [role=link], a, [onclick], input[type=button], input[type=submit], input[type=reset]";
 /** A question has at most this many characters; more is a form or an article in a dialog. */
 const QUESTION_MAX = 600;
 
@@ -419,8 +422,7 @@ const QUESTION_MAX = 600;
 function answerReasons(target: Element, names: readonly string[]): string[] {
 	if (!names.some(isAnswer)) return [];
 	const dialog = closestFlat(target, ASKS);
-	if (!dialog || queryFlat(dialog, "button, [role=button]").length < 2)
-		return [];
+	if (!dialog || queryFlat(dialog, CHOICES).length < 2) return [];
 	const text = wordsIn(dialog, QUESTION_MAX + 1);
 	if (text.length > QUESTION_MAX) return [];
 	return questionMatches(text).map(
