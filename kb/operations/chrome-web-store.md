@@ -310,14 +310,11 @@ On failure the log shows AMO's answer.
 
 ## Listing
 
-**To apply at the release that brings browser control (0.6.0, iteration 57)**: the
-summary, the browser control paragraph and the last paragraph of the description, the
-single purpose, the justifications that mention browser control, the remote code
-answer, the privacy form's ticks (Website content, and Personal communications,
-Financial and payment information and Health information, all with the browser control
-limit) and the review notes below. Until then the dashboard keeps the current texts.
-The Edge and AMO review notes are in the release workflows and go out with the release
-by themselves.
+**To apply with 0.8.0**, the first version with browser control in the Chrome and Edge
+stores (0.4.0 before it): the description, the host permission text, the justifications
+that name screenshots or "Never ask (YOLO)", the review notes and the four screenshots
+below. The Edge and AMO review notes are in the release workflows and go out with the
+release by themselves.
 
 - **Name:** tab-mcp browser extension (from the manifest)
 - **Summary:** the manifest's `description`, set in `createManifest`
@@ -432,6 +429,14 @@ passing on the WebMCP tools the page registered, and opening pages in that tab."
 | `<all_urls>` (optional) | Asked for only when the user clicks "Give access to all sites", "Allow screenshots" in a screenshot's question in the panel, or "Turn on" in the warning of "Never ask (YOLO)" (off by default, this browser session only: the user's AI apps may use every site without a question): read every http(s) tab's WebMCP tools without a click on the icon, and take a screenshot of the tab in front (`browser_screenshot`) on sites where the user allows reading, when the AI app asks. Chrome's `tabs.captureVisibleTab` takes no narrower host permission (a site's own access, or `http://*/*` with `https://*/*`, is refused), so screenshots need this or a click on the icon on each tab. The extension acts on http(s) pages only, not on `file:` pages. |
 | `http://*/*`, `https://*/*` (optional) | What "Give access to all sites" asked for up to 0.7.0; "Remove access to all sites" takes it away with `<all_urls>`. Or only the relay's site, when the user turns on the "Fill in the code for me" switch (off by default): on the relay's pairing page, read the AI app's name and host and the request's id from the form and, after the user allows it (or, for an AI app's host the user chose "Always allow" for, with a notification instead of a question), fill in the extension's pairing code and submit the form. Or one site's origin, when the user turns on browser control for that site (off by default): read the page's elements and click and type in it for the AI app. |
 
+**Host permission justification as one text** (the dashboard has one field for all host
+permissions, at most 1,000 characters; for 0.8.0):
+
+> Host access is optional and never asked for at install.
+> 1. <all_urls>: only after the user clicks "Give access to all sites", "Allow screenshots" in a screenshot's question, or "Turn on" in the warning of "Never ask (YOLO)" (off by default, this browser session only; while it is on, the user's AI apps may use every site without a question). It lets the extension read the WebMCP tools of the user's http(s) tabs without a click on the icon, and take a screenshot of the tab in front when the AI app asks. chrome.tabs.captureVisibleTab accepts no narrower host permission. The extension does not act on file: pages.
+> 2. One site's origin: when the user lets AI apps read, or click and type, on that site.
+> 3. The relay's site: when the user turns on "Fill in the code for me" (off by default), to fill in the extension's own pairing code on the relay's sign-in page after the user allows it.
+
 **No `identity` permission** (DEC-233): the sign-in at the relay ("Sign in
 with Google", "Microsoft" or "GitHub" in the side panel) runs in a normal tab, which the
 extension opens and closes without the `tabs` permission. Its last page is the
@@ -483,7 +488,8 @@ there is no tool that runs JavaScript.
   browser control: also health, financial and personal communications.
 - Stored locally only (IndexedDB): the relay address, whether AI access is on, a random
   secret per relay that identifies this installation to it, the connected AI apps as the
-  relay last listed them (grant id, name, verified host), the tools allowed per site,
+  relay last listed them (grant id, name, verified host, the user's name for it, the
+  browser it was connected with), the tools allowed per site,
   where AI apps work (the tab in front, or a pinned tab and its id; the id, and whether
   "Never ask" is on, for the browser session only, in `storage.session`), the sites put
   above the first level of browser control (origin, when, the level, whether the
@@ -528,7 +534,7 @@ Check the diagram example and the Chrome version before each submission.
 **At the release that brings browser control (0.6.0)**, add to these review notes (the
 Chrome Web Store's are typed in the dashboard). The Edge and AMO `notes` in both
 `extension-release.yml` and `extension-publish.yml` have it already, the same text in
-each workflow (AMO takes at most 3000 characters; its notes are about 2,900, with the
+each workflow (AMO takes at most 3000 characters, Edge 2000; AMO's notes are about 2,950, with the
 build steps and `control.js`'s source):
 
 > Browser control (off by default): in the side panel, under "On ractive.ch, AI apps may", choose
@@ -541,8 +547,8 @@ build steps and `control.js`'s source):
 > (the browser asks for access to all sites)
 > (`browser_screenshot`). Settings lists the site with its level, with Remove.
 
-**At the release that brings "Never ask (YOLO)"**, add too (the AMO text in both workflows is
-near its 3000 characters: shorten something there, not this):
+**From 0.8.0, "Never ask (YOLO)"** too (the Edge and AMO notes in both workflows have it in
+short):
 
 > "Never ask (YOLO)" (off by default, in the panel under the site's levels) turns every question off for this browser
 > session. To test: click the switch, read the warning, click "Turn on" after 3 seconds (the
@@ -570,21 +576,18 @@ image changes.
 diagram editor example on ractive.ch (live) beside the side panel, in the look of
 iteration 39 ([the look](../design/extension-look.md)):
 
-1. `1-tools.png`: AI access on, Claude Code paired, the page's 8 tools ("only reads",
-   "always asks", the "Offer" switches, all on, and "Always allow all tools on
-   ractive.ch", off) and "Give access to all sites" (to be taken again since DEC-245); in the page, the diagram the AI app drew through them (AI app → relay
+1. `1-tools.png`: AI access on, Claude Code paired, the tab's card, what AI apps may do on
+   ractive.ch, "Never ask (YOLO)" (off) and the folds; in the page, the diagram the AI app drew through them (AI app → relay
    → extension → "You allow?" → page tools);
 2. `2-pairing.png`: no AI app paired yet, the address and the pairing code; the diagram
    still empty;
 3. `3-question.png`: a question for `page_delete_elements` in the dialog over the panel,
    with its arguments, the time left and its bar (Don't allow and "Allow once", of one
-   button kind, DEC-180; since DEC-245 a question comes only for a tool the page marks to
-   confirm, so this one is to be taken again for `page_delete_elements`, with the line
-   under the buttons);
+   button kind, DEC-180) and the line that the page marks this tool to confirm (DEC-245);
 4. `4-navigation.png`: a question before the tab goes to another site (the repository
    on GitHub).
 
-Taken again on 2026-11-15 on the diagram example instead of a made-up shop page (owner:
+Taken again on 2026-12-29 (0.8.0's panel), since 2026-11-15 on the diagram example instead of a made-up shop page (owner:
 a real page the reviewer can open); the script moves the pointer off the dialog before
 shots 3 and 4 and scrolls the page to its heading.
 

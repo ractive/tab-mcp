@@ -126,7 +126,7 @@ send such a form.
 While it acts, a frame with a Stop button marks the page; the page can tell that
 something acts in it (from the frame and the actions' events), not which AI app.
 
-"Never ask (YOLO)", a switch in Settings that is off by default, lifts these limits while it
+"Never ask (YOLO)", a switch under these levels that is off by default, lifts these limits while it
 is on: the AI apps the user connected may then read, screenshot, click and type on every
 site the user can open, and use every tool a page offers, without a question. The user turns
 it on in the side panel, after a warning, and gives the extension access to all sites for it.
