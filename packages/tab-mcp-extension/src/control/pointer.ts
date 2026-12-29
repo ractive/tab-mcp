@@ -173,7 +173,9 @@ const CENTRED: ScrollIntoViewOptions = {
  * is covered where it sticks, and centring it moves the page by half a
  * screen at most, as it sticks along: then the page is scrolled to where it
  * is without sticking, the start or the end of what it is in, and it is
- * looked at again (Partner Center's "Save & Continue").
+ * looked at again (Partner Center's "Save & Continue"). Still covered (an
+ * overlay, which no scrolling uncovers): everything goes back to where the
+ * first look had it, before the page has drawn or heard of any of it.
  */
 export type Reach =
 	| { over: Element; point: Point }
@@ -203,16 +205,42 @@ export function reach(
 		);
 	if (!layout) return { over, point: centre(over) };
 	const found = look(over, scroll === "center");
-	const stuck =
-		"covered" in found && scroll === "center" ? stickyPart(over) : undefined;
-	if (!stuck?.parentElement) return found;
+	if (!("covered" in found) || scroll !== "center") return found;
+	const stuck = stickyPart(over);
+	const around = stuck && flatParentElement(stuck);
+	if (!around) return found;
+	const back = scrollsAround(over);
 	for (const block of ["start", "end"] as const) {
-		stuck.parentElement.scrollIntoView({ block, behavior: "instant" });
+		around.scrollIntoView({ block, behavior: "instant" });
 		over.scrollIntoView(CENTRED);
 		const again = look(over, true);
 		if (!("covered" in again)) return again;
 	}
+	back();
 	return found;
+}
+
+/** Puts everything `element` is in, in its page and the pages around its frame, back to where it is scrolled now. */
+function scrollsAround(element: Element): () => void {
+	const parts: Element[] = [];
+	for (const document of documentsUp(element.ownerDocument)) {
+		const inner =
+			document === element.ownerDocument
+				? element
+				: parts.at(-1)?.ownerDocument.defaultView?.frameElement;
+		if (inner) parts.push(...chain(inner));
+		if (document.scrollingElement) parts.push(document.scrollingElement);
+	}
+	const was = parts.map((part) => ({
+		part,
+		left: part.scrollLeft,
+		top: part.scrollTop,
+	}));
+	return () => {
+		for (const { part, left, top } of was)
+			if (part.scrollLeft !== left || part.scrollTop !== top)
+				part.scrollTo({ left, top, behavior: "instant" });
+	};
 }
 
 /** `element` or the nearest part of its page it is in that sticks while the page scrolls. */

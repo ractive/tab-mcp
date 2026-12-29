@@ -799,7 +799,7 @@ function spacedText(
  * holding no other control, and no text beyond the box's name. A box
  * without a name counts only where it is hidden itself (the host's text is
  * its name then): a shown one in a clickable card is the card's. A hidden
- * box's words may have links in them ("I accept the terms", Partner
+ * box's name may have links in them ("I accept the terms", Partner
  * Center's certifications): `links`, which stay controls of their own.
  */
 function drawnParts(
@@ -845,6 +845,9 @@ function drawnParts(
 	if (!onlyParts(host) || !box) return undefined;
 	const name = boxName(box);
 	if ((name === "" || links.length > 0) && !concealed(box)) return undefined;
+	// A card or a row with links and a box the page gave no name is more than
+	// the box: a click on it is the card's.
+	if (name === "" && links.length > 0) return undefined;
 	const text = name === "" ? "" : spacedText(host, "parts");
 	return text === "" ||
 		normalize(name).includes(normalize(text)) ||
@@ -1042,6 +1045,14 @@ export function namesForRisk(element: Element, role: string): string[] {
 			? cut(fullName(element, role, true), MAX_NAME)
 			: shown;
 	if (all !== shown) names.push(all);
+	// A drawn box: its host's words too, which its name may leave out.
+	const box = drawnBox(element, role);
+	if (box) {
+		let words = spacedText(element);
+		for (const value of secretValues(box))
+			words = words.replaceAll(value, "(hidden)");
+		if (words !== "") names.push(cut(words, MAX_NAME));
+	}
 	return names;
 }
 
@@ -1734,7 +1745,10 @@ class Walker {
 		const { box } = parts;
 		return [
 			...this.#boxLine(host, role, box),
-			...parts.links.flatMap((link) => this.element(link)),
+			// One in a part that does not show stays out, as in the walk.
+			...parts.links.flatMap((link) =>
+				shows(link, this.#options) ? this.element(link) : [],
+			),
 		];
 	}
 
@@ -2324,7 +2338,7 @@ function controlsOnly(nodes: OutlineNode[]): OutlineNode[] {
  * ignored; the outline's own words, roles and references, do not count),
  * each with the lines it is in; `inWords`: also inside a word ("ancel"
  * in "Cancel"), when no line has it as one; `role`: the lines of the
- * elements with that role ("textbox"), when no line has it at all.
+ * elements with that role ("textbox").
  */
 function findLines(
 	{ lines, words, roles }: Lines,
@@ -2336,7 +2350,7 @@ function findLines(
 	const role = query.trim().toLowerCase();
 	const has = (index: number) =>
 		by === "role"
-			? roles[index] === role
+			? role !== "text" && roles[index] === role
 			: wanted.trim() !== "" && normalize(words[index] ?? "").includes(wanted);
 	const depth = (line: string) => line.length - line.trimStart().length;
 	const keep = new Set<number>();
@@ -2464,11 +2478,11 @@ export function outline(
 	}
 	let lines = written.lines;
 	let matches: number | undefined;
-	/** No line has `find` as a word: the lines with it inside one, or else of that role. */
+	/** No line has `find` as a word: the elements of that role, else the lines with it inside a word. */
 	let foundBy: "words" | "inWords" | "role" = "words";
 	if (find !== "") {
 		let found = findLines(written, find, all.maxChars);
-		for (const by of ["inWords", "role"] as const) {
+		for (const by of ["role", "inWords"] as const) {
 			if (found.matches > 0) break;
 			const other = findLines(written, find, all.maxChars, by);
 			if (other.matches === 0) continue;
@@ -2485,11 +2499,13 @@ export function outline(
 			notes.push(`(no line has “${find}” as a word: these have it inside one)`);
 		if (foundBy === "role")
 			notes.push(
-				`(no line's text has “${find}”: these are the elements with that role)`,
+				`(no line's text has the word “${find}”: these are the elements with that role)`,
 			);
 		if (matches !== undefined && matches > MAX_MATCHES)
 			notes.push(
-				`(${matches - MAX_MATCHES} more lines have “${find}”; use a longer phrase, or ref for a part)`,
+				foundBy === "role"
+					? `(${matches - MAX_MATCHES} more elements have the role “${find}”; use ref for a part)`
+					: `(${matches - MAX_MATCHES} more lines have “${find}”; use a longer phrase, or ref for a part)`,
 			);
 		if (left > 0)
 			notes.push(

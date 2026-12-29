@@ -126,7 +126,8 @@ const picture = (h: EnginePage) =>
  * A bar that sticks at the top, under a page's fixed header, with the page
  * scrolled to its end (Partner Center's "Save & Continue"); one that sticks
  * at the bottom under a fixed notice. A click scrolls to where the bar is
- * without sticking. One the header covers there too is refused, by name.
+ * without sticking. One the header covers there too, and one under a
+ * dialog's backdrop, are refused, and the page stays where it was.
  */
 export async function stickyUnderHeader(h: EnginePage): Promise<void> {
 	await h.page(`(() => {
@@ -157,6 +158,37 @@ export async function stickyUnderHeader(h: EnginePage): Promise<void> {
 		'Another element covers it: button "Site menu".',
 	);
 	expect(await h.page<string[]>("window.hits")).toEqual(["save", "send"]);
+
+	// Covered without sticking too (the header grew), then by a backdrop: where
+	// the first look had the page, half a screen from where it was.
+	const refused = async (cover: string) => {
+		await h.page(`(scrollTo(0, 3000), true)`);
+		await h.page(
+			`(window.far = 0, onscroll = () => { far = Math.max(far, Math.abs(scrollY - 3000)); }, true)`,
+		);
+		const click = await h.act([{ op: "click", ref: refOf(text, "Save form") }]);
+		expect(click.error?.message).toContain(cover);
+		const [at, height] = await h.page<[number, number]>(
+			"[scrollY, innerHeight]",
+		);
+		expect(Math.abs(at - 3000)).toBeLessThanOrEqual(height / 2);
+		// The page heard of no other place either: one that loads more at its end would.
+		expect(
+			await h.page<number>(
+				"new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(far))))",
+			),
+		).toBeLessThanOrEqual(height / 2);
+	};
+	await h.page(
+		`(document.querySelector("header").style.height = document.querySelector("header button").style.height = "130px", true)`,
+	);
+	await refused('button "Site menu"');
+	await h.page(`(() => {
+		document.querySelector("header").remove();
+		document.body.insertAdjacentHTML("beforeend", '<div style="position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.3)"><div role="dialog" aria-label="Sign in" style="margin: 40vh auto; width: 200px; background: #fff">Sign in</div></div>');
+		return true;
+	})()`);
+	await refused('dialog "Sign in"');
 }
 
 export async function pointsAfterScrolling(h: EnginePage): Promise<void> {
