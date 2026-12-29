@@ -238,20 +238,24 @@ describe("Never ask (DEC-248)", () => {
 		const app = (grantId: string) =>
 			({ kind: "relay", grantId, host: "claude.ai" }) as ToolCallClient;
 		expect(await line(app("a"))).toBeUndefined();
-		expect(await line(app("a"), true)).toBeUndefined();
+		expect(await line(app("a"), "once")).toBeUndefined();
 		await it.turnOn();
+		// Where it may not arrive (a group's joined list_tabs) it does not count as told.
+		expect(await line(app("c"), "may-be-lost")).toBe(NEVER_ASK_NOW);
+		expect(await line(app("c"), "once")).toBe(NEVER_ASK_NOW);
+		expect(await line(app("c"), "once")).toBeUndefined();
 		// Told where it is always said: not again where it is said once.
 		expect(await line(app("a"))).toBe(NEVER_ASK_NOW);
 		expect(await line(app("a"))).toBe(NEVER_ASK_NOW);
-		expect(await line(app("a"), true)).toBeUndefined();
+		expect(await line(app("a"), "once")).toBeUndefined();
 		// Another AI app has not had it.
-		expect(await line(app("b"), true)).toBe(NEVER_ASK_NOW);
-		expect(await line(app("b"), true)).toBeUndefined();
+		expect(await line(app("b"), "once")).toBe(NEVER_ASK_NOW);
+		expect(await line(app("b"), "once")).toBeUndefined();
 		it.off();
 		expect(await line(app("a"))).toBeUndefined();
 		await Bun.sleep(2);
 		await it.turnOn();
-		expect(await line(app("a"), true)).toBe(NEVER_ASK_NOW);
+		expect(await line(app("a"), "once")).toBe(NEVER_ASK_NOW);
 		// The access gone without an event: not said, and off.
 		s.held = false;
 		expect(await line(app("a"))).toBeUndefined();

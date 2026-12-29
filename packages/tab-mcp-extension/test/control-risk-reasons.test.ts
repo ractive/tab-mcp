@@ -250,6 +250,53 @@ describe("the risk check (fixtures with their reasons)", () => {
 		expect(weigh(PAGE, `${shop}/app`, "about:blank")).toEqual([[], [], []]);
 	});
 
+	test("a link in a same-origin frame is compared with the frame's own address: `#` in a checkout asks, and says all its words, as in the page itself (DEC-254)", () => {
+		const why = "the page is a checkout or an account's settings";
+		const shop = "https://shop.example";
+		const top = `${shop}/app`;
+		const inFrame = (html: string, url: string) => {
+			const outer = page(`<iframe id="f"></iframe>`, top);
+			const frame = page(html, url);
+			putInFrame(outer, "#f", frame);
+			return clickRisk($(frame, "a"), { href: top }).reasons;
+		};
+		const pay = `<a href="#" onclick="go()">Continue</a>`;
+		expect(reasons(pay, "a", `${shop}/checkout`)).toEqual([why]);
+		expect(inFrame(pay, `${shop}/checkout`)).toEqual([why]);
+		const long = `<a href="#">Delete my whole account now</a>`;
+		const said = reasons(long, "a", `${shop}/part`);
+		expect(said).toEqual(["its words say “delete”"]);
+		expect(inFrame(long, `${shop}/part`)).toEqual(said);
+		// An anchor in the frame's page, and a plain link to the site, are no checkout action.
+		expect(
+			inFrame(`<a href="#main">Skip to content</a>`, `${shop}/checkout`),
+		).toEqual([]);
+		expect(inFrame(`<a href="/help">Help</a>`, `${shop}/checkout`)).toEqual([]);
+		// To the page around it: from the frame that is another page.
+		expect(
+			inFrame(`<a href="/app#x">How to delete a file</a>`, `${shop}/part`),
+		).toEqual([]);
+	});
+
+	test("a link to another route of the same page says its address's words, as a path does; an anchor does not (DEC-254)", () => {
+		const said = ["its words say “delete”"];
+		for (const href of [
+			"/account/delete",
+			"#/account/delete",
+			"#!/account/delete",
+			"/other#/account/delete",
+		])
+			expect([href, reasons(`<a href="${href}">Continue</a>`, "a")]).toEqual([
+				href,
+				said,
+			]);
+		for (const href of ["#delete", "#/docs/deleted-files", "#", "#/"])
+			expect([href, reasons(`<a href="${href}">Continue</a>`, "a")]).toEqual([
+				href,
+				[],
+			]);
+	});
+
 	test("downloads ask; choosing a file is refused", () => {
 		expect(reasons(`<a href="/setup.exe">Get it</a>`, "a")).toEqual([
 			"it downloads a file",

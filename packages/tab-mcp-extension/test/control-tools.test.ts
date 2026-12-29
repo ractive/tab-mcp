@@ -113,8 +113,8 @@ describe("browser_snapshot's text", () => {
 		const asked: unknown[] = [];
 		const { control } = deps().d;
 		const over = (line: string | undefined): Partial<ControlToolsDeps> => ({
-			neverAskLine: async (client, unlessTold) => {
-				asked.push([(client as { host?: string }).host, unlessTold]);
+			neverAskLine: async (client, how) => {
+				asked.push([(client as { host?: string }).host, how]);
 				return line;
 			},
 			ownTools: async () => ({ names: ["search"], byCall: false }),
@@ -138,7 +138,7 @@ describe("browser_snapshot's text", () => {
 		);
 		expect(asked).toEqual([
 			["claude.ai", undefined],
-			["claude.ai", true],
+			["claude.ai", "once"],
 		]);
 		const off = deps(over(undefined));
 		for (const answer of [

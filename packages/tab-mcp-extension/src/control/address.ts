@@ -82,7 +82,7 @@ const CHECKOUT_WORDS = new Set([
  * the slash (`#checkout`) reads the same as an anchor and is not told
  * apart. The route's own query and fragment are not its path.
  */
-function hashRoute(hash: string): string {
+export function hashRoute(hash: string): string {
 	const route = /^#(?:!\/?|\/)([^?#]*)/.exec(hash)?.[1];
 	return route === undefined ? "" : `/${route}`;
 }

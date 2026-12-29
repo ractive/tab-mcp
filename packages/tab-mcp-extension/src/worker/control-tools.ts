@@ -494,7 +494,7 @@ export function controlTools(deps: ControlToolsDeps): ModelContextTool[] {
 						limit,
 						await deps.tabName?.(client),
 						// Turned on since the AI app's last snapshot: said once here.
-						await deps.neverAskLine?.(client, true),
+						await deps.neverAskLine?.(client, "once"),
 					);
 				} catch (error) {
 					rethrow(error);

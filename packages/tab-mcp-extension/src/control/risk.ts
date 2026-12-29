@@ -31,6 +31,7 @@ import {
 import { isRange } from "./slider.ts";
 import {
 	addressMatches,
+	routeMatches,
 	type WordMatch,
 	wordCount,
 	wordMatches,
@@ -127,14 +128,34 @@ function speaking(element: Element): Element {
 
 /**
  * Where an `a[href]` or `area[href]` goes, whatever its role: an http(s)
- * address that is not this document with another fragment.
+ * address that is not its own document with another fragment. In a
+ * same-origin frame that document is the frame's (`#` stays in the frame);
+ * one without an address of its own counts as the one around it.
  */
 export function linkTarget(element: Element, page: string): URL | undefined {
+	const href = linkHref(element);
+	if (href === undefined) return undefined;
+	const own = addressesOf(element)[0] ?? page;
+	return linkAddress(href, element.baseURI || page, own);
+}
+
+/** The `href` of an `a` or `area`. */
+function linkHref(element: Element): string | undefined {
 	if (element.localName !== "a" && element.localName !== "area")
 		return undefined;
-	const href = element.getAttribute("href");
-	if (href === null) return undefined;
-	return linkAddress(href, element.baseURI || page, page);
+	return element.getAttribute("href") ?? undefined;
+}
+
+/**
+ * The acting words in a link's address (PR 2: a slug's words are titles);
+ * of one that stays in its document only the route in its fragment, where
+ * a single-page app goes (DEC-254).
+ */
+function linkMatches(element: Element, page: string): WordMatch[] {
+	const address = linkTarget(element, page);
+	if (address) return addressMatches(address);
+	const url = parseAddress(linkHref(element) ?? "", element.baseURI || page);
+	return url ? routeMatches(url) : [];
 }
 
 /**
@@ -402,10 +423,7 @@ function targetWords(
 ): WordMatch[] {
 	const texts: string[] = [];
 	const seen = new Map<string, WordMatch>();
-	// An address counts by its acting words only (PR 2: a slug's words are titles).
-	const address = linkTarget(target, page);
-	if (address)
-		for (const match of addressMatches(address)) seen.set(match.kind, match);
+	for (const match of linkMatches(target, page)) seen.set(match.kind, match);
 	if (navigatingLink(target, page)) {
 		texts.push(...names.filter((name) => wordCount(name) <= 3));
 	} else {

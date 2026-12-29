@@ -743,7 +743,8 @@ things stay shut:
   "Never ask" at each call in Recent activity that would have asked. With the panel
   closed only the badge and the frame say it; a question's "?" covers the badge.
 - **AI apps are told (DEC-254)**: `browser_snapshot` in each answer, `page_info` and
-  `list_tabs` in their note, `browser_act` once per AI app, say that the user turned the
+  `list_tabs` in their note, `browser_act` once per AI app (whatever `list_tabs` said: the
+  relay joins a group's lists without the notes), say that the user turned the
   questions off and that actions run at once. The words are tab-mcp's own, outside the page's
   text, and state facts: they neither invite nor forbid. A careful AI app can ask its user
   itself; an injected instruction can point to the line too, and gains nothing that the
@@ -786,7 +787,7 @@ what an injected instruction can reach:
   GitLab's General settings and members pages included;
   matched on the path as the server reads it, escapes decoded, repeated slashes and case
   ignored, `/login.html` or `/login;x` as `/login`), any address with an OAuth request (`client_id` with `redirect_uri` or
-  `response_type`) and nine known password manager vaults (`worker/blocked.ts`), so an injection cannot pair another AI app, change the AI app's own
+  `response_type`) and nine known password manager vaults (`control/blocked.ts`), so an injection cannot pair another AI app, change the AI app's own
   settings or read a vault. An organization turns the whole feature off with the policy
   key `browserControl: "off"`.
 - **Risky steps ask, decided by the page as it is** at the moment of the action, not by
@@ -968,7 +969,9 @@ What remains (also under "Residual risks"):
   on with its other tools, outside tab-mcp.
 - The word lists miss languages and wordings; the checkout rule misses addresses without
   those words, and a route in the hash that does not begin with `/` or `!` (`#checkout`),
-  which cannot be told from a jump within the page (DEC-254); a key handler on an element that is not a field is caught only as "a
+  which cannot be told from a jump within the page (DEC-254); the blocked sites are told
+  by host, path and query, so a sign-in, consent or settings page that a single-page app
+  shows at a route in the hash is not recognised; a key handler on an element that is not a field is caught only as "a
   shortcut"; password and card fields are recognised by heuristics, and a field named
   otherwise is typed into and shown. A page's own script that puts a password into its
   address under a parameter not named as one: the address is shown as it is. A GET

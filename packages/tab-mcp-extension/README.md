@@ -117,7 +117,9 @@ call there; Don't allow, or no answer in 60 s, runs nothing more. There is no "A
 allow" for an action. At level 3 one question lists every step of the call; when none of
 them looks risky it offers "Stop asking on <host>", which puts the site at level 4. A single-page
 app's address counts by its route too (`#/checkout`, `#!/cart/payment`), a jump to a heading
-(`#payment-methods`) does not. tab-mcp
+(`#payment-methods`) does not; so do the words of a link's address (`#/account/delete`).
+The sites that cannot be put above the first level are told by host, path and query, not by
+such a route. tab-mcp
 cannot recognise every risky action. Typing into a password or payment card field is
 refused at every level.
 
@@ -217,7 +219,8 @@ AI apps are told while it is on, so that they know nobody will be asked (DEC-254
 user turned tab-mcp's questions off: while browser_snapshot says so, actions run at once
 and nobody is asked first." `browser_snapshot` (and the outline a navigation returns) says
 it each time, `page_info` and `list_tabs` in their `note`, `browser_act` once per AI app
-after it went on. Once it is off, the line is gone from the next answer. The tools'
+after it went on (what `list_tabs` said does not count: signed in, the relay joins the
+browsers' lists without their notes). Once it is off, the line is gone from the next answer. The tools'
 descriptions do not change: they still say that tab-mcp asks the user first.
 
 ### Where calls go (DEC-230)

@@ -118,9 +118,8 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
   only and never stored beyond the browser's session. While it is on, the panel shows a
   red strip, the icon the badge "YOLO", the page's frame "Never ask (YOLO) is on", and the levels
   are shown as held; your own choice per site is kept and counts again afterwards.
-- **"Disconnect all AI apps" turns "Never ask (YOLO)" off too (DEC-254)**, from Settings and
-  from the notice that a new AI app replaced another. While it is on, the text before the
-  second click says so.
+- **"Disconnect all AI apps" turns "Never ask (YOLO)" off too (DEC-254).** While it is
+  on, the text before the second click says so.
 - **AI apps are told while "Never ask (YOLO)" is on (DEC-254)**: a line in
   `browser_snapshot`, `page_info` and `list_tabs`, and once per AI app in `browser_act`, says
   that the user turned the questions off and actions run at once. It is gone once the
@@ -130,10 +129,12 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 - **Browser control asks at a single-page app's checkout too (DEC-254).** A route in the
   address's hash (`#/checkout`, `#!/cart/payment`) counts as a path does; a jump within the
-  page (`#payment-methods`) does not.
+  page (`#payment-methods`) does not. The words of a link's address count there too
+  (`#/account/delete` as `/account/delete`). The sites browser control never works on are
+  still told by host, path and query only.
 - **Browser control judges a frame of the page's own site by its own address too
   (DEC-254).** A checkout or account settings page in such a frame asks before a step in
-  it; one that shows a sign-in, a consent page or another address browser control never
+  it, also at a link that stays in it (`href="#"`); one that shows a sign-in, a consent page or another address browser control never
   works on is neither read nor worked in, as if it were the page itself. "Never ask" does
   not lift that.
 - **A browser that is not online shows a grey ring, not a grey dot**, under "Your

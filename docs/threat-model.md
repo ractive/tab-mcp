@@ -1461,7 +1461,8 @@ later and add their own limits here):
   connected AI apps' own sites, AI vendors' consoles, sign-in and consent pages (with
   GitHub's and GitLab's sign-in and settings paths, matched on the path as the server
   reads it: escapes decoded, repeated slashes and case ignored) and password manager
-  vaults are blocked and cannot be switched on.
+  vaults are blocked and cannot be switched on. A route in the address's hash
+  (`#/settings`) is not looked at here.
 - **References bound to a document**: a reference from a snapshot names the document it
   came from and means nothing in another page or tab.
 - **The picture needs access to all sites**: only after the user clicked "Allow

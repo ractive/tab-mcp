@@ -202,22 +202,27 @@ export class NeverAsk {
 	}
 }
 
-/** `NEVER_ASK_NOW` for an answer to `client`, or undefined; `unlessTold`: only where that AI app has not had it since the switch went on. */
+/**
+ * `NEVER_ASK_NOW` for an answer to `client`, or undefined. `once`: only
+ * where that AI app has not had it since the switch went on. `may-be-lost`:
+ * said, but not counted as told, as the answer may not reach the AI app
+ * whole (the relay joins a group's `list_tabs` without their notes).
+ */
 export type NeverAskLine = (
 	client: ToolCallClient | undefined,
-	unlessTold?: true,
+	how?: "once" | "may-be-lost",
 ) => Promise<string | undefined>;
 
 /** Says it, and remembers which AI apps (by their grant) had it since it went on. */
 export function neverAskLine(neverAsk: Pick<NeverAsk, "active">): NeverAskLine {
 	let told = { since: 0, grants: new Set<string>() };
-	return async (client, unlessTold) => {
+	return async (client, how) => {
 		const since = await neverAsk.active();
 		if (since === undefined) return undefined;
 		if (told.since !== since) told = { since, grants: new Set() };
 		const grant = client?.kind === "relay" ? client.grantId : "";
-		if (unlessTold && told.grants.has(grant)) return undefined;
-		told.grants.add(grant);
+		if (how === "once" && told.grants.has(grant)) return undefined;
+		if (how !== "may-be-lost") told.grants.add(grant);
 		return NEVER_ASK_NOW;
 	};
 }

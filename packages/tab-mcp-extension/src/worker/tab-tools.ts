@@ -129,7 +129,7 @@ export function tabTools(
 					...(notReadable > 0 ? { notReadable } : {}),
 					note: [
 						whereCallsGo(pinState),
-						(await neverAsk?.(options.client)) ?? "",
+						(await neverAsk?.(options.client, "may-be-lost")) ?? "",
 						notReadable > 0
 							? `${notReadable} more tab${notReadable === 1 ? " is" : "s are"} open that the ${PRODUCT} may not read (no click on its icon there and no access to all sites, or a browser page); they are not listed, and you cannot use them.`
 							: "",
