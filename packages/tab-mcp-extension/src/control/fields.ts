@@ -147,18 +147,23 @@ const asWords = (parts: (string | null | undefined)[]) =>
 const NAMING_WORDS = 12;
 
 /**
- * The first words of `label`, one of `field`'s, without what the field
- * itself holds (a `textarea` in its label is part of the label's text).
+ * The first words of `label`, without what a field in it holds: a
+ * `textarea`'s text and a list's options are part of the label's text.
  */
-function naming(field: Element, label: Element | string | null): string {
+function naming(label: Element | string | null): string {
 	const textOf = (node: Node): string =>
-		node === field
+		/^(?:textarea|select)$/i.test(node.nodeName)
 			? " "
 			: node.nodeType === 3
 				? (node.nodeValue ?? "")
 				: Array.from(node.childNodes, textOf).join("");
 	const text = typeof label === "string" ? label : label ? textOf(label) : "";
-	return text.trim().split(/\s+/).slice(0, NAMING_WORDS).join(" ");
+	return text
+		.replace(/mot\s+de\s+passe/gi, "motdepasse")
+		.trim()
+		.split(/\s+/)
+		.slice(0, NAMING_WORDS)
+		.join(" ");
 }
 
 /**
@@ -222,10 +227,8 @@ function fieldWords(field: Element): {
 	named.add(around);
 	const password = asWords([
 		...["name", "id", "placeholder"].map((name) => field.getAttribute(name)),
-		...["aria-label", "title"].map((name) =>
-			naming(field, field.getAttribute(name)),
-		),
-		...Array.from(named, (label) => naming(field, label)),
+		...["aria-label", "title"].map((name) => naming(field.getAttribute(name))),
+		...Array.from(named, (label) => naming(label)),
 	]);
 	return { own, all, password };
 }

@@ -260,7 +260,7 @@ export function questionMatches(text: string): {
 	if (asks.length === 0) return { asks: all, also: [] };
 	return {
 		asks,
-		also: all.filter(({ kind }) => !asks.some((one) => one.kind === kind)),
+		also: all.filter(({ word }) => !asks.some((one) => one.word === word)),
 	};
 }
 
