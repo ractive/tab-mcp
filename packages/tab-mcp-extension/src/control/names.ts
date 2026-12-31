@@ -72,6 +72,22 @@ const FROM_CONTENT = new Set([
 	"treeitem",
 ]);
 
+/** Roles that have no name, whatever their label says (the library's `prohibitsNaming`). */
+const NAMELESS = new Set([
+	"caption",
+	"code",
+	"deletion",
+	"emphasis",
+	"generic",
+	"insertion",
+	"none",
+	"paragraph",
+	"presentation",
+	"strong",
+	"subscript",
+	"superscript",
+]);
+
 /** Thrown where the library has to answer; never leaves this file. */
 const GIVE_UP = Symbol("give up");
 
@@ -84,6 +100,8 @@ const referring = (element: Element) =>
 export function quickName(element: Element): string | undefined {
 	const view = element.ownerDocument.defaultView;
 	if (!view) return undefined;
+	const role = getRole(element);
+	if (role !== null && NAMELESS.has(role)) return "";
 	const tag = element.localName;
 	if (OTHER.has(tag) || tag === "img" || referring(element)) return undefined;
 	const style = view.getComputedStyle(element);
@@ -99,7 +117,6 @@ export function quickName(element: Element): string | undefined {
 	if (label !== "") return flat(label);
 	if (((element as HTMLButtonElement).labels?.length ?? 0) > 0)
 		return undefined;
-	const role = getRole(element);
 	if (role === "menu") return "";
 	if (role !== null && FROM_CONTENT.has(role)) {
 		try {
@@ -149,12 +166,15 @@ function partOf(element: Element, view: Window): string {
 		}
 		if (
 			(element.textContent ?? "").trim() !== "" ||
-			element.querySelector("[aria-label], [aria-labelledby], [aria-owns]")
+			element.querySelector(
+				"foreignObject, [aria-label], [aria-labelledby], [aria-owns], [title]",
+			)
 		)
 			throw GIVE_UP;
 		return "";
 	}
 	if (OTHER.has(tag)) throw GIVE_UP;
+	if (((element as HTMLButtonElement).labels?.length ?? 0) > 0) throw GIVE_UP;
 	const role = getRole(element);
 	if (role !== null && VALUED.has(role)) throw GIVE_UP;
 	// A button's own label does not count inside another element.

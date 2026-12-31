@@ -23,7 +23,9 @@ describe("names without the library", () => {
 			<label for="b">Label</label><button id="b">Labelled</button><div role="button">Do<div role="menu">M</div></div>
 			<div role="row"><div role="cell">1</div><div role="cell"><div role="textbox">v</div></div></div>
 			<div role="tab" aria-label="  T  "></div><p title="P">text</p><p aria-label="L">text</p><section aria-label="S"></section><div role="heading"><svg><title>In svg</title></svg></div>
-			<button><svg aria-label="Icon"></svg></button><button><svg><g aria-label="Deep"></g></svg></button><div role="menuitem"><!-- c -->Go<slot>s</slot></div><fieldset><legend>Leg</legend></fieldset><summary>Sum</summary>`);
+			<button><svg aria-label="Icon"></svg></button><button><svg><g aria-label="Deep"></g></svg></button><div role="menuitem"><!-- c -->Go<slot>s</slot></div><fieldset><legend>Leg</legend></fieldset><summary>Sum</summary>
+			<div role="paragraph" aria-label="Continue">Delete account</div><code role="code" title="Tip">x</code><strong role="strong" aria-label="L">x</strong><div role="none" aria-label="L">x</div>
+			<table><tr><td><button role="checkbox" id="k"></button></td></tr></table><label for="k">Invoice 7</label><button><svg><foreignObject><img alt="Print"></foreignObject></svg></button>`);
 		const { quick, all, different } = compare(document, plain);
 		expect(different).toEqual([]);
 		expect(quick / all).toBeGreaterThan(0.6);
@@ -54,6 +56,19 @@ describe("a role and name found without reading the page", () => {
 		expect(find(document, "menuitem", "save")).toEqual(["m"]);
 		expect(find(document, "button", "More")).toEqual(["s"]);
 		expect(find(document, "button", "Send")).toEqual([]);
+	});
+
+	test("only the outline tells: one in a picture, on or outside the body, in a card that is a drawn box; a list box's options are found", () => {
+		const document = page(
+			`<svg><g role="button" tabindex="0" aria-label="Zoom" id="z"></g></svg><div onclick="x()"><input type="checkbox" style="opacity:0"><h3>Pro</h3></div><div role="listbox"><div role="option" id="o">Two</div></div>`,
+		);
+		expect(find(document, "button", "Zoom")).toBeUndefined();
+		expect(find(document, "heading", "Pro")).toBeUndefined();
+		expect(find(document, "option", "Two")).toEqual(["o"]);
+		const outside = document.createElement("button");
+		outside.textContent = "Outside";
+		document.documentElement.append(outside);
+		expect(find(document, "button", "Outside")).toBeUndefined();
 	});
 
 	test("only the outline tells: another role, one in another control, many of the name", () => {

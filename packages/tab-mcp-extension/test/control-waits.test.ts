@@ -110,12 +110,14 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 		expect(result.snapshot?.outline).toContain("Loaded");
 	});
 
-	test("the last step's wait ends early once the page brought something, not for a stand-in, an empty box or words that go on", async () => {
+	test("the last step's wait ends early once the page brought something, not for a stand-in, an empty box, words that go on, what nobody sees or the same drawn again", async () => {
 		/** What the click adds at once, and whether the answer has the dialog that comes 150 ms later. */
 		const waitsFor = async (added: string) => {
 			const document = page(`<button id="b">Open</button><div id="r"></div>`);
 			$(document, "#b").addEventListener("click", () => {
 				$(document, "#r").innerHTML = added;
+				if (added === "again")
+					$(document, "#b").outerHTML = "<button disabled>Open</button>";
 				setTimeout(() => {
 					document.body.insertAdjacentHTML(
 						"beforeend",
@@ -144,9 +146,14 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 			waitsFor(`<div class="backdrop"></div>`),
 			waitsFor(`<p>Saving…</p>`),
 			waitsFor(""),
+			waitsFor(`<h2>Order</h2><p>Loading</p>`),
+			waitsFor(`<h2>Order</h2><i class="h-5 animate-spin"></i>`),
+			waitsFor(`<img src="data:," style="display:none">`),
+			waitsFor(`<p style="display:none">Hidden</p>`),
+			waitsFor("again"),
 		]);
 		expect(menu).toBe(false);
-		expect(others).toEqual([true, true, true, true, true]);
+		expect(others.map((late) => late === true)).not.toContain(false);
 	});
 
 	test("a step followed by another waits until that one's element can be acted on", async () => {
@@ -258,6 +265,34 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 		expect(result.steps.map((s) => s.notes)).toEqual([[], []]);
 		expect(($(document, "input") as HTMLInputElement).value).toBe("shoes");
 		expect(ticks).toEqual([]);
+	});
+
+	test("a component a step before brought up is watched: a change in it is a reaction to a click by name", async () => {
+		const document = page(`<button id="b">Mount</button>`);
+		$(document, "#b").addEventListener("click", () => {
+			const [one, two] = ["x-a", "x-b"].map((tag) => {
+				const host = document.createElement(tag);
+				document.body.append(host);
+				return host.attachShadow({ mode: "open" });
+			}) as [ShadowRoot, ShadowRoot];
+			one.innerHTML = "<button>Add one</button>";
+			two.innerHTML = "<p>0</p>";
+			one.querySelector("button")?.addEventListener("click", () => {
+				(two.querySelector("p") as Element).textContent = "1";
+			});
+		});
+		const { engine } = counted(document);
+		const add = {
+			op: "click",
+			ref: { role: "button", name: "Add one" },
+		} as const;
+		const result = await run(engine, [
+			{ op: "click", ref: refOf(engine.snapshot().outline, "Mount") },
+			add,
+			add,
+		]);
+		expect(result.ended).toBeUndefined();
+		expect(result.steps).toHaveLength(3);
 	});
 
 	test("a change only inside the shadow root the button sits in is a reaction", async () => {

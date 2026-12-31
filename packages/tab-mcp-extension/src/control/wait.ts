@@ -1,3 +1,4 @@
+import { inFlat } from "./flat.ts";
 import { isOwn } from "./own.ts";
 
 /**
@@ -111,39 +112,45 @@ const OPTIONS: MutationObserverInit = {
 	characterData: true,
 };
 
-/** Added elements that show nothing. */
-const UNSEEN = new Set(["script", "style", "link", "meta", "template"]);
 /** What pages draw while the content is on its way. */
 const STAND_IN =
-	'[aria-busy="true"], [role="progressbar"], progress, [class*="skeleton" i], [class*="spinner" i], [class*="loading" i], [class*="loader" i], [class*="placeholder" i]';
+	'[aria-busy="true"], [role="progressbar"], progress, [class*="skeleton" i], [class*="spinner" i], [class*="loading" i], [class*="loader" i], [class*="placeholder" i], [class*="shimmer" i], [class~="animate-pulse"], [class~="animate-spin"]';
+/** A line that says so ("Loading", "Wird gespeichert"). */
+const ON_ITS_WAY =
+	/^(loading|saving|sending|processing|searching|uploading|working|please wait|lädt|laden|wird |bitte warten|chargement|envoi|veuillez patienter|caricamento|attendere)/im;
+/** One line that goes on ("Saving…"): not each of a menu's ("Rename…"). */
+const GOES_ON = /^.{1,40}(…|\.\.\.)$/;
+const USED = "button, input:not([type=hidden]), select, textarea";
+/** More added or removed elements than this are not looked through. */
+const MAX_BROUGHT = 500;
 
-/** A stand-in for content on its way, or a line that says so ("Saving…"). */
-const standsIn = (element: Element): boolean =>
-	element.matches(STAND_IN) ||
-	element.querySelector(STAND_IN) !== null ||
-	/^.{1,40}(…|\.\.\.)$/.test((element.textContent ?? "").trim());
+const wordsOf = (element: Element): string =>
+	((element as HTMLElement).innerText ?? element.textContent ?? "").trim();
 
-/** Something to read or use in it: an empty box is a backdrop, or a container the page fills later. */
-const hasContent = (element: Element): boolean =>
-	(element.textContent ?? "").trim() !== "" ||
-	element.matches(USED) ||
-	element.querySelector(USED) !== null;
-const USED = "button, input, select, textarea, iframe, img";
+/** Whether the user can see `element`: not hidden, no pixel (text for screen readers only, a tracker). */
+function visible(element: Element, layout: boolean): boolean {
+	if (!element.isConnected) return false;
+	const style = element.ownerDocument.defaultView?.getComputedStyle(element);
+	if (style?.display === "none" || style?.visibility === "hidden") return false;
+	if (!layout) return true;
+	if (
+		element.checkVisibility?.({
+			opacityProperty: true,
+			visibilityProperty: true,
+		}) === false
+	)
+		return false;
+	const { width, height } = element.getBoundingClientRect();
+	return width > 1 || height > 1;
+}
 
 /** Mutations in the document while a step and its wait run: how many, the last one's time. */
 export class Mutations {
 	count = 0;
 	last = 0;
-	/**
-	 * The page put something new outside the step's own element (a menu, a
-	 * dialog, a message, a view), and nothing that looks like a stand-in for
-	 * what is still loading: the step's result is there.
-	 */
-	get brought(): boolean {
-		return this.#brought && !this.#pending;
-	}
-	#brought = false;
-	#pending = false;
+	/** Elements added outside the step's own, and what was taken away. */
+	readonly #added = new Set<Element>();
+	readonly #removed = new Set<Element>();
 	readonly #target: Element | undefined;
 	readonly #observer: MutationObserver | undefined;
 	/** What is observed (once each). */
@@ -208,16 +215,51 @@ export class Mutations {
 		if (pages.length === 0) return;
 		this.count += pages.length;
 		this.last = Date.now();
-		for (const { type, target, addedNodes } of pages) {
-			if (this.#pending) break;
-			if (type !== "childList" || this.#target?.contains(target)) continue;
-			for (const node of addedNodes) {
-				if (node.nodeType !== 1 || UNSEEN.has((node as Element).localName))
-					continue;
-				if (standsIn(node as Element)) this.#pending = true;
-				else if (hasContent(node as Element)) this.#brought = true;
-			}
+		for (const { type, target, addedNodes, removedNodes } of pages) {
+			if (type !== "childList") continue;
+			if (this.#added.size > MAX_BROUGHT || this.#removed.size > MAX_BROUGHT)
+				break;
+			for (const node of removedNodes)
+				if (node.nodeType === 1) this.#removed.add(node as Element);
+			if (this.#target !== undefined && inFlat(target, this.#target)) continue;
+			for (const node of addedNodes)
+				if (node.nodeType === 1) this.#added.add(node as Element);
 		}
+	}
+
+	/**
+	 * Whether the page now shows something new outside the step's own
+	 * element (a menu, a dialog, a message, a view), with words or controls
+	 * the user sees, and no stand-in for what is still loading: the step's
+	 * result is there. Not what only took the place of the same words (a list
+	 * or the pressed button drawn again), nor an empty box (a backdrop, a
+	 * container the page fills later).
+	 */
+	brought(layout: boolean): boolean {
+		if (this.#added.size > MAX_BROUGHT || this.#removed.size > MAX_BROUGHT)
+			return false;
+		const before = new Set(
+			[...this.#removed].map((one) => (one.textContent ?? "").trim()),
+		);
+		let found = false;
+		for (const one of this.#added) {
+			if (!visible(one, layout)) continue;
+			if (
+				one.matches(STAND_IN) ||
+				[...one.querySelectorAll(STAND_IN)].some((part) =>
+					visible(part, layout),
+				)
+			)
+				return false;
+			const words = wordsOf(one);
+			if (GOES_ON.test(words) || ON_ITS_WAY.test(words)) return false;
+			if (before.has((one.textContent ?? "").trim())) continue;
+			found ||=
+				words !== "" ||
+				one.matches(USED) ||
+				[...one.querySelectorAll(USED)].some((part) => visible(part, layout));
+		}
+		return found;
 	}
 
 	/** Take records not yet delivered (a handler that ran just now). */

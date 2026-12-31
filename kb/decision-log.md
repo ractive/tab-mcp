@@ -7540,8 +7540,9 @@ One click: 0.8 s to 0.4 s with 34 rows (Firefox and Chrome alike), 2.0 s to 1.0 
 - **A role and name is looked up with a selector** (`linesNamed`), and only the matches are read.
   Before, the whole page was read up to three times for each such step. Only for roles that an
   attribute or a tag gives away; for anything else (a field, a drawn box, an element in another
-  control, over eight of that name) the whole page is read as before. That something is **gone**
-  is still proved by a whole read.
+  control or a picture, over eight of that name, over 1,000 of that role) the whole page is read
+  as before. That something is **gone** is still proved by a whole read. After each lookup there
+  is a pause three times as long as it took, so a wait never keeps a page busy.
 - **Names of plain content are worked out in `names.ts`**, not by `dom-accessibility-api`, which
   took half of each read in Firefox. It follows the library's steps and leaves what has rules of
   its own to it (fields, `aria-labelledby`, labels, slots).
@@ -7549,8 +7550,9 @@ One click: 0.8 s to 0.4 s with 34 rows (Firefox and Chrome alike), 2.0 s to 1.0 
   test page, in both browsers.
 - **The last step's wait ends once the page brought something** outside the step's own element
   and is quiet for 300 ms. Before, each call waited 0.7 s for a dialog that might still come.
-  It still does after a stand-in (skeleton, spinner, "Saving…"), an empty box, or a change that
-  adds no element. **The price**: a dialog that comes over 0.3 s after another visible result is
+  It still does after a stand-in (skeleton, spinner, "Saving…"), an empty box, something the
+  user does not see (a tracking pixel), the same words drawn again, or a change that adds no
+  element. The words for "loading" are in English, German, French and Italian. **The price**: a dialog that comes over 0.3 s after another visible result is
   no longer in the answer; the next call, or a `wait_for`, sees it.
 - Ideas from freefall (a voice agent: end a wait when the page is quiet, press by name without
   reading everything); no code was taken.

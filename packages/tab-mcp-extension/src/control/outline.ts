@@ -2897,6 +2897,8 @@ const WITH_ROLE: Readonly<Record<string, string>> = {
 
 /** More elements of one name than this: the page's outline lists them. */
 const MAX_NAMED = 8;
+/** More elements of the role than this: their names take as long as the outline, which skips hidden ones. */
+const MAX_OF_ROLE = 1_000;
 
 /**
  * The lines of the page's outline of this role and name, found without
@@ -2906,8 +2908,9 @@ const MAX_NAMED = 8;
  * large one in Firefox.
  *
  * Undefined where only the whole outline can tell: another role, many of
- * that name, one in another control or in a part the page makes
- * transparent (its line may be left out), a read cut short. None found: none shows.
+ * that name or that role, one in another control, in a picture, outside
+ * the page's body or in a part the page makes transparent (its line may be
+ * left out), a read cut short. None found: none shows.
  */
 export function linesNamed(
 	document: Document,
@@ -2915,15 +2918,17 @@ export function linesNamed(
 	name: string,
 	refs: Refs,
 	options: Partial<OutlineOptions> = {},
-): { found: Rendered[]; roots: (Document | ShadowRoot)[] } | undefined {
+): ({ found: Rendered[] } & Pick<Outline, "roots" | "unread">) | undefined {
 	const native = Object.hasOwn(WITH_ROLE, role) ? WITH_ROLE[role] : undefined;
 	if (native === undefined) return undefined;
 	const all: OutlineOptions = { ...DEFAULTS, ...options, distill: true };
 	const selector = `[role~="${role}" i]${native === "" ? "" : `, ${native}`}`;
-	const roots = rootsIn(document);
+	const { roots, unread } = rootsIn(document);
 	const named: Element[] = [];
+	let ofRole = 0;
 	for (const root of roots)
 		for (const element of root.querySelectorAll(selector)) {
+			if (++ofRole > MAX_OF_ROLE) return undefined;
 			if (isOwn(element) || roleOf(element) !== role) continue;
 			if (!sameName(nameOf(element, role), name)) continue;
 			if (named.length === MAX_NAMED) return undefined;
@@ -2947,27 +2952,43 @@ export function linesNamed(
 		if (insideOther(element, all)) return undefined;
 		found.push(...lines);
 	}
-	return { found, roots };
+	return { found, roots, unread };
 }
 
-/** Whether `element` is in another control, or in one shown transparent: the outline may not list it. */
+/**
+ * Whether the outline may leave out `element` for what it is in: another
+ * control (a list box's options have their lines), a box drawn by the page,
+ * a picture, something transparent, or not the body of its document.
+ */
 function insideOther(element: Element, options: OutlineOptions): boolean {
 	const above = (node: Element) =>
 		flatParentElement(node) ?? node.ownerDocument.defaultView?.frameElement;
-	for (let node = above(element); node; node = above(node)) {
-		const role = roleOf(node);
-		if (OWN_PARTS.has(role) || LEAF.has(role) || SKIP.has(node.localName))
-			return true;
-		if (veiled(node, options)) return true;
+	/** Below the body of the document it is in. */
+	let below = false;
+	for (let node = element, up = above(node); up; node = up, up = above(node)) {
+		if (up.ownerDocument !== node.ownerDocument) {
+			if (!below) return true;
+			below = false;
+		}
+		below ||= up === up.ownerDocument.body;
+		const tag = up.localName;
+		if (tag === "svg" || SKIP.has(tag)) return true;
+		// With its style: a card that is a drawn box has the box's role.
+		const role = roleOf(up, up.ownerDocument.defaultView?.getComputedStyle(up));
+		if (OWN_PARTS.has(role)) return true;
+		if (LEAF.has(role) && (role !== "listbox" || tag === "select")) return true;
+		if (veiled(up, options)) return true;
 	}
-	return false;
+	return !below;
 }
 
-/** `document`, the open shadow roots in it and the same-origin frames' documents that are read, as the walk goes into them. */
-function rootsIn(document: Document): (Document | ShadowRoot)[] {
+/** `document`, the open shadow roots in it and the same-origin frames' documents, as the walk goes into them; `unread`: the frames it does not read. */
+function rootsIn(document: Document): Pick<Outline, "roots" | "unread"> {
 	const all: (Document | ShadowRoot)[] = [document];
+	const unread: Document[] = [];
 	for (const root of all)
 		for (const element of root.querySelectorAll("*")) {
+			if (isOwn(element)) continue;
 			const shadow = (element as HTMLElement).shadowRoot;
 			if (shadow) all.push(shadow);
 			const tag = element.localName;
@@ -2978,8 +2999,10 @@ function rootsIn(document: Document): (Document | ShadowRoot)[] {
 			} catch {
 				inner = null;
 			}
-			if (inner?.body && blockedFrame(inner.location?.href ?? "") === undefined)
+			if (!inner?.body) continue;
+			if (blockedFrame(inner.location?.href ?? "") === undefined)
 				all.push(inner);
+			else unread.push(inner);
 		}
-	return all;
+	return { roots: all, unread };
 }
