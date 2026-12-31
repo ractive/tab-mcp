@@ -204,6 +204,8 @@ export type Step =
 			text: string;
 			/** Wait until it no longer shows. */
 			gone?: boolean;
+			/** Only what shows in this element counts, not the same elsewhere in the page. */
+			within?: Target;
 			/** At most this many milliseconds (default `WAIT_FOR_MS`), within the call's budget. */
 			timeout?: number;
 	  }
@@ -213,6 +215,8 @@ export type Step =
 			named: Named;
 			/** Wait until none shows. */
 			gone?: boolean;
+			/** Only what shows in this element counts, not the same elsewhere in the page. */
+			within?: Target;
 			/** At most this many milliseconds (default `WAIT_FOR_MS`), within the call's budget. */
 			timeout?: number;
 	  };
@@ -290,6 +294,12 @@ export interface RunRequest {
 	 * (an address move splits a batch into runs).
 	 */
 	allowed?: { index: number; token: string; offset?: number };
+	/**
+	 * A step the user allowed ran in an earlier run of the batch
+	 * (`RunResult.waitsOnly`, passed on): only the waits right after it still
+	 * run; the batch ends before any other step, with this message.
+	 */
+	waitsOnly?: string;
 	/** The steps may take this many milliseconds in all; then the batch ends (`TIME_UP`). */
 	budget?: number;
 	/** A snapshot at the end; none if absent. */
@@ -457,6 +467,12 @@ export interface RunResult {
 	 * step, or the user is using the page.
 	 */
 	ended?: { index: number; message: string };
+	/**
+	 * With `moved`, after a step the user allowed: of the steps left only the
+	 * waits right after it may still run. The worker gives it back with the
+	 * batch's next run (`RunRequest.waitsOnly`).
+	 */
+	waitsOnly?: string;
 	snapshot?: Snapshot;
 	/** No snapshot: the address changed during the steps (the worker checks the new one). */
 	moved?: string;

@@ -180,6 +180,11 @@ const boolean = (description: string): Schema => ({
 	description,
 });
 
+/** `in`, which a key and a wait both take. */
+const IN = reference(
+	"With key: the element that gets it (a reference, or a role and name); without it, where the focus is. With wait_for: only what shows in this element counts (a dialog, a list's entry, a row, a section), not the same words elsewhere in the page.",
+);
+
 const DIRECTIONS = ["up", "down", "left", "right"] as const;
 
 const click: WorkerKind<"click"> = {
@@ -284,11 +289,7 @@ const key: WorkerKind<"key"> = {
 		maxLength: MAX_KEY,
 		description: `Press this key: Enter, Escape, Tab, ArrowDown, a; modifiers as Shift+Tab or Control+a. Several in a row with spaces between them, at most ${MAX_KEYS} ("Tab 0 8 3 0"): the first in the element, each other where the focus is by then.`,
 	},
-	options: {
-		in: reference(
-			"With key: the element (a reference, or a role and name); without it, where the focus is.",
-		),
-	},
+	options: { in: IN },
 	example: `{"key": "Enter", "in": "e8"} (several in a row with spaces: {"key": "Tab 0 8 3 0 Tab 1 7", "in": "e8"}, each where the focus is by then; the answer says where the focus is after the last. Tab on through a form or a grid is often surer than a click on each field, above all for a date or time field made of parts, which takes keys but no text)`,
 	parse(fields) {
 		const key = fields["key"];
@@ -372,6 +373,7 @@ const waitFor: WorkerKind<"wait_for"> = {
 			"Wait until this text, or an element by its role and name, shows in the page, at most 5 s or timeout.",
 	},
 	options: {
+		in: IN,
 		gone: boolean("With wait_for: wait until the text no longer shows."),
 		timeout: {
 			type: "number",
@@ -380,7 +382,7 @@ const waitFor: WorkerKind<"wait_for"> = {
 			description: `With wait_for: at most this many seconds (default 5), within the call's ${MAX_WAIT_SECONDS} s.`,
 		},
 	},
-	example: `{"wait_for": "Order received"} (or a role and name: {"wait_for": {"role": "dialog", "name": "Confirm"}}; gone: true waits until it goes; timeout: 15 waits up to 15 s)`,
+	example: `{"wait_for": "Order received"} (or a role and name: {"wait_for": {"role": "dialog", "name": "Confirm"}}; in: "e12" or a role and name looks only in that element, for words the page may show elsewhere too; gone: true waits until it goes; timeout: 15 waits up to 15 s)`,
 	parse(fields) {
 		const text = fields["wait_for"];
 		const named = namedOf(text, "wait_for");
@@ -393,6 +395,7 @@ const waitFor: WorkerKind<"wait_for"> = {
 			throw new StepError(
 				`wait_for takes a text the page shows, at most ${MAX_WAIT_TEXT} characters, or a role and name such as {"role": "dialog", "name": "Confirm"}.`,
 			);
+		const within = fields["in"];
 		const gone = flag(fields["gone"], "gone");
 		const timeout = fields["timeout"];
 		if (
@@ -408,6 +411,7 @@ const waitFor: WorkerKind<"wait_for"> = {
 		return {
 			op: "wait_for",
 			...(named === undefined ? { text: text as string } : { named }),
+			...(within === undefined ? {} : { within: targetOf(within, "in") }),
 			...(gone ? { gone } : {}),
 			...(timeout === undefined
 				? {}
@@ -415,7 +419,7 @@ const waitFor: WorkerKind<"wait_for"> = {
 		};
 	},
 	name: (step) =>
-		`wait_for ${"named" in step ? targetName(step.named) : JSON.stringify(cutText(step.text, 60))}`,
+		`wait_for ${"named" in step ? targetName(step.named) : JSON.stringify(cutText(step.text, 60))}${step.within === undefined ? "" : ` in ${targetName(step.within)}`}`,
 };
 
 const hover: WorkerKind<"hover"> = {
@@ -480,8 +484,8 @@ const either = (names: readonly string[]) =>
 
 /**
  * The schema of one step, made from the rows: each kind's key and then
- * its options, and `element`. Two kinds that took one option name would
- * share its schema; a name taken twice throws, so each row stays its own.
+ * its options, and `element`. Two kinds that take one option name share
+ * its schema (`IN`); a name taken with two schemas throws.
  */
 export function stepSchema(): Schema {
 	const properties: Record<string, Schema> = {};
@@ -491,7 +495,10 @@ export function stepSchema(): Schema {
 			[kind, row.schema],
 			...Object.entries(row.options),
 		] as const) {
-			if (name in properties || name === "element")
+			if (
+				(name in properties && properties[name] !== schema) ||
+				name === "element"
+			)
 				throw new Error(`Two step kinds take ${name}.`);
 			properties[name] = schema;
 		}

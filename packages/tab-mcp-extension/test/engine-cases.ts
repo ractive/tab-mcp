@@ -249,6 +249,41 @@ export function engineCases(h: () => EnginePage): void {
 		);
 	});
 
+	test("a wait in one element does not end on the same words elsewhere; it still runs after an allowed step", async () => {
+		const p = await h().open("control.html");
+		await p.page(
+			`(() => {
+				document.body.insertAdjacentHTML("beforeend", '<section aria-label="First"><p>Stored</p></section><section aria-label="Second"><p id="second">Open</p><button id="erase">Delete draft</button></section>');
+				document.getElementById("erase").addEventListener("click", () => {
+					document.getElementById("second").textContent = "Storing";
+					setTimeout(() => { document.getElementById("second").textContent = "Stored"; }, 300);
+				});
+			})()`,
+		);
+		await p.snapshot();
+		const within = { role: "region", name: "Second" };
+		const early = await p.act([
+			{ op: "wait_for", text: "Stored", within, timeout: 300 },
+		]);
+		expect(early.error?.message).toBe(
+			'“Stored” did not show in region "Second" within 0.3 s.',
+		);
+		const steps: Step[] = [
+			{ op: "click", ref: { role: "button", name: "Delete draft" } },
+			{ op: "wait_for", text: "Stored", within },
+			{ op: "click", ref: { role: "button", name: "Delete draft" } },
+		];
+		const asked = await p.act(steps);
+		expect(asked).toMatchObject({ steps: [], ask: { index: 0 } });
+		const done = await p.allow(steps, asked);
+		expect(done.error).toBeUndefined();
+		expect(done.steps).toHaveLength(2);
+		expect(done.ended?.index).toBe(2);
+		expect(await p.page('document.getElementById("second").textContent')).toBe(
+			"Stored",
+		);
+	});
+
 	test("controls shown only on hover (TodoMVC's delete button, a mail row's tools from another site's stylesheet) get [hover] and take the click; the transparent check box too; a risky one asks", async () => {
 		const p = await h().open(`hover.html?css=${h().other}`);
 		const hovered = () =>

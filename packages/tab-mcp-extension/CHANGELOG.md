@@ -12,6 +12,23 @@ Edge Add-ons and addons.mozilla.org. Each release attaches its store package,
 from 0.3.3 also the Firefox package `tab-mcp-browser-extension-firefox-<version>-store.zip`
 and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
+## Unreleased
+
+### Added
+
+- **`wait_for` can look in one element only.** `in` takes a reference or a role and name (a
+  dialog, a list's entry, a row, a section): the same words elsewhere in the page no longer
+  end the wait. If several elements show under that name, the step fails and lists them; if
+  the page draws a referenced element again, it says so instead of calling its words gone
+  (DEC-259).
+
+### Changed
+
+- **The waits right after a step you allowed still run.** The call ended there, so an AI app
+  that asked for a click and then for the page's answer had to call again only to wait. Any
+  other step after an allowed one is still not done, also when the page went to another
+  address meanwhile (DEC-259).
+
 ## [0.8.1][extension-0.8.1] - 2026-12-29
 
 The first version with the changes of 0.8.0 in the stores: 0.8.0 was tagged and tried, but

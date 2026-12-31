@@ -211,6 +211,8 @@ describe("browser_act's steps", () => {
 			{ key: "Enter", in: { role: "textbox", name: "Name" } },
 			{ scroll: "to", ref: { role: "row", name: "Beta" } },
 			{ wait_for: { role: "dialog", name: "Confirm" }, gone: true },
+			{ wait_for: "Saved", in: { role: "Dialog", name: "Confirm" } },
+			{ wait_for: { role: "button", name: "Save" }, gone: true, in: "e7" },
 		]);
 		expect(steps).toEqual([
 			{ op: "click", ref: delete_ },
@@ -225,6 +227,17 @@ describe("browser_act's steps", () => {
 				named: { role: "dialog", name: "Confirm" },
 				gone: true,
 			},
+			{
+				op: "wait_for",
+				text: "Saved",
+				within: { role: "dialog", name: "Confirm" },
+			},
+			{
+				op: "wait_for",
+				named: { role: "button", name: "Save" },
+				within: "e7",
+				gone: true,
+			},
 		]);
 		expect(steps.map(stepName)).toEqual([
 			'click menuitem "Delete"',
@@ -234,6 +247,8 @@ describe("browser_act's steps", () => {
 			'key Enter in textbox "Name"',
 			'scroll to row "Beta"',
 			'wait_for dialog "Confirm"',
+			'wait_for "Saved" in dialog "Confirm"',
+			'wait_for button "Save" in e7',
 		]);
 		const bad: [unknown, string][] = [
 			[{ click: { role: "button" } }, "click takes a role and a name"],
@@ -250,6 +265,9 @@ describe("browser_act's steps", () => {
 			],
 			[{ click: ["button", "Save"] }, "click takes a reference"],
 			[{ key: "Enter", in: { name: "x" } }, "in takes a role and a name"],
+			[{ wait_for: "x", in: { role: "row" } }, "in takes a role and a name"],
+			[{ wait_for: "x", in: { x: 1, y: 2 } }, "in takes a role and a name"],
+			[{ click: "e1", in: "e2" }, 'click does not take "in"'],
 			[{ wait_for: { role: "dialog" } }, "wait_for takes a role and a name"],
 		];
 		for (const [step, message] of bad) {
@@ -1379,7 +1397,8 @@ describe("one row per step kind (finding 7 of iteration 59)", () => {
 			kind,
 			...Object.keys(WORKER_KINDS[kind].options),
 		]);
-		expect(Object.keys(properties)).toEqual([...names, "element"]);
+		// `in` is a key's and a wait's, with one schema.
+		expect(Object.keys(properties)).toEqual([...new Set(names), "element"]);
 		for (const kind of KINDS) {
 			expect(properties[kind]).toBe(WORKER_KINDS[kind].schema);
 			expect(STEP_EXAMPLES).toContain(WORKER_KINDS[kind].example);

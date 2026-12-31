@@ -7521,6 +7521,39 @@ connected again by hand. **Amends iteration 57's "accepted"** for group grants.
 - **Relay only.** Members see ordinary listen requests and `http.cancel`; every extension
   since groups exist works with it. One page's address is unchanged: its stream ends with it.
 
+## DEC-259: A wait may look in one element, and still runs after an allowed step
+
+2026-12-31. From using browser control on a page with many alike rows: a wait for a text passed
+because another row showed it, and after "Allow once" the call ended before the waits that would
+have told what the step led to. Both are general, for any page. **Amends decision 5 of
+iteration 57** ("one Allow, one step").
+
+- **`wait_for` takes `in`**, a reference or a role and name, as `key` does. Only what shows in
+  that element counts.
+- **By role and name it is looked up on every read**, so it may come up during the wait, or be
+  drawn again. Several of that name: neither shown nor gone, and the error lists them. None,
+  with `gone`: done, with a note that no such element shows (a closed dialog, or a wrong name).
+- **By reference it is that element, whatever its words are by now**: they are what is waited
+  for, so the check that a click makes (still the name the snapshot had) would refuse the usual
+  case. That holds when its role or the row around it changed too (`Refs.given`; a click still
+  refuses then). If its name or its row is another one afterwards, a note says which. **If the page took it
+  away, the wait fails**, also with `gone`: drawn again elsewhere it may still show the same words.
+- **By reference only the element is read** (`partTree`), not the page: the end of a page too
+  long to read in time is reached too. Hidden, itself or by what it is in, it shows nothing (but a control that shows on
+  hover does, as in the outline). In a
+  frame that went to an address browser control never reads, the wait is refused.
+- **Nothing of the page's words is told where the address moved during the wait** (a note's name,
+  the error's list): the worker has not checked that address yet.
+- **After an allowed step only the waits right after it run.** They do nothing in the page, so
+  they need no question. The first other step ends the call, as before; a wait after that is not
+  done either.
+- **The rule goes with the call when the address changes** (`RunResult.waitsOnly`, given back as
+  `RunRequest.waitsOnly`): the worker sends the steps left in a new run, which would otherwise
+  not know that a step was allowed, and would do harmless-looking clicks too. The worker keeps it
+  to the end of the call, also when a run finds yet another document and does nothing.
+- Not chosen: letting an Allow hold for the same button for some minutes. It changes when
+  tab-mcp asks; the owner decides.
+
 ## DEC-258: Browser control types as a keyboard does, and weighs a Yes by its question
 
 2026-12-29. A sweep of common component libraries (CKEditor 5, Slate, Lexical, Quill, Tiptap,
