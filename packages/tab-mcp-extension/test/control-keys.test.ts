@@ -444,6 +444,7 @@ describe("several keys in one step", () => {
 	test("each where the focus is by then; the answer says where it is after the last", async () => {
 		const { document, texts } = timeField();
 		const engine = new Engine(document, fast);
+		engine.snapshot();
 		const ran = await run(engine, [keys("Tab 0 8 3 0", "Open")]);
 		expect(ran.error).toBeUndefined();
 		expect(texts()).toEqual(["08", "30"]);

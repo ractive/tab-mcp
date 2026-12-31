@@ -111,10 +111,40 @@ const OPTIONS: MutationObserverInit = {
 	characterData: true,
 };
 
+/** Added elements that show nothing. */
+const UNSEEN = new Set(["script", "style", "link", "meta", "template"]);
+/** What pages draw while the content is on its way. */
+const STAND_IN =
+	'[aria-busy="true"], [role="progressbar"], progress, [class*="skeleton" i], [class*="spinner" i], [class*="loading" i], [class*="loader" i], [class*="placeholder" i]';
+
+/** A stand-in for content on its way, or a line that says so ("Saving…"). */
+const standsIn = (element: Element): boolean =>
+	element.matches(STAND_IN) ||
+	element.querySelector(STAND_IN) !== null ||
+	/^.{1,40}(…|\.\.\.)$/.test((element.textContent ?? "").trim());
+
+/** Something to read or use in it: an empty box is a backdrop, or a container the page fills later. */
+const hasContent = (element: Element): boolean =>
+	(element.textContent ?? "").trim() !== "" ||
+	element.matches(USED) ||
+	element.querySelector(USED) !== null;
+const USED = "button, input, select, textarea, iframe, img";
+
 /** Mutations in the document while a step and its wait run: how many, the last one's time. */
 export class Mutations {
 	count = 0;
 	last = 0;
+	/**
+	 * The page put something new outside the step's own element (a menu, a
+	 * dialog, a message, a view), and nothing that looks like a stand-in for
+	 * what is still loading: the step's result is there.
+	 */
+	get brought(): boolean {
+		return this.#brought && !this.#pending;
+	}
+	#brought = false;
+	#pending = false;
+	readonly #target: Element | undefined;
 	readonly #observer: MutationObserver | undefined;
 	/** What is observed (once each). */
 	readonly #observed = new Set<Node>();
@@ -131,6 +161,7 @@ export class Mutations {
 		target?: Element,
 		roots: Iterable<Document | ShadowRoot> = [],
 	) {
+		this.#target = target;
 		const Observer = document.defaultView?.MutationObserver;
 		this.#observer = Observer
 			? new Observer((records) => this.#count(records))
@@ -164,7 +195,7 @@ export class Mutations {
 	/** Count the page's records; the extension's own frame coming and going is not the page's. */
 	#count(records: MutationRecord[]): void {
 		const own = (node: Node) => isOwn(node);
-		const page = records.filter(
+		const pages = records.filter(
 			(record) =>
 				!isOwn(record.target) &&
 				!(
@@ -173,10 +204,20 @@ export class Mutations {
 					Array.from(record.addedNodes).every(own) &&
 					Array.from(record.removedNodes).every(own)
 				),
-		).length;
-		if (page === 0) return;
-		this.count += page;
+		);
+		if (pages.length === 0) return;
+		this.count += pages.length;
 		this.last = Date.now();
+		for (const { type, target, addedNodes } of pages) {
+			if (this.#pending) break;
+			if (type !== "childList" || this.#target?.contains(target)) continue;
+			for (const node of addedNodes) {
+				if (node.nodeType !== 1 || UNSEEN.has((node as Element).localName))
+					continue;
+				if (standsIn(node as Element)) this.#pending = true;
+				else if (hasContent(node as Element)) this.#brought = true;
+			}
+		}
 	}
 
 	/** Take records not yet delivered (a handler that ran just now). */

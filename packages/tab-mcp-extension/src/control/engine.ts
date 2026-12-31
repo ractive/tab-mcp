@@ -31,6 +31,7 @@ import {
 	drawnBox,
 	entryRest,
 	isDisabled,
+	linesNamed,
 	nameOf,
 	type Outline,
 	type OutlineOptions,
@@ -1613,9 +1614,12 @@ export class Engine {
 				await quiet();
 				// The answer reads the last step's result: a dialog a click
 				// mounts late (a portal after a request) still counts, if it
-				// comes within the reaction's time (dogfood b).
+				// comes within the reaction's time (dogfood b). Not where the
+				// step brought something already: that is its result, and
+				// waiting on took 0.4 s of most calls.
 				const seen = mutations.count;
 				while (
+					!mutations.brought &&
 					!stillChanging &&
 					!this.#going() &&
 					!user() &&
@@ -1680,7 +1684,11 @@ export class Engine {
 			let opens = false;
 			if (isPoint(target)) ready = true;
 			else if (isNamed(target)) {
-				if (Date.now() >= next) {
+				const quick = this.#quick(target);
+				const [line, more] = quick?.found ?? [];
+				if (line?.ref !== undefined && more === undefined)
+					element = line.element;
+				else if (quick?.found.length !== 0 && Date.now() >= next) {
 					const began = performance.now();
 					const { found, stopped } = this.#lookup(
 						target,
@@ -1822,6 +1830,20 @@ export class Engine {
 		return { found, lines, stopped };
 	}
 
+	/** The lines that show as `named`, found without a walk of the page (`linesNamed`); undefined: only a walk tells. */
+	#quick(
+		named: Named,
+	): { found: Rendered[]; roots: (Document | ShadowRoot)[] } | undefined {
+		if (this.#walkMemo?.walk !== undefined) return undefined;
+		return linesNamed(
+			this.#document,
+			named.role,
+			named.name,
+			this.refs,
+			this.#options,
+		);
+	}
+
 	/** The page's lines in walk order, for `#lookup`; kept in `#walkMemo` while one is open. */
 	#namedWalk(): { lines: Rendered[]; stopped: boolean } {
 		const document = this.#document;
@@ -1865,6 +1887,8 @@ export class Engine {
 	 * retry is one call. A walk cut short: only a reference will do.
 	 */
 	#refOfNamed(named: Named, press = false): string {
+		const quick = this.#quick(named)?.found;
+		if (quick?.length === 1 && quick[0]?.ref !== undefined) return quick[0].ref;
 		const { found, lines, stopped } = this.#lookup(
 			named,
 			press ? "press" : true,
@@ -2791,6 +2815,12 @@ export class Engine {
 				return found || (stopped && gone);
 			}
 			if (named !== undefined) {
+				// Found without a walk: it shows. None found: a walk proves that it is gone.
+				const quick = this.#quick(named);
+				if (quick !== undefined && (quick.found.length > 0 || !gone)) {
+					for (const root of quick.roots) watch.observe(root);
+					return quick.found.length > 0;
+				}
 				// A walk cut short is no proof it is gone: it counts as still there.
 				const { found, stopped } = this.#lookup(named, false);
 				for (const root of this.#scope()) watch.observe(root);

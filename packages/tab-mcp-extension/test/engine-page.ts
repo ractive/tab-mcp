@@ -53,6 +53,19 @@ export async function engineScript(firefox: boolean): Promise<string> {
 	return output.text();
 }
 
+/** `same-as-before.ts` as a script that gives the world `compareNames(document)`. */
+export async function compareScript(): Promise<string> {
+	const built = await Bun.build({
+		entrypoints: [join(import.meta.dir, "same-as-before.ts")],
+		target: "browser",
+		format: "iife",
+	});
+	const [output] = built.outputs;
+	if (!built.success || output === undefined)
+		throw new AggregateError(built.logs, "same-as-before.ts did not build");
+	return output.text();
+}
+
 /** The reference of the line naming `name` in an outline. */
 export function refOf(outline: string, name: string): string {
 	const line = outline.split("\n").find((l) => l.includes(`"${name}"`));

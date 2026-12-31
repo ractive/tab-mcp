@@ -27,11 +27,11 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 		poll: 2,
 	};
 	/** An engine whose ticks are counted. */
-	const counted = (document: Document) => {
+	const counted = (document: Document, waited = waits) => {
 		const ticks: number[] = [];
 		const engine = new Engine(document, {
 			layout: false,
-			waits,
+			waits: waited,
 			tick: (ms) => {
 				ticks.push(ms);
 				return timerTick(ms);
@@ -108,6 +108,45 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 		);
 		expect(result.steps[0]?.notes).toEqual([]);
 		expect(result.snapshot?.outline).toContain("Loaded");
+	});
+
+	test("the last step's wait ends early once the page brought something, not for a stand-in, an empty box or words that go on", async () => {
+		/** What the click adds at once, and whether the answer has the dialog that comes 150 ms later. */
+		const waitsFor = async (added: string) => {
+			const document = page(`<button id="b">Open</button><div id="r"></div>`);
+			$(document, "#b").addEventListener("click", () => {
+				$(document, "#r").innerHTML = added;
+				setTimeout(() => {
+					document.body.insertAdjacentHTML(
+						"beforeend",
+						`<div role="dialog" aria-label="Late">Sure?</div>`,
+					);
+				}, 150);
+			});
+			const { engine } = counted(document, {
+				...waits,
+				reaction: 100,
+				late: 300,
+				quiet: 10,
+				cap: 1000,
+			});
+			const result = await run(
+				engine,
+				[{ op: "click", ref: refOf(engine.snapshot().outline, "Open") }],
+				{ snapshot: {} },
+			);
+			return result.snapshot?.outline.includes('"Late"');
+		};
+		const [menu, ...others] = await Promise.all([
+			waitsFor(`<div role="menu"><div role="menuitem">Download</div></div>`),
+			waitsFor(`<div class="MuiSkeleton-root"></div>`),
+			waitsFor(`<div><p>Rows</p><i aria-busy="true"></i></div>`),
+			waitsFor(`<div class="backdrop"></div>`),
+			waitsFor(`<p>Saving…</p>`),
+			waitsFor(""),
+		]);
+		expect(menu).toBe(false);
+		expect(others).toEqual([true, true, true, true, true]);
 	});
 
 	test("a step followed by another waits until that one's element can be acted on", async () => {

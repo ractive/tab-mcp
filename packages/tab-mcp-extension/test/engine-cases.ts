@@ -14,7 +14,7 @@ import { checkBoxes } from "./checkboxes.ts";
 import { components } from "./components.ts";
 import { dogfood } from "./dogfood.ts";
 import { editors } from "./editors.ts";
-import { type EnginePage, refOf } from "./engine-page.ts";
+import { compareScript, type EnginePage, refOf } from "./engine-page.ts";
 import { keysAfterTab, pressFocus, tabOrder } from "./focus.ts";
 import {
 	longListIsNoted,
@@ -23,7 +23,26 @@ import {
 	pointsWhereNothingMoved,
 	stickyUnderHeader,
 } from "./pointing.ts";
+import type { Compared } from "./same-as-before.ts";
 import { timesheet } from "./timesheet.ts";
+
+/** The pages the quick ways are compared on: components, shadow roots, frames, hover, boxes, editors. */
+const COMPARED = [
+	"checkboxes",
+	"checkout",
+	"components",
+	"control",
+	"dogfood",
+	"editor",
+	"focus",
+	"grid",
+	"hover",
+	"pointer",
+	"risk",
+	"slider",
+	"timesheet",
+	"workbook",
+];
 
 interface ControlState {
 	count: number;
@@ -67,6 +86,28 @@ export function engineCases(h: () => EnginePage): void {
 		);
 		// The button far down is visible content too (not in the viewport, but shown).
 		expect(text).toContain('button "At the bottom"');
+	});
+
+	test("the quick names and lookups agree with the library's and the whole outline's, on the test pages", async () => {
+		const script = await compareScript();
+		let quick = 0;
+		let all = 0;
+		let found = 0;
+		for (const name of COMPARED) {
+			const p = await h().open(`${name}.html`);
+			const compared = await p.world<Compared>(
+				`(() => { ${script}\n; return globalThis.compareNames(document); })()`,
+			);
+			expect({ name, different: compared.different }).toEqual({
+				name,
+				different: [],
+			});
+			quick += compared.quick;
+			all += compared.all;
+			found += compared.found;
+		}
+		expect(quick / all).toBeGreaterThan(0.5);
+		expect(found).toBeGreaterThan(50);
 	});
 
 	test("find, only the controls, and one element by its ref with the page key", async () => {

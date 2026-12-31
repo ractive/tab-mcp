@@ -21,6 +21,7 @@ import { dateFormat, isTextField, secretKind, secretOf } from "./fields.ts";
 import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
 import { frameLine, framePath, frameSite } from "./frame-path.ts";
 import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
+import { quickName } from "./names.ts";
 import { isOwn } from "./own.ts";
 import { cutText, DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
 import { normalize } from "./words.ts";
@@ -1045,7 +1046,9 @@ function componentLabel(element: Element): string {
  */
 function accessibleName(element: Element): string {
 	if (element.getAttribute("aria-hidden") !== "true")
-		return computeAccessibleName(element, nameOptions(element));
+		return (
+			quickName(element) ?? computeAccessibleName(element, nameOptions(element))
+		);
 	const read = element.getAttribute;
 	Object.defineProperty(element, "getAttribute", {
 		configurable: true,
@@ -2870,4 +2873,113 @@ function hiddenPart(
 		inherited = false;
 		if (seen(node, options) !== "show") found = node;
 	}
+}
+
+/**
+ * The elements that can show with a role, where the role alone says which
+ * they are: `[role~=…]` and the HTML elements that have it. Not a box
+ * (another element may be drawn for it), a field, or a plain element that
+ * takes clicks (its style tells).
+ */
+const WITH_ROLE: Readonly<Record<string, string>> = {
+	alertdialog: "",
+	button: "button, summary, input",
+	dialog: "dialog",
+	heading: "h1, h2, h3, h4, h5, h6",
+	link: "a[href], area[href]",
+	menuitem: "",
+	menuitemcheckbox: "",
+	menuitemradio: "",
+	option: "option",
+	tab: "",
+	treeitem: "",
+};
+
+/** More elements of one name than this: the page's outline lists them. */
+const MAX_NAMED = 8;
+
+/**
+ * The lines of the page's outline of this role and name, found without
+ * reading the page: the browser gives the elements of the role, and only
+ * those of the name are read (`partTree`). A click on a menu's "Download"
+ * else reads the whole page two or three times, up to a second each on a
+ * large one in Firefox.
+ *
+ * Undefined where only the whole outline can tell: another role, many of
+ * that name, one in another control or in a part the page makes
+ * transparent (its line may be left out), a read cut short. None found: none shows.
+ */
+export function linesNamed(
+	document: Document,
+	role: string,
+	name: string,
+	refs: Refs,
+	options: Partial<OutlineOptions> = {},
+): { found: Rendered[]; roots: (Document | ShadowRoot)[] } | undefined {
+	const native = Object.hasOwn(WITH_ROLE, role) ? WITH_ROLE[role] : undefined;
+	if (native === undefined) return undefined;
+	const all: OutlineOptions = { ...DEFAULTS, ...options, distill: true };
+	const selector = `[role~="${role}" i]${native === "" ? "" : `, ${native}`}`;
+	const roots = rootsIn(document);
+	const named: Element[] = [];
+	for (const root of roots)
+		for (const element of root.querySelectorAll(selector)) {
+			if (isOwn(element) || roleOf(element) !== role) continue;
+			if (!sameName(nameOf(element, role), name)) continue;
+			if (named.length === MAX_NAMED) return undefined;
+			named.push(element);
+		}
+	const found: Rendered[] = [];
+	for (const element of named) {
+		const { tree, stopped } = partTree(element, refs, options);
+		if (stopped) return undefined;
+		const lines = tree.filter(
+			(line) =>
+				line.element === element &&
+				line.role === role &&
+				sameName(line.name ?? "", name),
+		);
+		if (lines.length === 0) {
+			// Shown, but as something else (its only part's line): the outline tells.
+			if (tree.length > 0) return undefined;
+			continue;
+		}
+		if (insideOther(element, all)) return undefined;
+		found.push(...lines);
+	}
+	return { found, roots };
+}
+
+/** Whether `element` is in another control, or in one shown transparent: the outline may not list it. */
+function insideOther(element: Element, options: OutlineOptions): boolean {
+	const above = (node: Element) =>
+		flatParentElement(node) ?? node.ownerDocument.defaultView?.frameElement;
+	for (let node = above(element); node; node = above(node)) {
+		const role = roleOf(node);
+		if (OWN_PARTS.has(role) || LEAF.has(role) || SKIP.has(node.localName))
+			return true;
+		if (veiled(node, options)) return true;
+	}
+	return false;
+}
+
+/** `document`, the open shadow roots in it and the same-origin frames' documents that are read, as the walk goes into them. */
+function rootsIn(document: Document): (Document | ShadowRoot)[] {
+	const all: (Document | ShadowRoot)[] = [document];
+	for (const root of all)
+		for (const element of root.querySelectorAll("*")) {
+			const shadow = (element as HTMLElement).shadowRoot;
+			if (shadow) all.push(shadow);
+			const tag = element.localName;
+			if (tag !== "iframe" && tag !== "frame") continue;
+			let inner: Document | null = null;
+			try {
+				inner = (element as HTMLIFrameElement).contentDocument;
+			} catch {
+				inner = null;
+			}
+			if (inner?.body && blockedFrame(inner.location?.href ?? "") === undefined)
+				all.push(inner);
+		}
+	return all;
 }
