@@ -222,7 +222,7 @@ describe("wait_for in one element", () => {
 		]);
 		expect(result.error).toBeUndefined();
 		expect(result.steps[0]?.notes).toEqual([
-			`${parcel} is now button "Parcel C".`,
+			`${parcel} is now button "Parcel C" in "Sent".`,
 		]);
 	});
 
@@ -323,6 +323,52 @@ describe("wait_for in one element", () => {
 			{ op: "wait_for", text: "Token", gone: true, within },
 		]);
 		expect(gone.error?.message).toContain("is no longer in the page");
+	});
+
+	test("by reference: a control shown only on hover counts as showing, however the page hides its toolbar", async () => {
+		for (const [hide, show] of [
+			["visibility: hidden", "visibility: visible"],
+			["display: none", "display: block"],
+			["opacity: 0", "opacity: 1"],
+		]) {
+			const document = page(
+				`<main>${"<p>Line</p>".repeat(1_500)}</main><style>.tools { ${hide} } .row:hover .tools { ${show} }</style><ul><li class="row">Mail <span class="tools"><button id="b">Archive</button></span></li></ul>`,
+			);
+			const engine = new Engine(document, { ...fast, budgetMs: 10 });
+			expect(engine.snapshot().stopped).toBe(true);
+			const b = $(document, "#b");
+			const within = engine.refs.refFor(b, "button", "Archive");
+			const there = await run(engine, [
+				{ op: "wait_for", text: "Archive", within },
+				{ op: "wait_for", text: "Archive", gone: true, within, timeout: 30 },
+			]);
+			expect(there.steps).toHaveLength(1);
+			expect(there.error?.message).toContain("still showed in");
+			// Hidden by the page itself, no pointer brings it up.
+			$(document, ".tools").setAttribute("style", "display: none");
+			const gone = await run(engine, [
+				{ op: "wait_for", text: "Archive", gone: true, within },
+			]);
+			expect(gone.error).toBeUndefined();
+		}
+	});
+
+	test("by reference: an element the page now uses for another row says which", async () => {
+		const document = page(
+			`<ul><li><b id="name">Alpha</b> <button id="b">Waiting</button></li></ul>`,
+		);
+		const engine = new Engine(document, fast);
+		const within = refOf(engine.snapshot().outline, "Waiting");
+		setTimeout(() => {
+			$(document, "#name").textContent = "Beta";
+			$(document, "#b").textContent = "Sent";
+		}, 15);
+		const result = await run(engine, [
+			{ op: "wait_for", text: "Sent", within },
+		]);
+		expect(result.steps[0]?.notes).toEqual([
+			`${within} is now button "Sent" in "Beta".`,
+		]);
 	});
 
 	test("the address moved during the wait: nothing of the page is told", async () => {

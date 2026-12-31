@@ -2933,7 +2933,7 @@ export class Engine {
 			this.#resolve(within, "view");
 			throw new StaleRef(within);
 		}
-		const { element, name: before } = given;
+		const { element } = given;
 		return {
 			name: within,
 			read: () => {
@@ -2944,25 +2944,27 @@ export class Engine {
 				// Its frame may go to such an address during the wait (`pushState`).
 				const refused = frameRefusal(element);
 				if (refused) throw new StepError(refused);
-				const part = partTree(element, this.refs, this.#options);
-				const roots = [...rootsUp(element), ...part.roots];
-				if (!part.hidden)
-					return { lines: part.tree, stopped: part.stopped, roots };
-				// Not to be seen, or only while the pointer is over its row: the page's outline has it then.
-				const { lines } = this.#namedWalk();
+				const { tree, stopped, roots } = partTree(
+					element,
+					this.refs,
+					this.#options,
+				);
 				return {
-					lines: lines.filter((line) => line.element === element),
-					stopped: false,
-					roots,
+					lines: tree,
+					stopped,
+					roots: [...rootsUp(element), ...roots],
 				};
 			},
 			isIt: (line) => line.element === element,
 			// The same element, which the page may use for another entry by now.
 			notes: () => {
 				const { role, name } = this.#describe(element);
-				return name === before
+				const row = contextOf(element);
+				return name === given.name && row === given.context
 					? []
-					: [`${within} is now ${describe(role, name)}.`];
+					: [
+							`${within} is now ${describe(role, name)}${row === undefined ? "" : ` in ${JSON.stringify(cutText(row, MAX_CANDIDATE_NAME))}`}.`,
+						];
 			},
 			missing: () => undefined,
 		};

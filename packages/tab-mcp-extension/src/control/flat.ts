@@ -35,20 +35,21 @@ export function documentsUp(document: Document): Document[] {
 	}
 }
 
-/** The documents and shadow roots `element` is in, from the inside out, up to the tab's own page. */
+/**
+ * The documents and shadow roots whose changes may show or hide `element`:
+ * those of everything it is in in the flat tree (a slot's shadow root too),
+ * from the inside out, up to the tab's own page.
+ */
 export function rootsUp(element: Element): (Document | ShadowRoot)[] {
-	const all: (Document | ShadowRoot)[] = [];
+	const all = new Set<Document | ShadowRoot>();
 	for (let node: Element | null | undefined = element; node; ) {
 		const root = node.getRootNode();
-		if (root.nodeType === 9) {
-			all.push(root as Document);
-			node = (root as Document).defaultView?.frameElement;
-		} else if (root.nodeType === 11 && (root as ShadowRoot).host) {
-			all.push(root as ShadowRoot);
-			node = (root as ShadowRoot).host;
-		} else break;
+		if (root.nodeType === 9 || root.nodeType === 11)
+			all.add(root as Document | ShadowRoot);
+		node =
+			flatParentElement(node) ?? node.ownerDocument.defaultView?.frameElement;
 	}
-	return all;
+	return [...all];
 }
 
 /** `closest` in the flat tree. */

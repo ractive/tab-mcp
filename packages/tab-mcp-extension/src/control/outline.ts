@@ -337,7 +337,7 @@ export class Refs {
 	/** References given out once and no longer valid: the page changed under them (`renamed`: only the element's name). */
 	#retired = new Map<
 		string,
-		{ element: WeakRef<Element>; name: string; renamed: boolean }
+		Pick<RefEntry, "element" | "name" | "context"> & { renamed: boolean }
 	>();
 
 	constructor(key: string = newPageKey()) {
@@ -435,15 +435,21 @@ export class Refs {
 	}
 
 	/**
-	 * The element `ref` was given for and the name it had then, whatever the
-	 * page made of it since (its name, its role, the row's words): only for
+	 * The element `ref` was given for, the name and the row it had then,
+	 * whatever the page made of it since (its name, its role, the row's words): only for
 	 * looking at it. A step that acts on it uses `resolve`, as the page may
 	 * use the element for another entry by now.
 	 */
-	given(ref: string): { element: Element; name: string } | undefined {
+	given(
+		ref: string,
+	):
+		| { element: Element; name: string; context: string | undefined }
+		| undefined {
 		const entry = this.#byRef.get(ref) ?? this.#retired.get(ref);
 		const element = entry?.element.deref();
-		return entry && element ? { element, name: entry.name } : undefined;
+		return entry && element
+			? { element, name: entry.name, context: entry.context }
+			: undefined;
 	}
 
 	/** Forget references whose elements are gone. */
@@ -453,9 +459,9 @@ export class Refs {
 	}
 
 	/** `renamed`: only the element's name changed (it has a new reference). */
-	#retire({ ref, element, name }: RefEntry, renamed: boolean): void {
+	#retire({ ref, element, name, context }: RefEntry, renamed: boolean): void {
 		this.#byRef.delete(ref);
-		this.#retired.set(ref, { element, name, renamed });
+		this.#retired.set(ref, { element, name, context, renamed });
 		if (this.#retired.size > 2_000) {
 			const oldest = this.#retired.keys().next().value;
 			if (oldest !== undefined) this.#retired.delete(oldest);
@@ -2806,9 +2812,9 @@ export function outlineTree(
 /**
  * The lines of `element` itself with what is in it, as the whole page's
  * outline has them, without a walk of the rest of the page: a wait reads it
- * again and again. None where it does not show. `hidden`: something it is
- * in does not show, so neither does it (unless a pointer over its row
- * brings it up, which only the page's outline tells).
+ * again and again. None where it does not show. In a part that does not
+ * show, that part is read: a page may show it while the pointer is over its
+ * row (`hover.ts`), and only its outermost element tells.
  */
 export function partTree(
 	element: Element,
@@ -2817,32 +2823,51 @@ export function partTree(
 ): {
 	tree: Rendered[];
 	stopped: boolean;
-	hidden: boolean;
 	roots: (Document | ShadowRoot)[];
 } {
 	const all: OutlineOptions = { ...DEFAULTS, ...options, distill: true };
 	refs.prune();
-	const none = { tree: [], stopped: false, hidden: true, roots: [] };
-	for (
-		let node = around(element);
-		node !== null && node !== undefined;
-		node = around(node)
-	)
-		if (seen(node, all) === "skip") return none;
-	const walker = new Walker(refs, all, element);
-	const nodes = walker.element(element);
+	const part = hiddenPart(element, all) ?? element;
+	const walker = new Walker(refs, all, part);
+	const nodes = walker.element(part);
+	const tree = render(nodes, { refs, fold: false, folded: 0 });
 	return {
-		tree: render(nodes, { refs, fold: false, folded: 0 }),
+		tree: part === element ? tree : linesOf(tree, element),
 		stopped: walker.stopped,
-		hidden: false,
 		roots: [...walker.roots],
 	};
 }
 
-/** What `element` is in, up to its document's body, then the frame that shows the document. */
-function around(element: Element): Element | null | undefined {
-	const parent = flatParentElement(element);
-	return parent === null || parent === element.ownerDocument.body
-		? element.ownerDocument.defaultView?.frameElement
-		: parent;
+/** The lines of `element` in `tree`. */
+const linesOf = (tree: readonly Rendered[], element: Element): Rendered[] =>
+	tree.flatMap((line) =>
+		line.element === element ? [line] : linesOf(line.children, element),
+	);
+
+/** The outermost element that hides `element` with it: left out with what is in it, or `visibility: hidden` down to `element`. */
+function hiddenPart(
+	element: Element,
+	options: OutlineOptions,
+): Element | undefined {
+	let found: Element | undefined;
+	const invisible = (node: Element) =>
+		hidesVisibility(
+			node.ownerDocument.defaultView?.getComputedStyle(node).visibility ?? "",
+		);
+	let inherited = invisible(element);
+	for (let node: Element = element; ; ) {
+		const parent = flatParentElement(node);
+		if (parent && parent !== node.ownerDocument.body) {
+			node = parent;
+			inherited &&= invisible(node);
+			if (inherited || seen(node, options) === "skip") found = node;
+			continue;
+		}
+		// The frame that shows the document: read only where it shows itself.
+		const frame = node.ownerDocument.defaultView?.frameElement;
+		if (!frame) return found;
+		node = frame;
+		inherited = false;
+		if (seen(node, options) !== "show") found = node;
+	}
 }

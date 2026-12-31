@@ -7536,10 +7536,11 @@ iteration 57** ("one Allow, one step").
 - **By reference it is that element, whatever its words are by now**: they are what is waited
   for, so the check that a click makes (still the name the snapshot had) would refuse the usual
   case. That holds when its role or the row around it changed too (`Refs.given`; a click still
-  refuses then). If its name is another one afterwards, a note says which. **If the page took it
+  refuses then). If its name or its row is another one afterwards, a note says which. **If the page took it
   away, the wait fails**, also with `gone`: drawn again elsewhere it may still show the same words.
 - **By reference only the element is read** (`partTree`), not the page: the end of a page too
-  long to read in time is reached too. Hidden, itself or by what it is in, it shows nothing. In a
+  long to read in time is reached too. Hidden, itself or by what it is in, it shows nothing (but a control that shows on
+  hover does, as in the outline). In a
   frame that went to an address browser control never reads, the wait is refused.
 - **Nothing of the page's words is told where the address moved during the wait** (a note's name,
   the error's list): the worker has not checked that address yet.
