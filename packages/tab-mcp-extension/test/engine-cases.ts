@@ -260,6 +260,7 @@ export function engineCases(h: () => EnginePage): void {
 				});
 			})()`,
 		);
+		await p.snapshot();
 		const within = { role: "region", name: "Second" };
 		const early = await p.act([
 			{ op: "wait_for", text: "Stored", within, timeout: 300 },
@@ -273,7 +274,7 @@ export function engineCases(h: () => EnginePage): void {
 			{ op: "click", ref: { role: "button", name: "Delete draft" } },
 		];
 		const asked = await p.act(steps);
-		expect(asked.ask?.index).toBe(0);
+		expect(asked).toMatchObject({ steps: [], ask: { index: 0 } });
 		const done = await p.allow(steps, asked);
 		expect(done.error).toBeUndefined();
 		expect(done.steps).toHaveLength(2);

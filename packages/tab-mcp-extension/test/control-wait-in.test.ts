@@ -226,6 +226,135 @@ describe("wait_for in one element", () => {
 		]);
 	});
 
+	test("by reference: still that element after the words around it or its role changed", async () => {
+		const document = page(
+			`<ul><li><span id="state">Open</span> <button id="b">Parcel</button></li></ul><button id="go">Go</button>`,
+		);
+		$(document, "#go").addEventListener("click", () => {
+			$(document, "#state").textContent = "Closed";
+			setTimeout(() => {
+				$(document, "#b").setAttribute("role", "switch");
+				$(document, "#b").textContent = "Parcel sent";
+			}, 15);
+		});
+		const engine = new Engine(document, fast);
+		const parcel = refOf(engine.snapshot().outline, "Parcel");
+		const result = await run(engine, [
+			{ op: "click", ref: { role: "button", name: "Go" } },
+			{ op: "wait_for", text: "Parcel", within: parcel },
+			{ op: "wait_for", text: "sent", within: parcel },
+			{ op: "wait_for", text: "sent", within: parcel },
+		]);
+		expect(result.error).toBeUndefined();
+		expect(result.steps).toHaveLength(4);
+		// Acting on it is another matter: the page may use it for another entry.
+		const click = await run(engine, [{ op: "click", ref: parcel }]);
+		expect(click.error?.stale).toBe("page");
+	});
+
+	test("by reference: hidden, itself or by what it is in, its words do not show", async () => {
+		for (const hide of ["#b", "#around"]) {
+			const document = page(
+				`<div id="around"><button id="b">Loading</button></div><p>Else</p>`,
+			);
+			const engine = new Engine(document, fast);
+			const within = refOf(engine.snapshot().outline, "Loading");
+			setTimeout(() => {
+				$(document, hide).setAttribute("style", "display: none");
+			}, 15);
+			const gone = await run(engine, [
+				{ op: "wait_for", text: "Loading", gone: true, within },
+			]);
+			expect(gone.error).toBeUndefined();
+			const shown = await run(engine, [
+				{ op: "wait_for", text: "Loading", within },
+			]);
+			expect(shown.error?.message).toContain("did not show in");
+		}
+	});
+
+	test("by reference: the element is read by itself, so a page too long to read in time does not matter", async () => {
+		const document = page(
+			`<main>${"<p>Line</p>".repeat(3_000)}</main><button id="b">Parcel</button>`,
+		);
+		const engine = new Engine(document, { ...fast, budgetMs: 10 });
+		expect(engine.snapshot().stopped).toBe(true);
+		const b = $(document, "#b");
+		const within = engine.refs.refFor(b, "button", "Parcel");
+		setTimeout(() => {
+			b.textContent = "Parcel sent";
+		}, 15);
+		const result = await run(engine, [
+			{ op: "wait_for", text: "sent", within },
+			{ op: "wait_for", text: "sent", gone: true, within, timeout: 50 },
+		]);
+		expect(result.steps).toHaveLength(1);
+		expect(result.error?.message).toContain("still showed in");
+	});
+
+	test("by reference in a frame: not read at an address browser control never reads, nor once the frame is gone", async () => {
+		const document = page(`<iframe id="f"></iframe>`);
+		const frame = $(document, "#f") as HTMLIFrameElement;
+		const inner = page(`<button id="b">Repo</button>`);
+		let href = `${new URL(PAGE).origin}/frame`;
+		let there = true;
+		Object.defineProperty(frame, "contentDocument", { get: () => inner });
+		Object.defineProperty(inner.defaultView, "frameElement", {
+			get: () => (there ? frame : null),
+		});
+		Object.defineProperty(inner, "location", { get: () => ({ href }) });
+		const engine = new Engine(document, fast);
+		const within = refOf(engine.snapshot().outline, "Repo");
+		const read = await run(engine, [{ op: "wait_for", text: "Repo", within }]);
+		expect(read.error).toBeUndefined();
+		href = "https://github.com/settings/tokens";
+		$(inner, "#b").textContent = "Token abc";
+		const refused = await run(engine, [
+			{ op: "wait_for", text: "Token", within },
+		]);
+		expect(refused.error?.message).toStartWith("It is in a frame of the page.");
+		expect(JSON.stringify(refused)).not.toContain("abc");
+		href = `${new URL(PAGE).origin}/frame`;
+		setTimeout(() => {
+			there = false;
+			frame.remove();
+		}, 15);
+		const gone = await run(engine, [
+			{ op: "wait_for", text: "Token", gone: true, within },
+		]);
+		expect(gone.error?.message).toContain("is no longer in the page");
+	});
+
+	test("the address moved during the wait: nothing of the page is told", async () => {
+		const { document, engine } = alike();
+		const parcel = refOf(engine.snapshot().outline, "Parcel A");
+		setTimeout(() => {
+			document.defaultView?.history.pushState({}, "", "/settings/tokens");
+			$(document, "#a").textContent = "Token abc";
+		}, 15);
+		const renamed = await run(engine, [
+			{ op: "wait_for", text: "Token", within: parcel },
+		]);
+		expect(renamed.moved).toContain("/settings/tokens");
+		expect(JSON.stringify(renamed)).not.toContain("abc");
+		const other = page(
+			`<ul><li>Row <section aria-label="Step">Done</section></li><li id="secret">Row <section aria-label="Step">Open</section></li></ul>`,
+		);
+		setTimeout(() => {
+			other.defaultView?.history.pushState({}, "", "/settings/tokens");
+			$(other, "#secret").insertAdjacentText("afterbegin", "Token abc ");
+		}, 15);
+		const several = await run(new Engine(other, fast), [
+			{
+				op: "wait_for",
+				text: "Never",
+				within: { role: "region", name: "Step" },
+			},
+		]);
+		expect(several.error?.message).toContain("2 elements show as");
+		expect(JSON.stringify(several)).not.toContain("abc");
+	});
+
 	test("a reference needs its page key", async () => {
 		const { engine } = alike();
 		const parcel = refOf(engine.snapshot().outline, "Parcel A");

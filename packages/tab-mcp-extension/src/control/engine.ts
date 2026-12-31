@@ -19,6 +19,7 @@ import {
 	flatParentElement,
 	formFields,
 	inFlat,
+	rootsUp,
 } from "./flat.ts";
 import { deepActive, hasFocus, holdsFocus, PageFocus } from "./focus.ts";
 import { frameNameOf, framePath, setOwnPath } from "./frame-path.ts";
@@ -36,6 +37,7 @@ import {
 	outline,
 	outlineTree,
 	pageWords,
+	partTree,
 	type RefKind,
 	Refs,
 	type Rendered,
@@ -2474,9 +2476,8 @@ export class Engine {
 	/** The element a wait looks in, as a question names it. */
 	#askedWithin(within: Target): string {
 		if (isNamed(within)) return askedNamed(within);
-		const found = this.refs.resolve(within);
-		const element = "problem" in found ? found.renamed : found.element;
-		return element === undefined
+		const element = this.refs.given(within)?.element;
+		return element === undefined || !this.#inPage(element)
 			? "a part of the page"
 			: this.#askedElement(element, false);
 	}
@@ -2774,8 +2775,8 @@ export class Engine {
 		const shows = () => {
 			const began = performance.now();
 			if (part !== undefined) {
-				const { lines, stopped } = part.read();
-				for (const root of this.#scope()) watch.observe(root);
+				const { lines, stopped, roots } = part.read();
+				for (const root of [...this.#scope(), ...roots]) watch.observe(root);
 				next =
 					Date.now() +
 					Math.max(this.#waits.poll, 3 * (performance.now() - began));
@@ -2784,9 +2785,9 @@ export class Engine {
 				const found =
 					named === undefined
 						? plainText(pageWords(lines)).includes(wanted)
-						: lines
-								.flatMap((line) => linesUnder(line.children))
-								.some((line) => showsAs(line, named));
+						: linesUnder(lines).some(
+								(line) => !part.isIt(line) && showsAs(line, named),
+							);
 				return found || (stopped && gone);
 			}
 			if (named !== undefined) {
@@ -2819,6 +2820,10 @@ export class Engine {
 		const seconds = Math.round(limit / 100) / 10;
 		/** The call's budget, not the step's own limit, ended the wait. */
 		const budgetLeft = limit < (timeout ?? this.#waits.waitFor);
+		const href = withoutHash(document.location.href);
+		/** The page's words are told only at the address the worker checked (`moved` in `#run`). */
+		const here = () => withoutHash(document.location.href) === href;
+		const notes = () => (part !== undefined && here() ? part.notes() : []);
 		// The text is read again only when the page changed: the walk lays the page out.
 		try {
 			let seen = -1;
@@ -2827,7 +2832,7 @@ export class Engine {
 				watch.flush();
 				if (watch.count !== seen && Date.now() >= next) {
 					seen = watch.count;
-					if (shows() !== gone) return { notes: part?.notes() ?? [] };
+					if (shows() !== gone) return { notes: notes() };
 				}
 				if (this.#left) return { notes: [], left: true };
 				if (this.#leaving) return { notes: [], leaving: true };
@@ -2841,9 +2846,9 @@ export class Engine {
 						],
 					};
 				if (Date.now() - start >= limit) {
-					if (shows() !== gone) return { notes: part?.notes() ?? [] };
+					if (shows() !== gone) return { notes: notes() };
 					const place = part === undefined ? "" : ` in ${part.name}`;
-					const missing = part?.missing();
+					const missing = part?.missing(here());
 					const why = budgetLeft
 						? " (the rest of the call's 30 s; call again to wait longer)"
 						: "";
@@ -2860,6 +2865,17 @@ export class Engine {
 		}
 	}
 
+	/** Whether `element` is in the page: in its document, and so is each frame it is in. */
+	#inPage(element: Element): boolean {
+		for (
+			let at: Element | null | undefined = element;
+			at?.isConnected;
+			at = at.ownerDocument.defaultView?.frameElement
+		)
+			if (at.ownerDocument === this.#document) return true;
+		return false;
+	}
+
 	/**
 	 * The element a wait looks in (`within`), read anew each time: its lines
 	 * in the page's outline (none while it does not show; undefined: not
@@ -2867,11 +2883,18 @@ export class Engine {
 	 */
 	#waitPart(within: Target): {
 		name: string;
-		read(): { lines: Rendered[] | undefined; stopped: boolean };
+		/** `roots`: what else to watch for a change in it. */
+		read(): {
+			lines: Rendered[] | undefined;
+			stopped: boolean;
+			roots: (Document | ShadowRoot)[];
+		};
+		/** Whether `line` is the element's own: it is not in itself. */
+		isIt(line: Rendered): boolean;
 		/** After the wait: what the AI app may not expect of the element. */
 		notes(): string[];
-		/** After a wait that failed: why nothing could show in it. */
-		missing(): string | undefined;
+		/** After a wait that failed: why nothing could show in it; `tell`: with the page's words. */
+		missing(tell: boolean): string | undefined;
 	} {
 		if (isNamed(within)) {
 			if (within.role.trim() === "" || plainText(within.name) === "")
@@ -2889,46 +2912,51 @@ export class Engine {
 					const [one] = found;
 					// A walk cut short proves neither that it is the only one nor that it is gone.
 					if (short || found.length > 1)
-						return { lines: undefined, stopped: short };
-					return { lines: one ? [one] : [], stopped: false };
+						return { lines: undefined, stopped: short, roots: [] };
+					return { lines: one ? [one] : [], stopped: false, roots: [] };
 				},
+				isIt: (line) => line === found[0],
 				notes: () => (found.length === 0 ? [none] : []),
-				missing: () =>
+				missing: (tell) =>
 					short
 						? ` The page took too long to read to find ${name} only once; give its reference from browser_snapshot.`
 						: found.length > 1
-							? ` ${found.length} elements show as ${name}, so none was looked in: ${candidates(found)}. Give the reference of the one you mean.`
+							? ` ${found.length} elements show as ${name}, so none was looked in${tell ? `: ${candidates(found)}` : ""}. Give the reference of the one you mean.`
 							: found.length === 0
 								? ` ${none}`
 								: undefined,
 			};
 		}
-		const known = this.refs.resolve(within);
-		const element = "problem" in known ? known.renamed : known.element;
+		const given = this.refs.given(within);
 		// Not one of this page, or gone: as for any other step.
-		if (element === undefined) {
+		if (given === undefined || !this.#inPage(given.element)) {
 			this.#resolve(within, "view");
 			throw new StaleRef(within);
 		}
-		const before = "problem" in known ? undefined : known.name;
+		const { element, name: before } = given;
 		return {
 			name: within,
 			read: () => {
-				if (!element.isConnected)
+				if (!this.#inPage(element))
 					throw new StepError(
 						`${within} is no longer in the page: the page took it away or drew it again, so what shows in it is not known. Name it by its role and name, or take its new reference.`,
 					);
-				const { lines, stopped } = this.#namedWalk();
-				const own = lines.filter((line) => line.element === element);
-				if (own.length > 0 || stopped) return { lines: own, stopped };
-				// A part without a line of its own (or one that does not show): what is in it.
-				const { tree, ...part } = outlineTree(
-					element,
-					this.refs,
-					this.#options,
-				);
-				return { lines: tree, stopped: part.stopped };
+				// Its frame may go to such an address during the wait (`pushState`).
+				const refused = frameRefusal(element);
+				if (refused) throw new StepError(refused);
+				const part = partTree(element, this.refs, this.#options);
+				const roots = [...rootsUp(element), ...part.roots];
+				if (!part.hidden)
+					return { lines: part.tree, stopped: part.stopped, roots };
+				// Not to be seen, or only while the pointer is over its row: the page's outline has it then.
+				const { lines } = this.#namedWalk();
+				return {
+					lines: lines.filter((line) => line.element === element),
+					stopped: false,
+					roots,
+				};
 			},
+			isIt: (line) => line.element === element,
 			// The same element, which the page may use for another entry by now.
 			notes: () => {
 				const { role, name } = this.#describe(element);

@@ -334,8 +334,11 @@ export class Refs {
 	#counter = 0;
 	#byElement = new WeakMap<Element, RefEntry>();
 	#byRef = new Map<string, RefEntry>();
-	/** References given out once and no longer valid: the page changed under them. */
-	#retired = new Map<string, WeakRef<Element> | undefined>();
+	/** References given out once and no longer valid: the page changed under them (`renamed`: only the element's name). */
+	#retired = new Map<
+		string,
+		{ element: WeakRef<Element>; name: string; renamed: boolean }
+	>();
 
 	constructor(key: string = newPageKey()) {
 		this.key = key;
@@ -390,10 +393,7 @@ export class Refs {
 			return known.ref;
 		}
 		if (known)
-			this.#retire(
-				known.ref,
-				known.role === role && known.context === context ? element : undefined,
-			);
+			this.#retire(known, known.role === role && known.context === context);
 		const ref = `e${++this.#counter}`;
 		const entry = {
 			ref,
@@ -416,7 +416,8 @@ export class Refs {
 		if (!entry) {
 			if (!this.#retired.has(ref)) return { problem: "unknown" };
 			// Given a new reference when its name changed: the element as it is now.
-			const renamed = this.#retired.get(ref)?.deref();
+			const old = this.#retired.get(ref);
+			const renamed = old?.renamed ? old.element.deref() : undefined;
 			return renamed?.isConnected
 				? { problem: "gone", renamed }
 				: { problem: "gone" };
@@ -433,16 +434,28 @@ export class Refs {
 		};
 	}
 
-	/** Forget references whose elements are gone. */
-	prune(): void {
-		for (const [ref, entry] of this.#byRef)
-			if (!entry.element.deref()?.isConnected) this.#retire(ref);
+	/**
+	 * The element `ref` was given for and the name it had then, whatever the
+	 * page made of it since (its name, its role, the row's words): only for
+	 * looking at it. A step that acts on it uses `resolve`, as the page may
+	 * use the element for another entry by now.
+	 */
+	given(ref: string): { element: Element; name: string } | undefined {
+		const entry = this.#byRef.get(ref) ?? this.#retired.get(ref);
+		const element = entry?.element.deref();
+		return entry && element ? { element, name: entry.name } : undefined;
 	}
 
-	/** `renamed`: the element, where only its name changed (it has a new reference). */
-	#retire(ref: string, renamed?: Element): void {
+	/** Forget references whose elements are gone. */
+	prune(): void {
+		for (const entry of this.#byRef.values())
+			if (!entry.element.deref()?.isConnected) this.#retire(entry, false);
+	}
+
+	/** `renamed`: only the element's name changed (it has a new reference). */
+	#retire({ ref, element, name }: RefEntry, renamed: boolean): void {
 		this.#byRef.delete(ref);
-		this.#retired.set(ref, renamed && new WeakRef(renamed));
+		this.#retired.set(ref, { element, name, renamed });
 		if (this.#retired.size > 2_000) {
 			const oldest = this.#retired.keys().next().value;
 			if (oldest !== undefined) this.#retired.delete(oldest);
@@ -2788,4 +2801,48 @@ export function outlineTree(
 		roots: [...walker.roots],
 		unread: walker.unread,
 	};
+}
+
+/**
+ * The lines of `element` itself with what is in it, as the whole page's
+ * outline has them, without a walk of the rest of the page: a wait reads it
+ * again and again. None where it does not show. `hidden`: something it is
+ * in does not show, so neither does it (unless a pointer over its row
+ * brings it up, which only the page's outline tells).
+ */
+export function partTree(
+	element: Element,
+	refs: Refs,
+	options: Partial<OutlineOptions> = {},
+): {
+	tree: Rendered[];
+	stopped: boolean;
+	hidden: boolean;
+	roots: (Document | ShadowRoot)[];
+} {
+	const all: OutlineOptions = { ...DEFAULTS, ...options, distill: true };
+	refs.prune();
+	const none = { tree: [], stopped: false, hidden: true, roots: [] };
+	for (
+		let node = around(element);
+		node !== null && node !== undefined;
+		node = around(node)
+	)
+		if (seen(node, all) === "skip") return none;
+	const walker = new Walker(refs, all, element);
+	const nodes = walker.element(element);
+	return {
+		tree: render(nodes, { refs, fold: false, folded: 0 }),
+		stopped: walker.stopped,
+		hidden: false,
+		roots: [...walker.roots],
+	};
+}
+
+/** What `element` is in, up to its document's body, then the frame that shows the document. */
+function around(element: Element): Element | null | undefined {
+	const parent = flatParentElement(element);
+	return parent === null || parent === element.ownerDocument.body
+		? element.ownerDocument.defaultView?.frameElement
+		: parent;
 }

@@ -1810,7 +1810,9 @@ export class BrowserControl {
 				}
 				return outcome;
 			}
-			waitsOnly = result.waitsOnly;
+			// Kept for the rest of the call: a run that found another document or
+			// address and did nothing does not say it again.
+			waitsOnly = result.waitsOnly ?? waitsOnly;
 			// No more steps; an address move still gets its check and its reading below.
 			if (result.ended) outcome.ended = result.ended.message;
 			if (result.ask) {
