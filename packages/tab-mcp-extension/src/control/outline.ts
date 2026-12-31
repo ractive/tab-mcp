@@ -21,6 +21,7 @@ import { dateFormat, isTextField, secretKind, secretOf } from "./fields.ts";
 import { closestFlat, flatParentElement, inFlat } from "./flat.ts";
 import { frameLine, framePath, frameSite } from "./frame-path.ts";
 import { HoverRules, hiddenBy, hidesVisibility } from "./hover.ts";
+import { quickName } from "./names.ts";
 import { isOwn } from "./own.ts";
 import { cutText, DEFAULT_OUTLINE, REF_PATTERN } from "./protocol.ts";
 import { normalize } from "./words.ts";
@@ -1045,7 +1046,9 @@ function componentLabel(element: Element): string {
  */
 function accessibleName(element: Element): string {
 	if (element.getAttribute("aria-hidden") !== "true")
-		return computeAccessibleName(element, nameOptions(element));
+		return (
+			quickName(element) ?? computeAccessibleName(element, nameOptions(element))
+		);
 	const read = element.getAttribute;
 	Object.defineProperty(element, "getAttribute", {
 		configurable: true,
@@ -1424,6 +1427,18 @@ function shows(element: Element, options: OutlineOptions): boolean {
 		if (node === element && visibility !== "show") return false;
 		if (node === node.ownerDocument.body) break;
 	}
+	return true;
+}
+
+/** Whether the user sees `element` now: `shows`, and so does each frame it is in. */
+export function showsNow(
+	element: Element,
+	options: Partial<OutlineOptions> = {},
+): boolean {
+	const all: OutlineOptions = { ...DEFAULTS, ...options };
+	for (let node: Element | null | undefined = element; node; )
+		if (!node.isConnected || !shows(node, all)) return false;
+		else node = node.ownerDocument.defaultView?.frameElement;
 	return true;
 }
 
@@ -2870,4 +2885,166 @@ function hiddenPart(
 		inherited = false;
 		if (seen(node, options) !== "show") found = node;
 	}
+}
+
+/**
+ * The elements that can show with a role, where the role alone says which
+ * they are: `[role~=…]` and the HTML elements that have it. Not a box
+ * (another element may be drawn for it), a field, or a plain element that
+ * takes clicks (its style tells).
+ */
+const WITH_ROLE: Readonly<Record<string, string>> = {
+	alertdialog: "",
+	button: "button, summary, input",
+	dialog: "dialog",
+	heading: "h1, h2, h3, h4, h5, h6",
+	link: "a[href], area[href]",
+	menuitem: "",
+	menuitemcheckbox: "",
+	menuitemradio: "",
+	option: "option",
+	tab: "",
+	treeitem: "",
+};
+
+/** More elements of one name than this: the page's outline lists them. */
+const MAX_NAMED = 8;
+/** More elements of the role than this: their names take as long as the outline, which skips hidden ones. */
+const MAX_OF_ROLE = 1_000;
+
+/**
+ * The lines of the page's outline of this role and name, found without
+ * reading the page: the browser gives the elements of the role, and only
+ * those of the name are read (`partTree`). A click on a menu's "Download"
+ * else reads the whole page two or three times, up to a second each on a
+ * large one in Firefox.
+ *
+ * Undefined where only the whole outline can tell: another role, many of
+ * that name or that role, one in another control, in a picture, outside
+ * the page's body or in a part the page makes transparent (its line may be
+ * left out), a read cut short. None found: none shows.
+ */
+export function linesNamed(
+	document: Document,
+	role: string,
+	name: string,
+	refs: Refs,
+	options: Partial<OutlineOptions> = {},
+): ({ found: Rendered[] } & Pick<Outline, "roots" | "unread">) | undefined {
+	const native = Object.hasOwn(WITH_ROLE, role) ? WITH_ROLE[role] : undefined;
+	if (native === undefined) return undefined;
+	const all: OutlineOptions = { ...DEFAULTS, ...options, distill: true };
+	const selector = `[role~="${role}" i]${native === "" ? "" : `, ${native}`}`;
+	const { roots, unread } = rootsIn(document);
+	const named: Element[] = [];
+	let ofRole = 0;
+	for (const root of roots)
+		for (const element of root.querySelectorAll(selector)) {
+			if (++ofRole > MAX_OF_ROLE) return undefined;
+			if (isOwn(element) || roleOf(element) !== role) continue;
+			if (!sameName(nameOf(element, role), name)) continue;
+			if (named.length === MAX_NAMED) return undefined;
+			named.push(element);
+		}
+	const found: Rendered[] = [];
+	for (const element of named) {
+		const { tree, stopped } = partTree(element, refs, options);
+		if (stopped) return undefined;
+		const lines = tree.filter(
+			(line) =>
+				line.element === element &&
+				line.role === role &&
+				sameName(line.name ?? "", name),
+		);
+		if (lines.length === 0) {
+			// Shown, but as something else (its only part's line): the outline tells.
+			if (tree.length > 0) return undefined;
+			continue;
+		}
+		if (insideOther(element, all)) return undefined;
+		found.push(...lines);
+	}
+	return { found, roots: shownRoots(roots, all), unread };
+}
+
+/**
+ * Whether the outline may leave out `element` for what it is in: another
+ * control (a list box's options have their lines), a box drawn by the page,
+ * a picture, something transparent, or not the body of its document.
+ */
+function insideOther(element: Element, options: OutlineOptions): boolean {
+	const above = (node: Element) =>
+		flatParentElement(node) ?? node.ownerDocument.defaultView?.frameElement;
+	/** Below the body of the document it is in. */
+	let below = false;
+	for (let node = element, up = above(node); up; node = up, up = above(node)) {
+		if (up.ownerDocument !== node.ownerDocument) {
+			if (!below) return true;
+			below = false;
+		}
+		below ||= up === up.ownerDocument.body;
+		const tag = up.localName;
+		if (tag === "svg" || SKIP.has(tag)) return true;
+		// With its style: a card that is a drawn box has the box's role.
+		const role = roleOf(up, up.ownerDocument.defaultView?.getComputedStyle(up));
+		if (OWN_PARTS.has(role)) return true;
+		if (LEAF.has(role) && (role !== "listbox" || tag === "select")) return true;
+		if (veiled(up, options)) return true;
+	}
+	return !below;
+}
+
+/**
+ * Those of `roots` (from `rootsIn`: each after the one it is in) the walk
+ * would go into, without the page's own document: what changes in a hidden
+ * frame (a sign-in's heartbeat) is no reaction of the page.
+ */
+function shownRoots(
+	roots: (Document | ShadowRoot)[],
+	options: OutlineOptions,
+): (Document | ShadowRoot)[] {
+	/** Whether an element is left out, with what is in it. */
+	const out = new Map<Element, boolean>();
+	const isOut = (element: Element): boolean => {
+		const known = out.get(element);
+		if (known !== undefined) return known;
+		const up =
+			flatParentElement(element) ??
+			element.ownerDocument.defaultView?.frameElement;
+		const is = (up ? isOut(up) : false) || seen(element, options) === "skip";
+		out.set(element, is);
+		return is;
+	};
+	return roots.slice(1).filter((root) => {
+		const holder =
+			root.nodeType === 9
+				? (root as Document).defaultView?.frameElement
+				: (root as ShadowRoot).host;
+		return holder ? !isOut(holder) : false;
+	});
+}
+
+/** `document`, the open shadow roots in it and the same-origin frames' documents, as the walk goes into them; `unread`: the frames it does not read. */
+function rootsIn(document: Document): Pick<Outline, "roots" | "unread"> {
+	const all: (Document | ShadowRoot)[] = [document];
+	const unread: Document[] = [];
+	for (const root of all)
+		for (const element of root.querySelectorAll("*")) {
+			if (isOwn(element)) continue;
+			const shadow = (element as HTMLElement).shadowRoot;
+			if (shadow) all.push(shadow);
+			const tag = element.localName;
+			if (tag !== "iframe" && tag !== "frame") continue;
+			let inner: Document | null = null;
+			try {
+				inner = (element as HTMLIFrameElement).contentDocument;
+			} catch {
+				inner = null;
+			}
+			if (!inner?.body) continue;
+			if (blockedFrame(inner.location?.href ?? "") === undefined)
+				all.push(inner);
+			else unread.push(inner);
+		}
+	return { roots: all, unread };
 }

@@ -7521,6 +7521,42 @@ connected again by hand. **Amends iteration 57's "accepted"** for group grants.
 - **Relay only.** Members see ordinary listen requests and `http.cancel`; every extension
   since groups exist works with it. One page's address is unchanged: its stream ends with it.
 
+## DEC-260: A step by name reads only what has that name, and a call ends with its result
+
+2026-12-31. Browser control felt slow. In a long session a `browser_act` call took 3.4 s (median,
+the user's own Allow clicks included) and the AI app's turn before it 4.6 s, so tab-mcp can only speed up its half; fewer
+calls (batches, waits after a step) do the rest. Three causes, measured on a page with a menu per row:
+
+| 16 steps (8 menus opened, an entry clicked) | before | after |
+|---|---|---|
+| Firefox, 34 rows | 4.3 s | 0.9 s |
+| Firefox, 400 rows | 23.7 s | 1.5 s |
+| Chrome, 34 rows | 1.5 s | 0.9 s |
+| Chrome, 400 rows | 8.2 s | 1.2 s |
+
+One click: 0.8 s to 0.4 s with 34 rows (Firefox and Chrome alike), 2.0 s to 1.0 s in Firefox with
+400. The size of the page's stylesheets hardly matters.
+
+- **A role and name is looked up with a selector** (`linesNamed`), and only the matches are read.
+  Before, the whole page was read up to three times for each such step. Only for roles that an
+  attribute or a tag gives away; for anything else (a field, a drawn box, an element in another
+  control or a picture, over eight of that name, over 1,000 of that role) the whole page is read
+  as before. That something is **gone** is still proved by a whole read. After each lookup there
+  is a pause three times as long as it took, so a wait never keeps a page busy.
+- **Names of plain content are worked out in `names.ts`**, not by `dom-accessibility-api`, which
+  took half of each read in Firefox. It follows the library's steps and leaves what has rules of
+  its own to it (fields, `aria-labelledby`, labels, slots).
+- **Both must give what the slow way gives**: `test/same-as-before.ts` compares them on every
+  test page, in both browsers.
+- **The last step's wait ends once the page brought something** outside the step's own element
+  and is quiet for 300 ms. Before, each call waited 0.7 s for a dialog that might still come.
+  It still does after a stand-in (skeleton, spinner, "Saving…"), an empty box, something the
+  user does not see (a tracking pixel), the same words drawn again, or a change that adds no
+  element. The words for "loading" are in English, German, French and Italian. **The price**: a dialog that comes over 0.3 s after another visible result is
+  no longer in the answer; the next call, or a `wait_for`, sees it.
+- Ideas from freefall (a voice agent: end a wait when the page is quiet, press by name without
+  reading everything); no code was taken.
+
 ## DEC-259: A wait may look in one element, and still runs after an allowed step
 
 2026-12-31. From using browser control on a page with many alike rows: a wait for a text passed

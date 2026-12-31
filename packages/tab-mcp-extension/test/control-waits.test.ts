@@ -11,7 +11,7 @@ import {
 	USER_ACTED,
 } from "../src/control/engine.ts";
 import type { RunRequest, Step } from "../src/control/protocol.ts";
-import { timerTick } from "../src/control/wait.ts";
+import { Mutations, timerTick } from "../src/control/wait.ts";
 import { $, PAGE, testPages } from "./control-dom.ts";
 
 const { page } = testPages();
@@ -27,11 +27,11 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 		poll: 2,
 	};
 	/** An engine whose ticks are counted. */
-	const counted = (document: Document) => {
+	const counted = (document: Document, waited = waits) => {
 		const ticks: number[] = [];
 		const engine = new Engine(document, {
 			layout: false,
-			waits,
+			waits: waited,
 			tick: (ms) => {
 				ticks.push(ms);
 				return timerTick(ms);
@@ -108,6 +108,57 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 		);
 		expect(result.steps[0]?.notes).toEqual([]);
 		expect(result.snapshot?.outline).toContain("Loaded");
+	});
+
+	test("the last step's wait ends early once the page brought something, not for a stand-in, an empty box, words that go on, what nobody sees or the same drawn again", async () => {
+		/** What the click adds at once, and whether the answer has the dialog that comes 150 ms later. */
+		const waitsFor = async (added: string) => {
+			const document = page(`<button id="b">Open</button><div id="r"></div>`);
+			$(document, "#b").addEventListener("click", () => {
+				$(document, "#r").innerHTML = added;
+				if (added === "again")
+					$(document, "#b").outerHTML = "<button disabled>Open</button>";
+				setTimeout(() => {
+					document.body.insertAdjacentHTML(
+						"beforeend",
+						`<div role="dialog" aria-label="Late">Sure?</div>`,
+					);
+				}, 150);
+			});
+			const { engine } = counted(document, {
+				...waits,
+				reaction: 100,
+				late: 300,
+				quiet: 10,
+				cap: 1000,
+			});
+			const result = await run(
+				engine,
+				[{ op: "click", ref: refOf(engine.snapshot().outline, "Open") }],
+				{ snapshot: {} },
+			);
+			return result.snapshot?.outline.includes('"Late"');
+		};
+		const [menu, ...others] = await Promise.all([
+			waitsFor(`<div role="menu"><div role="menuitem">Download</div></div>`),
+			waitsFor(`<div class="MuiSkeleton-root"></div>`),
+			waitsFor(`<div><p>Rows</p><i aria-busy="true"></i></div>`),
+			waitsFor(`<div class="backdrop"></div>`),
+			waitsFor(`<p>Saving…</p>`),
+			waitsFor(""),
+			waitsFor(`<h2>Order</h2><p>Loading</p>`),
+			waitsFor(`<h2>Order</h2><i class="h-5 animate-spin"></i>`),
+			waitsFor(`<img src="data:," style="display:none">`),
+			waitsFor(`<p style="display:none">Hidden</p>`),
+			waitsFor("again"),
+			waitsFor(`<h2>Order</h2><sl-spinner></sl-spinner>`),
+			waitsFor(`<div><h2>Order</h2><p>Fetching orders…</p></div>`),
+			waitsFor(
+				`<h2>Order</h2><div style="display:contents"><div class="skeleton"></div></div>`,
+			),
+		]);
+		expect(menu).toBe(false);
+		expect(others.map((late) => late === true)).not.toContain(false);
 	});
 
 	test("a step followed by another waits until that one's element can be acted on", async () => {
@@ -219,6 +270,74 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 		expect(result.steps.map((s) => s.notes)).toEqual([[], []]);
 		expect(($(document, "input") as HTMLInputElement).value).toBe("shoes");
 		expect(ticks).toEqual([]);
+	});
+
+	test("a component a step before brought up is watched: a change in it is a reaction to a click by name", async () => {
+		const document = page(`<button id="b">Mount</button>`);
+		$(document, "#b").addEventListener("click", () => {
+			const [one, two] = ["x-a", "x-b"].map((tag) => {
+				const host = document.createElement(tag);
+				document.body.append(host);
+				return host.attachShadow({ mode: "open" });
+			}) as [ShadowRoot, ShadowRoot];
+			one.innerHTML = "<button>Add one</button>";
+			two.innerHTML = "<p>0</p>";
+			one.querySelector("button")?.addEventListener("click", () => {
+				(two.querySelector("p") as Element).textContent = "1";
+			});
+		});
+		const { engine } = counted(document);
+		const add = {
+			op: "click",
+			ref: { role: "button", name: "Add one" },
+		} as const;
+		const result = await run(engine, [
+			{ op: "click", ref: refOf(engine.snapshot().outline, "Mount") },
+			add,
+			add,
+		]);
+		expect(result.ended).toBeUndefined();
+		expect(result.steps).toHaveLength(3);
+	});
+
+	test("what changes in a hidden component is no reaction to a click by name", async () => {
+		const document = page(
+			`<button>Nothing</button><div style="display:none"><x-h></x-h></div>`,
+		);
+		const root = $(document, "x-h").attachShadow({ mode: "open" });
+		const beat = setInterval(() => {
+			root.innerHTML = `<p>${Math.random()}</p>`;
+		}, 5);
+		try {
+			const { engine } = counted(document);
+			const result = await run(engine, [
+				{ op: "click", ref: { role: "button", name: "Nothing" } },
+			]);
+			expect(result.steps[0]?.notes).toEqual([
+				"The page did not react to the click (no change seen).",
+			]);
+		} finally {
+			clearInterval(beat);
+		}
+	});
+
+	test("a menu whose entries go on (Rename…) is a result, a button that redraws itself is not", () => {
+		const document = page(`<x-b role="button"></x-b><div id="r"></div>`);
+		const button = $(document, "x-b");
+		const root = button.attachShadow({ mode: "open" });
+		const shows = () => true;
+		const own = new Mutations(document, button, [root]);
+		root.innerHTML = "<span>Submitting now</span>";
+		own.flush();
+		expect(own.count).toBeGreaterThan(0);
+		expect(own.brought(shows)).toBe(false);
+		own.stop();
+		const menu = new Mutations(document, button);
+		$(document, "#r").innerHTML =
+			`<div role="menu"><div role="menuitem">Rename…</div></div>`;
+		menu.flush();
+		expect(menu.brought(shows)).toBe(true);
+		menu.stop();
 	});
 
 	test("a change only inside the shadow root the button sits in is a reaction", async () => {

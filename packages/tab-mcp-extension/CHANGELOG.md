@@ -24,6 +24,11 @@ and the source archive `tab-mcp-<version>-source.zip` it builds from.
 
 ### Changed
 
+- **Clicks and waits are faster, above all in Firefox and on large pages.** On a table of 400
+  rows, 16 steps by name in Firefox take 1.5 s instead of 24 s (Chrome 1.2 s instead of 8 s); a
+  single click takes about half as long. An element given by role and name is found without
+  reading the whole page, names are worked out faster, and a call ends once the page has
+  brought its result (a menu, a dialog) and is quiet (DEC-260).
 - **The waits right after a step you allowed still run.** The call ended there, so an AI app
   that asked for a click and then for the page's answer had to call again only to wait. Any
   other step after an allowed one is still not done, also when the page went to another
