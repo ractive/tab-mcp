@@ -1,4 +1,4 @@
-import { inFlat } from "./flat.ts";
+import { closestFlat, flatParent, inFlat, queryFlat } from "./flat.ts";
 import { isOwn } from "./own.ts";
 
 /**
@@ -112,36 +112,27 @@ const OPTIONS: MutationObserverInit = {
 	characterData: true,
 };
 
-/** What pages draw while the content is on its way. */
+/** What pages draw while the content is on its way, by its attributes and by a component's name (`sl-spinner`). */
 const STAND_IN =
-	'[aria-busy="true"], [role="progressbar"], progress, [class*="skeleton" i], [class*="spinner" i], [class*="loading" i], [class*="loader" i], [class*="placeholder" i], [class*="shimmer" i], [class~="animate-pulse"], [class~="animate-spin"]';
-/** A line that says so ("Loading", "Wird gespeichert"). */
+	'[aria-busy="true"], [role="progressbar"], [class*="skeleton" i], [class*="spinner" i], [class*="loading" i], [class*="loader" i], [class*="placeholder" i], [class*="shimmer" i], [class~="animate-pulse"], [class~="animate-spin"]';
+const STAND_IN_TAG = /spinner|skeleton|progress|loader|loading/;
+/** Words that say so ("Loading", "Wird gespeichert"). */
 const ON_ITS_WAY =
-	/^(loading|saving|sending|processing|searching|uploading|working|please wait|lädt|laden|wird |bitte warten|chargement|envoi|veuillez patienter|caricamento|attendere)/im;
-/** One line that goes on ("Saving…"): not each of a menu's ("Rename…"). */
-const GOES_ON = /^.{1,40}(…|\.\.\.)$/;
-const USED = "button, input:not([type=hidden]), select, textarea";
+	/^(loading|saving|sending|processing|searching|uploading|working|fetching|please wait|lädt|laden|wird |bitte warten|chargement|envoi|veuillez patienter|caricamento|attendere)/i;
+/** Words that go on ("Saving orders…"): not a control's, which opens something ("Rename…"). */
+const GOES_ON = /^.{1,60}(…|\.\.\.)$/;
+const CONTROL =
+	'a, button, summary, option, [role="button"], [role="link"], [role="option"], [role="tab"], [role^="menuitem"]';
+const FIELD = "button, input:not([type=hidden]), select, textarea";
 /** More added or removed elements than this are not looked through. */
 const MAX_BROUGHT = 500;
 
-const wordsOf = (element: Element): string =>
-	((element as HTMLElement).innerText ?? element.textContent ?? "").trim();
-
-/** Whether the user can see `element`: not hidden, no pixel (text for screen readers only, a tracker). */
-function visible(element: Element, layout: boolean): boolean {
-	if (!element.isConnected) return false;
-	const style = element.ownerDocument.defaultView?.getComputedStyle(element);
-	if (style?.display === "none" || style?.visibility === "hidden") return false;
-	if (!layout) return true;
-	if (
-		element.checkVisibility?.({
-			opacityProperty: true,
-			visibilityProperty: true,
-		}) === false
-	)
-		return false;
-	const { width, height } = element.getBoundingClientRect();
-	return width > 1 || height > 1;
+/** The words directly in `element`, not those of the elements in it. */
+function ownWords(element: Element): string {
+	let words = "";
+	for (let node = element.firstChild; node; node = node.nextSibling)
+		if (node.nodeType === 3) words += node.nodeValue ?? "";
+	return words.trim();
 }
 
 /** Mutations in the document while a step and its wait run: how many, the last one's time. */
@@ -221,7 +212,8 @@ export class Mutations {
 				break;
 			for (const node of removedNodes)
 				if (node.nodeType === 1) this.#removed.add(node as Element);
-			if (this.#target !== undefined && inFlat(target, this.#target)) continue;
+			const at = target.nodeType === 11 ? (target as ShadowRoot).host : target;
+			if (this.#target !== undefined && inFlat(at, this.#target)) continue;
 			for (const node of addedNodes)
 				if (node.nodeType === 1) this.#added.add(node as Element);
 		}
@@ -235,31 +227,41 @@ export class Mutations {
 	 * or the pressed button drawn again), nor an empty box (a backdrop, a
 	 * container the page fills later).
 	 */
-	brought(layout: boolean): boolean {
+	brought(shows: (element: Element) => boolean): boolean {
 		if (this.#added.size > MAX_BROUGHT || this.#removed.size > MAX_BROUGHT)
 			return false;
-		const before = new Set(
-			[...this.#removed].map((one) => (one.textContent ?? "").trim()),
-		);
-		let found = false;
-		for (const one of this.#added) {
-			if (!visible(one, layout)) continue;
-			if (
-				one.matches(STAND_IN) ||
-				[...one.querySelectorAll(STAND_IN)].some((part) =>
-					visible(part, layout),
-				)
-			)
-				return false;
-			const words = wordsOf(one);
-			if (GOES_ON.test(words) || ON_ITS_WAY.test(words)) return false;
-			if (before.has((one.textContent ?? "").trim())) continue;
-			found ||=
-				words !== "" ||
-				one.matches(USED) ||
-				[...one.querySelectorAll(USED)].some((part) => visible(part, layout));
+		try {
+			const before = new Set(
+				[...this.#removed].map((one) => (one.textContent ?? "").trim()),
+			);
+			let found = false;
+			for (const one of this.#added) {
+				// One in another that was added is read with that one.
+				if (!one.isConnected || this.#inAdded(one)) continue;
+				const again = before.has((one.textContent ?? "").trim());
+				for (const part of [one, ...queryFlat(one, "*")]) {
+					const words = ownWords(part);
+					const standIn =
+						part.matches(STAND_IN) ||
+						STAND_IN_TAG.test(part.localName) ||
+						ON_ITS_WAY.test(words) ||
+						(GOES_ON.test(words) && closestFlat(part, CONTROL) === null);
+					if (standIn && shows(part)) return false;
+					if (!found && !again && (words !== "" || part.matches(FIELD)))
+						found = shows(part);
+				}
+			}
+			return found;
+		} catch {
+			// A form whose field is named as what is asked of it here ("matches").
+			return false;
 		}
-		return found;
+	}
+
+	#inAdded(element: Element): boolean {
+		for (let up = flatParent(element); up; up = flatParent(up))
+			if (this.#added.has(up as Element)) return true;
+		return false;
 	}
 
 	/** Take records not yet delivered (a handler that ran just now). */

@@ -11,7 +11,7 @@ import {
 	USER_ACTED,
 } from "../src/control/engine.ts";
 import type { RunRequest, Step } from "../src/control/protocol.ts";
-import { timerTick } from "../src/control/wait.ts";
+import { Mutations, timerTick } from "../src/control/wait.ts";
 import { $, PAGE, testPages } from "./control-dom.ts";
 
 const { page } = testPages();
@@ -151,6 +151,11 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 			waitsFor(`<img src="data:," style="display:none">`),
 			waitsFor(`<p style="display:none">Hidden</p>`),
 			waitsFor("again"),
+			waitsFor(`<h2>Order</h2><sl-spinner></sl-spinner>`),
+			waitsFor(`<div><h2>Order</h2><p>Fetching orders…</p></div>`),
+			waitsFor(
+				`<h2>Order</h2><div style="display:contents"><div class="skeleton"></div></div>`,
+			),
 		]);
 		expect(menu).toBe(false);
 		expect(others.map((late) => late === true)).not.toContain(false);
@@ -293,6 +298,46 @@ describe("the waits and the rules of a batch (PR 2c)", () => {
 		]);
 		expect(result.ended).toBeUndefined();
 		expect(result.steps).toHaveLength(3);
+	});
+
+	test("what changes in a hidden component is no reaction to a click by name", async () => {
+		const document = page(
+			`<button>Nothing</button><div style="display:none"><x-h></x-h></div>`,
+		);
+		const root = $(document, "x-h").attachShadow({ mode: "open" });
+		const beat = setInterval(() => {
+			root.innerHTML = `<p>${Math.random()}</p>`;
+		}, 5);
+		try {
+			const { engine } = counted(document);
+			const result = await run(engine, [
+				{ op: "click", ref: { role: "button", name: "Nothing" } },
+			]);
+			expect(result.steps[0]?.notes).toEqual([
+				"The page did not react to the click (no change seen).",
+			]);
+		} finally {
+			clearInterval(beat);
+		}
+	});
+
+	test("a menu whose entries go on (Rename…) is a result, a button that redraws itself is not", () => {
+		const document = page(`<x-b role="button"></x-b><div id="r"></div>`);
+		const button = $(document, "x-b");
+		const root = button.attachShadow({ mode: "open" });
+		const shows = () => true;
+		const own = new Mutations(document, button, [root]);
+		root.innerHTML = "<span>Submitting now</span>";
+		own.flush();
+		expect(own.count).toBeGreaterThan(0);
+		expect(own.brought(shows)).toBe(false);
+		own.stop();
+		const menu = new Mutations(document, button);
+		$(document, "#r").innerHTML =
+			`<div role="menu"><div role="menuitem">Rename…</div></div>`;
+		menu.flush();
+		expect(menu.brought(shows)).toBe(true);
+		menu.stop();
 	});
 
 	test("a change only inside the shadow root the button sits in is a reaction", async () => {

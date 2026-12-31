@@ -1430,6 +1430,18 @@ function shows(element: Element, options: OutlineOptions): boolean {
 	return true;
 }
 
+/** Whether the user sees `element` now: `shows`, and so does each frame it is in. */
+export function showsNow(
+	element: Element,
+	options: Partial<OutlineOptions> = {},
+): boolean {
+	const all: OutlineOptions = { ...DEFAULTS, ...options };
+	for (let node: Element | null | undefined = element; node; )
+		if (!node.isConnected || !shows(node, all)) return false;
+		else node = node.ownerDocument.defaultView?.frameElement;
+	return true;
+}
+
 /** Whether to show `element`, only walk its children, or leave it out with them. */
 function seen(element: Element, options: OutlineOptions): Seen {
 	const view = element.ownerDocument.defaultView;
@@ -2952,7 +2964,7 @@ export function linesNamed(
 		if (insideOther(element, all)) return undefined;
 		found.push(...lines);
 	}
-	return { found, roots, unread };
+	return { found, roots: shownRoots(roots, all), unread };
 }
 
 /**
@@ -2980,6 +2992,36 @@ function insideOther(element: Element, options: OutlineOptions): boolean {
 		if (veiled(up, options)) return true;
 	}
 	return !below;
+}
+
+/**
+ * Those of `roots` (from `rootsIn`: each after the one it is in) the walk
+ * would go into, without the page's own document: what changes in a hidden
+ * frame (a sign-in's heartbeat) is no reaction of the page.
+ */
+function shownRoots(
+	roots: (Document | ShadowRoot)[],
+	options: OutlineOptions,
+): (Document | ShadowRoot)[] {
+	/** Whether an element is left out, with what is in it. */
+	const out = new Map<Element, boolean>();
+	const isOut = (element: Element): boolean => {
+		const known = out.get(element);
+		if (known !== undefined) return known;
+		const up =
+			flatParentElement(element) ??
+			element.ownerDocument.defaultView?.frameElement;
+		const is = (up ? isOut(up) : false) || seen(element, options) === "skip";
+		out.set(element, is);
+		return is;
+	};
+	return roots.slice(1).filter((root) => {
+		const holder =
+			root.nodeType === 9
+				? (root as Document).defaultView?.frameElement
+				: (root as ShadowRoot).host;
+		return holder ? !isOut(holder) : false;
+	});
 }
 
 /** `document`, the open shadow roots in it and the same-origin frames' documents, as the walk goes into them; `unread`: the frames it does not read. */

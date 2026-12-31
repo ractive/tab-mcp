@@ -46,6 +46,7 @@ import {
 	SHOWN_ROLES,
 	sameEntry,
 	sameName,
+	showsNow,
 	takesText,
 	wholeText,
 } from "./outline.ts";
@@ -1617,7 +1618,9 @@ export class Engine {
 				// comes within the reaction's time (dogfood b). Not where the
 				// step brought something already: that is its result, and
 				// waiting on took 0.4 s of most calls.
-				const brought = mutations.brought(this.#options.layout !== false);
+				const brought = mutations.brought((element) =>
+					showsNow(element, this.#options),
+				);
 				const seen = mutations.count;
 				while (
 					!brought &&
