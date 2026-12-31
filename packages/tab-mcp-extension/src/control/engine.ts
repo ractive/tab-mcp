@@ -74,6 +74,7 @@ import {
 	type Step,
 	type StepOf,
 	type StepResult,
+	type Target,
 	TIME_UP,
 } from "./protocol.ts";
 import {
@@ -148,13 +149,13 @@ const FIELD_POLL_MS = 25;
 export const USER_ACTED = "The user is using the page; nothing more was done.";
 /** An Allow is for one step (decision 5). */
 export const ALLOWED_ONE =
-	"The user allowed this one step; the steps after it were planned before it ran, so they were not done. Call again for them.";
+	"The user allowed one step; the steps after it, other than the waits right after it, were planned before it ran, so they were not done. Call again for them.";
 /** A step the page did not react to ends the batch. */
 export const NO_REACTION =
 	"The page did not react, so the steps after it were not done.";
 /** A batch the user allowed as a whole stops after its first risky step (decision 5). */
 export const ALLOWED_BATCH =
-	"The user allowed these steps; the run stops after the first one that looked risky, so the steps after it were not done. Call again for them.";
+	"The user allowed these steps; the run stops after the first one that looked risky and the waits right after it, so the steps after them were not done. Call again for them.";
 /**
  * The same step again, the page unchanged since it did not react to it,
  * and again no reaction: it is done every time (a change the engine cannot
@@ -218,6 +219,14 @@ const MAX_CANDIDATE_NAME = 60;
  * come up through an earlier step.
  */
 class Several extends StepError {}
+
+/** Whether a line of the outline shows as `named`. */
+const showsAs = (line: Rendered, named: Named) =>
+	line.role === named.role && sameName(line.name ?? "", named.name);
+
+/** Every line of `lines` and under them. */
+const linesUnder = (lines: readonly Rendered[]): Rendered[] =>
+	lines.flatMap((line) => [line, ...linesUnder(line.children)]);
 
 /** Lines of the outline as an error lists them: `menuitem "Delete" [e14] in "Beta"`, the first few. */
 function candidates(lines: readonly Rendered[]): string {
@@ -801,8 +810,8 @@ export class Engine {
 		select: (select, chosen) => this.#select(select, chosen),
 		press: (keys, element, run) => this.#pressAll(keys, element, run),
 		scroll: (step) => this.#scroll(step),
-		waitFor: (text, gone, started, until, timeout) =>
-			this.#waitFor(text, gone, started, until, timeout),
+		waitFor: (text, gone, started, until, timeout, within) =>
+			this.#waitFor(text, gone, started, until, timeout, within),
 	};
 
 	constructor(
@@ -1034,7 +1043,11 @@ export class Engine {
 		// A reference is valid only with its page key: without one, none is looked up.
 		const usesRefs =
 			request.snapshot?.ref !== undefined ||
-			request.steps.some((step) => "ref" in step && step.ref !== undefined);
+			request.steps.some((step) =>
+				step.op === "wait_for"
+					? typeof step.within === "string"
+					: step.ref !== undefined,
+			);
 		if (usesRefs && request.key === undefined)
 			return {
 				...result,
@@ -1149,7 +1162,13 @@ export class Engine {
 				? undefined
 				: this.#asked.get(request.allowed.token);
 		// Level 3: one question for the call (decision 5).
-		if (asksFirst(level, yolo) && request.allowed === undefined && !moved()) {
+		// After an allowed step only waits still run (`waitsOnly`): nothing to ask.
+		if (
+			asksFirst(level, yolo) &&
+			request.allowed === undefined &&
+			request.waitsOnly === undefined &&
+			!moved()
+		) {
 			baseline();
 			const asked = this.#batchQuestion(request.steps);
 			if (asked && "ask" in asked) {
@@ -1188,14 +1207,28 @@ export class Engine {
 					changed: true,
 				};
 		}
+		/**
+		 * A step the user allowed ran, in this run or an earlier one: why the
+		 * steps after it are not done. The waits right after it are: they do
+		 * nothing in the page, and the AI app hears what the step led to.
+		 */
+		let waitsOnly = request.waitsOnly;
 		this.#focus.begin();
 		for (const [index, step] of request.steps.entries()) {
 			if (result.error) break;
+			// Before the look at the address: at another one the batch is over too.
+			if (waitsOnly !== undefined && step.op !== "wait_for") {
+				result.ended = { index, message: waitsOnly };
+				break;
+			}
 			if (this.#over()) {
 				result.ended = { index, message: CANCELLED };
 				break;
 			}
-			if (moved()) break;
+			if (moved()) {
+				if (waitsOnly !== undefined) result.waitsOnly = waitsOnly;
+				break;
+			}
 			baseline();
 			if (index > 0 && this.#userInput >= started) {
 				result.ended = {
@@ -1212,7 +1245,7 @@ export class Engine {
 				result.ended = { index, message: TIME_UP };
 				break;
 			}
-			/** The user allowed the step, and the steps after it are not done (`consent.ts`). */
+			/** The user allowed the step, and of the steps after it only waits are done (`consent.ts`). */
 			let stop: "one" | "batch" | undefined;
 			try {
 				/** The step with its role and name found, now: the reference of its element (finding 1). */
@@ -1356,13 +1389,8 @@ export class Engine {
 				}
 				// One Allow, one step: the steps after it were planned before its
 				// effect. A batch's Allow: up to its first risky step.
-				if (stop !== undefined && index + 1 < request.steps.length) {
-					result.ended = {
-						index: index + 1,
-						message: stop === "one" ? ALLOWED_ONE : ALLOWED_BATCH,
-					};
-					break;
-				}
+				if (stop !== undefined)
+					waitsOnly = stop === "one" ? ALLOWED_ONE : ALLOWED_BATCH;
 			} catch (error) {
 				result.error = {
 					index,
@@ -1782,10 +1810,7 @@ export class Engine {
 		act: boolean | "press",
 	): { found: Rendered[]; lines: Rendered[]; stopped: boolean } {
 		const { lines, stopped } = this.#walkMemo?.walk ?? this.#namedWalk();
-		const all = lines.filter(
-			(line) =>
-				line.role === named.role && sameName(line.name ?? "", named.name),
-		);
+		const all = lines.filter((line) => showsAs(line, named));
 		if (act === false) return { found: all, lines, stopped };
 		const controls = all.filter((line) => line.ref !== undefined);
 		const found =
@@ -2446,12 +2471,24 @@ export class Engine {
 			.join(", ");
 	}
 
+	/** The element a wait looks in, as a question names it. */
+	#askedWithin(within: Target): string {
+		if (isNamed(within)) return askedNamed(within);
+		const found = this.refs.resolve(within);
+		const element = "problem" in found ? found.renamed : found.element;
+		return element === undefined
+			? "a part of the page"
+			: this.#askedElement(element, false);
+	}
+
 	#asking(step: Step, reasons: string[], focus?: Element): AskStep {
 		const kind = kindOf(step);
 		let target = kind.named?.(step) ?? "the page";
 		const ref = "ref" in step ? step.ref : undefined;
 		// By role and name, none showing yet: what the step names.
 		if (isNamed(ref)) target = askedNamed(ref);
+		if (step.op === "wait_for" && step.within !== undefined)
+			target = `${target} in ${this.#askedWithin(step.within)}`;
 		const element =
 			kind.named || isNamed(ref) ? undefined : this.#target(step, focus);
 		if (element) target = this.#askedElement(element, isPoint(ref));
@@ -2577,6 +2614,9 @@ export class Engine {
 			batch.states.push(risky && real ? this.#state(real, focus) : undefined);
 			if (kindOf(step).acts) acts = true;
 			if (risky && stopsAfter === undefined) stopsAfter = index;
+			// The waits right after it still run.
+			else if (stopsAfter === index - 1 && step.op === "wait_for")
+				stopsAfter = index;
 			if (real) focus = this.#focusAfter(real, focus);
 		}
 		if (!acts) return undefined;
@@ -2691,6 +2731,14 @@ export class Engine {
 	 * finding 1): until one shows as it (`gone`: none does), any number of
 	 * them, on the same walk. The user's own input ends the wait (the batch
 	 * ends before its next step).
+	 *
+	 * `within`: only what shows in that element counts. By role and name it
+	 * is looked up on every read: the one element that shows so then (none
+	 * yet: nothing shows in it; several: neither shown nor gone, the error
+	 * lists them). By reference it is the element itself, whatever its words
+	 * are by now (they are what is waited for); once the page took it away
+	 * the wait fails, as an element drawn again elsewhere is not known to be
+	 * the same one, so nothing is said to be gone from it.
 	 */
 	async #waitFor(
 		what: string | Named,
@@ -2698,6 +2746,7 @@ export class Engine {
 		started: number,
 		until: number,
 		timeout?: number,
+		within?: Target,
 	): Promise<StepResult> {
 		const named = isNamed(what) ? what : undefined;
 		const text = named === undefined ? (what as string) : named.name;
@@ -2712,6 +2761,7 @@ export class Engine {
 		/** What the answer calls it: “Order received”, or dialog "Confirm". */
 		const shown =
 			named === undefined ? `“${text}”` : describe(named.role, named.name);
+		const part = within === undefined ? undefined : this.#waitPart(within);
 		const document = this.#document;
 		const watch = new Mutations(document, undefined, this.#scope());
 		/** When the page may be read again: a slow walk is not redone on every change. */
@@ -2723,6 +2773,22 @@ export class Engine {
 		 */
 		const shows = () => {
 			const began = performance.now();
+			if (part !== undefined) {
+				const { lines, stopped } = part.read();
+				for (const root of this.#scope()) watch.observe(root);
+				next =
+					Date.now() +
+					Math.max(this.#waits.poll, 3 * (performance.now() - began));
+				// Not known which element is meant: neither shown nor gone.
+				if (lines === undefined) return gone;
+				const found =
+					named === undefined
+						? plainText(pageWords(lines)).includes(wanted)
+						: lines
+								.flatMap((line) => linesUnder(line.children))
+								.some((line) => showsAs(line, named));
+				return found || (stopped && gone);
+			}
 			if (named !== undefined) {
 				// A walk cut short is no proof it is gone: it counts as still there.
 				const { found, stopped } = this.#lookup(named, false);
@@ -2761,7 +2827,7 @@ export class Engine {
 				watch.flush();
 				if (watch.count !== seen && Date.now() >= next) {
 					seen = watch.count;
-					if (shows() !== gone) return { notes: [] };
+					if (shows() !== gone) return { notes: part?.notes() ?? [] };
 				}
 				if (this.#left) return { notes: [], left: true };
 				if (this.#leaving) return { notes: [], leaving: true };
@@ -2775,14 +2841,16 @@ export class Engine {
 						],
 					};
 				if (Date.now() - start >= limit) {
-					if (shows() !== gone) return { notes: [] };
+					if (shows() !== gone) return { notes: part?.notes() ?? [] };
+					const place = part === undefined ? "" : ` in ${part.name}`;
+					const missing = part?.missing();
 					const why = budgetLeft
 						? " (the rest of the call's 30 s; call again to wait longer)"
 						: "";
 					throw new StepError(
 						gone
-							? `${shown} still showed after ${seconds} s${why}.`
-							: `${shown} did not show within ${seconds} s${why}.`,
+							? `${shown} still showed${place} after ${seconds} s${why}.${missing ?? ""}`
+							: `${shown} did not show${place} within ${seconds} s${why}.${missing ?? ""}`,
 					);
 				}
 				await this.#tick(this.#waits.poll);
@@ -2790,6 +2858,86 @@ export class Engine {
 		} finally {
 			watch.stop();
 		}
+	}
+
+	/**
+	 * The element a wait looks in (`within`), read anew each time: its lines
+	 * in the page's outline (none while it does not show; undefined: not
+	 * known which it is), and what the answer says of it.
+	 */
+	#waitPart(within: Target): {
+		name: string;
+		read(): { lines: Rendered[] | undefined; stopped: boolean };
+		/** After the wait: what the AI app may not expect of the element. */
+		notes(): string[];
+		/** After a wait that failed: why nothing could show in it. */
+		missing(): string | undefined;
+	} {
+		if (isNamed(within)) {
+			if (within.role.trim() === "" || plainText(within.name) === "")
+				throw new StepError("in takes a role and a name.");
+			const name = describe(within.role, within.name);
+			let found: Rendered[] = [];
+			let short = false;
+			const none = `No ${name} shows in the page now.`;
+			return {
+				name,
+				read: () => {
+					const walked = this.#lookup(within, false);
+					found = walked.found;
+					short = walked.stopped;
+					const [one] = found;
+					// A walk cut short proves neither that it is the only one nor that it is gone.
+					if (short || found.length > 1)
+						return { lines: undefined, stopped: short };
+					return { lines: one ? [one] : [], stopped: false };
+				},
+				notes: () => (found.length === 0 ? [none] : []),
+				missing: () =>
+					short
+						? ` The page took too long to read to find ${name} only once; give its reference from browser_snapshot.`
+						: found.length > 1
+							? ` ${found.length} elements show as ${name}, so none was looked in: ${candidates(found)}. Give the reference of the one you mean.`
+							: found.length === 0
+								? ` ${none}`
+								: undefined,
+			};
+		}
+		const known = this.refs.resolve(within);
+		const element = "problem" in known ? known.renamed : known.element;
+		// Not one of this page, or gone: as for any other step.
+		if (element === undefined) {
+			this.#resolve(within, "view");
+			throw new StaleRef(within);
+		}
+		const before = "problem" in known ? undefined : known.name;
+		return {
+			name: within,
+			read: () => {
+				if (!element.isConnected)
+					throw new StepError(
+						`${within} is no longer in the page: the page took it away or drew it again, so what shows in it is not known. Name it by its role and name, or take its new reference.`,
+					);
+				const { lines, stopped } = this.#namedWalk();
+				const own = lines.filter((line) => line.element === element);
+				if (own.length > 0 || stopped) return { lines: own, stopped };
+				// A part without a line of its own (or one that does not show): what is in it.
+				const { tree, ...part } = outlineTree(
+					element,
+					this.refs,
+					this.#options,
+				);
+				return { lines: tree, stopped: part.stopped };
+			},
+			// The same element, which the page may use for another entry by now.
+			notes: () => {
+				const { role, name } = this.#describe(element);
+				return name === before
+					? []
+					: [`${within} is now ${describe(role, name)}.`];
+			},
+			missing: () => undefined,
+		};
 	}
 
 	/**

@@ -658,6 +658,47 @@ describe("the gate, in order", () => {
 		expect(outcome.error).toBeUndefined();
 	});
 
+	test("an allowed step moved the address: the steps left go on with the rule that only waits run", async () => {
+		const f = fake();
+		const control = new BrowserControl(f.deps);
+		await control.snapshot({});
+		f.runs.length = 0;
+		f.answers.push(
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart`,
+				steps: [{ notes: [] }],
+				moved: `${SITE}/cart/2`,
+				waitsOnly: "The user allowed this one step.",
+			},
+			{
+				key: "p1aaaa",
+				url: `${SITE}/cart/2`,
+				steps: [{ notes: [] }],
+				ended: { index: 1, message: "The user allowed this one step." },
+			},
+		);
+		const outcome = await control.act(
+			{
+				page: "p1aaaa",
+				steps: [
+					{ op: "click", ref: "e1" },
+					{ op: "wait_for", text: "Ordered" },
+					{ op: "click", ref: "e2" },
+				],
+			},
+			new AbortController().signal,
+		);
+		expect(f.runs).toHaveLength(2);
+		expect(f.runs[0]?.request.waitsOnly).toBeUndefined();
+		expect(f.runs[1]?.request.waitsOnly).toBe(
+			"The user allowed this one step.",
+		);
+		expect(f.runs[1]?.request.steps).toHaveLength(2);
+		expect(outcome.steps).toHaveLength(2);
+		expect(outcome.ended).toBe("The user allowed this one step.");
+	});
+
 	test("more than 16 steps: nothing runs", async () => {
 		const f = fake();
 		const control = new BrowserControl(f.deps);

@@ -1476,9 +1476,10 @@ export class BrowserControl {
 			throw new ControlError(
 				`At most ${MAX_STEPS} steps in one call; nothing was done. Split them into several calls.`,
 			);
-		const refs = options.steps.flatMap((step) =>
-			"ref" in step && typeof step.ref === "string" ? [step.ref] : [],
-		);
+		const refs = options.steps.flatMap((step) => {
+			const ref = step.op === "wait_for" ? step.within : step.ref;
+			return typeof ref === "string" ? [ref] : [];
+		});
 		if (
 			options.page === undefined &&
 			options.steps.some((step) => "ref" in step && isNamed(step.ref))
@@ -1654,6 +1655,8 @@ export class BrowserControl {
 		let allowed: RunRequest["allowed"];
 		/** `allowed` is the user's Allow for the whole batch (level 3 ("Also click and type, with your OK")). */
 		let allowedBatch = false;
+		/** After a step the user allowed: only the waits after it still run (`RunResult.waitsOnly`). */
+		let waitsOnly: string | undefined;
 		/** `allowed` came with the site's question, whose steps no run has begun yet. */
 		let withSite = false;
 		/** Address moves in a row with no step done. */
@@ -1702,6 +1705,7 @@ export class BrowserControl {
 				href: tab.url,
 				steps,
 				...(allowed ? { allowed } : {}),
+				...(waitsOnly === undefined ? {} : { waitsOnly }),
 				budget: Math.max(0, ACT_BUDGET_MS - spent),
 				...(batch === undefined ? {} : { changes: { batch, first } }),
 			};
@@ -1806,6 +1810,7 @@ export class BrowserControl {
 				}
 				return outcome;
 			}
+			waitsOnly = result.waitsOnly;
 			// No more steps; an address move still gets its check and its reading below.
 			if (result.ended) outcome.ended = result.ended.message;
 			if (result.ask) {

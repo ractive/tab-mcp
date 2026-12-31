@@ -25,6 +25,7 @@ import {
 	type StepKind,
 	type StepOf,
 	type StepResult,
+	type Target,
 } from "./protocol.ts";
 import {
 	activated,
@@ -131,6 +132,7 @@ export interface StepPage {
 		started: number,
 		until: number,
 		timeout?: number,
+		within?: Target,
 	): Promise<StepResult>;
 }
 
@@ -456,6 +458,7 @@ const waitFor: PageKind<"wait_for"> = {
 			run.started,
 			run.until,
 			step.timeout,
+			step.within,
 		),
 	wait: () => "none",
 	unanswered: () => undefined,
